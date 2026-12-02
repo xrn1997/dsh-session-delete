@@ -111,6 +111,10 @@ _Avoid_: 标签页 / tab（宿主 tab 是导航控件）。
 原工作区已从宿主账本删掉的条目归入的组；永远沉底。与空 cwd 的「未记录项目」不是同一件事。
 _唯一实现_: `src/client/trash-view.ts` 的 `UNGROUPED_PROJECT_DIR` / `groupByProject`。
 
+**工作区顺序（workspace order）**:
+宿主 `workspaceRegistry` 里工作区的**持久显示顺序**（新工作区前插，重排只经显式动作）；回收站与归档清单把它当**组间**顺序，组内仍按事件时间。
+_唯一实现_: `src/ports/host-port.ts` 的 `projectOrder`；行上的序位由 `src/api/project-ranks.ts` 的 `projectRankTableOf` 派生，消费判据住 `src/client/trash-view.ts` 的 `groupByProject`。
+
 **清册（manifest）**:
 条目的索引，住宿主 storage 域（介质在 `storages/`）；**内部索引、不用手碰**，外部真相是 `session-trash/` 的目录，两者由对账拉平。只记文件里真有的事实。
 _无单点实现_: 活的面是宿主 storage 域；绑定住 `src/trash/manifest.ts` 的 `createStorageManifest` 与 `src/trash/storage-manifest.ts`。
@@ -254,3 +258,18 @@ _Avoid_: 拖拽回收（是移入回收站不是归档）、拖拽彻底删除�
 多选模式内 Shift+点把「锚点→目标」整段并入勾选（不替换、不反勾）；锚点 = 最近一次单条勾 / 取消的那条，锚点缺失或不可见就退化成单条；范围只跨可见行。
 _唯一实现_: `src/client/batch-selection-store.ts` 的 `toggleRange` / `toggleRangePick`；`src/client/use-list-selection.ts` 的 `rangeCheck`；宿主列表的分派 `src/client/batch-pick.ts` 的 `rangePick`。
 _Avoid_: 范围选择（与「选中看详情」的「选中」撞词）。
+
+**检索（search）**:
+在回收站档与归档档按 `标题 + 对话正文` 找回会话的只读面：不建索引、不缓存；回收站每次现解压走帧，归档读宿主 `readSession` 事件流。标题命中首页一次给全，正文命中按游标续页追加；游标锚点行在分页间消失时结果标 `incomplete`，不冒充搜完。只搜用户与助手文字——思考、工具调用与结果、注入上下文、系统消息、压缩摘要都不进语料。
+_唯一实现_: `src/verbs/search.ts` 的 `runSearch` / `runArchiveSearch`（两档各自成段：回收站读清册目录日志、归档读宿主 `readSession` 事件流，归档档平铺且只认归档集成员）；分页 / 预算 / 游标的共用驱动作 `src/verbs/search.ts` 的 `runPagedSearch` / `SearchSource`（两档只交适配器）；纯函数面 `src/trash/search-text.ts` 的 `normalizeQuery` / `findRanges` / `windowOf` / `snippetOf`；语料抽取 `src/trash/search-corpus.ts` 的 `createMessageExtractor`；通道 `src/api/search.ts` 的 `searchBodyOf`；检索框 `src/client/search-box.tsx` 的 `SearchBox`。
+_Avoid_: 过滤（那是客户端在已有行上筛，检索是要读日志的）。
+
+**命中（search hit）**:
+一处命中 = 一条**命中消息**（同一消息里出现多次算一处）；标题命中另算一类、不产生预览（判别式联合：标题分支没有消息字段，不用哨兵值冒充）。正文命中按会话收成结果行（一行最多两条摘录、标「已加载 N 处」），恢复 / 彻底删除按**组根**走——与清单行同一口径。
+_唯一实现_: `src/shared/wire.ts` 的 `SearchHitWire` / `SearchTitleHitWire` / `SearchBodyHitWire`；结果行分组 `src/client/search-results.tsx` 的 `resultRowsOf`；组根归属 `src/trash/groups.ts` 的 `rootIdOf`。
+_Avoid_: 匹配条数（「处」按消息算，不按词频算）。
+
+**命中预览（search preview）**:
+一条正文命中的上下文窗口：前邻 / 命中 / 后邻至多三格，命中格以命中为中心开窗（前后各 300 字符）并带高亮区间，邻句各截 200 字符、不带高亮；不动正文详情读路。标题命中不走预览——直接打开那条的正常详情。
+_唯一实现_: `src/verbs/search.ts` 的 `buildPreview`（两个 preview 段共用同一构造，相邻命中由服务端在整条会话的命中序上指路）；呈现 `src/client/search-preview.tsx` 的 `SearchPreview`；取数 `src/client/use-search.ts` 的 `useSearchPreview`；选中与预览目标 `src/client/use-search-view.ts` 的 `useSearchViewState`。
+_Avoid_: 摘要（那是列表里的一行摘录）、详情（那是整本投影）。

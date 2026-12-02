@@ -158,4 +158,15 @@ describe('归档清单装配（assembleArchiveRows）', () => {
     if (!wire.available) throw new Error('语料在场时不该缺席')
     expect(wire.rows[0]).toMatchObject({ title: '投影标题' })
   })
+
+  it('projectRank 与回收站同源：在顺序里才落键，0 是真读数', async () => {
+    const made = createFakeDeps({
+      archivedIds: ['session-a', 'session-b'],
+      corpus: [s('session-a', { projectDir: '--P-a--' }), s('session-b', { projectDir: '--P-b--' })],
+      projectOrder: ['--P-b--', '--P-a--'],
+    })
+    const wire = await assembleArchiveRows(made.deps)
+    if (!wire.available) throw new Error('语料在场时不该缺席')
+    expect(wire.rows.map((row) => row.projectRank)).toEqual([1, 0])
+  })
 })

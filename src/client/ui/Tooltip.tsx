@@ -29,6 +29,7 @@ import {
   type ReactElement,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { clampInline, fitBlock } from './anchor-fit.js'
 import { isPointerModality } from './styles.js'
 import './styles.js'
 
@@ -66,20 +67,30 @@ export function Tooltip({ label, side = 'right', gap = 8, disabled = false, port
     if (rect === null || !visible || element === null) return
     const EDGE_MARGIN = 12
     let size: { inlineSize: number; blockSize: number } | undefined
-    let placement: TooltipSide = side
     const fit = (): void => {
       if (size === undefined) return
       const { inlineSize: width, blockSize: height } = size
-      const offset = side === 'right' ? 0 : width / 2
-      const left = Math.max(EDGE_MARGIN, Math.min(rect.x - offset, window.innerWidth - EDGE_MARGIN - width))
-      const fitsBelow = rect.bottom + gap + height <= window.innerHeight - EDGE_MARGIN
-      const fitsAbove = rect.top - gap - height >= EDGE_MARGIN
-      if (placement === 'bottom' && !fitsBelow && fitsAbove) placement = 'top'
-      else if (placement === 'top' && !fitsAbove && fitsBelow) placement = 'bottom'
-      element.style.left = `${left + offset}px`
-      element.style.top = `${
-        placement === 'right' ? (rect.top + rect.bottom) / 2 : placement === 'top' ? rect.top - gap : rect.bottom + gap
-      }px`
+      let placement: TooltipSide = side
+      if (side === 'right') {
+        // 右向贴锚点右缘（`show` 里已经让出 10px），但仍做视口横向夹边，避免右缘被裁切。
+        const left = Math.max(EDGE_MARGIN, Math.min(rect.x, window.innerWidth - EDGE_MARGIN - width))
+        element.style.left = `${left}px`
+        element.style.top = `${(rect.top + rect.bottom) / 2}px`
+      } else {
+        // 上下两向的翻转与夹边收进 `anchor-fit.ts`（拖放胶囊共用同一份数学）。
+        const block = fitBlock({
+          anchorTop: rect.top,
+          anchorBottom: rect.bottom,
+          blockSize: height,
+          preferred: side,
+          gap,
+          edgeMargin: EDGE_MARGIN,
+          viewportBlockSize: window.innerHeight,
+        })
+        placement = block.placement
+        element.style.left = `${clampInline(rect.x, width, EDGE_MARGIN, window.innerWidth) + width / 2}px`
+        element.style.top = `${block.boundary}px`
+      }
       element.dataset.side = placement
       element.style.visibility = 'visible'
     }

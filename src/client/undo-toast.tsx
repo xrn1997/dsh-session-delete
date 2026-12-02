@@ -38,6 +38,8 @@ export function UndoToast({ deps, t = zhTranslate }: { deps: OneShotDeps; t?: Tr
         text={pendingFailure.failure}
         icon={<IconWarningOutlineRegular size={16} />}
         holdMs={UNDO_HOLD_MS}
+        regionLabel={t('toast.region')}
+        closeLabel={t('toast.close')}
         onDone={clearUndoFailure}
       />
     )
@@ -72,6 +74,8 @@ function NoticeToast({ deps, current, t }: { deps: OneShotDeps; current: UndoNot
         text={failure}
         icon={<IconWarningOutlineRegular size={16} />}
         holdMs={UNDO_HOLD_MS}
+        regionLabel={t('toast.region')}
+        closeLabel={t('toast.close')}
         onDone={clearUndoNotice}
       />
     )
@@ -106,6 +110,8 @@ function NoticeToast({ deps, current, t }: { deps: OneShotDeps; current: UndoNot
         </>
       }
       holdMs={UNDO_HOLD_MS}
+      regionLabel={t('toast.region')}
+      closeLabel={t('toast.close')}
       // 撤销在飞时横幅不自动熄灭：失败原文要落回这一条，先收掉就只剩一条「失败被吞」。
       // 成功由 `restoreFromUndo` 自己收，失败由 `failNotice` 换 seq 重挂。
       paused={gate.busy}

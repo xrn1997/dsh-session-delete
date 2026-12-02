@@ -67,7 +67,8 @@ export interface PanelTabFrameProps {
   readonly detailMounted: boolean
   readonly listWidth: number
   readonly handleProps: ColumnResizeHandleProps
-  /** 工具行的 DOM 身份（回收站档带 `trash-toolbar`，归档档的标识挂在它自己的工具行里）。 */
+  /** 工具行的 DOM 身份（回收站档 `trash-toolbar`、归档档 `archive-toolbar`）：两档都交给帧这一层带，
+   *  档自己的视图件只交内容——再包一层自宽 flex 会按内容宽收缩，把检索框与视图开关压窄。 */
   readonly toolbarAttr?: string
   readonly toolbar: ReactNode
   readonly list: ReactNode
@@ -97,6 +98,7 @@ export function PanelTabFrame({
   return (
     <>
       <div
+        className="sd-toolbar"
         style={{ ...TOOLBAR, maxWidth: split ? listWidth : 'none' }}
         {...(toolbarAttr === undefined ? {} : { 'data-dsh-session-delete': toolbarAttr })}
       >

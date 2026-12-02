@@ -9,6 +9,7 @@ import { timeText } from './session-detail.js'
 import {
   SessionDetail,
   type DetailInfoRow,
+  type DetailJump,
   type DetailNav,
 } from './session-detail.js'
 import type { DetailFrame } from './use-detail-frame.js'
@@ -30,6 +31,11 @@ export interface TrashDetailProps {
   onBack: () => void
   /** 孩子视图的开与回（控制器派生，判据见 `DetailNav`）：缺席 = 不画入口/返回，组件只画状态，不自己造动作。 */
   detailNav: DetailNav
+  /** 检索跳转目标（命中块的时间与查询串）：给了就对齐到命中块（只对齐、不画落地框）。 */
+  jump?: DetailJump | undefined
+  onJumpDone?: (() => void) | undefined
+  /** 详情头的一条明确提示（例：命中所在的子会话不在摘要里）。 */
+  notice?: string | null
   t: Translate
 }
 
@@ -63,6 +69,9 @@ export function TrashDetail({
   onRetry,
   onBack,
   detailNav,
+  jump,
+  onJumpDone,
+  notice,
   t,
 }: TrashDetailProps) {
   const { state } = frame
@@ -103,6 +112,9 @@ export function TrashDetail({
       onRetry={onRetry}
       onBack={onBack}
       detailNav={detailNav}
+      {...(jump === undefined ? {} : { jump })}
+      {...(onJumpDone === undefined ? {} : { onJumpDone })}
+      {...(notice === undefined ? {} : { notice })}
       t={t}
     />
   )

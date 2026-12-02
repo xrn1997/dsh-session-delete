@@ -5,10 +5,11 @@ import { planVisibleTrash } from '../verbs/permanent-removal.js'
 import { entryWire, type TrashEntry } from '../trash/entry.js'
 import { visibleGroups } from '../trash/groups.js'
 import type { TrashRowWire } from '../shared/wire.js'
+import { projectRankTableOf } from './project-ranks.js'
 
 /** 行投影的只读数容器：`releaseBytes` 必填；其余缺席 = 这次没算，不是 0。 */
 type TrashRowReadouts = { readonly releaseBytes: number } & Partial<
-  Pick<TrashRowWire, 'subagentCount' | 'subagentBytes' | 'strandedSubagents' | 'strandedBytes' | 'workspaceMissing'>
+  Pick<TrashRowWire, 'subagentCount' | 'subagentBytes' | 'strandedSubagents' | 'strandedBytes' | 'workspaceMissing' | 'projectRank'>
 >
 /** 清册行 → 线上行：清册字段走 `entryWire`（多一个必填字段会编译错），这里只补 `/list` 只读数。 */
 export function toWire(row: TrashEntry, readouts: TrashRowReadouts): TrashRowWire {
@@ -22,6 +23,7 @@ export function toWire(row: TrashEntry, readouts: TrashRowReadouts): TrashRowWir
     ...(readouts.strandedSubagents === undefined ? {} : { strandedSubagents: readouts.strandedSubagents }),
     ...(readouts.strandedBytes === undefined ? {} : { strandedBytes: readouts.strandedBytes }),
     ...(readouts.workspaceMissing === undefined ? {} : { workspaceMissing: readouts.workspaceMissing }),
+    ...(readouts.projectRank === undefined ? {} : { projectRank: readouts.projectRank }),
   }
 }
 
@@ -31,17 +33,24 @@ export function toWire(row: TrashEntry, readouts: TrashRowReadouts): TrashRowWir
 export async function assembleTrashRows(deps: CoreDeps, rows: readonly TrashEntry[]): Promise<TrashRowWire[]> {
   // 「折进谁」与「谁露面」由 `trash/groups.ts` 算出（ADR-0001）：**接得住孩子的只有根行**。
   const groups = visibleGroups(rows)
-  // 两个取数面可并行：`planVisibleTrash` 量盘、`isWorkspaceMissing` 逐行只读；按 id 键控，不靠下标。
-  const [planned, missingByRowId] = await Promise.all([
+  // 三个取数面可并行：`planVisibleTrash` 量盘、`isWorkspaceMissing` 逐行只读、顺序位表一次读；
+  // 按 id 键控，不靠下标。
+  const [planned, missingByRowId, ranks] = await Promise.all([
     planVisibleTrash(deps, rows, groups),
     Promise.all(groups.map(async ({ root }) => [root.id, await isWorkspaceMissing(deps.host, root)] as const)),
+    projectRankTableOf(deps.host),
   ])
   const gone = new Map(missingByRowId)
 
-  return planned.map(({ root, kids, releaseBytes, subagentBytes, strandedCount, strandedBytes }) => toWire(root, {
-    releaseBytes,
-    ...(kids.length === 0 ? {} : { subagentCount: kids.length, subagentBytes }),
-    ...(strandedCount === 0 ? {} : { strandedSubagents: strandedCount, strandedBytes }),
-    ...(gone.get(root.id) === true ? { workspaceMissing: true } : {}),
-  }))
+  return planned.map(({ root, kids, releaseBytes, subagentBytes, strandedCount, strandedBytes }) => {
+    // 项目不在账本里 ⇒ 没有序位，这一格不落键（不是 0）。
+    const projectRank = ranks.get(root.projectDir)
+    return toWire(root, {
+      releaseBytes,
+      ...(projectRank === undefined ? {} : { projectRank }),
+      ...(kids.length === 0 ? {} : { subagentCount: kids.length, subagentBytes }),
+      ...(strandedCount === 0 ? {} : { strandedSubagents: strandedCount, strandedBytes }),
+      ...(gone.get(root.id) === true ? { workspaceMissing: true } : {}),
+    })
+  })
 }

@@ -53,6 +53,17 @@ export interface SubagentSectionProps {
   readonly body: ReactNode
 }
 
+/**
+ * 「在完整详情中打开」的目标：命中的那条消息的时间戳（块上带同一个 `time`）与查询串（同一毫秒里有多块时按文字挑）。
+ * 命中的块不在已加载的这一页 ⇒ 组件出「命中在更早一页 · 加载更早」，不静默放弃。
+ */
+export interface DetailJump {
+  readonly time: number
+  readonly query: string
+  /** 期望对齐的主体（条目 id / sessionId）：给了就只在详情正画着它时尝试，避免用上一条详情的块误命中。 */
+  readonly subjectId?: string
+}
+
 export interface SessionDetailProps<S, D extends SessionDetailWire> {
   /** 详情帧：壳只消费读路状态与分页读面；`rail` / `canNavigate` / 行投影不归壳。 */
   frame: DetailFrameView<S, D>
@@ -67,7 +78,25 @@ export interface SessionDetailProps<S, D extends SessionDetailWire> {
   onRetry: () => void
   onBack: () => void
   detailNav: DetailNav
+  /** 检索跳转目标：给了就在这一帧就绪后对齐到命中块（只对齐、不画落地框）；`undefined` = 普通打开。 */
+  jump?: DetailJump | undefined
+  /** 跳转落地（滚到了或确认找不到）后回调：调用方据此清掉目标，后续重读不再滚。 */
+  onJumpDone?: (() => void) | undefined
+  /** 详情头的一条明确提示（例：命中所在的子会话不在摘要里）：不静默把失败当成功。 */
+  notice?: string | null
   t: Translate
+}
+
+const JUMP_MISSING: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  padding: '6px 10px',
+  borderRadius: 'var(--sd-radius-md)',
+  background: 'var(--sd-button-ghost-active-fill)',
+  color: 'var(--dsw-alias-label-secondary)',
+  fontSize: 12,
+  lineHeight: '17px',
 }
 
 const SHELL: CSSProperties = {
@@ -383,8 +412,9 @@ const VIEW_MODES: readonly { readonly key: ViewMode; readonly label: CopyKey }[]
 ]
 
 interface DisclosureProps {
-  /** 折叠头只读块的 `kind`（`data-sd-block`）与 `id`（开合键）；块内容由 `children` 给。 */
-  block: { readonly kind: TrashDetailBlockWire['kind']; readonly id: string }
+  /** 折叠头只读块的 `kind` / `id`（`data-sd-block`、开合键）与 `time`（`data-block-time`，检索跳转按它说话）；
+   *  块内容由 `children` 给。 */
+  block: { readonly kind: TrashDetailBlockWire['kind']; readonly id: string; readonly time: number }
   label: string
   /** 悬停原文（标签是映射后的人话时用）；缺省与 `label` 相同。 */
   title?: string | undefined
@@ -398,7 +428,7 @@ interface DisclosureProps {
 
 function Disclosure({ block, label, title, summary, status, time, open, onToggle, children }: DisclosureProps) {
   return (
-    <div data-sd-block={block.kind} style={BLOCK}>
+    <div data-sd-block={block.kind} data-block-id={block.id} data-block-time={block.time} style={BLOCK}>
       <button
         type="button"
         className="sd-disclosure-row"
@@ -488,7 +518,7 @@ function renderBlock(block: TrashDetailBlockWire, context: BlockRenderContext): 
   switch (block.kind) {
     case 'user':
       return (
-        <div key={block.id} data-sd-msg="user" data-block-id={block.id} style={USER_ROW}>
+        <div key={block.id} data-sd-msg="user" data-block-id={block.id} data-block-time={block.time} style={USER_ROW}>
           <div style={META_LINE}>{`${t('detail.role.user')} · ${timeText(block.time)}`}</div>
           <AttachmentStrip attachments={block.attachments} t={t} align="end" />
           {/* 纯附件块没有可说的话 ⇒ 不铺一只空气泡；图/文件名就是这一条的内容。 */}
@@ -500,7 +530,7 @@ function renderBlock(block: TrashDetailBlockWire, context: BlockRenderContext): 
       )
     case 'assistant':
       return (
-        <div key={block.id} data-sd-msg="assistant" style={ASSISTANT_ROW}>
+        <div key={block.id} data-sd-msg="assistant" data-block-id={block.id} data-block-time={block.time} style={ASSISTANT_ROW}>
           <div style={META_LINE}>{`${t('detail.role.assistant')} · ${timeText(block.time)}`}</div>
           <MarkdownBody text={block.text} t={t} probe={probe} />
           {block.truncated ? <TruncatedNote t={t} /> : null}
@@ -561,6 +591,9 @@ export function SessionDetail<S, D extends SessionDetailWire>({
   onRetry,
   onBack,
   detailNav,
+  jump,
+  onJumpDone,
+  notice,
   t,
 }: SessionDetailProps<S, D>) {
   const { state, pager } = frame
@@ -588,6 +621,58 @@ export function SessionDetail<S, D extends SessionDetailWire>({
     const timer = setTimeout(() => { setHoldNotice(true) }, HOLD_NOTICE_DELAY_MS)
     return () => { clearTimeout(timer) }
   }, [holdId])
+
+  /**
+   * 检索跳转：详情一就绪就滚到命中的那块。块上带 `data-block-time`（毫秒时间戳，与命中消息同一个 `time`），
+   * 同一毫秒里有多块时按查询串挑第一块文字对得上的。**找不到不等于失败**：命中可能在更早的页里，
+   * 那就出「命中在更早一页 · 加载更早」；目标**不在这里作废**，补页后详情再就绪时会重试对齐
+   * （与服务端"不做按命中定位分页"的裁决一致）。
+   */
+  const [jumpMissing, setJumpMissing] = useState(false)
+  const jumpKey = jump === undefined
+    ? null
+    : `${subjectId}:${jump.subjectId ?? ''}:${String(jump.time)}:${jump.query}`
+  /** 目标只按跳转键认（同一目标 + 同一主体只滚一次）；`jump` 对象本身每次都是新的，不进依赖。 */
+  const jumpRef = useRef(jump)
+  jumpRef.current = jump
+  const jumpOlderCursor = state.kind === 'ready' ? state.detail.olderCursor ?? null : null
+  useEffect(() => {
+    const target = jumpRef.current
+    if (jumpKey === null || target === undefined) {
+      // 目标作废 / 已落地：别把上一条的「命中在更早一页」提示留在下一条详情上。
+      setJumpMissing(false)
+      return
+    }
+    // 只对齐目标主体；换到别的会话时既不滚、也不给提示（提示条也不许串台；目标还在，切回来仍可对齐）。
+    if (target.subjectId !== undefined && target.subjectId !== subjectId) {
+      setJumpMissing(false)
+      return
+    }
+    if (state.kind !== 'ready') return
+    // `scrollRef` 是可选 prop（没有外壳的单测不交它）：缺席就什么都不做，不猜容器。
+    const container = scrollRef?.current
+    if (container === null || container === undefined) return
+    const blocks = [...container.querySelectorAll<HTMLElement>('[data-sd-msg][data-block-time]')]
+    const sameTime = blocks.filter((node) => node.dataset['blockTime'] === String(target.time))
+    const matched = sameTime.find((node) =>
+      node.textContent.toLowerCase().includes(target.query.toLowerCase())) ?? sameTime[0]
+    if (matched === undefined) {
+      if (jumpOlderCursor !== null) {
+        // 还有更早的页可补：留着目标，补页落地后本 effect 重跑再试。
+        setJumpMissing(true)
+        return
+      }
+      // 页已到底还是没有：那是本会话里确实找不到这段文字（压缩 / 改写），收掉提示并放弃目标。
+      setJumpMissing(false)
+      onJumpDone?.()
+      return
+    }
+    setJumpMissing(false)
+    // 只对齐、不画落地框（`docs/ui-spec.md` 的落位裁决：宿主 `scrollToTurn` 也只对齐，样式表钉着不写落地框）。
+    // jsdom 没有实现 `scrollIntoView`：缺席就跳过滚动，判据本身仍成立（真机由浏览器滚）。
+    if (typeof matched.scrollIntoView === 'function') matched.scrollIntoView({ block: 'center' })
+    onJumpDone?.()
+  }, [jumpKey, state.kind, jumpOlderCursor, scrollRef, onJumpDone, subjectId])
 
   if (state.kind === 'idle') {
     return (
@@ -636,6 +721,17 @@ export function SessionDetail<S, D extends SessionDetailWire>({
           </span>
         ) : null}
         {subagents?.badge ?? null}
+        {notice !== undefined && notice !== null && notice !== '' ? (
+          <div data-dsh-session-delete="detail-notice" role="status" style={JUMP_MISSING}>{notice}</div>
+        ) : null}
+        {jumpMissing && detail !== undefined && (detail.olderCursor ?? null) !== null ? (
+          <div data-dsh-session-delete="detail-jump-missing" style={JUMP_MISSING}>
+            <span>{t('detail.jump.missing')}</span>
+            <Button variant="ghost" size="sm" disabled={frame.pager.loadingOlder} onClick={frame.pager.onLoadOlder}>
+              {t('detail.loadOlder')}
+            </Button>
+          </div>
+        ) : null}
         {detailNav.parentContext !== undefined ? (
           <Button
             variant="ghost"

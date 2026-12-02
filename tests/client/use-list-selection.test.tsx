@@ -26,7 +26,8 @@ const trashKeys = {
 }
 const idOf = (e: TrashEntryLike) => e.id
 
-/** 两个项目：A 里 a1/a2（a2 更新）、B 里 b1。组间按各组最新一条倒序 ⇒ A 在前。 */
+/** 两个项目：A 里 a1/a2（a2 更新）、B 里 b1。夹具没有 rank ⇒ 组间按 `projectDir` 码点兜底，A 在前；
+ *  组内按删除时间倒序（a2 在 a1 前）。 */
 const rows: TrashEntryLike[] = [row('a1', '--A--', 1), row('a2', '--A--', 3), row('b1', '--B--', 2)]
 
 function mount() {

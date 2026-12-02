@@ -14,24 +14,48 @@
  * `actions[].prefix`（动作文案前的连接词，本插件只用「撤销」两个字）。**没砍 `text`/`icon`/`tone`/
  * `holdMs`/`actions`/`onDone`**：唯一的调用点这几样都在用。
  * **本插件加的**：`paused`（撤销在飞时冻结停留与淡出，失败原文要落回同一条横幅；官方没有这个开关）；
- * `detail`（排在动作按钮之后的副行槽位，撤销横幅放写入进度行，避免块级节点把按钮挤到下一行）。
+ * `detail`（排在动作按钮之后的副行槽位，撤销横幅放写入进度行，避免块级节点把按钮挤到下一行）；
+ * `regionLabel` / `closeLabel` 与随之而来的三条行为（**焦点不加权重的三条，见
+ * `references` 里 `persistent-toast-notifications` 指南**）：① 焦点在横幅里的控件上时**暂停自动熄灭**
+ * （否则键盘用户 Tab 到「撤销」后 6s 横幅消失、焦点掉回 `body`）；② 显式关闭钮（`closeLabel`），
+ * 可聚焦但不自动抢焦点；③ 横幅统一挂进 `role="region"` 的容器（同一处，读屏能按区域名找回来），
+ * 手动关掉时把焦点还给挂载那一刻的落点。
  */
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
+  useState,
   type CSSProperties,
+  type FocusEvent as ReactFocusEvent,
   type ReactElement,
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { IconCheckCircleOutlineRegular } from './icons.js'
+import { IconCheckCircleOutlineRegular, IconCloseOutlineRegular } from './icons.js'
 import './styles.js'
 
 /** 不指定时全不透明的停留时长。 */
 const DEFAULT_HOLD_MS = 3000
 /** 淡出时长。必须与样式表里 `sd-toast-fade` 的时长一致。 */
 const FADE_MS = 1000
+
+/** 所有横幅共用的容器（`role="region"`）：标签随当前 locale 改，节点只建一次。 */
+const REGION_ID = 'sd-toast-region'
+
+function ensureRegion(label: string): HTMLElement {
+  let region = document.getElementById(REGION_ID)
+  if (region === null) {
+    region = document.createElement('div')
+    region.id = REGION_ID
+    region.setAttribute('role', 'region')
+    document.body.appendChild(region)
+  }
+  if (region.getAttribute('aria-label') !== label) region.setAttribute('aria-label', label)
+  return region
+}
 
 export interface ToastAction {
   label: string
@@ -52,13 +76,18 @@ export interface ToastProps {
   holdMs?: number
   /** 句尾的行内动作（照着句子的顺序排）。 */
   actions?: readonly ToastAction[] | undefined
-  /** 暂停自动熄灭：这一趟还有下文（撤销在飞），先把横幅留着——失败原文要靠它上屏。 */
+  /** 暂停自动熄灭：这一趟还有下文（撤销在飞），先把横幅留着——失败原文要靠它上屏。
+   *  焦点停在横幅里的控件上时组件自己也走这一档（见 `focusInside`），两条合并生效。 */
   paused?: boolean | undefined
+  /** 横幅容器的可及名（`role="region"`）：缺省不建容器，直接挂 `body`（直接渲染原语的测试面如此）。 */
+  regionLabel?: string | undefined
+  /** 显式关闭钮的可及名；缺省时不出关闭钮（同上的原语直渲面）。 */
+  closeLabel?: string | undefined
   /** 淡出完成时调用一次：在这里卸载。 */
   onDone: () => void
 }
 
-export function Toast({ text, detail, icon, tone, holdMs = DEFAULT_HOLD_MS, actions, paused = false, onDone }: ToastProps): ReactElement {
+export function Toast({ text, detail, icon, tone, holdMs = DEFAULT_HOLD_MS, actions, paused = false, regionLabel, closeLabel, onDone }: ToastProps): ReactElement {
   const latestOnDone = useRef(onDone)
   useLayoutEffect(() => {
     latestOnDone.current = onDone
@@ -66,8 +95,13 @@ export function Toast({ text, detail, icon, tone, holdMs = DEFAULT_HOLD_MS, acti
   /** 暂停时剩下的停留时间：`null` = 还没起表（新挂载）。淡出动画被 `animationPlayState` 冻住，
    *  timer 也从同一冻结点续，两者才不会一个先到终点。 */
   const remaining = useRef<number | null>(null)
+  /** 焦点停在横幅里（那颗「撤销」或关闭钮）时不许到时卸掉：节点一消失，键盘用户的焦点就掉回
+   *  `body`。指南 `persistent-toast-notifications`：短时自动熄灭的横幅，焦点在里面的控件上时
+   *  要暂停熄灭，等焦点离开再续。 */
+  const [focusInside, setFocusInside] = useState(false)
+  const frozen = paused || focusInside
   useEffect(() => {
-    if (paused) return
+    if (frozen) return
     const wait = remaining.current ?? holdMs + FADE_MS
     const deadline = Date.now() + wait
     const timer = setTimeout(() => {
@@ -79,17 +113,48 @@ export function Toast({ text, detail, icon, tone, holdMs = DEFAULT_HOLD_MS, acti
       // 冻住的淡出先走完，留下一条透明却仍占着 `role=alert` 的横幅。
       remaining.current = Math.max(0, deadline - Date.now())
     }
-  }, [holdMs, paused])
+  }, [holdMs, frozen])
+  /** 挂载那一刻的焦点落点：手动关掉横幅时还给它（指南「手动 dismiss 时管焦点」）。 */
+  const priorFocus = useRef<Element | null>(null)
+  const root = useRef<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    priorFocus.current = document.activeElement
+  }, [])
+  const dismiss = useCallback((): void => {
+    const back = priorFocus.current
+    latestOnDone.current()
+    // 落点已经不在文档里、或它自己就在这条横幅里（不会活到下一拍）：不抢焦点。
+    if (
+      back instanceof HTMLElement &&
+      back.isConnected &&
+      back !== document.body &&
+      root.current?.contains(back) !== true
+    ) {
+      back.focus()
+    }
+  }, [])
+  /** 横幅挂同一个容器：读屏能按「通知」这个区域找回来（指南「统一容器 + 区域名」）。 */
+  const region = useMemo(
+    () => (regionLabel === undefined ? undefined : ensureRegion(regionLabel)),
+    [regionLabel],
+  )
   return createPortal(
     <div
+      ref={root}
       className="sd-toast"
       role="alert"
       style={{
         '--dsh-toast-hold': `${String(holdMs)}ms`,
         // 退场动画与 JS timer 同源：暂停时连淡出也一起停住（只停 timer 会留下一条透明但仍占着
         // `role=alert` 的横幅），恢复时两者从同一冻结点继续。
-        ...(paused ? { animationPlayState: 'paused' } : {}),
+        ...(frozen ? { animationPlayState: 'paused' } : {}),
       } as CSSProperties}
+      onFocus={(): void => { setFocusInside(true) }}
+      onBlur={(event: ReactFocusEvent<HTMLDivElement>): void => {
+        // 横幅内部换焦点（撤销 → 关闭钮）不算离开。
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+        setFocusInside(false)
+      }}
     >
       {tone === 'success' ? (
         <span className="sd-toast-icon sd-toast-icon-success" aria-hidden="true">
@@ -115,7 +180,13 @@ export function Toast({ text, detail, icon, tone, holdMs = DEFAULT_HOLD_MS, acti
         ))}
         {detail}
       </span>
+      {/* 不抢焦点：只在用户自己走到它时亮焦点环（指南「dismiss 可聚焦但不自动抢焦点」）。 */}
+      {closeLabel === undefined ? null : (
+        <button type="button" className="sd-toast-close" aria-label={closeLabel} onClick={dismiss}>
+          <IconCloseOutlineRegular size={14} />
+        </button>
+      )}
     </div>,
-    document.body,
+    region ?? document.body,
   )
 }

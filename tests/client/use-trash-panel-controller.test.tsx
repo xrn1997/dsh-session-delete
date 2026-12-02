@@ -406,6 +406,18 @@ describe('面板控制器 · 首帧快照与预取', () => {
     expect(readTrashSnapshot()?.details.get('a')?.entryId).toBe('a')
   })
 
+  it('检索期间暂停写跨挂载快照；解禁后把当前选中写回', async () => {
+    reloadSucceeded([A, B])
+    const m = mount({ entries: [A, B] })
+    await act(async () => { await m.result.current.select(A) })
+    expect(readTrashSnapshot()?.selectedId).toBe('a')
+    act(() => { m.result.current.setSnapshotPaused(true) })
+    await act(async () => { await m.result.current.select(B) })
+    expect(readTrashSnapshot()?.selectedId).toBe('a')
+    act(() => { m.result.current.setSnapshotPaused(false) })
+    await waitFor(() => { expect(readTrashSnapshot()?.selectedId).toBe('b') })
+  })
+
   it('prefetch 读详情但不改选中、不把当前详情打成 loading', async () => {
     const m = mount({ entries: [A, B] })
     await act(async () => {

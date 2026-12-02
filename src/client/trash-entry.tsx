@@ -27,6 +27,7 @@ import { shrinkPicksToFailures } from './batch-selection-store.js'
 import { resolveDropPlan, type DropPlan } from './trash-drop.js'
 import { formatBatchFailureReasons, publishFailureNotice } from './undo-notices.js'
 import { deleteSessionFromMenu, deleteSessionsFromBatch } from './write-seats.js'
+import { clampInline, fitBlock } from './ui/anchor-fit.js'
 import { IconTrashOpen, IconTrashOutlineRegular } from './ui/icons.js'
 
 /** 宿主 `SidebarPanelIconOwnerProps`：请求的方形边长；`deps`/`t` 由 `deps+t` 注入面给。 */
@@ -222,15 +223,18 @@ export function TrashPanelIcon({ size = 16, deps, t = zhTranslate }: TrashPanelI
     const el = pillRef.current
     if (pillText === null || anchor === null || el === null) return
     const rect = el.getBoundingClientRect()
-    const half = rect.width / 2
-    const minLeft = PILL_EDGE_MARGIN + half
-    const maxLeft = Math.max(minLeft, window.innerWidth - PILL_EDGE_MARGIN - half)
-    const left = Math.min(Math.max(anchor.left, minLeft), maxLeft)
-    const fitsBelow = anchor.bottom + PILL_GAP + rect.height <= window.innerHeight - PILL_EDGE_MARGIN
-    const fitsAbove = anchor.top - PILL_GAP - rect.height >= PILL_EDGE_MARGIN
-    const top = !fitsBelow && fitsAbove ? anchor.top - PILL_GAP - rect.height : anchor.bottom + PILL_GAP
-    el.style.left = `${left}px`
-    el.style.top = `${top}px`
+    // 翻转与夹边同 Tooltip 一份数学（`ui/anchor-fit.ts`）：胶囊平移到自己的中心，所以落点要回加半个宽。
+    const block = fitBlock({
+      anchorTop: anchor.top,
+      anchorBottom: anchor.bottom,
+      blockSize: rect.height,
+      preferred: 'bottom',
+      gap: PILL_GAP,
+      edgeMargin: PILL_EDGE_MARGIN,
+      viewportBlockSize: window.innerHeight,
+    })
+    el.style.left = `${clampInline(anchor.left, rect.width, PILL_EDGE_MARGIN, window.innerWidth) + rect.width / 2}px`
+    el.style.top = `${block.placement === 'top' ? block.boundary - rect.height : block.boundary}px`
   }, [pillText, anchor])
 
   return (

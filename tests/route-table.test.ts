@@ -85,10 +85,12 @@ describe('路由表 · 段名表逐行', () => {
     }
   })
 
-  it('body：POST 里的 apply / detail / config / archiveDetail 需要 JSON 体，GET 一律不读（流只能消费一次）', () => {
+  it('body：POST 里的 apply / detail / config / archiveDetail / 检索四段需要 JSON 体，GET 一律不读（流只能消费一次）', () => {
     for (const segment of SEGMENTS) {
       const expectsBody = segment === ROUTES.apply.path || segment === ROUTES.detail.path
         || segment === ROUTES.config.path || segment === ROUTES.archiveDetail.path
+        || segment === ROUTES.search.path || segment === ROUTES.archiveSearch.path
+        || segment === ROUTES.searchPreview.path || segment === ROUTES.archiveSearchPreview.path
       expect(`${segment}:${routeOf(segment)?.body}`).toBe(`${segment}:${expectsBody ? 'json' : 'none'}`)
     }
   })
@@ -334,5 +336,38 @@ describe('路由表 · 读面进 run 签名', () => {
       // @ts-expect-error 读行的 run 多一个形参 ⇒ 调用方给不出第四个实参
       defineRoute('list', { slice: 'core', purity: 'chained', read: 'list', run: async (_deps, _body, _read, _extra: number) => 1 })
     expect(readRunExtraParam).toBeTypeOf('function')
+  })
+})
+
+describe('路由表 · 检索四段（纯读，零写入；读面按语料静态声明）', () => {
+  it('回收站两段是 pure + raw（对账是写动作，不许搭 pure 读的便车）', () => {
+    for (const segment of [ROUTES.search.path, ROUTES.searchPreview.path]) {
+      const row = routeOf(segment)
+      expect(row?.purity, segment).toBe('pure')
+      expect(row?.read, segment).toBe('raw')
+      expect(row?.method, segment).toBe('POST')
+      expect(row?.response, segment).toBe('json')
+    }
+  })
+
+  it('归档两段是 pure + none：语料读面是宿主 `readSession`，不再搭回收站清册的读面', () => {
+    for (const segment of [ROUTES.archiveSearch.path, ROUTES.archiveSearchPreview.path]) {
+      const row = routeOf(segment)
+      expect(row?.purity, segment).toBe('pure')
+      expect(row?.read, segment).toBe('none')
+      expect(row?.method, segment).toBe('POST')
+      expect(row?.response, segment).toBe('json')
+    }
+  })
+
+  it('四段的请求体都是 JSON（检索词 / 游标 / 寻址键），交给通用解析手预读一次', () => {
+    for (const segment of [
+      ROUTES.search.path,
+      ROUTES.archiveSearch.path,
+      ROUTES.searchPreview.path,
+      ROUTES.archiveSearchPreview.path,
+    ]) {
+      expect(routeOf(segment)?.body, segment).toBe('json')
+    }
   })
 })

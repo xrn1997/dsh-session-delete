@@ -1,0 +1,207 @@
+/**
+ * 检索的**纯函数层**：查询归一、区间查找、开窗/摘要、游标编解码。零 I/O、不碰 deps——编排在 `src/verbs/search.ts`。
+ *
+ * 三条口径都不是口味：
+ * ① **字面子串，不解析正则**：用户输入 `.*` 就该找那两个字面字符，不能变成模式（也不用正则去实现，省得转义漏一处就成漏洞）。
+ * ② **不重叠**：`aaaa` 里找 `aa` 是两处，不是三处——重叠区段会让高亮切出互相吞并的片段，且「N 处」失去基数。
+ * ③ **开窗按码点、高亮区间按 UTF-16 码元**：切窗不能切坏代理对（emoji），而 `ranges` 的坐标要在**切好的那一串**上重算，
+ *    两套坐标混用就是高亮错位——所以这里从不搬运下标，只重算。
+ */
+/** 检索范围唯一名单住 `shared/wire.ts`；纯函数层只投影，不另写一份字面量。 */
+import { SEARCH_SCOPES, type SearchScopeWire } from '../shared/wire.js'
+
+/** 一处命中：`[start, end)`，UTF-16 码元下标（JS 字符串下标，客户端可直接 `slice`）。 */
+export type SearchRange = readonly [start: number, end: number]
+
+/** 一段被切过的文本：内容、在**这段内容上**重算的高亮区间、以及「有没有被切」。 */
+export interface SlicedText {
+  readonly text: string
+  readonly ranges: readonly SearchRange[]
+  readonly truncated: boolean
+}
+
+/** 归一查询串：`trim` 后小写。空串（含全空白）回 `undefined`——那不是一次检索。 */
+export function normalizeQuery(raw: string): string | undefined {
+  const normalized = raw.trim().toLowerCase()
+  return normalized === '' ? undefined : normalized
+}
+
+/** 在 `text` 里找 `query` 的全部出现（大小写不敏感、字面、不重叠），按出现序。 */
+export function findRanges(text: string, query: string): SearchRange[] {
+  const needle = query.toLowerCase()
+  if (needle === '') return []
+  const haystack = text.toLowerCase()
+  // 常见情形：小写化不改长度，下标可直接用。少数语言（如 `İ`）小写后会变长，那时下标不属于原文，
+  // 退回逐码点建小写映射——匹配必须起止在原文字符边界上。
+  if (haystack.length === text.length) {
+    const ranges: SearchRange[] = []
+    let from = 0
+    for (;;) {
+      const at = haystack.indexOf(needle, from)
+      if (at < 0) return ranges
+      ranges.push([at, at + needle.length])
+      from = at + needle.length
+    }
+  }
+  // 逐码点小写只用来把 lowered 下标**映射回原文边界**（长度同源）；匹配内容必须用整串小写：小写化是
+  // 上下文相关的（Final_Sigma：词尾 `Σ`→`ς`），逐码点串会把 `ΟΣ` 变成 `οσ`，于是同一条消息里只要另有
+  // 一个变长小写字符（`İ`）触发这条慢路，别的词就静默失配。
+  const unitStart: number[] = []
+  const unitEnd: number[] = []
+  const parts: string[] = []
+  let origPos = 0
+  for (const cp of text) {
+    const nextOrig = origPos + cp.length
+    const lowered = cp.toLowerCase()
+    parts.push(lowered)
+    for (let i = 0; i < lowered.length; i += 1) {
+      unitStart.push(origPos)
+      unitEnd.push(nextOrig)
+    }
+    origPos = nextOrig
+  }
+  // 默认 Unicode 转换里上下文相关的替换与逐码点长度相同；真有实现改变长度时退回逐码点串，
+  // 保住「内容与映射同源」比多命中一个词更重要（宁可漏，不错位高亮）。
+  const loweredText = text.toLowerCase()
+  const mappedHaystack = loweredText.length === unitStart.length ? loweredText : parts.join('')
+  // 注：整串小写是上下文相关的，词尾 `Σ` 的下文一变（例如后面紧跟一个带大小写的 `İ`）就会从 `ς` 变 `σ`——
+  // 这是小写化本身的事实，不是本函数的两套口径。
+  const ranges: SearchRange[] = []
+  let from = 0
+  for (;;) {
+    const at = mappedHaystack.indexOf(needle, from)
+    if (at < 0) return ranges
+    const endAt = at + needle.length - 1
+    const startOffset = unitStart[at]
+    const endOffset = unitEnd[endAt]
+    const startsAtBoundary = at === 0 || startOffset !== unitStart[at - 1]
+    const endsAtBoundary = endAt + 1 === mappedHaystack.length || unitStart[endAt + 1] !== unitStart[endAt]
+    if (startsAtBoundary && endsAtBoundary && startOffset !== undefined && endOffset !== undefined) {
+      ranges.push([startOffset, endOffset])
+      from = at + needle.length
+    } else {
+      from = at + 1
+    }
+  }
+}
+
+function takeCodePointsFromStart(s: string, count: number): { readonly text: string; readonly truncated: boolean } {
+  if (count <= 0) return { text: '', truncated: s.length > 0 }
+  let end = 0
+  let taken = 0
+  for (const cp of s) {
+    if (taken >= count) return { text: s.slice(0, end), truncated: true }
+    end += cp.length
+    taken += 1
+  }
+  return { text: s, truncated: false }
+}
+
+function takeCodePointsFromEnd(s: string, count: number): { readonly text: string; readonly truncated: boolean } {
+  if (count <= 0) return { text: '', truncated: s.length > 0 }
+  // 每个码点最多占 2 个 UTF-16 码元；多留 2 格并跳过可能落在低代理对上的起点，避免全量拆分超长文本。
+  let rawStart = Math.max(0, s.length - count * 2 - 2)
+  if (rawStart > 0 && s.charCodeAt(rawStart) >= 0xdc00 && s.charCodeAt(rawStart) <= 0xdfff) {
+    rawStart += 1
+  }
+  const tail = Array.from(s.slice(rawStart))
+  if (tail.length <= count) return { text: s.slice(rawStart), truncated: rawStart > 0 }
+  return { text: tail.slice(-count).join(''), truncated: true }
+}
+
+/**
+ * 码点窗口切片：以**第一处命中**为中心，前后各留 `before` / `after` 个码点；没有命中时退化成前 `before + after` 个码点。
+ * 窗口按码点切（不破代理对），区间出窗之前由调用方在**新串**上重算。
+ */
+function sliceAroundMatch(
+  text: string,
+  query: string,
+  before: number,
+  after: number,
+): { readonly core: string; readonly headTruncated: boolean; readonly tailTruncated: boolean } {
+  const safeBefore = Math.max(0, before)
+  const safeAfter = Math.max(0, after)
+  const first = findRanges(text, query)[0]
+  if (first === undefined) {
+    const head = takeCodePointsFromStart(text, safeBefore + safeAfter)
+    return { core: head.text, headTruncated: false, tailTruncated: head.truncated }
+  }
+  const prefix = takeCodePointsFromEnd(text.slice(0, first[0]), safeBefore)
+  const match = text.slice(first[0], first[1])
+  const suffix = takeCodePointsFromStart(text.slice(first[1]), safeAfter)
+  return {
+    core: `${prefix.text}${match}${suffix.text}`,
+    headTruncated: prefix.truncated,
+    tailTruncated: suffix.truncated,
+  }
+}
+
+/** 以命为中心开窗，两端**不补省略号**（命中消息用：省略号会被误读成正文本身有截断标记）。 */
+export function windowOf(text: string, query: string, before: number, after: number): SlicedText {
+  const { core, headTruncated, tailTruncated } = sliceAroundMatch(text, query, before, after)
+  return { text: core, ranges: findRanges(core, query), truncated: headTruncated || tailTruncated }
+}
+
+/** 摘要：与 {@link windowOf} 同一刀，但两端被切时补 `…`；区间先在正文核心上算出再按前缀长度平移，不误高亮合成省略号。 */
+export function snippetOf(text: string, query: string, before: number, after: number): SlicedText {
+  const { core, headTruncated, tailTruncated } = sliceAroundMatch(text, query, before, after)
+  const coreRanges = findRanges(core, query)
+  const head = headTruncated ? '…' : ''
+  const tail = tailTruncated ? '…' : ''
+  const offset = head.length
+  const ranges = offset === 0 ? coreRanges : coreRanges.map(([start, end]): SearchRange => [start + offset, end + offset])
+  return { text: `${head}${core}${tail}`, ranges, truncated: headTruncated || tailTruncated }
+}
+
+/** 检索游标：记「扫到哪条会话的第几条消息」，不记语料下标（语料增删不会让整页错位）。 */
+export interface SearchCursor {
+  readonly v: 1
+  readonly scope: SearchScopeWire
+  readonly queryHash: string
+  /** 实际命中的行 id（回收站条目 id / 归档 sessionId）——不是组根 id。 */
+  readonly rowId: string
+  /** 该行内已经扫到的消息下标；下一页从它的下一条继续。-1 = 从这条会话的第一条消息开始。 */
+  readonly messageIndex: number
+}
+
+/** 查询串的稳定短哈希（FNV-1a 32 位）：游标只认同一次查询，防跨查询串页。 */
+export function hashQuery(query: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < query.length; index += 1) {
+    hash ^= query.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
+}
+
+/** 游标 → 不透明串（base64url 的 JSON）。 */
+export function encodeCursor(cursor: SearchCursor): string {
+  return Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url')
+}
+
+/** 不透明串 → 游标；畸形、版本不符、字段不合法一律 `undefined`，绝不抛（请求面据此回 400）。 */
+export function decodeCursor(raw: string): SearchCursor | undefined {
+  if (raw === '') return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'))
+  } catch {
+    return undefined
+  }
+  if (typeof parsed !== 'object' || parsed === null) return undefined
+  const candidate = parsed as Record<string, unknown>
+  if (candidate.v !== 1) return undefined
+  const scope = SEARCH_SCOPES.find((candidateScope) => candidateScope === candidate.scope)
+  if (scope === undefined) return undefined
+  if (typeof candidate.queryHash !== 'string' || candidate.queryHash === '') return undefined
+  if (typeof candidate.rowId !== 'string' || candidate.rowId === '') return undefined
+  const messageIndex = candidate.messageIndex
+  if (typeof messageIndex !== 'number' || !Number.isInteger(messageIndex) || messageIndex < -1) return undefined
+  return {
+    v: 1,
+    scope,
+    queryHash: candidate.queryHash,
+    rowId: candidate.rowId,
+    messageIndex,
+  }
+}

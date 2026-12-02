@@ -77,6 +77,28 @@
   outline-offset: 1px;
 }
 
+/* 工具行的图标钮没有行级 hover 可依赖（基础 0.55 是给清单行「悬停提亮」的）：常亮。
+   多选按下态与 `.sd-seg button[aria-pressed='true']` 同一对 token；写在 `.sd-icon-btn:hover` 之后，
+   同等特异性按后写取胜——否则悬停时会被 hover 档抢回 label-primary。 */
+.sd-toolbar .sd-icon-btn { opacity: 1; }
+
+.sd-toolbar .sd-icon-btn[aria-pressed='true'] {
+  background: var(--sd-button-ghost-active-fill);
+  color: var(--dsw-alias-brand-primary);
+}
+
+.sd-toolbar .sd-icon-btn[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--sd-button-ghost-active-fill);
+  color: var(--dsw-alias-brand-primary);
+}
+
+/* 禁用态压过「常亮」：空清单 / 清单未就绪时两颗开关得看起来点不动（与旧文字钮同档）。
+   原生 disabled 按钮不吃 hover/focus ⇒ 此时 tooltip 不出现；名字仍由 `aria-label` 交给读屏。 */
+.sd-toolbar .sd-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 /*
  * 工作步骤展示的分段开关（简洁 / 标准 / 详细 / 完全展开）。与工具栏按钮同族的几何；
  * 选中态走宿主"紧按"那一档底色与品牌色。原生 `<select>` 与插件其余控件不是一套长相，
@@ -386,6 +408,46 @@
   font-size: 13px;
   line-height: 19px;
   color: var(--dsw-alias-label-primary);
+}
+
+/* 收掉 WebKit / Blink 给 `type="search"` 挂的那颗原生清除钮；判据住 `search-box.tsx` 文件头，
+   类名由那边的输入框交出。 */
+.sd-search-input::-webkit-search-cancel-button {
+  display: none;
+  -webkit-appearance: none;
+}
+
+/*
+ * 检索结果行的命中摘录：最多两行。clamp 只能用 CSS 表达（inline style 的 `WebkitBoxOrient` 已被 TS 标弃用），
+ * 所以这条规则与 `.sd-prompt-peek-text` 同族、住同一个文件。
+ */
+.sd-search-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  word-break: break-word;
+  /* 摘录是可点选的（组行里混着父 / 子会话命中）：先重置按钮字体再钉 12/17，避免后写 `font: inherit` 把字号/行高冲掉。 */
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sd-search-snippet mark,
+mark[data-dsh-session-delete="search-hit"] {
+  /* 命中高亮（标题行 / 摘录 / 命中预览共用）：底色取宿主 warn 档的浅色，字色跟随正文，不另造一套配色。 */
+  background: var(--dsw-alias-state-warn-primary);
+  color: var(--dsw-alias-label-primary);
+  border-radius: 2px;
+  padding: 0 1px;
 }
 
 .sd-prompt-peek-hint {

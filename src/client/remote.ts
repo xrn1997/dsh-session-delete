@@ -22,6 +22,9 @@ import {
   type ProjectionCacheOrphanReportWire,
   type PurgeStatsWire,
   type RemoteFailure,
+  type SearchPageWire,
+  type SearchPreviewWire,
+  type SearchScopeWire,
   type SessionDeleteConfigWire,
   type TrashDetailWire,
   type TrashRowWire,
@@ -44,6 +47,12 @@ export type ArchiveListLike = ArchiveListWire
 
 /** 归档单条详情：基座 + sessionId，无 `entryId`；子会话段是只读投影，来源与回收站不同。 */
 export type ArchiveDetailLike = ArchiveDetailWire
+
+/** 检索一页：标题命中（首页即给全）+ 正文命中一页 + 续扫游标。 */
+export type SearchPageLike = SearchPageWire
+
+/** 一条正文命中的窗口（前邻 / 命中 / 后邻）与本会话内命中序号。 */
+export type SearchPreviewLike = SearchPreviewWire
 
 /** 信封与失败形状的家在 `shared/wire.js`：浏览器半不补标记位、不抛失败（异常 → 失败面是 Node 半的活）。 */
 export type RemoteOutcome<T> = { ok: true; value: T } | { ok: false; failure: RemoteFailure }
@@ -71,6 +80,19 @@ export interface SessionDeleteRemote {
   archiveList(): Promise<RemoteOutcome<ArchiveListLike>>
   /** 纯读：归档单条详情（subagent 闭包成员也行；寻址红线：只传 id）。 */
   archiveDetail(sessionId: string, before?: number, rootSessionId?: string): Promise<RemoteOutcome<ArchiveDetailLike>>
+  /** 纯读：按查询串扫一档语料（`scope` 只用来选段名，见实现处的投影）；`cursor` 缺省是首页，`null` 即扫完。 */
+  search(input: {
+    readonly scope: SearchScopeWire
+    readonly query: string
+    readonly cursor?: string
+  }, signal?: AbortSignal): Promise<RemoteOutcome<SearchPageLike>>
+  /** 纯读：一条正文命中的窗口；只服务正文命中，标题命中走 `detail`。 */
+  searchPreview(input: {
+    readonly scope: SearchScopeWire
+    readonly query: string
+    readonly rowId: string
+    readonly messageIndex: number
+  }, signal?: AbortSignal): Promise<RemoteOutcome<SearchPreviewLike>>
   /** 一组 id 上的同一动作：顶层 `ok:false` 只表示整次调用没办成，单条成败住在 `ApplyOutcome` 里。 */
   applyOutcomes(action: ApplyAction, ids: readonly string[]): Promise<RemoteOutcome<ApplyOutcome[]>>
   emptyTrash(): Promise<RemoteOutcome<PurgeResultLike>>
@@ -234,6 +256,30 @@ export interface HttpRemoteOptions {
 }
 
 /**
+ * `scope → 段名` 的**唯一投影**（与 `archive-list` / `archive-detail` 的分段同构）：视图只交 scope，不认识段名。
+ * `satisfies Record<SearchScopeWire, …>` 是闸：范围名单多一档而这里没补，编译不过（不会静默落到回收站段）。
+ */
+const SEARCH_ROUTE_OF = {
+  trash: {
+    page: ROUTES.search,
+    preview: ROUTES.searchPreview,
+    pageGuard: WIRE_VALUE_GUARDS.search,
+    previewGuard: WIRE_VALUE_GUARDS.searchPreview,
+  },
+  archive: {
+    page: ROUTES.archiveSearch,
+    preview: ROUTES.archiveSearchPreview,
+    pageGuard: WIRE_VALUE_GUARDS.archiveSearch,
+    previewGuard: WIRE_VALUE_GUARDS.archiveSearchPreview,
+  },
+} as const satisfies Record<SearchScopeWire, {
+  readonly page: RouteSeg
+  readonly preview: RouteSeg
+  readonly pageGuard: WireValueGuard
+  readonly previewGuard: WireValueGuard
+}>
+
+/**
  * 唯一生产 adapter：同源 fetch，不拼 host、不认 origin——页面本身从宿主加载，同源是这条通道的全部前提；
  * 路径由 `api-base.ts` 从 `document.baseURI` 目录与 `/api` 前缀拼出（反代到 `/dsh/` 时得到 `/dsh/api/...`）。
  * 鉴权归宿主 `/api` bridge（ADR-0033），凭据是宿主页面访问换来的 cookie，不是插件自己的秘密。
@@ -267,6 +313,16 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
       ...(before === undefined ? {} : { [PARAMS.before]: before }),
       ...(rootSessionId === undefined ? {} : { [PARAMS.rootSessionId]: rootSessionId }),
     }, WIRE_VALUE_GUARDS.archiveDetail, timeoutMs),
+    // 检索是「读整本日志」的重活：走慢档超时（单条详情那档 30s 不够一整页扫描），续页由浏览器半自己控制节奏。
+    search: (input, signal) => requestOutcome<SearchPageLike>(SEARCH_ROUTE_OF[input.scope].page, {
+      [PARAMS.query]: input.query,
+      ...(input.cursor === undefined ? {} : { [PARAMS.cursor]: input.cursor }),
+    }, SEARCH_ROUTE_OF[input.scope].pageGuard, slowTimeoutMs, signal),
+    searchPreview: (input, signal) => requestOutcome<SearchPreviewLike>(SEARCH_ROUTE_OF[input.scope].preview, {
+      [PARAMS.query]: input.query,
+      [PARAMS.rowId]: input.rowId,
+      [PARAMS.messageIndex]: input.messageIndex,
+    }, SEARCH_ROUTE_OF[input.scope].previewGuard, slowTimeoutMs, signal),
     // 慢请求分档由 `apply-actions.ts` 的 `slow` 投影：purge / orphan-clean 是聚合写，其余很快。
     applyOutcomes: (action, ids) => requestOutcome<ApplyOutcome[]>(ROUTES.apply, {
       [PARAMS.action]: action,
@@ -279,7 +335,7 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
   }
 }
 
-/** 探测默认上限：5s。超时经 `AbortController` 打断 fetch，`activate` 不会永远吊在一条半开连接上。 */
+/** 探测默认上限：5s。超时信号由 `AbortSignal.timeout` 产生，取数面把它转发给 fetch，`activate` 不会永远吊在一条半开连接上。 */
 export const PROBE_TIMEOUT_MS = 5000
 
 /** 探测的可选覆盖：**生产不传**（只用 {@link PROBE_TIMEOUT_MS}）；存在只为让「超时算探测不过」在测试里跑到。 */
@@ -290,15 +346,20 @@ export interface ProbeOptions {
 /**
  * 探测唯一通道：一次 `GET /ping` 回成功信封（`pong`）才注册入口；401/403 与任何失败都不装禁用态。
  * 往返有 5s 上限，超时与网络失败同样是「这一代不可用」，不自动重试（刷新才会再探）；失败在 console 留原因。
+ *
+ * 上限用 `AbortSignal.timeout`（平台原语，2022 年起 widely available）：这里没有「取消这一趟」的第二
+ * 个入口——探测是单发、无人回撤，`clearTimeout` 那一支也就没有必要。调用方 signal 仍由
+ * `requestOutcome` 转发（见那里的 relayAbort），两者互不替代。
  */
 export async function probeChannel(
   deps: SessionDeleteRemote,
   options: ProbeOptions = {},
 ): Promise<boolean> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? PROBE_TIMEOUT_MS)
   try {
-    const result = await deps.ping(controller.signal)
+    // 构造放 try 内：平台缺 `AbortSignal.timeout`（或 timeoutMs 非法）时是「这一代不可用」，
+    // 不是把一次探测变成 reject——激活链没有第二处 catch，reject 等于条目挂不上。
+    const timeout = AbortSignal.timeout(options.timeoutMs ?? PROBE_TIMEOUT_MS)
+    const result = await deps.ping(timeout)
     if (!result.ok) {
       console.warn('[dsh-session-delete] 取数通道探测失败，入口不注册：', result.failure.code, result.failure.message)
       return false
@@ -311,8 +372,6 @@ export async function probeChannel(
   } catch (error) {
     console.warn('[dsh-session-delete] 取数通道打不通，入口不注册：', error)
     return false
-  } finally {
-    clearTimeout(timer)
   }
 }
 

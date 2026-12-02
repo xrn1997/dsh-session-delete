@@ -19,7 +19,7 @@
 ```
 
 - **通道只有一条**：宿主 `connection` 的 exact Fetch 路由，全部段名注册在 `/api/dsh-session-delete-api/*`；Host / Origin / 浏览器认证归宿主 `/api` bridge（ADR-0033）。没有自建前缀与 fallback；支持面是 web UI 与桌面端。
-- **段名只有一张表**（`src/shared/wire.ts` 的 `ROUTES`，每段 `{ path, method, body }`）。十五段：`/ping`、`/list`、`/detail`、`/empty`、`/orphans`、`/attachment`、`/attachment-orphans`、`/attachment-clean`、`/projection-orphans`、`/projection-clean`、`/archive-list`、`/archive-detail`、`/config`、`/apply`、`/progress`。
+- **段名只有一张表**（`src/shared/wire.ts` 的 `ROUTES`，每段 `{ path, method, body }`）。十九段：`/ping`、`/list`、`/detail`、`/empty`、`/orphans`、`/attachment`、`/attachment-orphans`、`/attachment-clean`、`/projection-orphans`、`/projection-clean`、`/archive-list`、`/archive-detail`、`/config`、`/apply`、`/progress`、`/search`、`/archive-search`、`/search-preview`、`/archive-search-preview`。检索按语料分行、读面静态声明（回收站两段 `raw`、归档两段 `none`）。
 - `/apply` **六个动作**：`delete` / `restore` / `purge` / `count` / `orphan-clean` / `unarchive`；`count` 是纯读，其余五个是写动作。
 - **一组 id 进、逐条结果出**：单条就是长度为 1 的批量。
 - **状态语义**：请求体不对 → 400 + 信封；路径/方法不在路由声明内 → 宿主在 handler 之前回 404；401/403 是宿主鉴权；操作失败回 200 + 信封（浏览器半先解信封再看状态）。信封形状 `{ok:true,value}` / `{ok:false,error:{code,message,details?}}`。
@@ -104,7 +104,10 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 无主子会话扫描与分组 | `src/verbs/orphan-subagents.ts` |
 | 会话日志选代与走帧 / 整本读取上限 | `src/log/session-log.ts` · `src/log/zstd-frames.ts` |
 | 详情块投影、工具配对、分页与子会话摘要 | `src/trash/detail.ts` · `src/trash/display-name.ts` · `src/trash/subagent-summary.ts` |
-| 归档单条详情读路 / 归档列表投影 / 清册行投影 | `src/trash/archive-detail.ts` · `src/api/archive-rows.ts` · `src/api/trash-rows.ts` |
+| 检索扫描与分页驱动（两档共用一条状态机）/ 匹配与开窗纯函数 / 参与检索的文本边界 | `src/verbs/search.ts` · `src/trash/search-text.ts` · `src/trash/search-corpus.ts` |
+| 正文文字抽取（用户 / 系统 / 压缩块 / 工具结果与检索语料共用一份；助手块按段建块另有切法） | `src/trash/content-text.ts` 的 `contentText` |
+| 检索四段的读面分行（回收站 `raw` / 归档 `none`）与请求面（查询串 / 游标 / 寻址键的语义校验） | `src/api/route-table.ts` 的四个检索行 · `src/api/search.ts` 的 `searchBodyOf` / `searchPreviewBodyOf` |
+| 归档单条详情读路 / 归档列表投影 / 清册行投影 / 工作区组序投影 | `src/trash/archive-detail.ts` · `src/api/archive-rows.ts` · `src/api/trash-rows.ts` · `src/api/project-ranks.ts` |
 | 行读数装配与有界并发 | `src/trash/session-rows.ts` |
 | 附件二进制读取与下载头 | `src/api/attachment.ts` |
 | 可调项默认值 / 归一 / Schema / 读写段 | `src/config.ts` · `src/verbs/config.ts` |
@@ -116,16 +119,20 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 槽位贡献与注册 / 错误边界 | `src/client/index.tsx` · `src/client/ui/ErrorBoundary.tsx` |
 | 场景与八个现场 | `src/client/scene.ts` |
 | 跨槽位现场脚手架（值 store / latest-wins / `useLatest`） | `src/client/store.ts` |
-| 面板骨架与两档互斥 / 档的装配线 / 四格版面 / 两档视图 | `src/client/trash-panel.tsx` · `src/client/use-panel-tab.ts` · `src/client/panel-tab.tsx` · `src/client/trash-tab.tsx` · `src/client/archive-pane.tsx` |
+| 面板骨架与两档互斥 / 档的装配线 / 四格版面 / 两档视图 / 视图开关（图标语义与行尾） | `src/client/trash-panel.tsx` · `src/client/use-panel-tab.ts` · `src/client/panel-tab.tsx` · `src/client/trash-tab.tsx` · `src/client/archive-pane.tsx` · `src/client/view-switches.tsx` |
 | 清单读生命周期 / 失效节奏 | `src/client/use-panel-list-read.ts` · `src/client/use-gated-refresh.ts` |
+| 清单分组与组间顺序 | `src/client/trash-view.ts` 的 `groupByProject` |
 | 失效通告台（回收站 / 归档各自的修订号） | `src/client/trash-store.ts` · `src/client/archive-store.ts` |
 | 两档控制器 | `src/client/use-trash-panel-controller.ts` · `src/client/use-archive-panel-controller.ts` |
+| 检索态（状态机 / 选中与预览状态机 / 检索框 / 结果视图 / 命中预览 / 高亮切片） | `src/client/use-search.ts` · `src/client/use-search-view.ts` · `src/client/search-box.tsx` · `src/client/search-results.tsx` · `src/client/search-preview.tsx` · `src/client/search-text.tsx` |
+| 检索跳转落点（命中块对齐 / 更早一页提示 / 补页重试） | `src/client/session-detail.tsx` 的 `DetailJump` 与跳转 effect |
 | 孩子视图收口（收尾顺序 / 返回两程 / 导航面） | `src/client/use-panel-child-view.ts` |
 | 选中面 / 选择面 / 批量选中集与整行点击守卫 | `src/client/use-panel-selection.ts` · `src/client/use-list-selection.ts` · `src/client/batch-selection-store.ts` · `src/client/batch-pick.ts` |
 | 移入回收站动作 / 批量移入回收站呈现（动作宿主 / 浮条 / 勾选控件 / 菜单行） | `src/client/delete-action.tsx` · `src/client/batch-bar.tsx` · `src/client/batch-select.tsx` · `src/client/batch-menu-item.tsx` |
 | 宿主行可见登记（行组件挂载登记，渲染侧只读快照） | `src/client/host-rows.ts` |
 | 拖放投放目标 / 拖放判定 / 状态机 | `src/client/trash-entry.tsx` · `src/client/trash-drop.ts` · `src/client/drop-machine.ts` |
 | 清单 DOM / 键盘契约 / 顶层浮层名单 | `src/client/session-list.tsx` · `src/client/trash-nav.ts` · `src/client/ui/top-layer.ts` |
+| 浮层翻转与夹边数学（Tooltip / 拖放胶囊共用一份） | `src/client/ui/anchor-fit.ts` |
 | 详情壳与块 / 详情读路 / 详情帧 / 子会话段 | `src/client/session-detail.tsx` · `src/client/detail-blocks.ts` · `src/client/use-detail-reader.ts` · `src/client/use-detail-frame.ts` · `src/client/subagent-section.tsx` |
 | 提问轨（画 + 补页落位） | `src/client/prompt-rail.tsx` · `src/client/use-prompt-rail.ts` |
 | 首帧快照与详情账本 | `src/client/trash-snapshot.ts` · `src/client/detail-ledger.ts` |

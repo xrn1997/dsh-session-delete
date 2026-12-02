@@ -1,4 +1,4 @@
-import { captureAgentHandles } from './agent-handles.js'
+import { captureAgentHandles, type AgentHandleStore } from './agent-handles.js'
 // 闭包与 bare 归一的唯一实现在领域纯部件里（见其头注）：端口只保留「一层一次宿主调用」的 adapter 职责。
 import { bareSessionId, closureOf, sessionIdShapes } from '../domain/closure.js'
 import { NO_CWD_PROJECT_DIR, escapeProjectKey } from '../shared/project-key.js'
@@ -15,6 +15,9 @@ export interface HostIdentityPort {
   /** 会话落盘的**项目目录名**（`<sessions>/<projectKey(cwd)>`）；账本里没有这个会话 ⇒ `undefined`。header 走公开 live/持久化读面；
    *  与 `workspaceOf` 同一口径：**未命中是正常的 no-op，不是故障**（存储真故障照抛）。 */
   projectDirOf(sessionId: string): Promise<string | undefined>
+  /** 宿主工作区**显示顺序**：`registry.list()` 的项目目录名序列（宿主持久的手动顺序；新工作区前插、重排只经显式动作）。
+   *  清单行上的 `projectRank` 由它派生。`list()` 抛错照抛——顺序读不出来不静默换一种排法。 */
+  projectOrder(): Promise<readonly string[]>
   /** 移入回收站时**尽力**取的会话显示名，**与宿主工作中同名**：子会话（`subagent` 投影有 label）取 label，其余取 `title` 投影；取不到返回空串，
    *  绝不因此让删除失败。子会话不按 `title` 起名：同批子会话会撞成同名分不清（ADR-0058）。名字只存在于宿主自己的账本/缓存里 ⇒ 取数面归宿主端口。 */
   titleOf(sessionId: string): Promise<string>
@@ -142,6 +145,8 @@ export type HostRemovalPort = HostCorePort & HostProjectionWritePort
 /** Workspace 实体的最小面：按方法面判，不按 constructor.name 判。出处：asar `dsh-workspace/lib/index.js` 的 `Workspace` 声明（运行时实体名 `WorkspaceEntity`）。 */
 interface WorkspaceEntityLike {
   readonly id: string
+  /** 规范目录路径（`fs.realpath`）；与 `Workspace.path` 同一格，`projectOrder` 的原料。 */
+  readonly path: string
   readonly sessionIds: readonly string[]
   detachSession(sessionId: string): Promise<void>
   attachSession(sessionId: string): Promise<void>
@@ -166,13 +171,46 @@ interface LiveSessionsLike {
   liveEntryFor(session: unknown): { detach?: () => void } | null | undefined
 }
 
+/** live store 的探针：拿到 store 或一条可记录的缺席原因。`evictLive` 的 unknown 诊断依赖这一格，
+ *  其余读面只关心 store 本身（{@link liveSessionsOf}）。 */
+interface LiveSessionsProbe {
+  readonly store?: LiveSessionsLike
+  readonly reason?: string
+}
+
 /** live store 的最小方法面判据（同 `projectionCacheOf` 的手法：按方法面判，不按 constructor.name）。 */
-function liveSessionsOf(ctx: HostCtxLike): LiveSessionsLike | undefined {
-  const store = ctx.get('sessions') as LiveSessionsLike | null | undefined
+function liveSessionsProbe(ctx: HostCtxLike): LiveSessionsProbe {
+  const candidate = ctx.get('sessions') as Partial<LiveSessionsLike> | null | undefined
   // 宿主 `ctx.get` 可能回 null（镜像钉死≠运行时必有），空值判据连同 null 一起写。
-  if (store === undefined || store === null) return undefined
-  if (typeof store.get !== 'function' || typeof store.liveEntryFor !== 'function') return undefined
-  return store
+  if (candidate === undefined) return { reason: 'sessions service is absent' }
+  if (candidate === null) return { reason: 'sessions service returned null' }
+  const missing: string[] = []
+  if (typeof candidate.get !== 'function') missing.push('get')
+  if (typeof candidate.liveEntryFor !== 'function') missing.push('liveEntryFor')
+  if (missing.length > 0) return { reason: `sessions service shape mismatch (missing ${missing.join(' / ')})` }
+  return { store: candidate as LiveSessionsLike }
+}
+
+function liveSessionsOf(ctx: HostCtxLike): LiveSessionsLike | undefined {
+  return liveSessionsProbe(ctx).store
+}
+
+/** 在场诊断只写宿主日志：unknown / agent 收尾失败是排查用的观测，不是用户面上的新状态。 */
+function warnPresence(message: string, detail?: unknown): void {
+  if (detail === undefined) {
+    console.warn(`[dsh-session-delete] presence: ${message}`)
+    return
+  }
+  console.warn(`[dsh-session-delete] presence: ${message}:`, detail)
+}
+
+/** agent 收尾是**附属写**：它失败不改变 live store 是否已无这条会话这一事实；失败单独记录。 */
+async function disposeAgentBestEffort(handles: AgentHandleStore, sessionId: string): Promise<void> {
+  try {
+    await handles.dispose(sessionId)
+  } catch (error: unknown) {
+    warnPresence(`agent handle dispose failed for "${sessionId}" (session presence unchanged)`, error)
+  }
 }
 
 /** `ctx.sessionPersistence` 的最小面：公开的单条会话元数据读面。出处：`@deepseek-ai/dsh-session-persistence` 的 `SessionPersistence.stat`
@@ -480,6 +518,12 @@ export function createHostPort(ctx: unknown): HostPort {
       return projectDirOfCwd(header.cwd)
     },
 
+    /** 宿主工作区显示顺序 → 项目目录名。`registry.list()` 的顺序就是宿主持久的显示顺序，照抄、不排序。 */
+    // eslint-disable-next-line @typescript-eslint/require-await -- registry.list() 是同步账本投影，Promise 只来自成员面的统一形状。
+    async projectOrder() {
+      return registry.list().map(workspace => projectDirOfCwd(workspace.path))
+    },
+
     /** 显示名走宿主投影缓存（与工作中同名）：子会话取 `subagent` 投影的 label，其余取 `title` 行的**视图值**（整条未命中才回落 predecessor）。
      *  header 来自公开的 live/持久化读面，尽力取，取不到返回空串。 */
     async titleOf(sessionId) {
@@ -541,24 +585,49 @@ export function createHostPort(ctx: unknown): HostPort {
      * `SessionController` 会丢掉 `AgentHandle`，所以 `agent-handles.ts` 按会话 id 留住 handle，这里先 detach 再 dispose。
      * 捕获不到 handle（插件激活前已启动，或 `ctx.agents` 形状变化）时只能摘 session，这是已知限制，不拿归档兜底（ADR-0008）。
      *
-     * 三态：读不到 store / 形状不符 / detach 或 dispose 抛 ⇒ `unknown`（不通告）；内存里本来没有 ⇒ `not-live`；摘成功 ⇒ `evicted`。任何一步都不抛。
+     * 三态只由 **live store** 判：读不到 store / 形状不符 / `get` 或 `detach` 抛 / detach 后 store 仍有这条 ⇒ `unknown`（不通告）；
+     * 内存里本来没有 ⇒ `not-live`；摘成功且复读已无 ⇒ `evicted`。任何一步都不抛。
+     *
+     * agent handle 的 `dispose` 是**附属写**：它失败（典型是目录已搬走、写句柄 drain 找不到路径）不改变 live store 已经
+     * 没有这条会话的事实；只记一条诊断，不把 `not-live`/`evicted` 折成 `unknown`。否则 memberGone 会跳过通告，冷会话那
+     * 一行就留在客户端（见 ADR-0008 的在场三态与真机 issue #10）。
      */
     async evictLive(sessionId) {
       try {
-        const store = liveSessionsOf(host)
-        const session = store?.get(sessionId)
-        if (store === undefined) return 'unknown'
+        const probe = liveSessionsProbe(host)
+        const store = probe.store
+        if (store === undefined) {
+          warnPresence(`cannot read the live session store: ${probe.reason ?? 'unknown reason'}`)
+          return 'unknown'
+        }
+        const session = store.get(sessionId)
         if (session === undefined || session === null) {
           // session 已不在 store，但捕获到 handle（前一次半摘/宿主自己摘过）⇒ 仍把 agent 关掉。
-          await agentHandles.dispose(sessionId)
+          await disposeAgentBestEffort(agentHandles, sessionId)
+          // dispose 可能让一个并发的 resume 落了地；通告前按 store 再核一次。
+          const remaining = store.get(sessionId)
+          if (remaining !== undefined && remaining !== null) {
+            warnPresence(`session "${sessionId}" reappeared after agent dispose`)
+            return 'unknown'
+          }
           return 'not-live'
         }
         const entry = store.liveEntryFor(session)
-        if (entry === undefined || entry === null || typeof entry.detach !== 'function') return 'unknown'
+        if (entry === undefined || entry === null || typeof entry.detach !== 'function') {
+          warnPresence(`live entry for "${sessionId}" has no detach`)
+          return 'unknown'
+        }
         entry.detach()
-        await agentHandles.dispose(sessionId)
+        await disposeAgentBestEffort(agentHandles, sessionId)
+        // live store 是「宿主列表还有没有它」的权威：延迟摘除或并发重新进入会在这里留下一条。
+        const remaining = store.get(sessionId)
+        if (remaining !== undefined && remaining !== null) {
+          warnPresence(`session "${sessionId}" is still live after detach`)
+          return 'unknown'
+        }
         return 'evicted'
-      } catch {
+      } catch (error: unknown) {
+        warnPresence(`evictLive failed for "${sessionId}"`, error)
         return 'unknown'
       }
     },

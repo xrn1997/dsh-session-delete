@@ -2,9 +2,12 @@
  * 归档档的三个纯视图件（清单列 / 工具行 / 页脚）与 adapter：状态面来自 `useArchiveQuery`，
  * 装配线住 `use-panel-tab.ts`、四格版面住 `panel-tab.tsx`；这里只回答归档档与回收站不同的那几格。
  */
-import { useState, type RefObject } from 'react'
+import {
+  useCallback, useEffect, useMemo, useRef, useState,
+  type MutableRefObject, type ReactElement, type RefObject,
+} from 'react'
 import { absoluteText, agoText, type Translate } from './copy.js'
-import type { ArchiveRowWire } from '../shared/wire.js'
+import type { ArchiveRowWire, SearchBodyHitWire, SearchPreviewWire } from '../shared/wire.js'
 import { displayNameOf, groupByProject, type ProjectGroup } from './trash-view.js'
 import { ListEmpty, ListLoading, ListNotice, SessionList, type ListDom, type SessionRowView } from './session-list.js'
 import type { ArchiveDetailLike } from './remote.js'
@@ -25,6 +28,15 @@ import {
   type PanelTabControllerContext,
 } from './use-panel-tab.js'
 import { Button } from './ui/Button.js'
+import { SearchBox, type SearchInputRef } from './search-box.js'
+import { ViewSwitches } from './view-switches.js'
+import { SearchResults, resultRowsOf, type BodyResultRow, type ResultRow } from './search-results.js'
+import { SearchPreview } from './search-preview.js'
+import { useSearchViewState } from './use-search-view.js'
+import type { DetailJump } from './session-detail.js'
+import { useSearch } from './use-search.js'
+import { NO_DETAIL_RAIL } from './use-detail-rail.js'
+import type { PanelTabDeps } from './use-panel-tab.js'
 import { Tooltip } from './ui/Tooltip.js'
 import { fileSizeText } from './ui/format.js'
 import {
@@ -35,6 +47,9 @@ import {
 
 /** 这一档进 DOM 的身份：行身份是会话 id（回收站那边是条目 id）。 */
 export const ARCHIVE_LIST_DOM: ListDom = { kind: 'archive', idAttr: 'data-session-id' }
+
+/** 这一档的语料名：检索状态机与取数都投影它，不在两处各写一个 `'archive'` 字面量。 */
+const TAB_SCOPE = 'archive' as const
 /** 行身份：模块级稳定引用（面板把导航接在这里）。 */
 export const archiveRowIdOf = (row: ArchiveRowWire): string => row.sessionId
 
@@ -159,29 +174,39 @@ export function ArchiveList({ query, selection, groups, controller, prefetch, li
 export interface ArchiveToolbarProps {
   selection: ListSelection<ArchiveRowWire>
   groups: readonly ProjectGroup<ArchiveRowWire>[]
+  searchQuery: string
+  onSearchQuery: (next: string) => void
+  searchInputRef: SearchInputRef
   t: Translate
 }
 
-export function ArchiveToolbar({ selection, groups, t }: ArchiveToolbarProps) {
+/** 工具行的**内容**（三件），容器归 `PanelTabFrame`（`toolbarAttr="archive-toolbar"`）与回收站档同一份。
+ *  不在这里再包一层：自宽 flex 包裹作为帧工具行的 flex item 会按内容宽收缩，检索框拿不到自己的
+ *  240px basis、两颗开关被压窄并左移（2026-12-02 真机反馈的「走形」）。 */
+export function ArchiveToolbar({ selection, groups, searchQuery, onSearchQuery, searchInputRef, t }: ArchiveToolbarProps) {
   return (
-    <div style={{ display: 'flex', gap: 6 }} data-dsh-session-delete="archive-toolbar">
-      <Button variant="ghost" size="sm" onClick={() => { selection.toggleAllGroups() }} disabled={groups.length === 0}>
-        {selection.allCollapsed ? t('list.group.expandAll') : t('list.group.collapseAll')}
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-pressed={selection.selectMode}
+    <>
+      {selection.selectMode
+        ? null
+        : <SearchBox query={searchQuery} onQuery={onSearchQuery} inputRef={searchInputRef} t={t} />}
+      <ViewSwitches
+        allCollapsed={selection.allCollapsed}
+        selectMode={selection.selectMode}
+        collapseDisabled={groups.length === 0}
         // 与回收站档同一颗判据：没东西可选时不进多选，但已经进来的要能自己退出去。
-        disabled={groups.length === 0 && !selection.selectMode}
-        onClick={() => {
+        selectDisabled={groups.length === 0 && !selection.selectMode}
+        onToggleAll={() => { selection.toggleAllGroups() }}
+        onToggleSelect={() => {
           if (selection.selectMode) selection.exitSelect()
-          else selection.enterSelect()
+          else {
+            // 两套批量心智不并存：进多选先清检索（否则结果视图留在原地、检索框已退场，界面成死状态）。
+            onSearchQuery('')
+            selection.enterSelect()
+          }
         }}
-      >
-        {selection.selectMode ? t('list.select.exit') : t('list.select.enter')}
-      </Button>
-    </div>
+        t={t}
+      />
+    </>
   )
 }
 
@@ -286,6 +311,7 @@ export const ARCHIVE_TAB_ADAPTER: PanelTabAdapter<
     // 仅排序哨兵：显示口径住本文件（缺席说「时间未知」），不在这里念时间。
     timeOf: (row) => row.updatedAt ?? 0,
     projectDirOf: (row) => row.projectDir,
+    rankOf: (row) => row.projectRank,
   }),
   useQuery: useArchiveTabQuery,
   useController: useArchiveTabController,
@@ -306,17 +332,212 @@ export type ArchivePanelTab = PanelTab<
   ArchiveQuery, ArchiveRowWire, ArchiveDetailSubject, ArchiveDetailLike, ArchivePanelController
 >
 
+/** 进入检索前的视图态（归档没有独立 drilled 位：选中即窄档下钻，孩子视图 id 一并存）。 */
+export interface ArchiveSearchView {
+  readonly row: ArchiveRowWire | null
+  readonly childSessionId: string | null
+}
+
 export interface ArchiveTabViewProps {
   readonly tab: ArchivePanelTab
   readonly layout: PanelTabFrameLayout
+  readonly deps: PanelTabDeps
+  readonly searchQuery: string
+  readonly onSearchQuery: (next: string) => void
+  readonly searchInputRef: SearchInputRef
+  /** 面板壳持有的还原点：切档往返时视图会卸载，本地 ref 活不过去。 */
+  readonly searchRestoreRef: MutableRefObject<ArchiveSearchView | null>
   readonly t: Translate
 }
 
 /** 归档档的四格视图：清单列 / 工具行 / 页脚三件住本文件，详情 `ArchiveDetail` 原样转交；
  *  四格容器与分栏/下钻分支由 `PanelTabFrame` 画（与回收站档同一份）。 */
-export function ArchiveTabView({ tab, layout, t }: ArchiveTabViewProps) {
+export function ArchiveTabView({
+  tab, layout, deps, searchQuery, onSearchQuery, searchInputRef, searchRestoreRef, t,
+}: ArchiveTabViewProps) {
   const { query, selection, controller, groups } = tab
-  const list = (
+  const listRows = query.list.status === 'ready' ? query.list.rows : null
+  const archiveRows = useMemo(() => listRows ?? [], [listRows])
+  const search = useSearch({
+    search: deps.search,
+    scope: TAB_SCOPE,
+    active: !selection.selectMode,
+    query: searchQuery,
+  })
+  const searchActive = !selection.selectMode && searchQuery.trim() !== ''
+  /** 「在完整详情中打开」留下的跳转目标：详情就绪后对齐到命中块（只对齐、不画落地框），落地即清。 */
+  const [jump, setJump] = useState<DetailJump | null>(null)
+  /** 跳转落地回调：身份恒稳，`SessionDetail` 的对齐 effect 不因父组件每次渲染重跑。 */
+  const onJumpDone = useCallback((): void => { setJump(null) }, [])
+  /** 孩子视图还原目标（父详情就绪后再开）与它的明确失败提示。 */
+  const [restoreChild, setRestoreChild] = useState<{ readonly parentId: string; readonly childId: string } | null>(null)
+  const [childNotice, setChildNotice] = useState<string | null>(null)
+  const previewScrollRef = useRef<HTMLDivElement>(null)
+
+  /** 结果行按 `sessionId` 取标题：归档档平铺，`groupId` 就是会话 id。 */
+  const rowsById = useMemo(() => new Map(archiveRows.map((row) => [row.sessionId, row])), [archiveRows])
+  const titleOf = useMemo(
+    () => (sessionId: string): string | null => {
+      const row = rowsById.get(sessionId)
+      if (row === undefined) return null
+      return displayNameOf(row, t)
+    },
+    [rowsById, t],
+  )
+  const resultRows = useMemo(
+    () => search.state.status === 'ready' ? resultRowsOf(search.state.page, titleOf) : [],
+    [search.state, titleOf],
+  )
+  /** 还原进入检索前的视图（选中 + 孩子视图）；调用方负责清面板壳的还原点。 */
+  const restoreView = useCallback((saved: ArchiveSearchView): void => {
+    searchRestoreRef.current = null
+    if (controller.childView !== null) controller.closeChild()
+    const row = saved.row === null ? undefined : rowsById.get(saved.row.sessionId)
+    if (row === undefined) {
+      // 检索前没有选中（或那一行已被写走）：回到清单。
+      controller.drop()
+      return
+    }
+    // 窄档必须 drill=true 才会真正 pick；宽档 drill 不改变结果（split 本来就 pick）。
+    void controller.selectRow(row, { drill: !tab.split })
+    if (saved.childSessionId !== null) {
+      setRestoreChild({ parentId: row.sessionId, childId: saved.childSessionId })
+    }
+  }, [controller, rowsById, searchRestoreRef, tab.split])
+
+  /** 选中 / 预览 / 清空还原的状态机两档共用（差异走回调：行→条目、选中动作、标题行喂右栏）。 */
+  const viewState = useSearchViewState<ArchiveSearchView>({
+    active: searchActive,
+    rows: resultRows,
+    searchPreview: deps.searchPreview,
+    scope: TAB_SCOPE,
+    query: search.resultQuery ?? '',
+    pageVersion: search.state.status === 'ready' ? search.state.version : 0,
+    listVersion: listRows,
+    // 窄档清单里右栏不在眼前：自动选中/方向键不取预览，也不改控制器选中。
+    previewMounted: tab.detailMounted,
+    refresh: search.refresh,
+    savedSelection: searchRestoreRef.current,
+    captureSelection: () => {
+      const saved: ArchiveSearchView = {
+        row: controller.selected,
+        childSessionId: controller.childView?.child.sessionId ?? null,
+      }
+      searchRestoreRef.current = saved
+      return saved
+    },
+    restoreSelection: restoreView,
+    selectTitleRow: (row) => {
+      const target = rowsById.get(row.groupId)
+      if (target !== undefined) void controller.selectRow(target, { drill: false })
+    },
+  })
+  const {
+    selectedKey: selectedRowKey, selectedRow, preview, selectRow, moveRow,
+    previewActions, openTargetOf, cancelRestore,
+  } = viewState
+
+  /** 窄档从详情里开始检索：先退回清单；只认本次检索第一次激活，之后单击结果下钻不算。 */
+  const searchOpenedRef = useRef(false)
+  useEffect(() => {
+    if (!searchActive) {
+      searchOpenedRef.current = false
+      return
+    }
+    if (tab.split || searchOpenedRef.current) return
+    searchOpenedRef.current = true
+    if (tab.detailMounted) {
+      if (controller.childView !== null) controller.closeChild()
+      controller.drop()
+    }
+  }, [searchActive, tab.split, tab.detailMounted, controller])
+
+  /** 检索词在另一档被清掉（本视图当时已卸载）时，补做一次还原。 */
+  useEffect(() => {
+    if (searchActive) return
+    const saved = searchRestoreRef.current
+    if (saved === null) return
+    restoreView(saved)
+  }, [searchActive, restoreView, searchRestoreRef])
+
+  /** 换选中 = 上一次「孩子视图开不了」的提示不再适用。 */
+  useEffect(() => { setChildNotice(null) }, [controller.selected?.sessionId])
+
+  /** 还原孩子视图：父详情就绪后再开；子会话已不在摘要/清单里就出明确提示。 */
+  useEffect(() => {
+    if (restoreChild === null) return
+    if (controller.selected?.sessionId !== restoreChild.parentId) {
+      setRestoreChild(null)
+      return
+    }
+    if (!controller.canNavigate) return
+    const detail = controller.detail
+    if (detail.kind === 'failed') {
+      setRestoreChild(null)
+      return
+    }
+    if (detail.kind !== 'ready' || detail.subject.sessionId !== restoreChild.parentId) return
+    const kids = detail.detail.subagents
+    const inList = rowsById.has(restoreChild.childId)
+    if (!inList && (kids === undefined || !kids.some((kid) => kid.sessionId === restoreChild.childId))) {
+      setChildNotice(t('search.childMissing'))
+      setRestoreChild(null)
+      return
+    }
+    const childId = restoreChild.childId
+    setRestoreChild(null)
+    void controller.openChild(childId)
+  }, [restoreChild, controller, rowsById, t])
+
+  const rootRow = selectedRow === null ? undefined : rowsById.get(selectedRow.groupId)
+  /** 单击结果行：宽档标题行直接喂右栏详情；窄档没有右栏，单击即下钻（正文行走进命中预览）。 */
+  const onSelectRow = (row: ResultRow): void => {
+    selectRow(row)
+    const target = rowsById.get(row.groupId)
+    if (target === undefined) return
+    if (!tab.split) {
+      void controller.selectRow(target, { drill: true })
+      return
+    }
+    // 标题命中行不走命中预览：直接打开它那条的正常详情。
+    if (row.kind === 'title') void controller.selectRow(target, { drill: false })
+  }
+
+  /** 点行内某条摘录 = 把预览目标换到那一处（归档档平铺，行内命中都属同一会话）。 */
+  const onSelectHit = (row: BodyResultRow, hit: SearchBodyHitWire): void => {
+    selectRow(row, hit)
+    const target = rowsById.get(row.groupId)
+    if (target !== undefined && !tab.split) void controller.selectRow(target, { drill: true })
+  }
+  const onOpenDetail = (row: ResultRow): void => {
+    const target = rowsById.get(row.groupId)
+    if (target === undefined) return
+    const hit = row.kind === 'body' ? openTargetOf(row) : null
+    const resultQuery = search.resultQuery ?? searchQuery.trim()
+    // 「在完整详情中打开」是显式跳目标：不该被「清空检索还原选中」覆盖；先清旧跳转态。
+    cancelRestore()
+    // 显式跳目标不是「清空还原」：面板壳的还原点就此作废，别在下次检索/挂载时冒出来。
+    searchRestoreRef.current = null
+    setJump(hit?.time !== null && hit?.time !== undefined
+      ? { time: hit.time, query: resultQuery, subjectId: row.groupId }
+      : null)
+    onSearchQuery('')
+    void controller.selectRow(target, { drill: !tab.split })
+  }
+  const list = searchActive ? (
+    <SearchResults
+      controller={search}
+      titleOf={titleOf}
+      selectedKey={selectedRowKey}
+      onSelect={onSelectRow}
+      onMove={moveRow}
+      onSelectHit={onSelectHit}
+      onOpenDetail={onOpenDetail}
+      onClearQuery={() => { onSearchQuery('') }}
+      listReady={listRows !== null}
+      t={t}
+    />
+  ) : (
     <ArchiveList
       query={query}
       selection={selection}
@@ -330,7 +551,44 @@ export function ArchiveTabView({ tab, layout, t }: ArchiveTabViewProps) {
       t={t}
     />
   )
-  const detail = {
+  /** 命中预览节点：导航走服务端给的相邻命中下标（会话域事实），不拿「搜索页加载了几条」当边界。 */
+  const previewNode = (row: BodyResultRow, value: SearchPreviewWire, root: ArchiveRowWire): ReactElement => (
+    <SearchPreview
+      preview={value}
+      groupTitle={titleOf(row.groupId) ?? ''}
+      fromChild={false}
+      {...previewActions(row, value)}
+      onOpenDetail={() => { onOpenDetail(row) }}
+      // 归档档的主动作是解除归档（幂等、无确认框），「彻底删除」在这里是移入回收站（可恢复，带撤销）。
+      failure={controller.actionFailure[root.sessionId] ?? null}
+      {...(tab.split ? {} : { onBack: () => { controller.back() } })}
+      onRestore={() => { void controller.unarchive([root.sessionId]).catch(logSettledWriteError) }}
+      onPurge={() => { void controller.deleteOne(root).catch(logSettledWriteError) }}
+      restoreLabel={t('search.preview.unarchive')}
+      restoreIcon={<IconUnarchiveOutlineRegular size={13} />}
+      purgeLabel={t('search.preview.moveToTrash')}
+      purgeDanger={false}
+      busy={controller.busy}
+      t={t}
+    />
+  )
+
+  const detail = searchActive && selectedRow?.kind === 'body' && rootRow !== undefined ? {
+    kind: ARCHIVE_LIST_DOM.kind,
+    scrollRef: previewScrollRef,
+    rail: NO_DETAIL_RAIL,
+    children: preview.status === 'ready' && preview.preview !== null
+      ? previewNode(selectedRow, preview.preview, rootRow)
+      : preview.status === 'failed' ? (
+      <p style={{ margin: 0, fontSize: 12, lineHeight: '17px', color: 'var(--dsw-alias-state-error-primary)' }} role="status">
+        {preview.message}
+      </p>
+    ) : (
+      <p style={{ margin: 0, fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }} role="status">
+        {t('search.loading')}
+      </p>
+    ),
+  } : {
     kind: ARCHIVE_LIST_DOM.kind,
     scrollRef: tab.scrollRef,
     rail: tab.frame.rail,
@@ -342,6 +600,9 @@ export function ArchiveTabView({ tab, layout, t }: ArchiveTabViewProps) {
         detailNav={controller.detailNav}
         onRetry={() => controller.retry()}
         onBack={() => controller.back()}
+        {...(jump === null ? {} : { jump })}
+        onJumpDone={onJumpDone}
+        notice={childNotice}
         t={t}
       />
     ),
@@ -352,7 +613,17 @@ export function ArchiveTabView({ tab, layout, t }: ArchiveTabViewProps) {
       detailMounted={tab.detailMounted}
       listWidth={layout.listWidth}
       handleProps={layout.handleProps}
-      toolbar={<ArchiveToolbar selection={selection} groups={groups} t={t} />}
+      toolbarAttr="archive-toolbar"
+      toolbar={(
+        <ArchiveToolbar
+          selection={selection}
+          groups={groups}
+          searchQuery={searchQuery}
+          onSearchQuery={onSearchQuery}
+          searchInputRef={searchInputRef}
+          t={t}
+        />
+      )}
       list={list}
       detail={detail}
       footer={<ArchiveFooter selection={selection} controller={controller} t={t} />}

@@ -34,6 +34,8 @@ export interface ArchivePanelController
   readonly childView: ArchiveChildView | null
   select: (row: ArchiveRowWire) => Promise<void>
   selectRow: (row: ArchiveRowWire, options?: { drill?: boolean }) => Promise<void>
+  /** 只收选中、不动读路（清空检索还原到「原来没有选中」的清单用）：与 `back()` 不同，它不关心下钻位。 */
+  drop: () => void
   prefetch: (sessionId: string) => void
   /** 单条/批量解除归档：`/apply` 的 `unarchive`，无确认框（幂等）、无撤销座位。 */
   unarchive: (ids: readonly string[]) => Promise<void>
@@ -223,6 +225,7 @@ export function useArchivePanelController(input: {
     detailNav,
     select: pick,
     selectRow,
+    drop,
     back,
     prefetch,
     openChild,

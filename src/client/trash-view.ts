@@ -61,8 +61,6 @@ export interface ProjectGroup<R> {
   title: string
   /** 「未分组」组：只有回收站档有（工作区已不在账本里的条目）；归档档不传 `ungroupedOf` ⇒ 恒 false。 */
   ungrouped: boolean
-  /** 组内最新一条的时间键——组间排序的键。 */
-  latest: number
   rows: readonly R[]
 }
 
@@ -72,14 +70,23 @@ export const UNGROUPED_PROJECT_DIR = '__dsh-session-delete__ungrouped'
 
 /** 分组键：回收站传移入回收站时间 + workspaceMissing⇒未分组；归档传 `updatedAt`、不传 `ungroupedOf`。 */
 export interface GroupKeys<R> {
-  /** 排序时间键（trash: `deletedAt`；archive: `updatedAt`）。组内、组间都按它倒序。 */
+  /** 组**内**的排序时间键（trash: `deletedAt`；archive: `updatedAt`），按它倒序。 */
   timeOf: (row: R) => number
   projectDirOf: (row: R) => string
+  /** 组**间**第一判据：宿主工作区显示顺序里的位置（0 起）；缺席 = 项目当前不在账本里。 */
+  rankOf?: (row: R) => number | undefined
   /** 只有回收站档传：命中 ⇒ 归「未分组」组（永远沉底）。 */
   ungroupedOf?: (row: R) => boolean
 }
 
-/** 按项目分组：组内按时间键倒序，组间按各组最新一条倒序；「未分组」组（若有）永远沉底。 */
+/** 组的序位：有 rank 用它；无 rank 的组排在所有有序组之后（哨兵不落到真实序位）。 */
+function groupRankOf<R>(group: ProjectGroup<R>, keys: GroupKeys<R>): number {
+  const first = group.rows[0]
+  return (first === undefined ? undefined : keys.rankOf?.(first)) ?? Number.MAX_SAFE_INTEGER
+}
+
+/** 按项目分组：组内按时间键倒序；组间按宿主工作区顺序（无位组排在其后、按 `projectDir` 码点兜底），
+ *  「未分组」组（若有）永远沉底。组与组之间不因条目被删除 / 恢复而换位。 */
 export function groupByProject<R>(rows: readonly R[], t: Translate, keys: GroupKeys<R>): ProjectGroup<R>[] {
   const byProject = new Map<string, R[]>()
   for (const row of [...rows].sort((a, b) => keys.timeOf(b) - keys.timeOf(a))) {
@@ -101,13 +108,15 @@ export function groupByProject<R>(rows: readonly R[], t: Translate, keys: GroupK
         label,
         title: ungrouped ? label : projectDir,
         ungrouped,
-        latest: keys.timeOf(first),
         rows: list,
       }]
     })
     .sort((a, b) => {
       if (a.ungrouped !== b.ungrouped) return a.ungrouped ? 1 : -1
-      return b.latest - a.latest
+      const rankA = groupRankOf(a, keys)
+      const rankB = groupRankOf(b, keys)
+      if (rankA !== rankB) return rankA - rankB
+      return a.projectDir < b.projectDir ? -1 : a.projectDir > b.projectDir ? 1 : 0
     })
 }
 

@@ -3,13 +3,14 @@
  * 一档的装配线住 `use-panel-tab.ts`，四格版面住 `panel-tab.tsx`，视图件与 adapter 住 `trash-tab.tsx`
  * / `archive-pane.tsx`。两个 `usePanelTab` 无条件调用：两档常驻挂载、同一次挂载内切档保留已读缓存。
  */
-import { useId, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { useBusyGate } from './busy-gate.js'
 import { zhTranslate, type Translate } from './copy.js'
 import { Notice } from './notice.js'
-import { ArchiveTabView, useArchiveTab } from './archive-pane.js'
+import { hasTopLayer } from './ui/top-layer.js'
+import { ArchiveTabView, useArchiveTab, type ArchiveSearchView } from './archive-pane.js'
 import { TrashConfirm } from './trash-confirm.js'
-import { TrashTabView, useTrashTab } from './trash-tab.js'
+import { TrashTabView, useTrashTab, type TrashSearchView } from './trash-tab.js'
 import { useColumnResize } from './use-column-resize.js'
 import { usePanelWidth } from './use-panel-width.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
@@ -54,6 +55,33 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   const gate = useBusyGate()
   /** 分段按钮的计数说明 id：可见计数已画在按钮里，`aria-describedby` 带进可及描述，可及名仍保持纯档名。 */
   const tabCountId = useId()
+  /**
+   * 检索查询串归**面板壳**：两档共用一个检索框，切档保留检索词、结果按新档重算。
+   * 各档的取数状态机（`useSearch`）是各一份实例——同一份查询在两档的语料上各扫各的。
+   */
+  const [searchQuery, setSearchQuery] = useState('')
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  /** 两档各自的「进入检索前」还原点：查询与它同住面板壳，切档卸载后仍活着。 */
+  const trashSearchRestoreRef = useRef<TrashSearchView | null>(null)
+  const archiveSearchRestoreRef = useRef<ArchiveSearchView | null>(null)
+  /** ⌘K / Ctrl+K 聚焦检索框：焦点在确认框里时不劫持。 */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      // 只认 ⌘K / Ctrl+K，不把带 Shift 的宿主快捷键（Ctrl+Shift+K）一起吃掉。
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'k') return
+      // 顶层浮层（确认框 / 菜单）开着时不劫持：名单与清单的 Esc 收口同住 `ui/top-layer.ts`。
+      // 已被别人处理过的事件也不再抢；多选态检索框不在 DOM，`current` 为空时什么都不做（不白 preventDefault）。
+      if (event.defaultPrevented || hasTopLayer(document)) return
+      const input = searchInputRef.current
+      if (input === null) return
+      event.preventDefault()
+      event.stopPropagation()
+      input.focus()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => { window.removeEventListener('keydown', onKeyDown) }
+  }, [])
+  const onSearchQuery = useCallback((next: string) => { setSearchQuery(next) }, [])
   const rootRef = useRef<HTMLDivElement | null>(null)
   const width = usePanelWidth(rootRef)
   const wide = width >= SPLIT_MIN_WIDTH
@@ -187,8 +215,26 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
       <Notice message={trashTab.query.attachmentNotice} gapBelow />
 
       {tab === 'archive'
-        ? <ArchiveTabView tab={archiveTab} layout={layout} t={t} />
-        : <TrashTabView tab={trashTab} layout={layout} t={t} />}
+        ? <ArchiveTabView
+          tab={archiveTab}
+          layout={layout}
+          deps={deps}
+          searchQuery={searchQuery}
+          onSearchQuery={onSearchQuery}
+          searchInputRef={searchInputRef}
+          searchRestoreRef={archiveSearchRestoreRef}
+          t={t}
+        />
+        : <TrashTabView
+          tab={trashTab}
+          layout={layout}
+          deps={deps}
+          searchQuery={searchQuery}
+          onSearchQuery={onSearchQuery}
+          searchInputRef={searchInputRef}
+          searchRestoreRef={trashSearchRestoreRef}
+          t={t}
+        />}
 
       {trashTab.controller.pending === null ? null : (
         <TrashConfirm

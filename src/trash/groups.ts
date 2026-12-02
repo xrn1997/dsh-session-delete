@@ -54,6 +54,19 @@ export function groupOf(rows: readonly TrashEntry[], id: string): TrashEntry[] {
 }
 
 /**
+ * 一条 id 的**可见组根**：与 {@link visibleGroups} 的折叠判据同一份——能折进根的孩子归它，折不进去的
+ * （父不在 / 父自己也是孩子）自己就是根。检索把子会话的命中并到组根、预览报归属都用这一份，
+ * 不复刻一遍「沿 parentEntryId 一直上溯」的第二种判据。id 不在快照里回它自己。
+ */
+export function rootIdOf(rows: readonly TrashEntry[], id: string): string {
+  for (const { root, kids } of visibleGroups(rows)) {
+    if (root.id === id) return root.id
+    if (kids.some((kid) => kid.id === id)) return root.id
+  }
+  return id
+}
+
+/**
  * 把一条 id 所属的**整组**从快照里摘掉，回一份新快照（组语义仍只读 `groupOf`）。「同批前一条已把这一组带走」的收缩就是它；
  * 调用方各自持有那份可变视图，本函数不记账。
  */

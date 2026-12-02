@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createHostPort } from '../src/ports/host-port.js'
+import { createHostPort, projectDirOfCwd } from '../src/ports/host-port.js'
 import type {
   CorpusRead,
   HostCorePort,
@@ -21,7 +21,7 @@ import type {
  * 三条要求都是**编译期 + 运行期各钉一半**：
  *  - `createHostPort` 的返回对象可赋给每个角色（类型检查由 `pnpm typecheck` 跑，运行期是同一颗对象）；
  *  - 每个角色接口的键集合**恰好**是下面那几张表（`ExactKeys` 让"多一个/少一个"都编译不过）；
- *  - adapter 的 24 个方法 == 四张角色表的并集；核心/删除面是角色表上的再收窄。
+ *  - adapter 的 25 个方法 == 四张角色表的并集；核心/删除面是角色表上的再收窄。
  *
  * 另有一组**行为**用例：`subagentMembersOf` 的缺席 / 在场 / 空入参（`CorpusRead` 的判别）、
  * 投影缓存键集与删除面的缺席/部分失败。两个语料读面的完整行为仍逐条钉在 `tests/assembly.test.ts`。
@@ -42,7 +42,7 @@ type Equal<A, B> =
  * 角色的键集合：语料读面都把"这一趟看不见语料"写成显式的 `CorpusRead`。
  */
 const IDENTITY_KEYS = [
-  'workspaceOf', 'workspaceExists', 'projectDirOf', 'titleOf', 'labelOf', 'isLive', 'isArchived',
+  'workspaceOf', 'workspaceExists', 'projectDirOf', 'projectOrder', 'titleOf', 'labelOf', 'isLive', 'isArchived',
   'archivedSessionIds', 'archive', 'unarchive', 'attach', 'detach',
 ] as const
 const PRESENCE_KEYS = ['evictLive', 'announceRemoved', 'announceRestored'] as const
@@ -115,6 +115,7 @@ function makeCtx(options: {
   readonly sessionController?: unknown
   readonly sessionPersistence?: unknown
   readonly archived?: readonly string[]
+  readonly workspaces?: readonly { readonly id: string; readonly path: string }[]
 } = {}): unknown {
   const services: Record<string, unknown> = {
     sessionQuery: options.sessionQuery,
@@ -125,7 +126,13 @@ function makeCtx(options: {
   }
   return {
     workspaceRegistry: {
-      list: () => [],
+      list: () => (options.workspaces ?? []).map((workspace) => ({
+        id: workspace.id,
+        path: workspace.path,
+        sessionIds: [],
+        detachSession: async () => {},
+        attachSession: async () => {},
+      })),
       get: () => undefined,
       archivedSessionIds: options.archived ?? [],
       unarchiveSession: async () => {},
@@ -173,14 +180,14 @@ describe('宿主端口的角色接口', () => {
     expect(rebuilt).toEqual(port)
   })
 
-  it('四个角色拼起来恰好是 adapter 的 24 个方法', () => {
+  it('四个角色拼起来恰好是 adapter 的 25 个方法', () => {
     const actual = Object.keys(createHostPort(makeCtx())).sort()
-    expect(actual).toHaveLength(24)
+    expect(actual).toHaveLength(25)
     expect(actual).toEqual([...COMPOSITE_KEYS].sort())
   })
 
-  it('角色边界是 12 / 3 / 7 / 2，且核心面只拿投影缓存读面', () => {
-    expect(ROLE_KEYS.identity.keys).toHaveLength(12)
+  it('角色边界是 13 / 3 / 7 / 2，且核心面只拿投影缓存读面', () => {
+    expect(ROLE_KEYS.identity.keys).toHaveLength(13)
     expect(ROLE_KEYS.presence.keys).toHaveLength(3)
     expect(ROLE_KEYS.corpus.keys).toHaveLength(7)
     expect(ROLE_KEYS.projection.keys).toHaveLength(2)
@@ -192,8 +199,21 @@ describe('宿主端口的角色接口', () => {
     expect(COMPOSITE_EXACT).toBe(true)
     expect(CORE_EXACT).toBe(true)
     expect(REMOVAL_EXACT).toBe(true)
-    expect(CORE_KEYS).toHaveLength(20)
-    expect(REMOVAL_KEYS).toHaveLength(21)
+    expect(CORE_KEYS).toHaveLength(21)
+    expect(REMOVAL_KEYS).toHaveLength(22)
+  })
+
+  it('projectOrder：registry 的顺序原样成项目目录名（不排序、不去重）', async () => {
+    const port = createHostPort(makeCtx({
+      workspaces: [
+        { id: 'ws-b', path: 'C:/b' },
+        { id: 'ws-a', path: 'C:/a' },
+      ],
+    }))
+    await expect(port.projectOrder()).resolves.toEqual([
+      projectDirOfCwd('C:/b'),
+      projectDirOfCwd('C:/a'),
+    ])
   })
 
   it('HostCorpusPort.listSessions 的返回类型就是 CorpusRead<readonly SessionIdentity[]>（undefined 不再是契约的一部分）', () => {

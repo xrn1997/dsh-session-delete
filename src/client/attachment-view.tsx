@@ -254,7 +254,18 @@ export function AttachmentStrip({
           <img
             src={attachmentUrl(preview)}
             alt={nameOf(preview) ?? t('detail.attachment.alt')}
-            style={{ display: 'block', maxWidth: '100%', maxHeight: '80vh', margin: '0 auto' }}
+            /* 尺寸已知时把比例写进盒：图没到之前先占住位置，标题不会在加载完成时上下跳（CLS）。
+               同时给 `height: auto`——否则 height 属性会把缩放后的高度钉死。 */
+            width={preview.width}
+            height={preview.height}
+            decoding="async"
+            style={{
+              display: 'block',
+              maxWidth: '100%',
+              maxHeight: '80vh',
+              margin: '0 auto',
+              ...(preview.height === undefined ? {} : { height: 'auto' }),
+            }}
             onError={() => markFailed(preview.attachmentId)}
           />
         )}

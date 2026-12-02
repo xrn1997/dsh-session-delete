@@ -43,6 +43,15 @@ export interface DetailRail {
   readonly handle: PromptRailHandle
 }
 
+/** 没有提问轨时的空轨读数（检索态的命中预览不是正文投影，没有轨可画）：两档共用同一份，不各写一份字面量。 */
+export const NO_DETAIL_RAIL: DetailRail = {
+  prompts: NO_PROMPTS,
+  loadedIds: new Set<string>(),
+  hasRail: false,
+  disabled: true,
+  handle: { activeId: null, busyId: null, notice: null, jump: () => undefined },
+}
+
 export function useDetailRail<S, D extends RailDetailLike>({
   state, canNavigate, loadingOlder, olderFailure, loadOlder, scrollRef, paneMounted,
 }: DetailRailInput<S, D>): DetailRail {

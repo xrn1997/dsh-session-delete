@@ -521,6 +521,16 @@ describe('取数通道探测：一次往返 + 5s 上限', () => {
     expect(ping.mock.calls[0]?.[0]?.aborted).toBe(true)
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('打不通'), expect.any(Error))
   })
+
+  it('超时信号构造失败（非法 timeoutMs）按不可用，不 reject 也不发请求', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const ping = vi.fn(async (_signal?: AbortSignal) => ({ ok: true as const, value: 'pong' }))
+    await expect(probeChannel(rawOf(ping), { timeoutMs: -1 })).resolves.toBe(false)
+    expect(ping).not.toHaveBeenCalled()
+    // jsdom 的 TypeError 与 Node 的 Error 可能不同 realm：这里只断言「带原因」，不押构造函数。
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('打不通'), expect.anything())
+    warn.mockRestore()
+  })
 })
 
 describe('createHttpRemote · 归档两趟（`GET /archive-list` / `POST /archive-detail`）', () => {
@@ -747,5 +757,76 @@ describe('createHttpRemote · progress 那一趟（各段里的 `GET /progress`�
       failure: { code: 'sessiondelete/io', message: '读进度失败' },
     })
     vi.unstubAllGlobals()
+  })
+})
+
+describe('createHttpRemote · 检索四趟（段名按语料分行，请求体只带语义）', () => {
+  const envelope = (value: unknown) =>
+    new Response(JSON.stringify({ ok: true, value }), { headers: { 'content-type': 'application/json' } })
+
+  /** 一页检索值的齐全形状：判形要求六格全在（少一格 ⇒ 通道按「值形状不对」落地）。 */
+  const SEARCH_PAGE = { titleHits: [], bodyHits: [], cursor: null, scanned: 0, total: 0, skipped: [] }
+  const SEARCH_PREVIEW = {
+    groupId: 'r1', rowId: 'r1', hitIndex: 0, hitCount: 1,
+    previousHitMessageIndex: null, nextHitMessageIndex: null, messages: [],
+  }
+
+  it('`scope` 只用来选段名：trash → /search、archive → /archive-search；请求体不带范围', async () => {
+    const calls: Array<{ path: string; init?: RequestInit }> = []
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      calls.push({ path, init })
+      return envelope(SEARCH_PAGE)
+    })
+    await expect(createHttpRemote().search({ scope: 'trash', query: '附件', cursor: 'c1' })).resolves.toMatchObject({ ok: true })
+    await expect(createHttpRemote().search({ scope: 'archive', query: '附件' })).resolves.toMatchObject({ ok: true })
+    expect(pick(calls, 0).path).toBe(`${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.search.path}`)
+    expect(pick(calls, 1).path).toBe(`${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.archiveSearch.path}`)
+    for (const [index, expected] of [
+      [0, { [PARAMS.query]: '附件', [PARAMS.cursor]: 'c1' }],
+      [1, { [PARAMS.query]: '附件' }],
+    ] as const) {
+      const rawBody = pick(calls, index).init?.body
+      if (typeof rawBody !== 'string') throw new Error(`期望请求体是字符串，实得 ${typeof rawBody}`)
+      expect(JSON.parse(rawBody)).toEqual(expected)
+    }
+  })
+
+  it('值形状不对时落「通道回的值形状不对」，不当成空结果', async () => {
+    vi.stubGlobal('fetch', async () => envelope({ titleHits: [] }))
+    await expect(createHttpRemote().search({ scope: 'trash', query: '附件' })).resolves.toEqual({
+      ok: false,
+      failure: { code: 'client/unknown', message: CHANNEL_SHAPE_MESSAGE },
+    })
+  })
+
+  it('预览两段同样按 scope 选段名；请求体只有寻址键与消息下标', async () => {
+    const calls: Array<{ path: string; init?: RequestInit }> = []
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      calls.push({ path, init })
+      return envelope(SEARCH_PREVIEW)
+    })
+    await expect(createHttpRemote().searchPreview({ scope: 'trash', query: '附件', rowId: 'r1', messageIndex: 2 }))
+      .resolves.toMatchObject({ ok: true })
+    await expect(createHttpRemote().searchPreview({ scope: 'archive', query: '附件', rowId: 's1', messageIndex: 0 }))
+      .resolves.toMatchObject({ ok: true })
+    expect(pick(calls, 0).path).toBe(`${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.searchPreview.path}`)
+    expect(pick(calls, 1).path).toBe(`${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.archiveSearchPreview.path}`)
+    const body = pick(calls, 0).init?.body
+    if (typeof body !== 'string') throw new Error(`期望请求体是字符串，实得 ${typeof body}`)
+    expect(JSON.parse(body)).toEqual({
+      [PARAMS.query]: '附件',
+      [PARAMS.rowId]: 'r1',
+      [PARAMS.messageIndex]: 2,
+    })
+  })
+
+  it('检索的失败信封原样落地（码与原文都不丢）', async () => {
+    vi.stubGlobal('fetch', async () =>
+      new Response(JSON.stringify({ ok: false, error: { code: 'sessiondelete/io', message: '归档日志读不出' } }),
+        { headers: { 'content-type': 'application/json' } }))
+    await expect(createHttpRemote().search({ scope: 'archive', query: '附件' })).resolves.toEqual({
+      ok: false,
+      failure: { code: 'sessiondelete/io', message: '归档日志读不出' },
+    })
   })
 })

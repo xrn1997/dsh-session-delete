@@ -34,7 +34,8 @@ export interface AgentCtxLike {
   effect?(execute: () => () => unknown, label?: string): unknown
 }
 
-/** 一次捕获交回的句柄表：按会话 id `dispose`。没捕到 / 已经 dispose 过都是 no-op；dispose 本身的失败**原样抛出**（`evictLive` 折成 `unknown`，不通告）。 */
+/** 一次捕获交回的句柄表：按会话 id `dispose`。没捕到 / 已经 dispose 过都是 no-op；dispose 本身的失败**原样抛出**，
+ *  由 `evictLive` 记一条诊断；**会话是否已离场只看 live store**，不拿 agent 收尾的成败去改写在场三态。 */
 export interface AgentHandleStore {
   dispose(sessionId: string): Promise<void>
 }
@@ -115,8 +116,8 @@ export function captureAgentHandles(ctx: AgentCtxLike): AgentHandleStore {
             const id = handle?.agent?.id
             const dispose = handle?.dispose
             if (typeof id !== 'string' || id.length === 0 || typeof dispose !== 'function') return
-            // 必须带着接收者调用：宿主的 dispose 可能是类方法，摘下方法引用再裸调会丢 `this`
-            // （TypeError 会被 evictLive 折成 unknown、不通告 ⇒「删了但 agent 还活着」静默回归）。
+            // 必须带着接收者调用：宿主的 dispose 可能是类方法，摘下方法引用再裸调会丢 `this`。
+            // 失败只由 evictLive 记一条诊断、不改在场三态——丢 `this` 就成了「收尾没跑，却照旧通告已摘」的静默回归。
             handles.set(id, async () => { await dispose.call(handle) })
           }, () => undefined)
           return result

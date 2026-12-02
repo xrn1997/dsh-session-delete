@@ -13,6 +13,7 @@ import {
   type ArchiveDetailLike,
   type OneShotDeps,
   type RemoteOutcome,
+  type SearchPageLike,
   type SessionDeleteRemote,
   type TrashDetailLike,
 } from '../../../src/client/remote.js'
@@ -59,6 +60,9 @@ const ARCHIVE_DETAIL_FIXTURE: ArchiveDetailLike = {
   injectedCount: 0, blocks: [], olderCursor: null,
 }
 
+/** 检索缺省：空标题区、空正文页、已扫完（用例自己覆盖命中）。 */
+const SEARCH_PAGE_FIXTURE: SearchPageLike = { titleHits: [], bodyHits: [], cursor: null, scanned: 0, total: 0, skipped: [] }
+
 /** 缺省实现：安静成功，每个方法都交通道的落地面；`applyOutcomes` 的逐条回执仍由 `outcomes.ts`
  *  组装（那一层是批量接口的判据，住回执自己的家），假件只把它包进成功信封。 */
 const DEFAULTS: SessionDeleteRemote = {
@@ -75,6 +79,11 @@ const DEFAULTS: SessionDeleteRemote = {
   archiveList: async () => remoteOk({ available: true, rows: [], totalBytes: 0, missingSizeCount: 0 }),
   archiveDetail: async () => remoteOk(ARCHIVE_DETAIL_FIXTURE),
   applyOutcomes: async (action, ids) => remoteOk(outcomes(action, ids)),
+  search: async () => remoteOk(SEARCH_PAGE_FIXTURE),
+  searchPreview: async (input) => remoteOk({
+    groupId: input.rowId, rowId: input.rowId, hitIndex: 0, hitCount: 1,
+    previousHitMessageIndex: null, nextHitMessageIndex: null, messages: [],
+  }),
   emptyTrash: async () => remoteOk({ removed: 0, freedBytes: 0 }),
   progress: async () => remoteOk<WriteProgressWire>({ status: 'idle' }),
 }
@@ -107,6 +116,8 @@ export function createFakeRemote(over: Partial<FakeRemote> = {}): FakeRemote {
       DEFAULTS.archiveDetail(sessionId, before, rootSessionId)),
     applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) =>
       DEFAULTS.applyOutcomes(action, ids)),
+    search: vi.fn(async (input: Parameters<SessionDeleteRemote['search']>[0]) => DEFAULTS.search(input)),
+    searchPreview: vi.fn(async (input: Parameters<SessionDeleteRemote['searchPreview']>[0]) => DEFAULTS.searchPreview(input)),
     emptyTrash: vi.fn(async () => DEFAULTS.emptyTrash()),
     progress: vi.fn(async () => DEFAULTS.progress()),
   }

@@ -4,9 +4,10 @@
  *
  * **保留下来的行为**（官方"用户真的依赖"的那几条，`references/practices.md` 点名了 Modal 的焦点与
  * Escape）：`role="dialog"` + `aria-modal` + `aria-label`（标题即是可及名）、蒙层点击关闭、
- * Escape 关闭、Tab 在框内循环、打开时把焦点送进框（首个 `[data-modal-autofocus]`，没有就首个可聚焦
- * 元素，再没有就框本体）、关闭后把焦点还给打开它的那个元素、自动焦点不留焦点环
- * （`data-dsh-automatic-focus`，宿主主题读它来抑制 outline——键盘导航或 blur 即恢复）。
+ * Escape 关闭、Tab 在框内循环、打开时把焦点送进框（首个 `[data-modal-autofocus]`；标记了却不可聚焦、
+ * 或没有标记，就首个可聚焦元素，再没有就框本体）、关闭后把焦点还给打开它的那个元素、自动焦点不留焦点环
+ * （`data-dsh-automatic-focus`，宿主主题读它来抑制 outline——键盘导航或 blur 即恢复）；标题用 `h1`
+ * （模态是 top layer 里作用域的第一枚标题，指南 `dialog`）。
  *
  * **砍掉的**（本插件用不到，砍掉是为了不摊开官方整个 Modal API）：
  * - `description` / `headless` / `className` / `contentClassName` / `onKeyDownCapture` /
@@ -29,6 +30,16 @@ const FOCUSABLE =
 
 /** 这些键一旦按下就不再是"自动焦点"，焦点环恢复正常。 */
 const NAVIGATION_KEYS = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'])
+
+/**
+ * 初始焦点：显式标记优先，但**标记了却不可聚焦**（例如忙碌档置灰的取消键）时退回首个可聚焦元素。
+ * 否则 `focus()` 落在禁用按钮上是空操作，框里一个焦点都没有。
+ */
+function initialFocusOf(element: HTMLElement): HTMLElement {
+  const marked = element.querySelector<HTMLElement>('[data-modal-autofocus]')
+  const usable = marked !== null && marked.matches(FOCUSABLE) ? marked : null
+  return usable ?? element.querySelector<HTMLElement>(FOCUSABLE) ?? element
+}
 
 /** 自动聚焦不留环：宿主主题按 `data-dsh-automatic-focus` 抑制 outline，键盘导航或失焦即摘掉。 */
 function focusWithoutRing(element: HTMLElement): void {
@@ -58,9 +69,7 @@ function useModalLayer(dialog: RefObject<HTMLDivElement>, open: boolean, onClose
     if (!open || element === null) return
     const doc = element.ownerDocument
     const previous = doc.activeElement
-    const initial = element.querySelector<HTMLElement>('[data-modal-autofocus]') ??
-      element.querySelector<HTMLElement>(FOCUSABLE) ??
-      element
+    const initial = initialFocusOf(element)
     if (!element.contains(doc.activeElement)) focusWithoutRing(initial)
     const keydown = (event: KeyboardEvent): void => {
       if (
@@ -132,7 +141,9 @@ export function Modal({ open, onClose, title, closeLabel, footer, busy, children
       >
         <div className="sd-modal-content">
           <div className="sd-modal-header">
-            <h2 className="sd-modal-title">{title}</h2>
+            {/* 模态主标题用 h1：它是 top layer 里作用域的第一枚标题（指南 `dialog` 的
+                「level-1 heading for the main heading in modal dialogs」）。字号由类名压住，不随层级变。 */}
+            <h1 className="sd-modal-title">{title}</h1>
             <button
               type="button"
               className="sd-modal-close"

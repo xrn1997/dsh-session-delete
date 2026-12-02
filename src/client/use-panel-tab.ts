@@ -22,6 +22,7 @@ import { useListSelection, type ListSelection } from './use-list-selection.js'
 export type PanelTabDeps = Pick<
   SessionDeleteRemote,
   'list' | 'detail' | 'applyOutcomes' | 'emptyTrash' | 'archiveList' | 'archiveDetail' | 'progress'
+  | 'search' | 'searchPreview'
 >
 
 /** 清单读数对视图的**共用两格**：行与「重读在飞」。空/缺/失败由各档视图按自己的状态选卡片。 */

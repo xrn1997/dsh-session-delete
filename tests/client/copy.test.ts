@@ -588,3 +588,73 @@ describe('拖放删除文案键', () => {
     expect(dicts.en['drop.deleting']).toBe('Moving to trash…')
   })
 })
+
+describe('检索与详情跳转文案键', () => {
+  const SEARCH_KEYS = [
+    'search.placeholder',
+    'search.clear',
+    'search.summary',
+    'search.titleSection',
+    'search.bodySection',
+    'search.tag.title',
+    'search.tag.child',
+    'search.hit.count',
+    'search.loading',
+    'search.results.label',
+    'search.scanning',
+    'search.loadMore',
+    'search.skipped',
+    'search.skipped.withReasons',
+    'search.skipped.unreadable',
+    'search.skipped.tooLarge',
+    'search.empty.title',
+    'search.empty.hint',
+    'search.failed',
+    'search.listNotReady',
+    'search.preview.position',
+    'search.preview.prev',
+    'search.preview.next',
+    'search.preview.openDetail',
+    'search.preview.fromChild',
+    'search.preview.truncated',
+    'search.preview.restore',
+    'search.preview.unarchive',
+    'search.preview.moveToTrash',
+    'search.preview.purge',
+    'search.preview.roleUser',
+    'search.preview.roleAssistant',
+    'toast.close',
+    'detail.jump.missing',
+  ] as const
+
+  it('en 逐键镜像：不是键名、不带中文或中文括号，占位符插得进去', () => {
+    const service = fakeLocale()
+    createTranslate(contextWith(service))
+    const [, dicts] = service.register.mock.calls[0] as [
+      string,
+      { zh: Record<string, string>; en: Record<string, string> },
+    ]
+    const en: Translate = (key, params) => {
+      const template = must(dicts.en[key], `en 字典里的键 ${key}`)
+      return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+        params !== undefined && name in params ? String(params[name]) : match,
+      )
+    }
+
+    expect(Object.keys(dicts.en).sort()).toEqual(Object.keys(dicts.zh).sort())
+    for (const key of SEARCH_KEYS) {
+      expect(dicts.en[key], key).toBeDefined()
+      expect(dicts.en[key], key).not.toBe(key)
+      expect(dicts.en[key], key).not.toMatch(/[\u4e00-\u9fff（）]/)
+    }
+    expect(zhTranslate('search.skipped.withReasons', { count: 2, reasons: '读不出日志 1 · 日志太大 1' })).toBe(
+      '2 个会话未参与检索（读不出日志 1 · 日志太大 1）',
+    )
+    expect(en('search.skipped.withReasons', { count: 2, reasons: 'log unreadable 1 · log too large 1' })).toBe(
+      '2 sessions were not searched (log unreadable 1 · log too large 1)',
+    )
+    // 提示条右侧另挂「加载更早」按钮，文案内不重复按钮文本。
+    expect(zhTranslate('detail.jump.missing')).toBe('命中在更早一页')
+    expect(en('detail.jump.missing')).toBe('Match is on an earlier page')
+  })
+})

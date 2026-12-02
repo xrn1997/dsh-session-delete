@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { withoutComments } from './support/comments.js'
 
 function readSource(path: string): string {
   return readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8')
@@ -25,6 +26,21 @@ describe('layout.css', () => {
     expect(css).toMatch(/\.sd-session-row\s+\.sd-icon-btn:disabled/)
     expect(css).toMatch(/\.sd-session-group-row\s+\.sd-group-chevron/)
     expect(css).not.toMatch(/data-dsh-session-delete="(trash|archive)-(row|group-row)"/)
+  })
+
+  it('工具行里的图标钮常亮，多选按下态走分段同一对 token', () => {
+    // `.sd-icon-btn` 基础 0.55 是给清单行「悬停提亮」的；工具行没有行级 hover，必须常亮。
+    expect(css).toMatch(/\.sd-toolbar \.sd-icon-btn\s*\{[^}]*opacity:\s*1/)
+    const pressed = /\.sd-toolbar \.sd-icon-btn\[aria-pressed='true'\]\s*\{[^}]*\}/.exec(withoutComments(css))?.[0] ?? ''
+    expect(pressed).toMatch(/background:\s*var\(--sd-button-ghost-active-fill\)/)
+    expect(pressed).toMatch(/color:\s*var\(--dsw-alias-brand-primary\)/)
+  })
+
+  it('工具行图标钮禁用态与旧文字钮同档：压暗且不可点', () => {
+    // 「常亮」规则压掉了基础 0.55，禁用态必须另有规则，否则空清单的两颗开关看起来可点。
+    const body = /\.sd-toolbar \.sd-icon-btn:disabled\s*\{[^}]*\}/.exec(withoutComments(css))?.[0] ?? ''
+    expect(body).toMatch(/opacity:\s*0\.4/)
+    expect(body).toMatch(/cursor:\s*not-allowed/)
   })
 
   it('图标按钮与分段控件都有可见键盘焦点环', () => {
@@ -115,6 +131,27 @@ describe('layout.css', () => {
   it('刻度的悬停档与选中档分开：悬停次级色、选中主色', () => {
     expect(css).toMatch(/\.sd-prompt-mark:hover::before\s*\{[^}]*--sd-label-tertiary/)
     expect(css).toMatch(/\.sd-prompt-mark\[aria-current="true"\]::before\s*\{[^}]*label-primary/)
+  })
+
+  it('检索框收掉原生清除钮：两条声明一起写', () => {
+    // 判据住 `search-box.tsx` 文件头；元素上的契约归 `tests/client/search-box.test.tsx` 按角色钉。
+    // 这里只钉规则本身：两条声明一条都不能少；先剥注释再找，注释掉的规则不算数。
+    const body = /\.sd-search-input::-webkit-search-cancel-button\s*\{[^}]*\}/.exec(withoutComments(css))?.[0] ?? ''
+    expect(body).toMatch(/display:\s*none/)
+    expect(body).toMatch(/-webkit-appearance:\s*none/)
+  })
+
+  it('检索结果摘录行先重置 font 再写 12px / 17px，不被 inherit 冲掉', () => {
+    const body = /\.sd-search-snippet\s*\{[^}]*\}/.exec(withoutComments(css))?.[0] ?? ''
+    const inheritAt = body.indexOf('font: inherit;')
+    const sizeAt = body.indexOf('font-size: 12px;')
+    const lineHeightAt = body.indexOf('line-height: 17px;')
+    expect(sizeAt).toBeGreaterThan(-1)
+    expect(lineHeightAt).toBeGreaterThan(-1)
+    if (inheritAt >= 0) {
+      expect(inheritAt).toBeLessThan(sizeAt)
+      expect(inheritAt).toBeLessThan(lineHeightAt)
+    }
   })
 
   it('styles.ts 把 layout.css 与另三份样式一起装进 <style>', () => {

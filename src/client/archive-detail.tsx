@@ -11,6 +11,7 @@ import {
   SessionDetail,
   timeText,
   type DetailInfoRow,
+  type DetailJump,
   type DetailNav,
 } from './session-detail.js'
 import type { DetailFrame } from './use-detail-frame.js'
@@ -23,6 +24,11 @@ export interface ArchiveDetailProps {
   detailNav: DetailNav
   onRetry: () => void
   onBack: () => void
+  /** 检索跳转目标（命中块的时间与查询串）：给了就对齐到命中块（只对齐、不画落地框）。 */
+  jump?: DetailJump | undefined
+  onJumpDone?: (() => void) | undefined
+  /** 详情头的一条明确提示（例：还原孩子视图时那一层已经不在）。 */
+  notice?: string | null
   t: Translate
 }
 
@@ -33,6 +39,9 @@ export function ArchiveDetail({
   detailNav,
   onRetry,
   onBack,
+  jump,
+  onJumpDone,
+  notice,
   t,
 }: ArchiveDetailProps) {
   const { state } = frame
@@ -83,6 +92,9 @@ export function ArchiveDetail({
       onRetry={onRetry}
       onBack={onBack}
       detailNav={detailNav}
+      {...(jump === undefined ? {} : { jump })}
+      {...(onJumpDone === undefined ? {} : { onJumpDone })}
+      {...(notice === undefined ? {} : { notice })}
       t={t}
     />
   )

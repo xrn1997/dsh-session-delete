@@ -48,7 +48,7 @@ describe('connection exact Fetch 路由 · 注册', () => {
     const { deps } = createFakeDeps()
     const harness = makeService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(deps))
-    expect(harness.routes.size).toBe(15)
+    expect(harness.routes.size).toBe(19)
     const expected: Array<[string, 'GET' | 'POST']> = [
       ['/list', 'GET'],
       ['/ping', 'GET'],
@@ -65,6 +65,10 @@ describe('connection exact Fetch 路由 · 注册', () => {
       ['/archive-list', 'GET'],
       ['/archive-detail', 'POST'],
       ['/progress', 'GET'],
+      ['/search', 'POST'],
+      ['/archive-search', 'POST'],
+      ['/search-preview', 'POST'],
+      ['/archive-search-preview', 'POST'],
     ]
     for (const [segment, method] of expected) {
       const route = routeAt(harness, segment)

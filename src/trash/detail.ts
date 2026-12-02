@@ -30,6 +30,7 @@ import type {
 import { MAX_SESSION_LOG_BYTES, pickSessionLog, readWholeSessionLog, walkSessionLog, type SessionRecord } from '../log/session-log.js'
 import { descriptorLabelOf, displayNameOfLog } from './display-name.js'
 import { attachmentsInContent } from './attachments.js'
+import { contentText } from './content-text.js'
 import { visibleGroups } from './groups.js'
 import { summarizeSubagents, SUBAGENT_SUMMARY_LIMIT } from './subagent-summary.js'
 import { trashEmpty, verbError } from '../errors.js'
@@ -79,17 +80,6 @@ interface ContentPart {
   type?: string
   text?: string
   name?: string
-}
-
-/** 一条记录里那些 `content[]` 段的文字拼起来（`\n` 分隔；非 text 段一律不参与）。 */
-function textOf(content: unknown): string {
-  if (!Array.isArray(content)) return ''
-  // 过线 JSON 的数组元素可能是 null（镜像说 `ContentPart`，运行时未必）：按真实形状声明后，下面的 `part?.` 才是必要的。
-  return (content as Array<ContentPart | null>)
-    .filter((part): part is ContentPart & { text: string } => part?.type === 'text' && typeof part.text === 'string')
-    .map((part) => part.text)
-    .join('\n')
-    .trim()
 }
 
 /** 一条记录的 `content[]` 里的附件块，映射成线上读数（形状只映射，不改判据——闸在 `attachmentsInContent` 里）。 */
@@ -392,7 +382,7 @@ export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?:
           const source = (data.source ?? {}) as Record<string, unknown>
           // `source.kind` 原样过线（缺席就是空串），标签由界面映射：这里不自造哨兵值。
           const sourceKind = typeof source.kind === 'string' ? source.kind : ''
-          const text = textOf(data.content)
+          const text = contentText(data.content)
           const attachments = attachmentWires(data.content)
           if (sourceKind === 'user') {
             const block = textBlock('user', time, text, attachments, limits.perBlockChars)
@@ -465,17 +455,17 @@ export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?:
           const message = (data.message ?? {}) as Record<string, unknown>
           const callId = typeof message.toolCallId === 'string' ? message.toolCallId : ''
           if (callId === '') return
-          page.result(callId, textOf(message.content), message.isError === true, attachmentWires(message.content))
+          page.result(callId, contentText(message.content), message.isError === true, attachmentWires(message.content))
           return
         }
         case 'system/message': {
           const message = (data.message ?? {}) as Record<string, unknown>
-          const block = textBlock('system', time, textOf(message.content), attachmentWires(message.content), limits.perBlockChars)
+          const block = textBlock('system', time, contentText(message.content), attachmentWires(message.content), limits.perBlockChars)
           if (block !== undefined) page.add(block)
           return
         }
         case 'compaction/summary': {
-          const block = textBlock('compaction', time, textOf(data.summary), [], limits.perBlockChars)
+          const block = textBlock('compaction', time, contentText(data.summary), [], limits.perBlockChars)
           if (block !== undefined) page.add(block)
           return
         }

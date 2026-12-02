@@ -14,6 +14,8 @@ import { reportOrphans, loadOrphanGroups } from '../verbs/orphan-subagents.js'
 import { readWriteProgress } from '../verbs/write-progress.js'
 import { readTrashDetail } from '../trash/detail.js'
 import { readArchiveDetail } from '../trash/archive-detail.js'
+import { runArchivePreview, runArchiveSearch, runSearch, runSearchPreview } from '../verbs/search.js'
+import { searchBodyOf, searchPreviewBodyOf } from './search.js'
 import { cleanOrphanImageAttachments } from '../trash/attachments.js'
 import { cleanProjectionCacheOrphans, reportProjectionCacheOrphans } from '../trash/projection-cache.js'
 import { readAttachmentResponse } from './attachment.js'
@@ -32,6 +34,8 @@ const BODY_KIND = {
   entry: 'json',
   apply: 'json',
   sessionId: 'json',
+  search: 'json',
+  searchPreview: 'json',
 } as const satisfies Record<RouteBody, BodyKind>
 
 /** 读的是 wire 那一格（`ROUTES.x.body`）：无字段与查询串段不读，带 JSON 字段的段读一次。 */
@@ -216,7 +220,7 @@ function parseBody<G extends BodyGroup>(body: JsonBody, group: G): ParsedBody<G>
   return fields as ParsedBody<G>
 }
 
-/** 描述里的一个字段读成它的值：五种种类各一句 400 原文，原文只住这一处。 */
+/** 描述里的一个字段读成它的值：六种种类各一句 400 原文，原文只住这一处。 */
 function readField(body: JsonBody, field: string, kind: BodyFieldKind): unknown {
   const value = body?.[field]
   switch (kind) {
@@ -234,6 +238,11 @@ function readField(body: JsonBody, field: string, kind: BodyFieldKind): unknown 
     case 'optionalCursor':
       // 缺省 = 不带这格；给了就必须是非负整数（负数、小数、字符串都算请求不对）。
       if (value === undefined) return undefined
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+        throw routeError('bad-request', 400, `请求体字段 ${field} 需是非负整数`)
+      }
+      return value
+    case 'requiredNumber':
       if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
         throw routeError('bad-request', 400, `请求体字段 ${field} 需是非负整数`)
       }
@@ -364,6 +373,44 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // `session-trash/` 的那一格清册里还没有行，只按 raw 索引清会留下点不开的目录。
     // 批的驱动序（计划 → 一次批一扫 → 执行 → 批尾）归 `verbs/empty-batch.ts`：路由只声明怎么处理。
     run: async (deps, _body, read) => await runEmptyBatch(deps, await read.rows()),
+  }),
+  // 检索的四行按**语料**分行：读面是静态声明（不是运行期按 scope 分叉），归档两行不碰回收站清册。
+  search: defineRoute('search', {
+    slice: 'core',
+    // 纯读：检索不写任何字节。`read: 'raw'`——`list()` 会先对账（写清册），pure 读顺手对账等于把写动作带到链外
+    // （判据住 `src/trash/ledger.ts` 头注，与 `/orphans`、`/detail` 同一条纪律）。
+    purity: 'pure',
+    read: 'raw',
+    response: 'json',
+    run: async (deps, body, read) => runSearch(deps, searchBodyOf(parseBody(body, BODY_GROUPS.search)), await read.rows()),
+  }),
+  archiveSearch: defineRoute('archiveSearch', {
+    slice: 'core',
+    // 纯读：语料是「归档集 ∩ 会话」、读面是宿主 `readSession`，**不需要**回收站清册（`read:'none'`）。
+    purity: 'pure',
+    read: 'none',
+    response: 'json',
+    run: async (deps, body) => runArchiveSearch(deps, searchBodyOf(parseBody(body, BODY_GROUPS.search))),
+  }),
+  searchPreview: defineRoute('searchPreview', {
+    slice: 'core',
+    // 纯读：取一条会话的命中窗口，同样零写入。寻址只认清册行（`rowId` 先对 raw 行查），外部输入进不了文件系统。
+    purity: 'pure',
+    read: 'raw',
+    response: 'json',
+    run: async (deps, body, read) => runSearchPreview(
+      deps,
+      searchPreviewBodyOf(parseBody(body, BODY_GROUPS.searchPreview)),
+      await read.rows(),
+    ),
+  }),
+  archiveSearchPreview: defineRoute('archiveSearchPreview', {
+    slice: 'core',
+    // 纯读：归档档命中窗口，只认归档集成员；不读回收站清册（`read:'none'`）。
+    purity: 'pure',
+    read: 'none',
+    response: 'json',
+    run: async (deps, body) => runArchivePreview(deps, searchPreviewBodyOf(parseBody(body, BODY_GROUPS.searchPreview))),
   }),
   progress: defineRoute('progress', {
     slice: 'core',

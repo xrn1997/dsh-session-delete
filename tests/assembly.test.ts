@@ -627,9 +627,10 @@ describe('宿主服务层端口的接线', () => {
   it('evictLive：经 ctx.get(\'sessions\') 拿 live store，liveEntryFor(session).detach() 摘掉即 evicted', async () => {
     const detached: string[] = []
     const session = { id: 's1' }
+    let live = true
     const store = {
-      get: (id: string) => (id === 's1' ? session : undefined),
-      liveEntryFor: (s: unknown) => ({ detach: () => { detached.push((s as { id: string }).id) } }),
+      get: (id: string) => (id === 's1' && live ? session : undefined),
+      liveEntryFor: (s: unknown) => ({ detach: () => { live = false; detached.push((s as { id: string }).id) } }),
     }
     const { ctx, calls } = makeEnv({ sessions: store })
     expect(await createHostPort(ctx).evictLive('s1')).toBe('evicted')
@@ -646,9 +647,10 @@ describe('宿主服务层端口的接线', () => {
     const handle = { agent: { id: 's1' }, dispose: async () => { disposed.push('s1') } }
     const agents = { resume: async () => handle, create: async () => handle }
     const session = { id: 's1' }
+    let live = true
     const sessions = {
-      get: (id: string) => (id === 's1' ? session : undefined),
-      liveEntryFor: () => ({ detach: () => { detached.push('s1') } }),
+      get: (id: string) => (id === 's1' && live ? session : undefined),
+      liveEntryFor: () => ({ detach: () => { live = false; detached.push('s1') } }),
     }
     const { ctx } = makeEnv({ agents, sessions })
     const port = createHostPort(ctx)
@@ -687,11 +689,13 @@ describe('宿主服务层端口的接线', () => {
         return Reflect.set(target, prop, value, receiver)
       },
     })
+    const live = new Set(['s1', 's2'])
     const sessions = {
-      get: (id: string) => ({ id }),
+      get: (id: string) => (live.has(id) ? { id } : undefined),
       liveEntryFor: (session: unknown) => ({
         detach: () => {
           const id = (session as { id: string }).id
+          live.delete(id)
           detached.push(id)
           events.push(`detach:${id}`)
         },
@@ -721,9 +725,10 @@ describe('宿主服务层端口的接线', () => {
     const disposed: string[] = []
     const handle = { agent: { id: 's1' }, dispose: async () => { disposed.push('s1') } }
     const service = { resume: async () => handle, create: async () => handle }
+    let live = true
     const sessions = {
-      get: (id: string) => (id === 's1' ? { id: 's1' } : undefined),
-      liveEntryFor: () => ({ detach: () => { detached.push('s1') } }),
+      get: (id: string) => (id === 's1' && live ? { id: 's1' } : undefined),
+      liveEntryFor: () => ({ detach: () => { live = false; detached.push('s1') } }),
     }
     let late: ((ctx: { get(name: string): unknown }) => void) | undefined
     const { ctx } = makeEnv({ agents: undefined, sessions, inject: (_names, callback) => { late = callback } })
@@ -736,7 +741,7 @@ describe('宿主服务层端口的接线', () => {
     expect(disposed).toEqual(['s1'])
   })
 
-  it('evictLive：内存里本来就没有 ⇒ not-live；服务缺席/形状不符/detach 抛 ⇒ unknown，绝不抛', async () => {
+  it('evictLive：内存里本来就没有 ⇒ not-live；服务缺席/形状不符/liveEntryFor 或 detach 抛 ⇒ unknown，绝不抛', async () => {
     const gone = { get: () => undefined, liveEntryFor: () => ({ detach: () => {} }) }
     expect(await createHostPort(makeEnv({ sessions: gone }).ctx).evictLive('s1')).toBe('not-live')
 
@@ -752,6 +757,76 @@ describe('宿主服务层端口的接线', () => {
       liveEntryFor: () => { throw new Error('session "s1" is not live in this store') },
     }
     expect(await createHostPort(makeEnv({ sessions: throwing }).ctx).evictLive('s1')).toBe('unknown')
+
+    // 摘除动作本身抛错也只落 unknown：catch-all 的「绝不抛」不靠调用点补 catch。
+    const detachThrows = {
+      get: () => ({ id: 's1' }),
+      liveEntryFor: () => ({ detach: () => { throw new Error('detach failed') } }),
+    }
+    expect(await createHostPort(makeEnv({ sessions: detachThrows }).ctx).evictLive('s1')).toBe('unknown')
+  })
+
+  // 会话已不在 live store（not-live）时，agent 的切换只是收尾：handle.dispose 失败不能把
+  // 「宿主列表已经没有它」翻成 unknown——那样 memberGone 会跳过通告，冷会话那一行就留在客户端。
+  it('evictLive：not-live 的 agent dispose 失败仍是 not-live（列表已无 session）', async () => {
+    const attempted: string[] = []
+    const handle = { agent: { id: 's1' }, dispose: async () => { attempted.push('s1'); throw new Error('close ENOENT') } }
+    const agents = { resume: async () => handle, create: async () => handle }
+    const sessions = { get: () => undefined, liveEntryFor: () => ({ detach: () => {} }) }
+    const { ctx } = makeEnv({ agents, sessions })
+    const port = createHostPort(ctx)
+    await agents.resume()
+    expect(await port.evictLive('s1')).toBe('not-live')
+    // 失败不等于不跑：捕获到的 agent 仍要被关一次，只是成败不进三态。
+    expect(attempted).toEqual(['s1'])
+  })
+
+  // not-live 只是「第一次读时 store 没有它」；dispose 期间一个并发 resume 可能把它重新挂回。
+  // 复读看见同 id 就只剩 unknown——通告 removed 会删掉一条真实存在的会话。
+  it('evictLive：not-live 路径 dispose 后 store 又出现同 id ⇒ unknown', async () => {
+    const attempted: string[] = []
+    const handle = { agent: { id: 's1' }, dispose: async () => { attempted.push('s1') } }
+    const agents = { resume: async () => handle, create: async () => handle }
+    let reads = 0
+    const sessions = {
+      get: () => {
+        reads += 1
+        return reads === 1 ? undefined : { id: 's1' }
+      },
+      liveEntryFor: () => ({ detach: () => {} }),
+    }
+    const { ctx } = makeEnv({ agents, sessions })
+    const port = createHostPort(ctx)
+    await agents.resume()
+    expect(await port.evictLive('s1')).toBe('unknown')
+    expect(attempted).toEqual(['s1'])
+    expect(reads).toBe(2)
+  })
+
+  // detach 已把 session 从 store 摘掉后，agent dispose 的失败也不改变「列表已干净」；
+  // 但若 store 里又出现了同 id（延迟摘除/并发重新进入），仍必须判 unknown。
+  it('evictLive：detach 后 agent dispose 失败仍 evicted；store 仍有同 id 则 unknown', async () => {
+    const attempted: string[] = []
+    const handle = { agent: { id: 's1' }, dispose: async () => { attempted.push('s1'); throw new Error('close ENOENT') } }
+    const agents = { resume: async () => handle, create: async () => handle }
+    let live = true
+    const sessions = {
+      get: () => (live ? { id: 's1' } : undefined),
+      liveEntryFor: () => ({ detach: () => { live = false } }),
+    }
+    const { ctx } = makeEnv({ agents, sessions })
+    const port = createHostPort(ctx)
+    await agents.resume()
+    expect(await port.evictLive('s1')).toBe('evicted')
+    expect(attempted).toEqual(['s1'])
+
+    // 延迟摘除的宿主：detach 没有真的删 store；即使 dispose 成功也不能通告。
+    const deferred = {
+      get: () => ({ id: 's1' }),
+      liveEntryFor: () => ({ detach: () => {} }),
+    }
+    const { ctx: deferredCtx } = makeEnv({ sessions: deferred })
+    expect(await createHostPort(deferredCtx).evictLive('s1')).toBe('unknown')
   })
 
   // 通告走宿主**自己声明的转发事件**（`dsh-api-remotes` 的 API_REMOTE_FORWARDED_EVENTS 里有

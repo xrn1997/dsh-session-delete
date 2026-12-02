@@ -1,6 +1,10 @@
 /**
  * 回收站与维护卡各确认框共用的**一个壳**：`Modal` + 标题 + 关闭钮 + 「取消（描边） / 确认（主按钮）」页脚。
  * 共用的只有页脚与关框规则（在飞时取消与关闭都按住），业务面各框自持；裁决见 ADR-0052。
+ *
+ * **初始焦点在取消上**（`data-modal-autofocus`）：这些框全是危险动作（彻底删除 / 清空回收站 /
+ * 孤儿清理），指南 `dialog` 要求破坏性确认把自动焦点给安全动作；不给标记的话 `Modal` 会落到
+ * 首个可聚焦元素——header 那颗关闭钮，而忙碌档里它正是 `aria-disabled` 的死键。
  */
 import { useCallback, type ReactNode } from 'react'
 import { BULK_DANGER } from './trash-view.js'
@@ -49,7 +53,7 @@ export function ConfirmDialog({
       busy={busy}
       footer={
         <>
-          <Button variant="outline" disabled={closeDisabled} onClick={close}>
+          <Button variant="outline" disabled={closeDisabled} onClick={close} data-modal-autofocus="">
             {cancelLabel}
           </Button>
           <Button

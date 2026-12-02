@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { RefObject } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ArchiveFooter, ArchiveList } from '../../src/client/archive-pane.js'
+import { ARCHIVE_TAB_ADAPTER, ArchiveFooter, ArchiveList } from '../../src/client/archive-pane.js'
 import { zhTranslate } from '../../src/client/copy.js'
 import { groupByProject } from '../../src/client/trash-view.js'
 import type { TrashNav } from '../../src/client/trash-nav.js'
@@ -174,5 +174,16 @@ describe('ArchiveList', () => {
       expect(warn).toHaveBeenCalledTimes(2)
     })
     expect(warn).toHaveBeenLastCalledWith(expect.stringContaining('归档写收尾异常'), expect.objectContaining({ message: 'row delete boom' }))
+  })
+})
+
+describe('ARCHIVE_TAB_ADAPTER', () => {
+  it('归档档组间顺序跟 projectRank，不跟 updatedAt', () => {
+    const rows: ArchiveRowWire[] = [
+      { sessionId: 'a1', projectDir: '--A--', title: 'a1', updatedAt: 900, updatedAtSource: 'prompt', subagent: false, projectRank: 1 },
+      { sessionId: 'b1', projectDir: '--B--', title: 'b1', updatedAt: 100, updatedAtSource: 'prompt', subagent: false, projectRank: 0 },
+    ]
+    expect(ARCHIVE_TAB_ADAPTER.groupsOf(rows, zhTranslate).map((group) => group.projectDir))
+      .toEqual(['--B--', '--A--'])
   })
 })

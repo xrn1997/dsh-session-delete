@@ -16,7 +16,7 @@ export const OFFICIAL_SESSION_DELETE_API_PREFIX = `/api${SESSION_DELETE_API_PREF
 
 /** 请求体线上形状：`none` 无字段、`query` 查询串，其余是 JSON 字段组（字段清单见 {@link BODY_GROUPS}）。
  *  Node 半按它决定是否预读 JSON；浏览器半只投影「有 JSON 字段即 POST」的配对事实。 */
-export type RouteBody = 'none' | 'query' | 'config' | 'entry' | 'apply' | 'sessionId'
+export type RouteBody = 'none' | 'query' | 'config' | 'entry' | 'apply' | 'sessionId' | 'search' | 'searchPreview'
 
 /** 段名表（相对前缀）。每项 `{ path, method, body }`：方法与请求体也是线上形状（ADR-0003），
  *  路由记录与浏览器半都从这里派生，不写第二份字面量。写动作统一走一段 `/apply`；
@@ -53,6 +53,14 @@ export const ROUTES = {
   archiveDetail: { path: '/archive-detail', method: 'POST', body: 'sessionId' },
   /** 纯读：在飞写入的进度快照（`idle` = 没写在飞）；写在飞时轮询也要立刻回，不进到达序链。 */
   progress: { path: '/progress', method: 'GET', body: 'none' },
+  /** 纯读：**回收站档**按查询串扫一页（标题命中首页给全 + 正文命中一页 + 续扫游标）。不建索引、不缓存、零写入。 */
+  search: { path: '/search', method: 'POST', body: 'search' },
+  /** 纯读：**归档档**按查询串扫一页；语料是「归档集 ∩ 会话」，读面是宿主 `readSession`，**不碰回收站清册**。 */
+  archiveSearch: { path: '/archive-search', method: 'POST', body: 'search' },
+  /** 纯读：回收站档一条正文命中的窗口（前邻 / 命中 / 后邻）与本会话命中序号 / 相邻命中下标。 */
+  searchPreview: { path: '/search-preview', method: 'POST', body: 'searchPreview' },
+  /** 纯读：归档档一条正文命中的窗口；每次重校验归档集成员（ADR-0061 寻址边界）。 */
+  archiveSearchPreview: { path: '/archive-search-preview', method: 'POST', body: 'searchPreview' },
 } as const
 
 /** 段名 → 那一段的路径；类型闸与运行期键集比对都跟着这张表走。 */
@@ -138,6 +146,8 @@ export type TrashRowWire = TrashEntryWire & {
   strandedBytes?: number
   /** 移入回收站时记下的工作区**已经不在账本里**（宿主的「删除工作区」只删注册、保留日志）。 */
   workspaceMissing?: boolean
+  /** 该行项目在**宿主工作区显示顺序**里的位置（0 起）；缺席 = 这个项目当前不在账本里（不拿 0 冒充）。 */
+  projectRank?: number
 }
 
 /** 单条详情里的一条附件读数；`attachmentId` 是附件库 sha256 键，也是附件段的寻址依据。 */
@@ -261,6 +271,8 @@ export interface ArchiveRowWire {
   sizeBytes?: number
   /** `origin:'subagent'`；行上要带「子代理」标签。 */
   subagent: boolean
+  /** 该行项目在**宿主工作区显示顺序**里的位置（0 起）；缺席 = 这个项目当前不在账本里（不拿 0 冒充）。 */
+  projectRank?: number
 }
 
 /** 归档清单：`sessionQuery` 缺席时显式 `{available:false}`（语料不可见），不是空列表也不是 `io`；
@@ -298,6 +310,96 @@ export interface ArchiveDetailWire extends SessionDetailWire {
   subagentsTotal?: number
   /** **全部**孩子里已知 `sizeBytes` 的合计；没有任何已知读数时缺席（不拿 0 冒充）。 */
   subagentsSizeBytes?: number
+}
+
+/* ── 检索（`/search` / `/archive-search` 与两个 preview 段）：两档形状同一份，语料由段名决定 ── */
+
+/** 检索范围名单：**唯一一处**（游标编码 / 解码与客户端选段都投影它，不各写一份字面量）。 */
+export const SEARCH_SCOPES = ['trash', 'archive'] as const
+
+/** 检索词上限（按**码点**）：请求面与检索框共用这一格，粘贴长文在输入框就收住，不把服务端 400 当提示。 */
+export const SEARCH_QUERY_MAX = 100
+
+/** 检索范围：两档的语料与读面各不相同（回收站读清册目录日志、归档读宿主 `readSession`）。 */
+export type SearchScopeWire = (typeof SEARCH_SCOPES)[number]
+
+/** 一处命中 = 一条**命中消息**（同一消息里出现多次算一处）。标题命中**没有消息位置**，不产生预览。 */
+interface SearchHitBaseWire {
+  /** 实际命中的行：回收站条目 id / 归档 sessionId。 */
+  readonly rowId: string
+  /** 结果行归属：回收站 = 组根条目 id（子会话命中并到父行）；归档 = sessionId。 */
+  readonly groupId: string
+  /** 已含省略号的摘录，长度有界。 */
+  readonly snippet: string
+  /** 摘录内的高亮区间，坐标是 **`snippet` 的 UTF-16 码元下标**（客户端可直接 slice）。 */
+  readonly ranges: readonly (readonly [number, number])[]
+  /** 命中来自组根的孩子（回收站档才有意义）。 */
+  readonly isChild: boolean
+}
+
+/** 判别式联合：标题命中没有 `role/time/messageIndex`（用哨兵值冒充会误导读取方——类型层就不给）。 */
+export type SearchHitWire = SearchHitBaseWire & (
+  | { readonly kind: 'title' }
+  | {
+      readonly kind: 'body'
+      readonly role: 'user' | 'assistant'
+      readonly time: number
+      readonly messageIndex: number
+    }
+)
+
+/** 命中的两个分支名字（消费者用这两个别名收窄，不在调用点各写一遍 `Extract<...>`）。 */
+export type SearchTitleHitWire = Extract<SearchHitWire, { readonly kind: 'title' }>
+export type SearchBodyHitWire = Extract<SearchHitWire, { readonly kind: 'body' }>
+
+/** 被跳过的会话：单位是**会话**（与 `scanned/total` 同单位），读不出或超上限——不算命中、也不算失败。 */
+export interface SearchSkippedWire {
+  /** 实际没参与检索的那条会话（回收站 = 条目 id，含孩子自己的条目 id；归档 = sessionId）。 */
+  readonly rowId: string
+  /** 结果行归属（回收站 = 组根条目 id；归档 = sessionId）：界面按它说「哪个结果行没被搜全」。 */
+  readonly groupId: string
+  readonly reason: 'unreadable' | 'too-large'
+}
+
+/** 检索的一页：标题命中只出首页；正文命中按游标续扫——游标为空即扫完。
+ *  两个区各自带**判别式收窄后的数组类型**：标题区不可能出现正文命中，消费者不必在调用点再筛一遍。 */
+export interface SearchPageWire {
+  readonly titleHits: readonly SearchTitleHitWire[]
+  readonly bodyHits: readonly SearchBodyHitWire[]
+  readonly cursor: string | null
+  readonly scanned: number
+  readonly total: number
+  readonly skipped: readonly SearchSkippedWire[]
+  /** 游标锚点行在分页期间消失（被恢复 / 删除）：只证明这一场扫描被迫收尾，不是「搜完了」。
+   *  客户端保留已得结果并给出重新检索入口，不把尾部会话静默当作没有（ADR-0074 决定 4）。 */
+  readonly incomplete?: true
+}
+
+/** 预览里的一条消息：命中消息是开窗文本，邻句是截断文本。 */
+export interface SearchPreviewMessageWire {
+  readonly messageIndex: number
+  readonly role: 'user' | 'assistant'
+  readonly time: number
+  readonly text: string
+  readonly truncated: boolean
+  readonly isHit: boolean
+  /** 只有命中消息非空，坐标是 `text` 的 UTF-16 码元下标。 */
+  readonly ranges: readonly (readonly [number, number])[]
+}
+
+/** 命中预览的值：至多三条（前邻 / 命中 / 后邻），命中为首尾时少一格。
+ *
+ *  `hitIndex/hitCount` 是**整条会话**内的命中序（不是搜索结果页已加载的那几条）；相邻命中用
+ *  `previous/nextHitMessageIndex` 指路——导航是会话域事实，客户端不必把「搜索结果页加载了几条」掺进来。
+ *  没有上一处 / 下一处时该格是 `null`（不是缺席：缺席与没有是两件事）。 */
+export interface SearchPreviewWire {
+  readonly groupId: string
+  readonly rowId: string
+  readonly hitIndex: number
+  readonly hitCount: number
+  readonly previousHitMessageIndex: number | null
+  readonly nextHitMessageIndex: number | null
+  readonly messages: readonly SearchPreviewMessageWire[]
 }
 
 /** 一次永久删除顺带或孤儿附件清理的附件读数（字段清单住 `ATTACHMENT_CLEANUP_SCHEMA`）。
@@ -371,6 +473,14 @@ export const PARAMS = {
   attachmentBytes: 'bytes',
   attachmentWidth: 'width',
   attachmentHeight: 'height',
+  /** 检索的查询串（浏览器半去抖后原样发来；Node 半归一后匹配）。 */
+  query: 'query',
+  /** 正文命中续扫游标：上一页回的 `cursor` 原样带回；缺省 = 首页。 */
+  cursor: 'cursor',
+  /** 命中预览的寻址键：命中所在行（回收站条目 id / 归档 sessionId）。 */
+  rowId: 'rowId',
+  /** 命中预览要取的那条消息在会话抽取序里的下标。 */
+  messageIndex: 'messageIndex',
 } as const
 
 /* ── 请求字段组：段名表 `body` 那一格的**内容**（ADR-0003 决定 6） ───────────────────
@@ -381,6 +491,7 @@ type ParsedByKind = {
   requiredString: string
   optionalString: string | undefined
   optionalCursor: number | undefined
+  requiredNumber: number
   action: ApplyAction
   idArray: string[]
 }
@@ -399,10 +510,25 @@ export const BODY_GROUPS = {
   entry: { [PARAMS.entryId]: 'requiredString', [PARAMS.before]: 'optionalCursor' },
   apply: { [PARAMS.action]: 'action', [PARAMS.ids]: 'idArray' },
   sessionId: { [PARAMS.sessionId]: 'requiredString', [PARAMS.before]: 'optionalCursor', [PARAMS.rootSessionId]: 'optionalString' },
+  /** 检索一页：查询串必填、游标缺省 = 首页；语料由**段名**（`/search` vs `/archive-search`）决定，不在请求体里再带一次范围。 */
+  search: {
+    [PARAMS.query]: 'requiredString',
+    [PARAMS.cursor]: 'optionalString',
+  },
+  /** 命中预览：寻址键 + 消息下标；语料同样由段名决定。 */
+  searchPreview: {
+    [PARAMS.query]: 'requiredString',
+    [PARAMS.rowId]: 'requiredString',
+    [PARAMS.messageIndex]: 'requiredNumber',
+  },
 } as const satisfies Record<RouteBody, BodyGroup>
 
 /** 描述 → 解析后的字段类型：描述与本型同源 ⇒ 解析手交回的字段，用法在类型层就对得上。 */
 export type ParsedBody<G extends BodyGroup> = { [K in keyof G]: ParsedByKind[G[K]] }
+
+/** 检索两段的请求字段（通用解析手交回的类型面）：语义校验住 `src/api/search.ts`，字段形状只住这里。 */
+export type SearchBodyFields = ParsedBody<typeof BODY_GROUPS.search>
+export type SearchPreviewBodyFields = ParsedBody<typeof BODY_GROUPS.searchPreview>
 
 /** 失败信封的线上形状：`code` 判别、`message` 上屏、`details` 可选结构化附带物（对齐官方 `rpcErrorSchema`）。
  *  没有附带物时整件缺席，不写空表。 */
@@ -539,6 +665,81 @@ function isStringArrayValue(value: unknown): boolean {
   return Array.isArray(value) && value.every(isStringValue)
 }
 
+/** 检索的一处高亮：`[start, end)` 的二元组，两个非负数且 start < end。 */
+function isSearchRangeValue(value: unknown): boolean {
+  return Array.isArray(value) && value.length === 2
+    && isFiniteNumberValue(value[0]) && isFiniteNumberValue(value[1])
+    && value[0] >= 0 && value[1] > value[0]
+}
+
+function isSearchRangesValue(value: unknown): boolean {
+  return Array.isArray(value) && value.every(isSearchRangeValue)
+}
+
+/** 命中两区的形状判据分开：标题区 / 正文区各自校自己那一支（不是「任意命中」都收）。 */
+function isSearchTitleHitValue(value: unknown): boolean {
+  if (!isRecordValue(value)) return false
+  return value.kind === 'title'
+    && isStringValue(value.rowId)
+    && isStringValue(value.groupId)
+    && isStringValue(value.snippet)
+    && isSearchRangesValue(value.ranges)
+    && isBooleanValue(value.isChild)
+}
+
+function isSearchBodyHitValue(value: unknown): boolean {
+  if (!isRecordValue(value)) return false
+  return value.kind === 'body'
+    && isStringValue(value.rowId)
+    && isStringValue(value.groupId)
+    && (value.role === 'user' || value.role === 'assistant')
+    && isFiniteNumberValue(value.time)
+    && isFiniteNumberValue(value.messageIndex)
+    && isStringValue(value.snippet)
+    && isSearchRangesValue(value.ranges)
+    && isBooleanValue(value.isChild)
+}
+
+function isSearchSkippedValue(value: unknown): boolean {
+  if (!isRecordValue(value)) return false
+  return isStringValue(value.rowId)
+    && isStringValue(value.groupId)
+    && (value.reason === 'unreadable' || value.reason === 'too-large')
+}
+
+function isSearchPageValue(value: unknown): boolean {
+  if (!isRecordValue(value)) return false
+  return Array.isArray(value.titleHits) && value.titleHits.every(isSearchTitleHitValue)
+    && Array.isArray(value.bodyHits) && value.bodyHits.every(isSearchBodyHitValue)
+    && (value.cursor === null || isStringValue(value.cursor))
+    && isFiniteNumberValue(value.scanned)
+    && isFiniteNumberValue(value.total)
+    && Array.isArray(value.skipped) && value.skipped.every(isSearchSkippedValue)
+    && (value.incomplete === undefined || value.incomplete === true)
+}
+
+function isSearchPreviewMessageValue(value: unknown): boolean {
+  if (!isRecordValue(value)) return false
+  return isFiniteNumberValue(value.messageIndex)
+    && (value.role === 'user' || value.role === 'assistant')
+    && isFiniteNumberValue(value.time)
+    && isStringValue(value.text)
+    && isBooleanValue(value.truncated)
+    && isBooleanValue(value.isHit)
+    && isSearchRangesValue(value.ranges)
+}
+
+function isSearchPreviewValue(value: unknown): boolean {
+  if (!isRecordValue(value)) return false
+  return isStringValue(value.groupId)
+    && isStringValue(value.rowId)
+    && isFiniteNumberValue(value.hitIndex)
+    && isFiniteNumberValue(value.hitCount)
+    && (value.previousHitMessageIndex === null || isFiniteNumberValue(value.previousHitMessageIndex))
+    && (value.nextHitMessageIndex === null || isFiniteNumberValue(value.nextHitMessageIndex))
+    && Array.isArray(value.messages) && value.messages.every(isSearchPreviewMessageValue)
+}
+
 /** 详情的一块附件（`TrashDetailAttachmentWire` 的必填三格 + 可选读数）。 */
 function isAttachmentValue(value: unknown): boolean {
   if (!isRecordValue(value)) return false
@@ -617,6 +818,7 @@ function isTrashRowFields(value: Record<string, unknown>): boolean {
     && isOptionalNumberValue(value.strandedSubagents)
     && isOptionalNumberValue(value.strandedBytes)
     && isOptionalBooleanValue(value.workspaceMissing)
+    && isOptionalNumberValue(value.projectRank)
 }
 
 /** 归档清单的一行（`ArchiveRowWire`）：大小 / 时间可缺席，挑剔的只是必填那几格。 */
@@ -629,6 +831,7 @@ function isArchiveRowFields(value: Record<string, unknown>): boolean {
     && (value.updatedAtSource === undefined || value.updatedAtSource === 'prompt' || value.updatedAtSource === 'created')
     && isOptionalNumberValue(value.sizeBytes)
     && isBooleanValue(value.subagent)
+    && isOptionalNumberValue(value.projectRank)
 }
 
 /** 归档详情里的只读子会话行（`ArchiveSubagentWire`）。 */
@@ -780,4 +983,8 @@ export const WIRE_VALUE_GUARDS: Record<JsonRouteName, WireValueGuard> = {
     && isOptionalNumberValue(value.subagentsTotal)
     && isOptionalNumberValue(value.subagentsSizeBytes),
   progress: isWriteProgressWire,
+  search: isSearchPageValue,
+  archiveSearch: isSearchPageValue,
+  searchPreview: isSearchPreviewValue,
+  archiveSearchPreview: isSearchPreviewValue,
 }

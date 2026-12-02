@@ -20,7 +20,8 @@ interface TestRow {
 }
 
 const row = (id: string, projectDir: string, at: number): TestRow => ({ id, projectDir, at })
-/** 两个项目：A 里 a1/a2（a2 最新）、B 里 b1 ⇒ 屏幕顺序 a2, a1, b1。 */
+/** 两个项目：A 里 a1/a2（a2 最新）、B 里 b1。夹具没有 rank ⇒ 组间按目录名兜底 A 在前；
+ *  组内按 `at` 倒序 ⇒ 屏幕顺序 a2, a1, b1。 */
 const a1 = row('a1', '--A--', 1)
 const a2 = row('a2', '--A--', 3)
 const b1 = row('b1', '--B--', 2)
@@ -112,8 +113,9 @@ describe('选中面 · 清单换版清场', () => {
   it('清场之后自动选中当拍接住新清单第一条：右栏不停在「未选中」', () => {
     const { view } = mount(rows, { canAutoSelect: true })
     expect(view.result.current.selected?.id).toBe('a2')
+    // 新清单没有 rank ⇒ 组间按目录名兜底：B 在 C 前，第一条是 b1。
     view.rerender({ list: [row('c1', '--C--', 9), row('b1', '--B--', 2)], canAutoSelect: true })
-    expect(view.result.current.selected?.id).toBe('c1')
+    expect(view.result.current.selected?.id).toBe('b1')
   })
 })
 

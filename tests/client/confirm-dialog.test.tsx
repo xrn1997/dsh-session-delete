@@ -56,6 +56,22 @@ function shell(props: {
   )
 }
 
+// 初始焦点在安全动作上（指南 `dialog`：破坏性确认把自动焦点给取消），而不是 header 那颗关闭钮——
+// 忙碌档里后者是 `aria-disabled` 的死键。标题用 h1（模态是作用域里的第一枚标题）。
+describe('初始焦点与标题层级', () => {
+  it('打开即落在取消上，标题是 level-1', () => {
+    render(shell())
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '取消这一次' }))
+    expect(screen.getByRole('heading', { level: 1, name: '壳的标题' })).toBeInTheDocument()
+  })
+
+  it('标记了却不可聚焦（忙碌档置灰的取消）时退回首个可聚焦元素', () => {
+    render(shell({ busy: true }))
+    expect(screen.getByRole('button', { name: '取消这一次' })).toBeDisabled()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '关闭对话框' }))
+  })
+})
+
 describe('确认框的关闭规则', () => {
   it('busy 时关闭无效且取消键置灰；空闲时才交回 onCancel', () => {
     const onCancel = vi.fn()

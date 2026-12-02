@@ -65,8 +65,14 @@ export interface TrashPanelController
   /** 下面是面板会**摘下来转交**的动作：属性声明而不是方法简写，实现体都不读 `this`——隐式 `this` 会让
    *  `unbound-method` 把转交报成可疑。 */
   select: (entry: TrashEntryLike, options?: { drill?: boolean }) => Promise<void>
+  /** 收掉窄档下钻与孩子视图（选中不动）：清空检索还原「原来在清单」时不能只靠 `select`。 */
+  clearDrill: () => void
+  /** 只收选中（不动下钻位）：检索前没有选中时还原成清单。 */
+  drop: () => void
   /** 只热身、不改选中：hover / focus 时把详情读进账本与首帧快照。 */
   prefetch: (entry: TrashEntryLike) => void
+  /** 检索期间暂停把选中写进跨挂载快照：检索的临时选中不该在面板重开后冒充「上次看的那条」。 */
+  setSnapshotPaused: (paused: boolean) => void
   /** 构造待确认动作（唯一入口：新增一种确认只改 `PendingAction` 与确认框，不再加一串转调）。 */
   request: (action: PendingAction) => void
   cancelPending: () => void
@@ -91,7 +97,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
    * 选中面（`use-panel-selection.ts` 的回收站那一台）：选中行、清单换版清场、宽档自动选中、失败落点。
    */
   const {
-    selectedId, selected, actionFailure, pick, clearRowFailures, setRowFailures,
+    selectedId, selected, actionFailure, pick, drop, clearRowFailures, setRowFailures,
   } = usePanelSelection<TrashEntryLike>({
     rows: entries,
     idOf: (entry) => entry.id,
@@ -114,6 +120,12 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
   /** 详情主体可以离清单：孩子视图开着时画的是孩子，`selectedId` 仍指着父行。 */
   const [childView, setChildView] = useState<TrashEntryWire | null>(null)
   const [drilled, setDrilled] = useState(false)
+  const [snapshotPaused, setSnapshotPaused] = useState(false)
+  /** 只收视图态（孩子视图 + 下钻），选中交给 `select` / `drop`：清空检索的两条还原路径各用一半。 */
+  const clearDrill = useCallback((): void => {
+    setChildView(null)
+    setDrilled(false)
+  }, [])
   const [pending, setPending] = useState<PendingAction | null>(null)
   /** 失效重读的载体：`reload` 经 `useLatest` 读最新那一份（判据住 `store.ts`），失效 effect 只认 `revision`。 */
   const refreshers = useLatest({ reload })
@@ -159,9 +171,10 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
   // 选中行写进快照：面板卸载再挂载时先画这一行。`entries` 一起进依赖：清单从 unknown 恢复时快照刚
   // 被重建，只盯 `selectedId` 会让这一次恢复永远不写回。
   useEffect(() => {
+    if (snapshotPaused) return
     if (selectedId !== null && entries !== null && !entries.some((entry) => entry.id === selectedId)) return
     noteSelection(selectedId)
-  }, [selectedId, entries])
+  }, [selectedId, entries, snapshotPaused])
 
   // 清单未知时确认框不许留着：看不见的行不许继续被确认；写入在飞时不收。`pending` 也进依赖：
   // 打开那一刻清单已未知时同样要收。
@@ -317,6 +330,9 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
     detailNav,
     openChild,
     closeChild,
+    clearDrill,
+    drop,
+    setSnapshotPaused,
     drilled,
     detail,
     canNavigate,

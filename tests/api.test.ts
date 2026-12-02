@@ -68,6 +68,8 @@ function makeDeps(over: {
   attachments?: AttachmentsPort
   /** 归一后的可调项；缺省是 `DEFAULT_CONFIG`。 */
   config?: SessionDeleteConfig
+  /** 宿主工作区显示顺序（项目目录名序列）；缺省空表 = 每一行都没有序位。 */
+  projectOrder?: readonly string[]
 } = {}) {
   const seed = over.seed ?? []
   const made = createFakeDeps({
@@ -80,6 +82,7 @@ function makeDeps(over: {
     members: over.members ?? {},
     workspaceExists: over.workspaceExists ?? true,
     attachments: over.attachments,
+    projectOrder: over.projectOrder,
     fs: {
       exists: true,
       size: 224 * 1024,
@@ -430,6 +433,29 @@ describe('路由层 · 段名契约（/apply 一段管所有动作，2026-10-17�
     const rows = (await call(base, ROUTES.list.path)).body.value as Array<TrashEntry & { workspaceMissing?: boolean }>
     expect(host.workspaceExists).not.toHaveBeenCalled()
     expect(pick(rows, 0).workspaceMissing).toBeUndefined()
+  })
+
+  it('/list 的行带宿主工作区顺序位；项目不在账本里就不落键', async () => {
+    const { deps } = makeDeps({
+      seed: [
+        entry('a', { projectDir: '--P-a--', deletedAt: 2 }),
+        entry('b', { projectDir: '--P-b--', deletedAt: 1 }),
+        entry('c', { projectDir: '--P-c--', deletedAt: 3 }),
+      ],
+      projectOrder: ['--P-b--', '--P-a--'],
+    })
+    const base = await start(deps)
+    const rows = (await call(base, ROUTES.list.path)).body.value as Array<{ projectRank?: number }>
+    // 清单序仍是删除时间倒序：c(3), a(2), b(1)；c 的项目不在顺序里 ⇒ 不落键。
+    expect(rows.map((row) => row.projectRank)).toEqual([undefined, 1, 0])
+  })
+
+  it('工作区顺序读失败 ⇒ 整档 io，不静默换一种排法', async () => {
+    const { deps, host } = makeDeps({ seed: [entry('a')] })
+    host.projectOrder.mockRejectedValueOnce(new Error('registry order corrupt'))
+    const base = await start(deps)
+    const { body } = await call(base, ROUTES.list.path)
+    expect(body).toMatchObject({ ok: false, error: { code: 'sessiondelete/io' } })
   })
 
   // 孩子折进父行是"父行在"的前提下才成立。父行不见了（手工摘的、清册半损的、对账把它当外人摘掉的），
@@ -2325,5 +2351,94 @@ describe('路由层 · 成功信封的值形状过浏览器半判形（wire 单�
     }))
     await expectGuarded('empty', call(base, ROUTES.empty.path, { method: 'POST', body: {} }))
     await expectGuarded('progress', call(base, ROUTES.progress.path))
+  })
+
+  it('检索四段的读值也能过判形（真路由 + 真动词）', async () => {
+    const { deps, fs, host } = makeDeps({ seed: [entry('session-a')] })
+    // 一条可检索会话：回收站档走日志文件、归档档走宿主事件流；两边都有一条命中消息。
+    const log = zlib.zstdCompressSync(Buffer.from([
+      { type: 'session', version: 4, id: 'session-a', createdAt: 1, cwd: 'C:/p' },
+      { type: 'user/message', time: 5, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '这里提到附件' }] } },
+    ].map((line) => JSON.stringify(line)).join('\n') + '\n', 'utf8'))
+    fs.readFile.mockImplementation(async () => log)
+    host.archivedSessionIds.mockResolvedValue(['session-a'])
+    host.listSessions.mockResolvedValue({
+      available: true,
+      value: [{ sessionId: 'session-a', projectDir: '--p--', subagent: false }],
+    })
+    host.titleSnapshots.mockResolvedValue({ available: true, value: new Map([['session-a', '归档里的附件']]) })
+    host.isArchived.mockResolvedValue(true)
+    host.readSession.mockResolvedValue({
+      session: { createdAt: 1, cwd: '/w' },
+      events: [{ type: 'user/message', time: 5, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '这里提到附件' }] } }],
+    })
+    const base = await start(deps)
+    await expectGuarded('search', call(base, ROUTES.search.path, {
+      method: 'POST',
+      body: { [PARAMS.query]: '附件' },
+    }))
+    await expectGuarded('archiveSearch', call(base, ROUTES.archiveSearch.path, {
+      method: 'POST',
+      body: { [PARAMS.query]: '附件' },
+    }))
+    await expectGuarded('searchPreview', call(base, ROUTES.searchPreview.path, {
+      method: 'POST',
+      body: { [PARAMS.query]: '附件', [PARAMS.rowId]: entryIdOf('session-a'), [PARAMS.messageIndex]: 0 },
+    }))
+    await expectGuarded('archiveSearchPreview', call(base, ROUTES.archiveSearchPreview.path, {
+      method: 'POST',
+      body: { [PARAMS.query]: '附件', [PARAMS.rowId]: 'session-a', [PARAMS.messageIndex]: 0 },
+    }))
+  })
+
+  it('归档两段的读面是 none：回收站清册读不出来也不影响归档检索 / 预览', async () => {
+    const { deps, host } = makeDeps()
+    const raw = vi.fn(async (): Promise<never> => { throw new Error('归档段不该读回收站清册') })
+    deps.ledger.raw = raw
+    host.archivedSessionIds.mockResolvedValue(['session-a'])
+    host.listSessions.mockResolvedValue({
+      available: true,
+      value: [{ sessionId: 'session-a', projectDir: '--p--', subagent: false }],
+    })
+    host.titleSnapshots.mockResolvedValue({ available: true, value: new Map([['session-a', '归档里的附件']]) })
+    host.isArchived.mockResolvedValue(true)
+    host.readSession.mockResolvedValue({
+      session: { createdAt: 1, cwd: '/w' },
+      events: [{ type: 'user/message', time: 5, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '这里提到附件' }] } }],
+    })
+    const base = await start(deps)
+    await expectGuarded('archiveSearch', call(base, ROUTES.archiveSearch.path, {
+      method: 'POST',
+      body: { [PARAMS.query]: '附件' },
+    }))
+    await expectGuarded('archiveSearchPreview', call(base, ROUTES.archiveSearchPreview.path, {
+      method: 'POST',
+      body: { [PARAMS.query]: '附件', [PARAMS.rowId]: 'session-a', [PARAMS.messageIndex]: 0 },
+    }))
+    expect(raw).not.toHaveBeenCalled()
+  })
+
+  it('检索四段的字段类型不对 ⇒ 通用解析手回 400（不静默当缺省）', async () => {
+    const { deps } = makeDeps({ seed: [entry('session-a')] })
+    const base = await start(deps)
+    for (const body of [
+      { [PARAMS.query]: '附件', [PARAMS.cursor]: 7 },
+      { [PARAMS.query]: 7 },
+    ]) {
+      for (const segment of [ROUTES.search.path, ROUTES.archiveSearch.path]) {
+        const failure = await failureOf(base, segment, { method: 'POST', body })
+        expect(failure.status, `${segment}:${JSON.stringify(body)}`).toBe(400)
+      }
+    }
+    for (const body of [
+      { [PARAMS.query]: '附件', [PARAMS.rowId]: 'x', [PARAMS.messageIndex]: 1.5 },
+      { [PARAMS.query]: '附件', [PARAMS.rowId]: '', [PARAMS.messageIndex]: 0 },
+    ]) {
+      for (const segment of [ROUTES.searchPreview.path, ROUTES.archiveSearchPreview.path]) {
+        const failure = await failureOf(base, segment, { method: 'POST', body })
+        expect(failure.status, `${segment}:${JSON.stringify(body)}`).toBe(400)
+        expect(failure.message).toMatch(/rowId|messageIndex/)
+      }
+    }
   })
 })

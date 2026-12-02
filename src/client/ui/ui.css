@@ -27,7 +27,7 @@
  * 折叠头那一半（没有 `data-state` 那档状态点）、宽度把手的视觉与光标。**没抄进来的就是本插件不用的**，
  * 不预先铺开——宿主那套里还有几十个变体与控件，抄全了等于把它的表面积整个搬进来。
  *
- * **九处不是抄本**：① `.sd-resizing`（拖动期间挂在面板根上、关掉文字选中）——宿主那份没有对应的类，
+ * **十处不是抄本**：① `.sd-resizing`（拖动期间挂在面板根上、关掉文字选中）——宿主那份没有对应的类，
  * 它的把手由 JS 侧的 pointer capture 承担；② `.sd-session-row:focus-visible`
  * （清单那一行的键盘焦点描边，复用选中态那枚 `ghost-active-border`；认 `session-list.tsx` 的
  * 类名而不是档位的 `data-*` 值）——宿主那套表里行不是可聚焦
@@ -43,8 +43,11 @@
  * 档位与③的禁用档同源（`opacity` + `not-allowed`）；⑧ `.sd-spinner`（2026-11-23）——忙碌主按钮
  * 那枚转圈，宿主控件表里没有这件东西（配套的 `sd-spin` 旋转与 reduced-motion 关动画见该规则的注）；
  * ⑨ `.sd-modal-close[aria-disabled='true']`（2026-11-24）——忙碌确认框的关闭钮保留焦点但声明不可关闭，
- * 官方 Modal 没有这档禁用视觉，字色与光标明确表达它当前按不动。
- * 整张表里就这九条是我们自造的，标在这里，
+ * 官方 Modal 没有这档禁用视觉，字色与光标明确表达它当前按不动；⑩ `.sd-toast-close`（2026-12-02）——
+ * 横幅的显式关闭钮，官方 Toast 没有这枚控件（只有句尾行内动作），指南 `persistent-toast-notifications`
+ * 要求可聚焦、不抢焦点的显式关闭；深底表面的字色与动作同源（`--dsw-static-deepseek-400`），
+ * 焦点环也在同一枚固定色上（那层表里没有可用的前景 token）。
+ * 整张表里就这十条是我们自造的，标在这里，
  * 下次做「与官方逐条比对」时它属于**已知差异**，不是漂移。
  *
  * **还有一处系统性改写不算抄本差异**：抄来的每条规则里，配色与几何的 token 引用都走下面那层
@@ -266,6 +269,10 @@ body {
   align-items: center;
   justify-content: center;
   padding: max(24px, var(--dsh-frame-overlay-top, 24px)) 24px;
+  /* 原生 `<dialog>` 的 inert 由浏览器给；我们是手搓的固定层，滚动链要显式收口，否则滚轮 / 空格
+     会把框后面的清单带着滚（指南 `dialog` 的 `dialog:modal` 与 `::backdrop` 两条）。
+     `overscroll-behavior` 覆盖不到时行为退回今天这样，是渐进增强，不做特性检测。 */
+  overscroll-behavior: contain;
 }
 
 /* 只有绘制避让原生标题栏；根仍然挡住背景点击。 */
@@ -273,6 +280,9 @@ body {
   position: absolute;
   inset: var(--dsh-frame-chrome-top, 0px) 0 0;
   backdrop-filter: var(--sd-mask-blur);
+  /* 蒙层本身不是滚动容器：`overflow: hidden` 让它成为收口点，`overscroll-behavior` 才生效。 */
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .sd-modal-mask::after {
@@ -503,6 +513,30 @@ body {
 .sd-toast-action:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+/* 本插件自造的第⑩条（不是抄本，见文件头点名）：横幅的显式关闭钮（2026-12-02）。
+   官方 Toast 只有句尾行内动作、没有关闭钮；指南 `persistent-toast-notifications` 要求可聚焦、
+   不自动抢焦点的显式关闭。表面是**两套主题下都深**的底色，所以字色与焦点环都取动作那枚固定色
+   （`--dsw-static-deepseek-400`），不跟主题翻转。横幅本身 `pointer-events: none`，这一枚要自己接。 */
+.sd-toast-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--dsw-static-deepseek-400);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.sd-toast-close:focus-visible {
+  outline: 1px solid var(--dsw-static-deepseek-400);
+  outline-offset: 2px;
 }
 
 @keyframes sd-toast-in {

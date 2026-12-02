@@ -1,5 +1,5 @@
 /**
- * 本插件 UI 层要用的图标。除**两枚自绘字形**（恢复箭头与开盖垃圾桶）外逐条抄自
+ * 本插件 UI 层要用的图标。除**五枚自绘字形**（恢复箭头、开盖垃圾桶、检索放大镜、多选两态）外逐条抄自
  * `@deepseek-ai/dsh-client-ui-primitives` 的明文产物（出处与改写规则见 `ui.css` 头注）。
  *
  * 只留本插件用到的：垃圾桶（常规与开盖）、警示、文件夹（开盖填充 / 闭盒描边）、**实心三角**（分组头悬停时的
@@ -9,12 +9,17 @@
  * 官方每个字形自带自己的格子：多数 16×16，`unarchive-outline` 是 20×20（官方默认 `size` 也跟着格子走），
  * 所以共用外框 `IconFrame` 的 `viewBox` 可覆盖，默认仍是 16×16。
  *
- * **两枚自绘字形**：
+ * **五枚自绘字形**：
  * - `IconRestoreOutlineRegular`（回收站行的「恢复」）：官方 `unarchive-outline` 说的是
  *   "从归档里放出来"，对"把删掉的会话放回去"不表意、轮廓又与归档动作的"箱子"太近，`refresh-outline`
  *   （顺时针圆箭头）读起来是"刷新"。归档档的「解除归档」则正用官方 `unarchive-outline`——宿主工作区行的
  *   同名动作就是那一枚（同为 `size={14}`）。自绘的 ↩ 沿用宿主 16×16 / 1px 描边的一族几何，不伪装成官方图标。
  * - `IconTrashOpen`（拖放投放悬停/提交时的开盖垃圾桶）：宿主原语库没有开盖字形，按同一 16×16 / 1px 描边自绘。
+ * - `IconSearchOutlineRegular`（检索框与结果视图）：官方集里没有放大镜字形，按同一 16×16 / 1px 描边自绘。
+ * - `IconMultiSelectStack`（「多选」入口）：官方集里没有「多选 / 多份选择」字形，取自用户 2026-12-02 样张、
+ *   按同一 16×16 / 1px 描边重画（叠层勾选框：前框 + 勾 + 右下一条叠层线，比单框更达意）。
+ * - `IconMultiSelectExit`（「退出多选」）：同一份用户样张的「框 + 叉」，多选态检索框已退场，这枚叉不与
+ *   清除 ✕ 同排出现。
  *
  * 两条与官方实现的差异（都是减法，不是改写）：
  * - 只暴露 `size`：调用处只传 `size`，不摊开官方整个图标 API。
@@ -209,6 +214,16 @@ export function IconChevronRightOutlineRegular({ size }: IconProps): ReactElemen
   )
 }
 
+/** 检索：**本插件自绘**的放大镜（16×16 / 1px，与宿主图标同一族几何）——官方原语集里没有放大镜字形。 */
+export function IconSearchOutlineRegular({ size }: IconProps): ReactElement {
+  return (
+    <IconFrame size={size}>
+      <circle cx="7" cy="7" r="4.5" stroke="currentColor" />
+      <path d="M10.4 10.4L13.8 13.8" stroke="currentColor" strokeLinecap="round" />
+    </IconFrame>
+  )
+}
+
 /** 行内「恢复」：**本插件自绘**的回退箭头（↩，16×16 / 1px，与宿主图标同一族几何）。
  *  官方集里的 `unarchive` 与归档动作的"箱子"轮廓太近、`refresh` 读作"刷新"，都不合适。 */
 export function IconRestoreOutlineRegular({ size }: IconProps): ReactElement {
@@ -264,6 +279,28 @@ export function IconBranchOutlineRegular({ size }: IconProps): ReactElement {
       />
       <circle cx="12.4502" cy="3.3079" r="1.56962" stroke="currentColor" />
       <circle cx="12.4502" cy="12.6921" r="1.56962" stroke="currentColor" />
+    </IconFrame>
+  )
+}
+
+/** 进入多选：**本插件自绘**的叠层勾选框（16×16 / 1px；源自用户 2026-12-02 样张，按本族重画）。 */
+export function IconMultiSelectStack({ size }: IconProps): ReactElement {
+  return (
+    <IconFrame size={size}>
+      <rect x="2.5" y="2.5" width="9" height="9" rx="2.5" stroke="currentColor" />
+      <path d="M4.6 7.1 6.1 8.7 9.4 5.3" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M6 13.5H10.5C12.05 13.5 13.5 12.05 13.5 10.5V6" stroke="currentColor" strokeLinecap="round" />
+    </IconFrame>
+  )
+}
+
+/** 退出多选：**本插件自绘**的框 + 叉（16×16 / 1px；同一份用户样张）。 */
+export function IconMultiSelectExit({ size }: IconProps): ReactElement {
+  return (
+    <IconFrame size={size}>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="3" stroke="currentColor" />
+      <path d="M5.6 5.6 10.4 10.4" stroke="currentColor" strokeLinecap="round" />
+      <path d="M10.4 5.6 5.6 10.4" stroke="currentColor" strokeLinecap="round" />
     </IconFrame>
   )
 }

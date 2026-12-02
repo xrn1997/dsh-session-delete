@@ -72,6 +72,8 @@ export interface FakeHostOptions extends CallLog {
   workspaceOf?: string | undefined | ((sessionId: string) => string | undefined)
   /** 会话落盘的项目目录名；`undefined` = 账本里没有这个会话。 */
   projectDirOf?: string | undefined | ((sessionId: string) => string | undefined)
+  /** 宿主工作区显示顺序（项目目录名序列）；缺省空表 = 每一行都没有序位。 */
+  projectOrder?: readonly string[] | undefined
   title?: string | undefined
   /** 活体判定：布尔，或按 id 判（批量用例要"这一条在跑"）。 */
   live?: boolean | ((sessionId: string) => boolean) | undefined
@@ -116,7 +118,7 @@ export interface FakeHostOptions extends CallLog {
 }
 
 /**
- * 内存里的 `HostPort`：24 个方法全部实现。
+ * 内存里的 `HostPort`：25 个方法全部实现。
  *
  * **声明式的只读数**（`workspaceOf` / `projectDirOf` / `title` / `live` / `archived` / `members` …）
  * 是这一份 adapter 的 interface：用例说"这个世界长什么样"，而不是"第几行会被调到"。
@@ -146,6 +148,7 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
     workspaceOf: vi.fn(async (sessionId: string) => workspaceOf(sessionId)),
     workspaceExists: vi.fn(async () => over.workspaceExists ?? true),
     projectDirOf: vi.fn(async (sessionId: string) => projectDirOf(sessionId)),
+    projectOrder: vi.fn(async () => over.projectOrder ?? []),
     titleOf: vi.fn(async () => over.title ?? '会话标题'),
     labelOf: vi.fn(async () => over.label ?? ''),
     isLive: vi.fn(async (sessionId: string) => isLive(sessionId)),
@@ -397,7 +400,7 @@ export type FakeDeps = Omit<DeleteDeps, 'fs' | 'host'> & {
 /**
  * 一次装配出 `{ deps, host, fs, ledger, manifest }`：**返回值就是 `DeleteDeps`，没有强转**。
  *
- * 这也是"端口窄到可以假"的量尺：这份文件比 `host-port.ts` 的 24 个方法短，说明那 24 个方法没有藏
+ * 这也是"端口窄到可以假"的量尺：这份文件比 `host-port.ts` 的 25 个方法短，说明那 25 个方法没有藏
  * 第二个概念。四个角色切面已就位（`HostIdentityPort` / `HostPresencePort` / `HostCorpusPort` /
  * `HostProjectionPort`，ADR-0007 / ADR-0062），
  * 这份假件仍实现复合面——因为它们共用一颗 adapter，用例也只交一个 `deps`。

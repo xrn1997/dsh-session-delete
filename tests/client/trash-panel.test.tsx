@@ -17,7 +17,7 @@ import {
   noteSelection,
 } from '../../src/client/trash-snapshot.js'
 import { invalidateTrash } from '../../src/client/trash-store.js'
-import type { ApplyAction, ApplyOutcome, WriteProgressWire } from '../../src/shared/wire.js'
+import type { ApplyAction, ApplyOutcome, TrashRowWire, WriteProgressWire } from '../../src/shared/wire.js'
 import type { ArchiveDetailLike, PurgeResultLike, RemoteOutcome, TrashDetailLike } from '../../src/client/remote.js'
 import type { ArchiveListWire } from '../../src/shared/wire.js'
 import type { ArchiveRowWire } from '../../src/shared/wire.js'
@@ -785,8 +785,33 @@ describe('回收站面板 · 其余行为', () => {
     const { container } = render(<TrashPanel deps={makeDeps()} />)
     await screen.findByText('/code-review')
     const toolbar = container.querySelector('[data-dsh-session-delete="trash-toolbar"]') as HTMLElement
-    expect(within(toolbar).getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['全部折叠', '多选'])
+    expect(within(toolbar).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['全部折叠', '多选'])
+    // 图标钮没有可见文字：文案只在 tooltip / 可及名里
+    expect(within(toolbar).getAllByRole('button').map((b) => b.textContent)).toEqual(['', ''])
     expect(screen.queryByRole('button', { name: '重新读一遍回收站' })).toBeNull()
+  })
+
+  it('工具行：检索框在前、两颗图标开关钉行尾，多选态检索框退场但开关留行尾', async () => {
+    const { container } = renderWide(makeDeps())
+    await screen.findAllByText('/code-review')
+    const toolbar = must(container.querySelector<HTMLElement>('[data-dsh-session-delete="trash-toolbar"]'), '回收站工具行应在场')
+    expect(within(toolbar).getByRole('searchbox')).toBeInTheDocument()
+    const buttons = within(toolbar).getAllByRole('button')
+    expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(['全部折叠', '多选'])
+    // 钉行尾：检索框在场时它吃满余量，auto margin 为 0；检索框退场（多选态）时它把两颗推到行尾。
+    expect(must(buttons[0], '折叠钮').style.marginLeft).toBe('auto')
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(screen.getByRole('button', { name: '退出多选' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: '全部折叠' })).toBeInTheDocument()
+  })
+
+  it('空清单：两颗开关都不可点（已进多选时「退出多选」仍可点由多选态用例覆盖）', async () => {
+    const deps = makeDeps({ list: vi.fn(async () => remoteOk([])) })
+    render(<TrashPanel deps={deps} />)
+    expect(await screen.findByText('回收站是空的')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '全部折叠' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '多选' })).toBeDisabled()
   })
 
   // 真机反馈：删完在别处（侧栏菜单），面板是"挂载时取一次数"，不切走再回来就看不见新条目。
@@ -900,10 +925,10 @@ describe('回收站面板 · 其余行为', () => {
 })
 
 describe('回收站面板 · 分组卡片（2026-10-01 视觉改版的结构，两栏之后一条没让）', () => {
-  const twoProjects = [
-    { ...rows[0], id: 'a', projectDir: '--D-develop-GitHub-dsh-novel--', title: '书源解析回归', deletedAt: 100 },
-    { ...rows[0], id: 'b', projectDir: '--D-develop-GitHub-dsh-novel--', title: '合并冲突', deletedAt: 300 },
-    { ...rows[0], id: 'c', projectDir: '--C-Users-xrn--', title: '兼容排查', deletedAt: 200 },
+  const twoProjects: TrashRowWire[] = [
+    { ...pick(rows, 0), id: 'a', projectDir: '--D-develop-GitHub-dsh-novel--', title: '书源解析回归', deletedAt: 100, projectRank: 0 },
+    { ...pick(rows, 0), id: 'b', projectDir: '--D-develop-GitHub-dsh-novel--', title: '合并冲突', deletedAt: 300, projectRank: 0 },
+    { ...pick(rows, 0), id: 'c', projectDir: '--C-Users-xrn--', title: '兼容排查', deletedAt: 200, projectRank: 1 },
   ]
 
   const groupsOf = (container: HTMLElement) =>
@@ -924,14 +949,18 @@ describe('回收站面板 · 分组卡片（2026-10-01 视觉改版的结构，�
     expect(within(pick(groups, 0)).getByText('合并冲突')).toBeInTheDocument()
   })
 
-  it('组按最新一条倒序，组内也按删除时间倒序', async () => {
+  it('组按宿主工作区顺序（projectRank），不按最新一条；组内按删除时间倒序', async () => {
+    // C 组最新一条只有 200、D 组有 300：按旧规则 D 在前；给 C rank 0 之后，组序必须跟工作区位置。
+    const ranked = twoProjects.map((entry) => entry.projectDir === '--C-Users-xrn--'
+      ? { ...entry, projectRank: 0 }
+      : { ...entry, projectRank: 1 })
     const { container } = render(
-      <TrashPanel deps={makeDeps({ list: vi.fn(async () => remoteOk(twoProjects)) })} />,
+      <TrashPanel deps={makeDeps({ list: vi.fn(async () => remoteOk(ranked)) })} />,
     )
     await screen.findByText('书源解析回归')
     const groups = groupsOf(container)
-    expect(pick(groups, 0).textContent).toMatch(/合并冲突[\s\S]*书源解析回归/)
-    expect(pick(groups, 1).textContent).toContain('兼容排查')
+    expect(within(pick(groups, 0)).getByText('兼容排查')).toBeInTheDocument()
+    expect(pick(groups, 1).textContent).toMatch(/合并冲突[\s\S]*书源解析回归/)
   })
 
   it('时间走官方 relativeTime 的分桶，绝对时间留在 title 里', async () => {
@@ -1164,6 +1193,8 @@ describe('回收站面板 · 折叠 / 收起 / 拖栏（2026-10-15 视图三件�
     const toolbar = container.querySelector('[data-dsh-session-delete="trash-toolbar"]') as HTMLElement
     expect(toolbar.parentElement).toBe(container.querySelector('[data-dsh-session-delete="trash-panel"]'))
     expect(container.querySelector('[data-dsh-session-delete="trash-list"]')).not.toContainElement(toolbar)
+    // 工具行图标钮的常亮 / 按下态规则认这个类（`layout.css`）。
+    expect(toolbar).toHaveClass('sd-toolbar')
     // 宽度上限跟着清单列走（拖到多宽，那一排就多宽，视觉上仍"属于清单"）
     expect(toolbar.style.maxWidth).toBe('420px')
   })
@@ -1799,6 +1830,26 @@ describe('归档档（平级分段）', () => {
     expect(archiveDescribed).not.toBeNull()
     expect(document.getElementById(trashDescribed ?? '')?.textContent).toBe('1')
     expect(document.getElementById(archiveDescribed ?? '')?.textContent).toBe('2')
+  })
+
+  // 真机反馈（2026-12-02）：归档档的「全部折叠」「多选」走形。判据是工具行多了一层**自宽 flex 包裹**
+  // ——它作为帧工具行的 flex item 按内容宽收缩，检索框拿不到自己的 240px basis、两颗开关被压窄并左移；
+  // 回收站档把同样三件直接交给帧工具行，所以两档不一样。这里钉住归属与直接子级，多一层就红。
+  it('工具行与回收站档同构：视图开关是帧工具行的直接子元素，不多一层自宽 flex 包裹', async () => {
+    const deps = makeArchiveDeps()
+    const { container } = renderWide(deps)
+    await waitFor(() => { expect(rowCount(container, 'trash-row')).toBe(1) })
+    fireEvent.click(archiveTab())
+    await waitFor(() => { expect(rowCount(container, 'archive-row')).toBe(2) })
+    const toolbar = must(container.querySelector<HTMLElement>('[data-dsh-session-delete="archive-toolbar"]'), '归档工具行应在场')
+    // 工具行就是帧画的那一层：与回收站档同一份容器契约（面板的直接子级、铺满清单列宽、交叉轴居中）。
+    expect(toolbar.parentElement).toBe(container.querySelector('[data-dsh-session-delete="trash-panel"]'))
+    expect(toolbar.style.alignItems).toBe('center')
+    expect(toolbar.style.width).toBe('100%')
+    expect(toolbar.style.paddingBottom).toBe('8px')
+    const buttons = within(toolbar).getAllByRole('button')
+    expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(['全部折叠', '多选'])
+    for (const button of buttons) expect(button.parentElement).toBe(toolbar)
   })
 
   it('归档副标题：合计只加已知大小，读不出来的行数追加「N 条大小缺席」', async () => {

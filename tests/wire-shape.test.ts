@@ -115,6 +115,13 @@ describe('清册的落地形状与线上形状', () => {
     })
   })
 
+  it('projectRank 是可选只读数：在场才过线，0 也是真读数', () => {
+    const ranked = toWire(ENTRY, { releaseBytes: 4, projectRank: 0 })
+    expect(ranked.projectRank).toBe(0)
+    const unranked = toWire(ENTRY, { releaseBytes: 4 })
+    expect(Object.keys(unranked)).not.toContain('projectRank')
+  })
+
   it('投影的产物就是 `TrashRowWire`（类型层，加字段时编译不过）', () => {
     const wire: TrashRowWire = toWire(ENTRY, { releaseBytes: ENTRY.sizeBytes })
     // 反向也要成立：`TrashRowWire` 的每一格都是投影会填的（或可选缺席的）
@@ -170,10 +177,10 @@ describe('两半共用同一份形状（不是两份互相镜像）', () => {
   it('归档三形状的键集与 ADR-0060 / wire 契约一致（缺席字段不造 0）', () => {
     const full: ArchiveRowWire = {
       sessionId: 'session-a', projectDir: '--p--', title: '标题', label: '子任务名',
-      updatedAt: 1, updatedAtSource: 'prompt', sizeBytes: 10, subagent: false,
+      updatedAt: 1, updatedAtSource: 'prompt', sizeBytes: 10, subagent: false, projectRank: 0,
     }
     expect(Object.keys(full).sort()).toEqual(
-      ['label', 'projectDir', 'sessionId', 'sizeBytes', 'subagent', 'title', 'updatedAt', 'updatedAtSource'].sort())
+      ['label', 'projectDir', 'projectRank', 'sessionId', 'sizeBytes', 'subagent', 'title', 'updatedAt', 'updatedAtSource'].sort())
     // 缺席 = 键不在：sizeBytes / label 都不许拿 0 或空串冒充「有读数」。
     const sparse: ArchiveRowWire = {
       sessionId: 'session-b', projectDir: '--p--', title: '', updatedAt: 2, updatedAtSource: 'created', subagent: true,
@@ -276,7 +283,7 @@ describe('段名表 `ROUTES` 是结构化常量（路径 / 方法 / 请求体形
 
   // 字段组描述是线上形状的一部分（浏览器半的 interface 签名按它写）：键名字面量只许出 `PARAMS`，
   // 组里另写一个字符串就是第二份键名，两半会在改名时各走各的。种类不在运行期验——`BodyGroup`
-  // 的类型闸把每格收窄成五种 kind，写错种类编译不过。
+  // 的类型闸把每格收窄成六种 kind，写错种类编译不过。
   it('字段组描述：每组的字段键都是 `PARAMS` 的成员', () => {
     const paramNames = new Set<string>(Object.values(PARAMS))
     for (const [name, group] of Object.entries(BODY_GROUPS)) {
@@ -338,6 +345,16 @@ describe('线上值的轻量判形（WIRE_VALUE_GUARDS）', () => {
     archiveList: { available: false },
     archiveDetail: { ...DETAIL_VALUE, sessionId: 'session-a', archived: true },
     progress: { status: 'idle' },
+    search: { titleHits: [], bodyHits: [], cursor: null, scanned: 0, total: 0, skipped: [] },
+    archiveSearch: { titleHits: [], bodyHits: [], cursor: null, scanned: 0, total: 0, skipped: [] },
+    searchPreview: {
+      groupId: 'r1', rowId: 'r1', hitIndex: 0, hitCount: 0,
+      previousHitMessageIndex: null, nextHitMessageIndex: null, messages: [],
+    },
+    archiveSearchPreview: {
+      groupId: 's1', rowId: 's1', hitIndex: 0, hitCount: 0,
+      previousHitMessageIndex: null, nextHitMessageIndex: null, messages: [],
+    },
   }
 
   const guardsOf = (): Record<string, (value: unknown) => boolean> => WIRE_VALUE_GUARDS
@@ -373,6 +390,27 @@ describe('线上值的轻量判形（WIRE_VALUE_GUARDS）', () => {
     }
     expect(WIRE_VALUE_GUARDS.list(null)).toBe(false)
     expect(WIRE_VALUE_GUARDS.detail([])).toBe(false)
+  })
+
+  it('检索两区按判别键分校：正文命中放进标题区、标题命中放进正文区都拒绝', () => {
+    const title = { rowId: 'r1', groupId: 'r1', kind: 'title', snippet: '附件', ranges: [], isChild: false }
+    const body = {
+      rowId: 'r1', groupId: 'r1', kind: 'body', role: 'user', time: 1, messageIndex: 0,
+      snippet: '附件', ranges: [], isChild: false,
+    }
+    const page = (over: Record<string, unknown>): unknown => ({
+      titleHits: [], bodyHits: [], cursor: null, scanned: 0, total: 0, skipped: [], ...over,
+    })
+    expect(WIRE_VALUE_GUARDS.search(page({ titleHits: [title], bodyHits: [body] }))).toBe(true)
+    // 两区各自只认自己那一支：串区就是形状不对，不能靠 kind 字段糊过去。
+    expect(WIRE_VALUE_GUARDS.search(page({ bodyHits: [title] }))).toBe(false)
+    expect(WIRE_VALUE_GUARDS.search(page({ titleHits: [body] }))).toBe(false)
+    // 跳过的单位是会话：缺 `rowId` 的一页不算合法。
+    expect(WIRE_VALUE_GUARDS.search(page({ skipped: [{ groupId: 'r1', reason: 'unreadable' }] }))).toBe(false)
+    // 预览的相邻命中链是必备格（`null` 表示没有，不是缺席）。
+    expect(WIRE_VALUE_GUARDS.searchPreview({
+      groupId: 'r1', rowId: 'r1', hitIndex: 0, hitCount: 0, messages: [],
+    })).toBe(false)
   })
 
   it('`apply` 的成功值按动作校形：null 幂等只属于 delete / restore；失败支要带 code + message', () => {
