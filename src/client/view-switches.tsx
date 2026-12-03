@@ -9,7 +9,8 @@
  *
  * 两颗钮都钉行尾：`marginLeft: auto` 在检索框退场（多选态）时才起作用；检索框在场时它吃满余量。
  *
- * **禁用态**（空清单 / 清单未就绪）：`.sd-toolbar .sd-icon-btn:disabled` 压暗到 0.4 且 `not-allowed`
+ * **禁用态**（例外帧：工具行因多选态或检索词仍在场，而清单没有行）：被禁用的那颗走
+ * `.sd-toolbar .sd-icon-btn:disabled` 压暗到 0.4 且 `not-allowed`（多选态下「退出多选」保持可点）
  * （与旧文字钮同档）。原生 disabled 按钮不吃 hover / focus，所以这时 tooltip 不出现，名字仍由
  * `aria-label` 交给读屏——不为提示再包一层锚点（上一笔 `dbad2be` 的教训）。
  */

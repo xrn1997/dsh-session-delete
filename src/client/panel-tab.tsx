@@ -1,7 +1,8 @@
 /**
  * 一档的**四格版面**：工具行 / 清单 / 详情 / 页脚。两档共用容器与分栏/下钻分支，视图件只交四个槽位与
  * 三格布局事实。版面判据住 `docs/ui-spec.md` §3：工具行住在 body **之外**（长清单滚到底也不滚走）；
- * 两栏成立时清单可拖定宽、详情吃余下，否则铺满。返回 **fragment**（不新增 DOM 容器）。
+ * 两栏成立时清单可拖定宽、详情吃余下，否则铺满。工具行**不是常驻格**：清单没有行时整条不画
+ * （{@link toolbarVisible}），视图交 `null`，本组件连容器一起不渲染。返回 **fragment**（不新增 DOM 容器）。
  */
 import type { CSSProperties, ReactNode, RefObject } from 'react'
 import type { Translate } from './copy.js'
@@ -46,6 +47,28 @@ const TOOLBAR: CSSProperties = {
   paddingBottom: 8,
 }
 
+/** 工具行出场判据的三个事实：清单这一帧有没有行、是否在多选态、有没有检索词。 */
+export interface ToolbarVisibility {
+  /** 清单这一帧有行（`ready` 且非空）——空表 / 读失败 / 语料不可见 / 首读在飞都没有可操作的东西。 */
+  readonly hasRows: boolean
+  readonly selectMode: boolean
+  readonly searchQuery: string
+}
+
+/**
+ * 工具行的出场判据（两档共用，视图在交槽位前先问一次）：清单**没有行**时整条工具行退场——
+ * 检索框、折叠与多选一起，连容器都不画。清单没有行还摆出整行，只会让宽档（此时不分栏）的
+ * 检索框按整块面板铺开，而折叠与多选本来也无事可做。
+ *
+ * 两个例外，各是一条出口：
+ * - **多选态**：清单被清空或读失败后「退出多选」仍要能点——退出入口只在工具行里（回收站档页脚此时也已退场）；
+ * - **带检索词**：切档保留检索词，检索在填词那一刻已经跑起来；检索框是唯一可见的清空入口
+ *   （结果区只有焦点在里面时的 Esc），藏掉它会把「切档 + 新档首读」变成一个没有出口的结果页。
+ */
+export function toolbarVisible({ hasRows, selectMode, searchQuery }: ToolbarVisibility): boolean {
+  return hasRows || selectMode || searchQuery !== ''
+}
+
 /** 详情格的槽位：外壳由帧统一画，调用方只交外壳要的四格（档位、滚动容器、轨接线、正文）。 */
 export interface PanelTabDetail {
   readonly kind: ListDom['kind']
@@ -70,7 +93,9 @@ export interface PanelTabFrameProps {
   /** 工具行的 DOM 身份（回收站档 `trash-toolbar`、归档档 `archive-toolbar`）：两档都交给帧这一层带，
    *  档自己的视图件只交内容——再包一层自宽 flex 会按内容宽收缩，把检索框与视图开关压窄。 */
   readonly toolbarAttr?: string
-  readonly toolbar: ReactNode
+  /** 工具行内容；`null` = 这一帧不画工具行（{@link toolbarVisible} 判为退场）——容器一并省掉，
+   *  不留一条空行。 */
+  readonly toolbar: ReactNode | null
   readonly list: ReactNode
   readonly detail: PanelTabDetail
   readonly footer: ReactNode
@@ -97,13 +122,15 @@ export function PanelTabFrame({
   )
   return (
     <>
-      <div
-        className="sd-toolbar"
-        style={{ ...TOOLBAR, maxWidth: split ? listWidth : 'none' }}
-        {...(toolbarAttr === undefined ? {} : { 'data-dsh-session-delete': toolbarAttr })}
-      >
-        {toolbar}
-      </div>
+      {toolbar === null ? null : (
+        <div
+          className="sd-toolbar"
+          style={{ ...TOOLBAR, maxWidth: split ? listWidth : 'none' }}
+          {...(toolbarAttr === undefined ? {} : { 'data-dsh-session-delete': toolbarAttr })}
+        >
+          {toolbar}
+        </div>
+      )}
       <div style={BODY}>
         {split ? (
           <>

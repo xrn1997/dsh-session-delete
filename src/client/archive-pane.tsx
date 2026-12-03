@@ -19,7 +19,7 @@ import { useArchivePanelController, type ArchivePanelController } from './use-ar
 import type { TrashNav } from './trash-nav.js'
 import type { DelayedPrefetch } from './use-prefetch.js'
 import { ArchiveDetail } from './archive-detail.js'
-import { PanelTabFrame, type PanelTabFrameLayout } from './panel-tab.js'
+import { PanelTabFrame, toolbarVisible, type PanelTabFrameLayout } from './panel-tab.js'
 import {
   usePanelTab,
   type PanelTab,
@@ -614,7 +614,8 @@ export function ArchiveTabView({
       listWidth={layout.listWidth}
       handleProps={layout.handleProps}
       toolbarAttr="archive-toolbar"
-      toolbar={(
+      // 工具行出场判据住 `panel-tab.tsx` 的 `toolbarVisible`（清单没有行时整条退场；多选态 / 检索词例外）。
+      toolbar={toolbarVisible({ hasRows: archiveRows.length > 0, selectMode: selection.selectMode, searchQuery }) ? (
         <ArchiveToolbar
           selection={selection}
           groups={groups}
@@ -623,7 +624,7 @@ export function ArchiveTabView({
           searchInputRef={searchInputRef}
           t={t}
         />
-      )}
+      ) : null}
       list={list}
       detail={detail}
       footer={<ArchiveFooter selection={selection} controller={controller} t={t} />}

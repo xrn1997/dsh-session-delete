@@ -27,7 +27,7 @@ import {
   type PanelTabContext,
   type PanelTabControllerContext,
 } from './use-panel-tab.js'
-import { PanelTabFrame, type PanelTabFrameLayout } from './panel-tab.js'
+import { PanelTabFrame, toolbarVisible, type PanelTabFrameLayout } from './panel-tab.js'
 import { SearchResults, resultRowsOf, type BodyResultRow, type ResultRow } from './search-results.js'
 import { ViewSwitches } from './view-switches.js'
 import { useSearchViewState } from './use-search-view.js'
@@ -462,8 +462,10 @@ export function TrashTabView({
   )
 
   /**
-   * 视图开关常驻面板体顶端，不进滚动容器；宽度上限跟清单列走。不设「刷新」按钮：每次读清单都会先对账。
-   * 检索框排最左（它是这一行里唯一"随时在用"的东西）；多选态整条退场（两套批量心智不并存）。
+   * 视图开关住面板体顶端，不进滚动容器；宽度上限跟清单列走。**清单没有行时整条不画**（空表 /
+   * 读失败 / 首读在飞；多选态与带检索词是例外，判据住 `panel-tab.tsx` 的 `toolbarVisible`）。
+   * 检索框排最左（这一行里唯一可编辑的控件）；多选态整条退场（两套批量心智不并存）。
+   * 不设「刷新」按钮：每次读清单都会先对账。
    */
   const toolbar = (
     <>
@@ -625,7 +627,8 @@ export function TrashTabView({
       listWidth={layout.listWidth}
       handleProps={layout.handleProps}
       toolbarAttr="trash-toolbar"
-      toolbar={toolbar}
+      // 工具行出场判据住 `panel-tab.tsx` 的 `toolbarVisible`（清单没有行时整条退场；多选态 / 检索词例外）。
+      toolbar={toolbarVisible({ hasRows: hasEntries, selectMode: selection.selectMode, searchQuery }) ? toolbar : null}
       list={list}
       detail={detail}
       footer={footer}

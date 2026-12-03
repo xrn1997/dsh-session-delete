@@ -37,7 +37,7 @@ describe('layout.css', () => {
   })
 
   it('工具行图标钮禁用态与旧文字钮同档：压暗且不可点', () => {
-    // 「常亮」规则压掉了基础 0.55，禁用态必须另有规则，否则空清单的两颗开关看起来可点。
+    // 「常亮」规则压掉了基础 0.55，禁用态必须另有规则，否则例外帧里被禁用的开关看起来可点。
     const body = /\.sd-toolbar \.sd-icon-btn:disabled\s*\{[^}]*\}/.exec(withoutComments(css))?.[0] ?? ''
     expect(body).toMatch(/opacity:\s*0\.4/)
     expect(body).toMatch(/cursor:\s*not-allowed/)

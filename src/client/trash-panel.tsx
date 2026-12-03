@@ -70,7 +70,7 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
       // 只认 ⌘K / Ctrl+K，不把带 Shift 的宿主快捷键（Ctrl+Shift+K）一起吃掉。
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'k') return
       // 顶层浮层（确认框 / 菜单）开着时不劫持：名单与清单的 Esc 收口同住 `ui/top-layer.ts`。
-      // 已被别人处理过的事件也不再抢；多选态检索框不在 DOM，`current` 为空时什么都不做（不白 preventDefault）。
+      // 已被别人处理过的事件也不再抢；检索框不在 DOM（多选态 / 工具行退场）时 `current` 为空，什么都不做（不白 preventDefault）。
       if (event.defaultPrevented || hasTopLayer(document)) return
       const input = searchInputRef.current
       if (input === null) return

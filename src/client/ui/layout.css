@@ -92,8 +92,9 @@
   color: var(--dsw-alias-brand-primary);
 }
 
-/* 禁用态压过「常亮」：空清单 / 清单未就绪时两颗开关得看起来点不动（与旧文字钮同档）。
-   原生 disabled 按钮不吃 hover/focus ⇒ 此时 tooltip 不出现；名字仍由 `aria-label` 交给读屏。 */
+/* 禁用态压过「常亮」：例外帧里清单没有行时（工具行因多选态或检索词仍在场），被禁用的那颗开关
+   得看起来点不动（与旧文字钮同档；多选态下「退出多选」仍必须可点）。原生 disabled 按钮不吃
+   hover/focus ⇒ 此时 tooltip 不出现；名字仍由 `aria-label` 交给读屏。 */
 .sd-toolbar .sd-icon-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;

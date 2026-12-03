@@ -17,6 +17,7 @@ import {
   noteSelection,
 } from '../../src/client/trash-snapshot.js'
 import { invalidateTrash } from '../../src/client/trash-store.js'
+import { invalidateArchive } from '../../src/client/archive-store.js'
 import type { ApplyAction, ApplyOutcome, TrashRowWire, WriteProgressWire } from '../../src/shared/wire.js'
 import type { ArchiveDetailLike, PurgeResultLike, RemoteOutcome, TrashDetailLike } from '../../src/client/remote.js'
 import type { ArchiveListWire } from '../../src/shared/wire.js'
@@ -806,12 +807,48 @@ describe('回收站面板 · 其余行为', () => {
     expect(screen.getByRole('button', { name: '全部折叠' })).toBeInTheDocument()
   })
 
-  it('空清单：两颗开关都不可点（已进多选时「退出多选」仍可点由多选态用例覆盖）', async () => {
+  // 2026-12-03 真机：归档档首读期间那条工具行被检索框撑满整块面板。判据收回成「清单首读在飞时
+  // 整条工具行不画」——加载卡上没有可操作的东西，检索框、折叠与多选一起退场；落地后照常出来。
+  it('清单首读在飞时整条工具行不画；落地后（有行）带检索框出来', async () => {
+    const pending = deferred<RemoteOutcome<TrashRowWire[]>>()
+    const deps = makeDeps({ list: vi.fn(() => pending.promise) })
+    const observer: WidthObserver = installWidthObserver()
+    const { container } = render(<TrashPanel deps={deps} />)
+    act(() => { observer.pump(1100) })
+    expect(await screen.findByText('正在读回收站…')).toBeInTheDocument()
+    // 连容器都不画：不留一条空行（`.sd-toolbar` 是帧画的整行）。
+    expect(container.querySelector('.sd-toolbar')).toBeNull()
+    expect(container.querySelector('[data-dsh-session-delete="trash-toolbar"]')).toBeNull()
+    expect(screen.queryByRole('searchbox')).toBeNull()
+
+    await act(async () => { pending.resolve(remoteOk(rows)) })
+    await screen.findAllByText('/code-review')
+    const toolbar = must(container.querySelector<HTMLElement>('[data-dsh-session-delete="trash-toolbar"]'), '落地后工具行应在场')
+    expect(within(toolbar).getByRole('searchbox')).toBeInTheDocument()
+    expect(toolbar.style.maxWidth).toBe('420px')
+  })
+
+  it('空清单：整条工具行不画（没有折叠 / 多选可点，也没检索框）', async () => {
     const deps = makeDeps({ list: vi.fn(async () => remoteOk([])) })
-    render(<TrashPanel deps={deps} />)
+    const { container } = render(<TrashPanel deps={deps} />)
     expect(await screen.findByText('回收站是空的')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '全部折叠' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '多选' })).toBeDisabled()
+    // 空表没有可操作的事情：工具行连容器都不画（多选态的出口由「清单清空后多选态仍有出口」覆盖）。
+    expect(container.querySelector('.sd-toolbar')).toBeNull()
+    expect(screen.queryByRole('button', { name: '全部折叠' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '多选' })).toBeNull()
+    expect(screen.queryByRole('searchbox')).toBeNull()
+  })
+
+  it('读失败也不画整条工具行；重试读回行后出来', async () => {
+    const list = vi.fn()
+      .mockResolvedValueOnce(remoteFail({ code: 'client/unknown', message: '磁盘忙' }))
+      .mockResolvedValue(remoteOk(rows))
+    const { container } = renderNarrow(makeDeps({ list }))
+    expect(await screen.findByText('回收站读不到')).toBeInTheDocument()
+    expect(container.querySelector('.sd-toolbar')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByText('/code-review')).toBeInTheDocument()
+    expect(container.querySelector('[data-dsh-session-delete="trash-toolbar"]')).not.toBeNull()
   })
 
   // 真机反馈：删完在别处（侧栏菜单），面板是"挂载时取一次数"，不切走再回来就看不见新条目。
@@ -1350,7 +1387,9 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
     const exit = screen.getByRole<HTMLButtonElement>('button', { name: '退出多选' })
     expect(exit.disabled).toBe(false)
     fireEvent.click(exit)
-    expect(screen.getByRole('button', { name: '多选' })).toBeInTheDocument()
+    // 多选态是「没有行也画工具行」的例外出口；退出后清单仍空 ⇒ 整条工具行退场，只剩空态卡。
+    expect(screen.queryByRole('button', { name: '多选' })).toBeNull()
+    expect(container.querySelector('.sd-toolbar')).toBeNull()
   })
 
   // 跨项目多选是**扁平 entries 序**与**屏幕分组序**唯一会分叉的地方：组间按各组最新一条排，
@@ -1852,6 +1891,91 @@ describe('归档档（平级分段）', () => {
     for (const button of buttons) expect(button.parentElement).toBe(toolbar)
   })
 
+  // 2026-12-03 真机：归档档首次加载时「正在读归档…」上方出现一条被检索框撑满面板的工具行。
+  // 判据：清单首读在飞时整条工具行不画；落地有行后才按两栏的清单列宽现身。
+  it('归档首读在飞时整条工具行不画；落地后带检索框按清单列宽出来', async () => {
+    const pending = deferred<RemoteOutcome<ArchiveListWire>>()
+    const deps = makeArchiveDeps({ archiveList: vi.fn(() => pending.promise) })
+    const { container } = renderWide(deps)
+    await waitFor(() => { expect(rowCount(container, 'trash-row')).toBe(1) })
+    fireEvent.click(archiveTab())
+    expect(await screen.findByText('正在读归档…')).toBeInTheDocument()
+    expect(container.querySelector('.sd-toolbar')).toBeNull()
+    expect(container.querySelector('[data-dsh-session-delete="archive-toolbar"]')).toBeNull()
+    expect(screen.queryByRole('searchbox')).toBeNull()
+
+    await act(async () => {
+      pending.resolve(remoteOk({ available: true, rows: [archiveRow('session-x')], totalBytes: 0, missingSizeCount: 0 }))
+    })
+    await waitFor(() => { expect(rowCount(container, 'archive-row')).toBe(1) })
+    const toolbar = must(container.querySelector<HTMLElement>('[data-dsh-session-delete="archive-toolbar"]'), '落地后归档工具行应在场')
+    expect(within(toolbar).getByRole('searchbox')).toBeInTheDocument()
+    expect(toolbar.style.maxWidth).toBe('420px')
+  })
+
+  it('归档空表也不画整条工具行（检索框、折叠与多选一起退场）', async () => {
+    const deps = makeArchiveDeps({
+      archiveList: vi.fn(async (): Promise<RemoteOutcome<ArchiveListWire>> => remoteOk({
+        available: true, rows: [], totalBytes: 0, missingSizeCount: 0,
+      })),
+    })
+    const { container } = renderWide(deps)
+    await waitFor(() => { expect(rowCount(container, 'trash-row')).toBe(1) })
+    fireEvent.click(archiveTab())
+    expect(await screen.findByText('没有已归档的会话')).toBeInTheDocument()
+    expect(container.querySelector('.sd-toolbar')).toBeNull()
+    expect(container.querySelector('[data-dsh-session-delete="archive-toolbar"]')).toBeNull()
+    expect(screen.queryByRole('searchbox')).toBeNull()
+  })
+
+  // 例外出口按档各站一次：归档多选态下清单被清空，工具行仍在、退出可点（回收站那种组合另有用例）。
+  it('归档多选态下清单被清空：工具行仍在，「退出多选」可点', async () => {
+    const archiveList = vi.fn()
+      .mockResolvedValueOnce(remoteOk({ available: true, rows: [archiveRow('session-x')], totalBytes: 0, missingSizeCount: 0 }))
+      .mockResolvedValue(remoteOk({ available: true, rows: [], totalBytes: 0, missingSizeCount: 0 }))
+    const deps = makeArchiveDeps({ archiveList })
+    const { container } = renderWide(deps)
+    await waitFor(() => { expect(rowCount(container, 'trash-row')).toBe(1) })
+    fireEvent.click(archiveTab())
+    await waitFor(() => { expect(rowCount(container, 'archive-row')).toBe(1) })
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    // 归档语料被别处动过：清单重读成空表（多选态不随行消失退场）。
+    act(() => { invalidateArchive() })
+    expect(await screen.findByText('没有已归档的会话')).toBeInTheDocument()
+    const toolbar = must(container.querySelector<HTMLElement>('[data-dsh-session-delete="archive-toolbar"]'), '多选态例外帧工具行应在场')
+    const exit = within(toolbar).getByRole<HTMLButtonElement>('button', { name: '退出多选' })
+    expect(exit.disabled).toBe(false)
+    fireEvent.click(exit)
+    // 退出后清单仍空且没有检索词 ⇒ 工具行整条退场。
+    expect(container.querySelector('.sd-toolbar')).toBeNull()
+  })
+
+  // 切档保留检索词：新档首读期间框不能跟着退场——它是唯一可见的清空入口（结果区只有焦点在内按 Esc）。
+  it('带检索词切到还在首读的归档档：工具行不随首读退场', async () => {
+    const pending = deferred<RemoteOutcome<ArchiveListWire>>()
+    const deps = makeArchiveDeps({ archiveList: vi.fn(() => pending.promise) })
+    const { container } = renderWide(deps)
+    await waitFor(() => { expect(rowCount(container, 'trash-row')).toBe(1) })
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '附件' } })
+    fireEvent.click(archiveTab())
+    // 归档清单还在首读：清单列让给结果视图，并明说「清单还没读出来，结果暂时无法对齐」。
+    await waitFor(() => {
+      expect(document.querySelector('[data-dsh-session-delete="search-list-not-ready"]')).not.toBeNull()
+    })
+    expect(container.querySelector('[data-dsh-session-delete="archive-toolbar"]')).not.toBeNull()
+    expect(screen.getByRole('searchbox')).toHaveValue('附件')
+
+    await act(async () => {
+      pending.resolve(remoteOk({ available: true, rows: [archiveRow('session-x')], totalBytes: 0, missingSizeCount: 0 }))
+    })
+    // 检索态里清单列让给结果视图，读没落地看头部惰性计数（成功读数才出现）。
+    await waitFor(() => {
+      expect(document.querySelector('[data-dsh-session-delete="archive-count"]')).not.toBeNull()
+    })
+    expect(container.querySelector('[data-dsh-session-delete="archive-toolbar"]')).not.toBeNull()
+    expect(screen.getByRole('searchbox')).toHaveValue('附件')
+  })
+
   it('归档副标题：合计只加已知大小，读不出来的行数追加「N 条大小缺席」', async () => {
     const deps = makeArchiveDeps({
       archiveList: vi.fn(async (): Promise<RemoteOutcome<ArchiveListWire>> => remoteOk({
@@ -2121,11 +2245,14 @@ describe('归档档（平级分段）', () => {
     const deps = makeArchiveDeps({
       archiveList: vi.fn(async (): Promise<RemoteOutcome<ArchiveListWire>> => remoteOk({ available: false })),
     })
-    renderWide(deps)
+    const { container } = renderWide(deps)
     fireEvent.click(archiveTab())
     await screen.findByText('语料不可见')
     expect(screen.getByText('宿主的会话查询服务不可用，归档清单读不出来。')).toBeInTheDocument()
     expect(screen.queryByText('没有已归档的会话')).not.toBeInTheDocument()
+    // 语料不可见与空表 / 读失败同档：清单没有行，工具行连容器都不画。
+    expect(container.querySelector('.sd-toolbar')).toBeNull()
+    expect(screen.queryByRole('searchbox')).toBeNull()
     // 重试：换成可用后走 ready（空态）。
     must(deps.archiveList, 'archiveList 假件应在场').mockResolvedValue({ ok: true, value: { available: true, rows: [], totalBytes: 0, missingSizeCount: 0 } })
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
