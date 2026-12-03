@@ -362,8 +362,13 @@ describe('回收站档 · 检索接线', () => {
     fireEvent.click(document.querySelector('[data-search-row="body:a"]') as HTMLElement)
     await screen.findByText('恢复这条会话')
     fireEvent.click(screen.getByText('恢复这条会话'))
-    await waitFor(() => { expect(screen.getByText('恢复失败：读不出日志')).toBeInTheDocument() })
-    expect(document.querySelector('[data-dsh-session-delete="search-preview-failure"]')).not.toBeNull()
+    // 失败原文可能先出现在全局失败提示上；这条用例钉的是**预览上的落点**：原文必须在预览的失败块里。
+    const previewFailure = await waitFor(() => {
+      const node = document.querySelector('[data-dsh-session-delete="search-preview-failure"]')
+      expect(node).not.toBeNull()
+      return node as HTMLElement
+    })
+    expect(previewFailure).toHaveTextContent('恢复失败：读不出日志')
   })
 
   it('组行里点子会话摘录：预览目标换到子会话那一处（行是组域、预览是会话域）', async () => {
