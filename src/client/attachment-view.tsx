@@ -1,10 +1,10 @@
 /**
  * 一条附件：图片给缩略图 + 放大框，普通文件给下载 chip。地址只由 `attachmentId` + `kind` 寻址；
  * 图裂了就换占位（不把破图留在屏上），放大框复用 `Modal` 的 Escape / 焦点归位 / 蒙层。
- * 普通文件走 `<a download>`：没有页面内失败面，服务端失败回 200 + JSON 信封，浏览器可能把错误响应存成文件。
+ * 文件和图片共用**经过响应校验**的保存路径：200 + 失败信封不是可下载的文件，缺响应也不必让浏览器存个假文件。
  * 附件是消息的一部分：`align` 由调用面给，条本身不自认角色。
  */
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { PARAMS, ROUTES, type TrashDetailAttachmentWire } from '../shared/wire.js'
 import { apiPath } from './api-base.js'
 import type { Translate } from './copy.js'
@@ -57,6 +57,14 @@ const THUMB: CSSProperties = {
 
 const FILE_CHIP: CSSProperties = {
   display: 'inline-block',
+  // 原生按钮的边框/底色会把它从"链接 chip"变成一块控件：这里清掉，只留文字外观。
+  // `font: inherit` 也是同一条：UA 的按钮字体/行高与周围的链接 chip 不同，不清会看出字形跳变。
+  border: 0,
+  padding: 0,
+  background: 'none',
+  cursor: 'pointer',
+  textAlign: 'inherit',
+  font: 'inherit',
   maxWidth: '100%',
   // 文件名是宿主日志里的自由文本：长名字要能折行，别把消息条撑破。
   wordBreak: 'break-all',
@@ -89,8 +97,141 @@ function Unavailable({ attachment, t }: { attachment: TrashDetailAttachmentWire;
 }
 
 /**
+ * 保存附件：图片收 `image/*`，普通文件收服务端固定的 `application/octet-stream`；两者都先校验响应，
+ * 200 + JSON 失败信封按服务端原文上屏，不落成".json 假文件"或零字节文件。
+ */
+async function downloadAttachment(
+  attachment: TrashDetailAttachmentWire,
+  t: Translate,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await fetch(attachmentUrl(attachment), { signal })
+  const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? ''
+  const binary = attachment.kind === 'file' ? type === 'application/octet-stream' : type.startsWith('image/')
+  if (!response.ok || !binary) {
+    let message = response.ok ? t('detail.attachment.unavailable') : `HTTP ${String(response.status)}`
+    if (type === 'application/json') {
+      try {
+        const body = await response.json() as { error?: { message?: unknown } }
+        if (typeof body.error?.message === 'string' && body.error.message !== '') message = body.error.message
+      } catch {
+        // 保留状态码 / 不可用文案。
+      }
+    }
+    throw new Error(message)
+  }
+  const blob = await response.blob()
+  if (signal.aborted) return
+  let name = nameOf(attachment) ?? `attachment-${attachment.attachmentId.slice(7, 15)}`
+  if (attachment.kind === 'file') {
+    // 服务端清洗后的中文名在 `filename*=UTF-8''…` 里；解开它，别退回日志里的建议名。
+    const encoded = /^attachment; filename\*=UTF-8''(.+)$/iu.exec(
+      response.headers.get('content-disposition') ?? '',
+    )?.[1]
+    if (encoded !== undefined) {
+      try {
+        name = decodeURIComponent(encoded)
+      } catch {
+        // 头部被代理改写 / 坏 % 序列：留着日志建议名，不让解码错误盖住保存本身。
+      }
+    }
+  } else if (!/\.\w+$/u.test(name)) {
+    // 图片响应是 inline、仓库里没有原始扩展名；按真实媒体类型补一个，别落成无扩展名的哈希文件。
+    name += `.${type.slice(6).replace('jpeg', 'jpg')}`
+  }
+  const link = document.createElement('a')
+  const objectUrl = URL.createObjectURL(blob)
+  // 捕获函数引用再延迟释放：测试/宿主可能在本拍之后换掉全局 URL，闭包里别再查一次。
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- lib.dom 把 revokeObjectURL 声明成 URL 静态方法（隐式 this），它不读 this；下一行已用 .call(URL, …) 绑回正确接收者。
+  const revoke = URL.revokeObjectURL
+  try {
+    link.href = objectUrl
+    link.download = name
+    document.body.appendChild(link)
+    link.click()
+  } finally {
+    link.remove()
+    if (typeof revoke === 'function') setTimeout(() => revoke.call(URL, objectUrl), 0)
+  }
+}
+
+/** 一条附件的保存状态与在飞请求：关闭预览/换预览时 abort，旧请求的失败与结果都不许污染新一帧。 */
+function useAttachmentSave(t: Translate): {
+  saving: boolean
+  saveError: string | null
+  save: (attachment: TrashDetailAttachmentWire) => Promise<void>
+  resetSave: () => void
+} {
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const active = useRef<AbortController | null>(null)
+  // 卸载时取消在飞请求：组件都走了，没人再要这份字节或这条错误。
+  useEffect(() => () => active.current?.abort(), [])
+  const resetSave = (): void => {
+    active.current?.abort()
+    active.current = null
+    setSaving(false)
+    setSaveError(null)
+  }
+  const save = async (attachment: TrashDetailAttachmentWire): Promise<void> => {
+    // 同一条附件同时只跑一次保存；按钮已禁用，这里兜住程序化重入。
+    if (active.current !== null) return
+    const request = new AbortController()
+    active.current = request
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await downloadAttachment(attachment, t, request.signal)
+    } catch (error) {
+      // abort 是"用户换目标/关框"的正常路径，不把它上屏成保存失败。
+      if (!request.signal.aborted) {
+        setSaveError(
+          t('detail.attachment.saveFailed', {
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        )
+      }
+    } finally {
+      // abort 后清理由 `resetSave` 做；这里只收正常完成/失败那一拍，避免旧请求把新一帧的 saving 关掉。
+      if (!request.signal.aborted) {
+        active.current = null
+        setSaving(false)
+      }
+    }
+  }
+  return { saving, saveError, save, resetSave }
+}
+
+/** 普通文件 chip：点击走与图片相同的校验下载，失败在同一行上屏（原生 `<a download>` 没有失败面）。 */
+function FileDownload({ attachment, t }: { attachment: TrashDetailAttachmentWire; t: Translate }) {
+  const { saving, saveError, save } = useAttachmentSave(t)
+  return (
+    <span style={{ maxWidth: '100%' }}>
+      <button type="button" style={FILE_CHIP} disabled={saving} onClick={() => void save(attachment)}>
+        {nameOf(attachment) ?? t('detail.attachment.file')} · {fileSizeText(attachment.bytes)}
+        {saving ? ` · ${t('detail.attachment.saving')}` : ''}
+      </button>
+      {saveError !== null && (
+        <span
+          role="alert"
+          style={{
+            display: 'block',
+            color: 'var(--dsw-alias-state-error-primary)',
+            // 服务端原文可能带 `sha256:<64 hex>` 这种无空格长记号：不折行会撑出气泡宽度、被详情块的
+            // overflow 裁掉首个字符（真机 2026-12-03：`Save failed` 显示成 `ave failed`），所以这里要能断词。
+            wordBreak: 'break-word',
+          }}
+        >
+          {saveError}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/**
  * 一条消息的全部附件，顺序照日志（用户先发图后发文件）。`align` 是这一行的对齐：用户行靠右、助手行靠左。
- * `failed` 按 `attachmentId` 记：同一内容哈希可能被引用多次，裂一次就不再画破图。四个 `useState` 都在早退前调用。
+ * `failed` 按 `attachmentId` 记：同一内容哈希可能被引用多次，裂一次就不再画破图。
  */
 export function AttachmentStrip({
   attachments,
@@ -103,68 +244,17 @@ export function AttachmentStrip({
 }) {
   const [preview, setPreview] = useState<TrashDetailAttachmentWire | null>(null)
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
-  const [saving, setSaving] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
+  const { saving, saveError, save, resetSave } = useAttachmentSave(t)
   if (attachments.length === 0) return null
   const markFailed = (id: string) => setFailed((prev) => new Set(prev).add(id))
   const openPreview = (attachment: TrashDetailAttachmentWire): void => {
     setPreview(attachment)
-    setSaveError(null)
-    setSaving(false)
+    // 旧的保存请求（可能还挂在上一张图的放大框上）到此为止；新预览不继承它的结果。
+    resetSave()
   }
   const closePreview = (): void => {
     setPreview(null)
-    setSaveError(null)
-    setSaving(false)
-  }
-  /**
-   * 另存为：先取字节拿到真实 `Content-Type`，再走 blob URL + `download`——图片响应是 inline、仓库里没有原始
-   * 扩展名，直接把 `<a download>` 指过去会得到没扩展名的哈希文件；这里按响应类型补扩展名。
-   */
-  const savePreview = async (attachment: TrashDetailAttachmentWire): Promise<void> => {
-    setSaving(true)
-    setSaveError(null)
-    try {
-      const response = await fetch(attachmentUrl(attachment))
-      // 只取媒体类型（分号前那一段）；缺头时退回空串。
-      const mediaType = response.headers.get('content-type')?.split(';')[0]
-      const contentType = mediaType === undefined ? '' : mediaType.trim()
-      if (!response.ok || !contentType.startsWith('image/')) {
-        // 操作失败是 200 + JSON 信封：这里是 fetch，能把服务端原文拿出来，不把「HTTP 200」当原因。
-        let message = `HTTP ${String(response.status)}`
-        if (contentType === 'application/json') {
-          try {
-            const body = await response.json() as { error?: { message?: unknown } }
-            if (typeof body.error?.message === 'string' && body.error.message !== '') message = body.error.message
-          } catch {
-            // 保留状态码。
-          }
-        }
-        throw new Error(message)
-      }
-      const blob = await response.blob()
-      const ext = contentType.split('/')[1]?.replace('jpeg', 'jpg') ?? 'bin'
-      const base = nameOf(attachment) ?? `attachment-${attachment.attachmentId.slice(7, 15)}`
-      const objectUrl = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = objectUrl
-      link.download = /\.\w+$/u.test(base) ? base : `${base}.${ext}`
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      // 捕获函数引用再延迟释放：测试/宿主可能在本拍之后换掉全局 URL，闭包里别再查一次。
-      // eslint-disable-next-line @typescript-eslint/unbound-method -- lib.dom 把 revokeObjectURL 声明成 URL 静态方法（隐式 this），它不读 this；下一行已用 .call(URL, …) 绑回正确接收者。
-      const revoke = URL.revokeObjectURL
-      if (typeof revoke === 'function') setTimeout(() => revoke.call(URL, objectUrl), 0)
-    } catch (error) {
-      setSaveError(
-        t('detail.attachment.saveFailed', {
-          message: error instanceof Error ? error.message : String(error),
-        }),
-      )
-    } finally {
-      setSaving(false)
-    }
+    resetSave()
   }
   return (
     <>
@@ -181,13 +271,7 @@ export function AttachmentStrip({
         {attachments.map((a, index) => {
           const key = `${a.attachmentId}:${String(index)}`
           const name = nameOf(a)
-          if (a.kind === 'file') {
-            return (
-              <a key={key} href={attachmentUrl(a)} download={name ?? ''} style={FILE_CHIP}>
-                {name ?? t('detail.attachment.file')} · {fileSizeText(a.bytes)}
-              </a>
-            )
-          }
+          if (a.kind === 'file') return <FileDownload key={key} attachment={a} t={t} />
           if (failed.has(a.attachmentId)) {
             return (
               <span key={key}>
@@ -240,7 +324,7 @@ export function AttachmentStrip({
                 variant="outline"
                 size="sm"
                 disabled={saving}
-                onClick={() => void savePreview(preview)}
+                onClick={() => void save(preview)}
               >
                 {saving ? t('detail.attachment.saving') : t('detail.attachment.save')}
               </Button>

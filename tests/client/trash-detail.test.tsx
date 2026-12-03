@@ -212,6 +212,37 @@ describe('回收站详情块 · 附件', () => {
     name: 'shot.png',
   }
 
+  /** 保存路径的替身：fetch 按用例给响应，blob URL 与 programmatic click 都可断言、收场一起还原。 */
+  function stubDownloadEnvironment(fetchImpl: (url: string) => Promise<Response>) {
+    const fetchMock = vi.fn(fetchImpl)
+    const createObjectURL = vi.fn(() => 'blob:test')
+    const revokeObjectURL = vi.fn()
+    const originals: { create?: typeof URL.createObjectURL; revoke?: typeof URL.revokeObjectURL } = {}
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- 只是保存引用、不调用也不脱离 URL，随后原样还原
+    Object.assign(originals, { create: URL.createObjectURL, revoke: URL.revokeObjectURL })
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURL })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURL })
+    const downloads: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    return {
+      fetchMock,
+      createObjectURL,
+      revokeObjectURL,
+      downloads,
+      restore(): void {
+        vi.unstubAllGlobals()
+        vi.restoreAllMocks()
+        if (originals.create === undefined) delete (URL as { createObjectURL?: unknown }).createObjectURL
+        else Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: originals.create })
+        if (originals.revoke === undefined) delete (URL as { revokeObjectURL?: unknown }).revokeObjectURL
+        else Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: originals.revoke })
+      },
+    }
+  }
+
   it('用户消息里的图片渲染为可点开的缩略图；点开出现放大框', () => {
     withBlocks([userBlock('u1', 1, '看图', [attachment])])
     const img = screen.getByAltText<HTMLImageElement>('shot.png')
@@ -301,6 +332,27 @@ describe('回收站详情块 · 附件', () => {
     }
   })
 
+  it('关放大框时取消在飞的保存请求；旧请求不把结果带进新预览', async () => {
+    let signal: AbortSignal | undefined
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      signal = init?.signal ?? undefined
+      return new Promise<Response>(() => {})
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      withBlocks([userBlock('u1', 1, '看图', [attachment])])
+      fireEvent.click(screen.getByRole('button', { name: '打开图片「shot.png」' }))
+      fireEvent.click(screen.getByRole('button', { name: '另存为' }))
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+      expect(signal?.aborted).toBe(true)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('放大框里的图片加载失败也换成占位，不把破图留在浮层里', () => {
     withBlocks([userBlock('u1', 1, '看图', [attachment])])
     fireEvent.click(screen.getByRole('button', { name: '打开图片「shot.png」' }))
@@ -312,45 +364,121 @@ describe('回收站详情块 · 附件', () => {
     expect(dialog).toHaveTextContent('shot.png')
   })
 
-  it('文件附件渲染为下载 chip', () => {
+  it('文件附件渲染为下载按钮，不是原生的 <a download>（服务端失败回 200 + JSON 信封，原生链接没有失败面）', () => {
     const fileId = `sha256:${'b'.repeat(64)}`
     withBlocks([userBlock('u1', 1, '', [{ attachmentId: fileId, kind: 'file', name: 'a.pdf', bytes: 12 }])])
-    const link = screen.getByRole<HTMLAnchorElement>('link', { name: /a.pdf/ })
-    expect(link.getAttribute('href')).toContain(encodeURIComponent(fileId))
-    expect(link.getAttribute('href')).toContain(`${OFFICIAL_SESSION_DELETE_API_PREFIX}/attachment?`)
-    expect(link.getAttribute('download')).toBe('a.pdf')
+    const chip = screen.getByRole<HTMLButtonElement>('button', { name: /a.pdf/ })
+    expect(chip.tagName).toBe('BUTTON')
+    expect(screen.queryByRole('link')).toBeNull()
     // 长文件名要能折行，别把消息条撑破。
-    expect(link.style.maxWidth).toBe('100%')
-    expect(link.style.wordBreak).toBe('break-all')
+    expect(chip.style.maxWidth).toBe('100%')
+    expect(chip.style.wordBreak).toBe('break-all')
+  })
+
+  it('文件附件点击：先校验收到的 octet-stream，再用服务端清洗后的中文名落盘', async () => {
+    const env = stubDownloadEnvironment(async () => new Response(
+      new Blob(['x'], { type: 'application/octet-stream' }),
+      {
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent('中文 报告.txt')}`,
+        },
+      },
+    ))
+    try {
+      const fileId = `sha256:${'e'.repeat(64)}`
+      withBlocks([userBlock('u1', 1, '', [{ attachmentId: fileId, kind: 'file', name: 'a.pdf', bytes: 12 }])])
+      fireEvent.click(screen.getByRole('button', { name: /a.pdf/ }))
+      await waitFor(() => expect(env.fetchMock).toHaveBeenCalledTimes(1))
+      expect(env.createObjectURL).toHaveBeenCalledTimes(1)
+      expect(env.downloads).toEqual(['中文 报告.txt'])
+    } finally {
+      env.restore()
+    }
+  })
+
+  // 下载名走 `filename*`：坏 % 序列（代理改写 / 手写头）不许把保存本身翻成「URI malformed」。
+  it('文件附件响应头里的文件名解不开：回退日志建议名，照常落盘', async () => {
+    const env = stubDownloadEnvironment(async () => new Response(
+      new Blob(['x'], { type: 'application/octet-stream' }),
+      {
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-disposition': "attachment; filename*=UTF-8''%E4%ZZ",
+        },
+      },
+    ))
+    try {
+      const fileId = `sha256:${'9'.repeat(64)}`
+      withBlocks([userBlock('u1', 1, '', [{ attachmentId: fileId, kind: 'file', name: 'a.pdf', bytes: 12 }])])
+      fireEvent.click(screen.getByRole('button', { name: /a.pdf/ }))
+      await waitFor(() => expect(env.downloads).toEqual(['a.pdf']))
+    } finally {
+      env.restore()
+    }
+  })
+
+  it('文件附件收到 200 + JSON 信封：服务端原文上屏，不落成假文件', async () => {
+    const env = stubDownloadEnvironment(async () => new Response(
+      JSON.stringify({ ok: false, error: { code: 'sessiondelete/io', message: '附件不在：sha256:aaaa' } }),
+      { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } },
+    ))
+    try {
+      const fileId = `sha256:${'f'.repeat(64)}`
+      withBlocks([userBlock('u1', 1, '', [{ attachmentId: fileId, kind: 'file', name: 'a.pdf', bytes: 12 }])])
+      fireEvent.click(screen.getByRole('button', { name: /a.pdf/ }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('保存失败：附件不在：sha256:aaaa')
+      expect(env.createObjectURL).not.toHaveBeenCalled()
+    } finally {
+      env.restore()
+    }
   })
 
   // 文件名是宿主日志里的一串自由文本：它只该落在查询串里（编码后），碰不到寻址路径。
-  it('恶意文件名只进查询串且被 URL 编码；href 的路径段与 id/kind 一个字节都不变', () => {
+  it('恶意文件名只进查询串且被 URL 编码；请求的路径段与 id/kind 一个字节都不变', async () => {
     const fileId = `sha256:${'d'.repeat(64)}`
     const hostile = '../x?a=b&c'
-    withBlocks([userBlock('u1', 1, '', [{ attachmentId: fileId, kind: 'file', name: hostile, bytes: 5 }])])
-    const link = screen.getByRole<HTMLAnchorElement>('link', { name: /\.\.\/x/ })
-    const href = link.getAttribute('href') ?? ''
-    const [path, query = ''] = href.split('?')
-    // 路径段是端点常量，name 不参与拼路径：`../` 换不掉它。
-    expect(path).toBe(`${OFFICIAL_SESSION_DELETE_API_PREFIX}/attachment`)
-    expect(href.split('?')).toHaveLength(2) // name 里的 `?` 没造出第二个问号
-    expect(query).not.toContain('../x')
-    expect(query).not.toContain('&c') // name 里的 `&` 没造出第四个参数
-    expect(new URLSearchParams(query).getAll('id')).toEqual([fileId])
-    expect(new URLSearchParams(query).getAll('kind')).toEqual(['file'])
-    expect(new URLSearchParams(query).get('name')).toBe(hostile)
-    expect(query).toContain(`name=${encodeURIComponent(hostile)}`)
-    // download 只是建议名；它不参与寻址，原样交出去由浏览器清洗。
-    expect(link.getAttribute('download')).toBe(hostile)
+    let requested = ''
+    const env = stubDownloadEnvironment(async (url) => {
+      requested = url
+      // 500 只是为了让保存路径走到错误面；这里只看它请求了哪个 URL。
+      return new Response('', { status: 500 })
+    })
+    try {
+      withBlocks([userBlock('u1', 1, '', [{ attachmentId: fileId, kind: 'file', name: hostile, bytes: 5 }])])
+      fireEvent.click(screen.getByRole('button', { name: /\.\.\/x/ }))
+      await waitFor(() => expect(env.fetchMock).toHaveBeenCalledTimes(1))
+      const [path, query = ''] = requested.split('?')
+      // 路径段是端点常量，name 不参与拼路径：`../` 换不掉它。
+      expect(path).toBe(`${OFFICIAL_SESSION_DELETE_API_PREFIX}/attachment`)
+      expect(requested.split('?')).toHaveLength(2) // name 里的 `?` 没造出第二个问号
+      expect(query).not.toContain('../x')
+      expect(query).not.toContain('&c') // name 里的 `&` 没造出第四个参数
+      expect(new URLSearchParams(query).getAll('id')).toEqual([fileId])
+      expect(new URLSearchParams(query).getAll('kind')).toEqual(['file'])
+      expect(new URLSearchParams(query).get('name')).toBe(hostile)
+      expect(query).toContain(`name=${encodeURIComponent(hostile)}`)
+    } finally {
+      env.restore()
+    }
   })
 
-  it('文件名是空串 ⇒ 用「文件」兜底，且不把 name 塞进查询串', () => {
+  it('文件名是空串 ⇒ 用「文件」兜底，且不把 name 塞进查询串', async () => {
     const fileId = `sha256:${'c'.repeat(64)}`
-    withBlocks([userBlock('u1', 1, '', [{ attachmentId: fileId, kind: 'file', name: '', bytes: 12 }])])
-    const link = screen.getByRole<HTMLAnchorElement>('link', { name: /^文件/ })
-    expect(link.getAttribute('href')).toContain(encodeURIComponent(fileId))
-    expect(link.getAttribute('href')).not.toContain('name=')
+    let requested = ''
+    const env = stubDownloadEnvironment(async (url) => {
+      requested = url
+      return new Response('', { status: 500 })
+    })
+    try {
+      withBlocks([userBlock('u1', 1, '', [{ attachmentId: fileId, kind: 'file', name: '', bytes: 12 }])])
+      fireEvent.click(screen.getByRole('button', { name: /^文件/ }))
+      await waitFor(() => expect(env.fetchMock).toHaveBeenCalledTimes(1))
+      expect(requested).toContain(encodeURIComponent(fileId))
+      expect(requested).not.toContain('name=')
+    } finally {
+      env.restore()
+    }
   })
 
   it('助手消息的附件排在 Markdown 正文之后', () => {

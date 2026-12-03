@@ -25,7 +25,7 @@ Status: accepted
 
 - 不把宿主附件服务当成删除 API：它没有 delete；永久删除仍只直接删 `.dsh` 内的独占图片副本（ADR-0020）。
 - 不改变 `GET /attachment` 的寻址与鉴权：id/kind 仍是唯一寻址，通道鉴权归 ADR-0033。
-- 服务返回的错误按 `io` 信封上屏；图片 `onError` 换占位、普通文件浏览器可能把错误响应存成文件——与直接 fs 的失败面一致。
+- 服务返回的错误按 `io` 信封上屏；图片 `onError` 换占位，普通文件由客户端先校验收到的类型与响应、失败原文落在附件那一行——与直接 fs 的失败面一致。
 - **服务校验失败不回退直接 fs**：`readImage` / `readFileStream` 的 `ATTACHMENT_NOT_FOUND` / `INVALID_ATTACHMENT_REF` / `ATTACHMENT_CORRUPT` 都按 `io` 上屏。宿主读的是 `files/<2>/<hash>/<name>` 别名，直接 fs 读的是 `file-objects/<2>/<hash>` 对象——两条路径字节相同但信任面不同；绕过会跳过宿主的摘要/元数据校验。floor 起保存时都会发布别名，正常日志不会命中这三类错误。
 - 旧宿主/旧客户端继续可用；`engines.dsh` 下界不因这个改动抬高。
 
