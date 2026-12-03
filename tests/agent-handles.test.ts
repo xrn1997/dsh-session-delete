@@ -260,6 +260,35 @@ describe('captureAgentHandles', () => {
     expect(Object.getOwnPropertyDescriptor(agents, 'create')?.value).toBe(originalCreate)
   })
 
+  // 会话在旧 dispose 在飞时重新 resume 是真实时序：旧收尾的 finally 若无条件 `handles.delete(id)`，
+  // 会把刚装上的新句柄抹掉，下一次 evictLive 就漏掉这具 agent。
+  it('旧 dispose 在飞时新句柄已装上：旧 finally 不摘新句柄', async () => {
+    let releaseOld: (() => void) | undefined
+    const oldGate = new Promise<void>((resolve) => { releaseOld = resolve })
+    const disposed: string[] = []
+    let resumed = 0
+    const agents = {
+      resume: async () => {
+        resumed += 1
+        if (resumed === 1) {
+          return { agent: { id: 's1' }, dispose: async () => { await oldGate; disposed.push('old') } }
+        }
+        return { agent: { id: 's1' }, dispose: async () => { disposed.push('new') } }
+      },
+      create: async () => ({ agent: { id: 's2' }, dispose: async () => {} }),
+    }
+    const store = captureAgentHandles({ get: (name) => name === 'agents' ? agents : undefined })
+    await agents.resume()
+    const oldDispose = store.dispose('s1')
+    await Promise.resolve()
+    await agents.resume()
+    await Promise.resolve()
+    releaseOld?.()
+    await oldDispose
+    await store.dispose('s1')
+    expect(disposed).toEqual(['old', 'new'])
+  })
+
   it('恢复挂在插件 effect 的固定标签上', async () => {
     const labels: string[] = []
     const cleanups: (() => unknown)[] = []

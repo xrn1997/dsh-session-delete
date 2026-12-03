@@ -150,11 +150,14 @@ export function createFsPort(): FsPort {
       for (const entry of await readdir(p, { withFileTypes: true })) {
         if (entry.isDirectory()) { dirs.push(entry.name); continue }
         // Dirent **不跟随**符号链接：Linux 上被软链的项目/会话目录会在这里隐身，引用扫描当成
-        // "不存在" ⇒ 独占判断把还在用的副本误删。指坏了（断链）就当它不存在。
+        // "不存在" ⇒ 独占判断把还在用的副本误删。**只有断链才当它不存在**；权限/IO 读不出照抛，
+        // 不许折成"这里没有目录"（ADR-0039）。
         if (!entry.isSymbolicLink()) continue
         try {
           if ((await stat(join(p, entry.name))).isDirectory()) dirs.push(entry.name)
-        } catch { /* 断链 */ }
+        } catch (error) {
+          if (!isAbsentPath(error)) throw error
+        }
       }
       return dirs
     },

@@ -49,7 +49,7 @@ purge 那一路只收一个 id——选组、收缩视图与同批带走的幂�
 它不是批量语义，是
 **性能契约**：整批只读一次清册，读者把那一份递下去；收缩视图各住各家（restore 在 `batch-carried.ts`、
 purge 在清册作用域），「已被同批前一条带走」的三态判据与「把这一组从视图里摘掉」的判据都读
-`trash/groups.ts`（`claimOf` / `withoutGroup`，动词只读目标、绝不改它）。
+`trash/groups.ts`（`claimOf` / `groupOf`，动词只读目标、绝不改它；按组收缩的持有住 `shrinking-view.ts`）。
 直调路径要自备这一组（一次清册读 + `trash/groups.ts` 的 `groupOf`）；purge 不再有可直调的动词面——
 `/apply` 的 purge 批与 `/empty` 都经清册作用域。ghost 父（父行已摘、只剩孩子）的组只有孩子：restore 照旧报 `trash-empty`，
 purge 照旧清这一组；其余目标按组整体处理。

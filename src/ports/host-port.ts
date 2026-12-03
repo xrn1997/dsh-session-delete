@@ -29,7 +29,9 @@ export interface HostIdentityPort {
   archivedSessionIds(): Promise<readonly string[]>
   unarchive(sessionId: string): Promise<void>
   detach(sessionId: string, workspaceId: string): Promise<void>
-  attach(sessionId: string, workspaceId: string): Promise<void>
+  /** 挂账本。`when: 'if-unassigned'` 只给失败回滚用：会话已经被用户重新归到别的工作区、或原工作区
+   *  已经不在了，就**安静跳过**——回滚不许把用户的重新归属覆盖掉，也不许在 registry 里造幽灵归属。 */
+  attach(sessionId: string, workspaceId: string, when?: 'if-unassigned'): Promise<void>
   /** 归档是 registry **全局**的，与工作区账目无关 ⇒ 只收 `sessionId`（未分组的会话同样只有这一条归档路）。 */
   archive(sessionId: string): Promise<void>
 }
@@ -494,12 +496,15 @@ export function createHostPort(ctx: unknown): HostPort {
   const host = ctx as HostCtxLike
   const registry = host.workspaceRegistry
   const agentHandles = captureAgentHandles(host)
+  /** 会话当前挂在哪个工作区（`registry.list()` 的实体 `sessionIds`；同一个判据 `workspaceOf` 也读它）。 */
+  const ownerOf = (sessionId: string): string | undefined =>
+    registry.list().find(workspace => workspace.sessionIds.includes(sessionId))?.id
 
   return {
     /** 账本里记着这个会话的工作区：`registry.list()` 的实体 `sessionIds`（该 getter 已按 canonical cwd 过滤过）。 */
     // eslint-disable-next-line @typescript-eslint/require-await -- 账本读面按 Promise 声明（与在场其余成员同形），这一问是 `registry.list()` 的同步 getter。
     async workspaceOf(sessionId) {
-      return registry.list().find(workspace => workspace.sessionIds.includes(sessionId))?.id
+      return ownerOf(sessionId)
     },
 
     /** 账本里还有这个工作区吗：`registry.get(id)` 是同步 Map 查找，未知 id 回 `undefined` ⇒ 只做一次判别，不抛。 */
@@ -679,9 +684,11 @@ export function createHostPort(ctx: unknown): HostPort {
       await workspace.detachSession(sessionId)
     },
 
-    /** 挂账本：实体方法 `attachSession`（顶层没有）。 */
-    async attach(sessionId, workspaceId) {
+    /** 挂账本：实体方法 `attachSession`（顶层没有）。`if-unassigned` 只在失败回滚用（见接口注释）。 */
+    async attach(sessionId, workspaceId, when) {
       const workspace = registry.get(workspaceId)
+      // 回滚不是"重新分配"：原工作区没了、或用户已经把它归到别处，就保持现状，不覆盖也不造幽灵归属。
+      if (when === 'if-unassigned' && (workspace === undefined || ownerOf(sessionId) !== undefined)) return
       if (workspace === undefined) throw new Error(`${WORKSPACE_MISSING_MESSAGE} (attach): ${workspaceId}`)
       await workspace.attachSession(sessionId)
     },

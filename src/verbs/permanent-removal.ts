@@ -1,7 +1,8 @@
 /**
  * 永久删除的测量、计划与执行：先记录目录/字节/账本归属，再按计划动盘。计划函数只读；活体准入在计划阶段、任何写之前完成，
  * 执行器动第一笔写前再查一次（ADR-0027）。
- * 测量与补账本归属**分家**：`/list` 的只读计划只吃 `measureMembers`（零账本读）；`workspaceOf` 只有 purge / orphan-clean 的删除计划才付。
+ * 测量与补账本归属**分家**：`/list` 的只读计划只吃 `measureMembers`（零账本读）；`workspaceOf` 只由 purge / orphan-clean
+ * 的删除计划与执行器的归属复核付（`/list` 不吃）。
  *
  * **批级扫描 + 尾只带走真删掉的目录**：独占图片的候选与剩余引用扫描提到**批级**（`planBatchImageAttachmentRemoval`，
  * 全批两趟读：计划一趟、复核一趟），逐组计划只吐本组被删目录（`attachmentDirs`）；附件尾 `executeAttachmentTail`
@@ -47,28 +48,34 @@ interface DirProbe {
   readonly bytes: number
 }
 
+/** 递归量尺寸撞到 ENOENT 时按调用方的用途处置：读路径折叠成「不在」，写计划必须响亮失败（ADR-0078）。 */
+type DirRacePolicy = 'absent' | 'throw'
+
 /** `exists → sizeOfDir` 的唯一一条度量口径（成员目录与回收站目录共用）：先问在不在，再量字节；缺席（ENOENT / ENOTDIR）才是不在，
- *  别的错误照旧响亮（ADR-0039）。**已知粒度**：`sizeOfDir` 递归里撞到的缺席与"目录本身没了"是同一个码，所以文件恰在这一拍消失时
- *  整条目录会被记成「不在」（清册行照旧摘——盘上留下的目录由下一次 `reconcile` 重建成行，自愈、不丢数据）；复核一次 `exists`
- *  会把正常竞态打红，这里选自愈不选响亮。 */
-async function probeDir(deps: CoreDeps, dir: string): Promise<DirProbe> {
+ *  别的错误照旧响亮（ADR-0039）。**递归里撞到的 ENOENT 不等于根目录没了**：子文件恰在这一拍消失时会报同一个码。
+ *  写计划（`race: 'throw'`）要再确认根目录也不在——否则跳过删目录、照样摘清册行，留下「行没了、目录还在」的孤儿；
+ *  读路径（`race: 'absent'`）没有删除动作，沿用 ADR-0027 的折叠：清单面板不因一次瞬态竞态整张读失败。 */
+async function probeDir(deps: CoreDeps, dir: string, race: DirRacePolicy): Promise<DirProbe> {
   if (!(await deps.fs.exists(dir))) return { present: false, bytes: 0 }
   try {
     return { present: true, bytes: await deps.fs.sizeOfDir(dir) }
   } catch (error) {
-    if (isMissing(error)) return { present: false, bytes: 0 }
+    // 写计划：`sizeOfDir` 的递归 ENOENT 可能是子文件消失；只有根目录也读不到才是"目录不在"。
+    if (isMissing(error) && (race === 'absent' || !(await deps.fs.exists(dir)))) return { present: false, bytes: 0 }
     throw error
   }
 }
 
-/** 成员的盘上目录与字节（扫描、清单与 purge 共用一条口径）；目录缺席回 `undefined`，不拿旧读数冒充盘上残留。 */
+/** 成员的盘上目录与字节（扫描、清单与 purge 共用一条口径）；目录缺席回 `undefined`，不拿旧读数冒充盘上残留。
+ *  `race` 决定递归 ENOENT 的处置（ADR-0078）：读路径 `'absent'`，删除计划 `'throw'`。 */
 export async function measureMemberDir(
   deps: CoreDeps,
   member: { readonly sessionId: string; readonly projectDir: string },
+  race: DirRacePolicy,
 ): Promise<MeasuredMemberDir | undefined> {
   // 目录按宿主目录段拼（`sessionDirForId`）：`sessionId` 是原始 id，宿主编码后才是目录名。
   const dir = sessionDirForId(member.projectDir, member.sessionId, deps.home)
-  const probe = await probeDir(deps, dir)
+  const probe = await probeDir(deps, dir, race)
   return probe.present ? { dir, bytes: probe.bytes } : undefined
 }
 
@@ -85,10 +92,11 @@ export interface MeasuredMember {
 export async function measureMembers(
   deps: CoreDeps,
   members: readonly { readonly sessionId: string; readonly projectDir: string }[],
+  race: DirRacePolicy,
 ): Promise<MeasuredMember[]> {
   const out: MeasuredMember[] = []
   for (const member of members) {
-    const measured = await measureMemberDir(deps, member)
+    const measured = await measureMemberDir(deps, member, race)
     if (measured === undefined) continue
     out.push({ sessionId: member.sessionId, projectDir: member.projectDir, ...measured })
   }
@@ -101,7 +109,7 @@ async function planMemberRemovals(
   members: readonly { readonly sessionId: string; readonly projectDir: string }[],
 ): Promise<PlannedMemberRemoval[]> {
   const plans: PlannedMemberRemoval[] = []
-  for (const measured of await measureMembers(deps, members)) {
+  for (const measured of await measureMembers(deps, members, 'throw')) {
     const workspaceId = await deps.host.workspaceOf(measured.sessionId)
     plans.push({
       sessionId: measured.sessionId,
@@ -121,10 +129,10 @@ export interface PlannedTrashRow {
   readonly bytes: number
 }
 
-/** 量一条回收站行；目录不在回 `present: false` / 0 字节（目录不在不等于清册行不用摘）。 */
-async function measureTrashRow(deps: CoreDeps, entry: TrashEntry): Promise<PlannedTrashRow> {
+/** 量一条回收站行；目录不在回 `present: false` / 0 字节（目录不在不等于清册行不用摘）。`race` 同 {@link measureMemberDir}。 */
+async function measureTrashRow(deps: CoreDeps, entry: TrashEntry, race: DirRacePolicy): Promise<PlannedTrashRow> {
   const dir = trashDirOf(entry.id, deps.home)
-  const probe = await probeDir(deps, dir)
+  const probe = await probeDir(deps, dir, race)
   return { entry, dir, present: probe.present, bytes: probe.bytes }
 }
 
@@ -134,6 +142,11 @@ interface GroupedMember {
   readonly projectDir: string
   readonly member: SubagentMember
   readonly groupIndex: number
+}
+
+/** 一份清册快照里的会话 id 集（bare 归一）。批量面一次算好、多处复用，避免每个组重建一份 n 行的 Set。 */
+export function manifestSessionIds(rows: readonly TrashEntry[]): ReadonlySet<string> {
+  return new Set(rows.map((row) => bareSessionId(row.sessionId)))
 }
 
 /**
@@ -146,10 +159,9 @@ interface GroupedMember {
  */
 async function selectStrandedMembers(
   host: Pick<HostCorpusPort, 'subagentMembersOf'>,
-  manifest: readonly TrashEntry[],
+  manifestIds: ReadonlySet<string>,
   parentIds: readonly string[],
 ): Promise<SubagentMember[][]> {
-  const manifestIds = new Set(manifest.map((row) => bareSessionId(row.sessionId)))
   const read = await host.subagentMembersOf(parentIds)
   if (!read.available) return parentIds.map(() => [])
   // 每条候选与它第一次出现的组号绑成一条记录；全局去重仍走 `firstByBare`——跨根共享的后代只算给先出现的组根。
@@ -180,8 +192,9 @@ export interface VisibleTrashGroup extends TrashGroupView {
   readonly strandedCount: number
 }
 
-/** `/list` 只读计划的盘上测量预算（组与组内 kids 两级共用）：`/list` 一次可能几百组、每组几百孩子，无界 `Promise.all`
- *  会把上千个 `exists` / `sizeOfDir` 挂起抢同一个盘；它与逐行读数的旋钮分家（那边是宿主投影读，同一个数没有同一条理由）。 */
+/** `/list` 只读计划的盘上测量预算：`/list` 一次可能几百组、每组几百孩子，无界 `Promise.all`
+ *  会把上千个 `exists` / `sizeOfDir` 挂起抢同一个盘；它与逐行读数的旋钮分家（那边是宿主投影读，同一个数没有同一条理由）。
+ *  组与组内孩子排同一条队列，成员组随后另起一条（各 ≤8），不再叠出「8 组 × 8 孩子」。 */
 const VISIBLE_MEASURE_CONCURRENCY = 8
 
 /**
@@ -195,20 +208,29 @@ export async function planVisibleTrash(
   groups: readonly TrashGroupView[],
 ): Promise<VisibleTrashGroup[]> {
   // 候选按组先选好（只读，但要问一次宿主的 subagentMembersOf）：逐组实测那一步可以并行。
-  const candidates = await selectStrandedMembers(deps.host, rows, groups.map((group) => group.root.sessionId))
-  return await mapLimit(groups, VISIBLE_MEASURE_CONCURRENCY, async ({ root, kids }, index) => {
-    const rootRow = await measureTrashRow(deps, root)
-    const kidRows = await mapLimit(kids, VISIBLE_MEASURE_CONCURRENCY, (kid) => measureTrashRow(deps, kid))
-    const members = await measureMembers(deps, candidates[index] ?? [])
-    const subagentBytes = kidRows.reduce((total, row) => total + row.bytes, 0)
-    const strandedBytes = members.reduce((total, member) => total + member.bytes, 0)
+  const manifestIds = manifestSessionIds(rows)
+  const candidates = await selectStrandedMembers(deps.host, manifestIds, groups.map((group) => group.root.sessionId))
+  // 一次刷新共用**一个**盘上测量预算：组与组内孩子全排进同一条 8 路队列，不再「每组最多 8 路、组数又最多 8 组」
+  // 叠出 64 路并发。
+  const measured = await mapLimit(
+    groups.flatMap(({ root, kids }) => [root, ...kids]),
+    VISIBLE_MEASURE_CONCURRENCY,
+    (entry) => measureTrashRow(deps, entry, 'absent'),
+  )
+  const memberGroups = await mapLimit(candidates, VISIBLE_MEASURE_CONCURRENCY, (group) => measureMembers(deps, group, 'absent'))
+  let offset = 0
+  return groups.map(({ root, kids }, index) => {
+    const trash = measured.slice(offset, offset + 1 + kids.length)
+    offset += trash.length
+    const members = memberGroups[index] ?? []
+    const strandedBytes = totalBytes(members)
     return {
       root,
       kids,
-      trash: [rootRow, ...kidRows],
+      trash,
       members,
-      releaseBytes: rootRow.bytes + subagentBytes + strandedBytes,
-      subagentBytes,
+      releaseBytes: totalBytes(trash) + strandedBytes,
+      subagentBytes: totalBytes(trash.slice(1)),
       strandedBytes,
       strandedCount: members.length,
     }
@@ -248,18 +270,20 @@ export async function planTrashRemoval(
   deps: CoreDeps,
   rows: readonly TrashEntry[],
   targets: readonly TrashEntry[],
+  /** 批量入口一次算好的清册 id 集；单条/直接调用缺省按 `rows` 现算。 */
+  manifestIds: ReadonlySet<string> = manifestSessionIds(rows),
 ): Promise<RemovalPlan> {
   // 步骤 tick（只加观测）：计划期量目录进门报 measuring。**只在写路径计划函数进门处报**——
   // `planVisibleTrash` 与 `loadOrphanGroups` 是读路径共用面，读也在别人的在飞写记录上 tick 就是假进度。
   writeProgress.step('measuring')
-  const candidates = (await selectStrandedMembers(deps.host, rows, targets.map((entry) => entry.sessionId))).flat()
+  const candidates = (await selectStrandedMembers(deps.host, manifestIds, targets.map((entry) => entry.sessionId))).flat()
   // 准入住在计划里、量目录与任何写之前（判据与那句原文住 `verbs/live-admission.ts`）。
   await assertNoLive(deps.host, [
     ...targets.map((entry) => entry.sessionId),
     ...candidates.map((member) => member.sessionId),
   ])
   // 批量 purge 的 targets 可能一次上百条：盘上测量同样走那份有界预算，不拿宿主并发换自己的省事。
-  const trash = await mapLimit(targets, VISIBLE_MEASURE_CONCURRENCY, (entry) => measureTrashRow(deps, entry))
+  const trash = await mapLimit(targets, VISIBLE_MEASURE_CONCURRENCY, (entry) => measureTrashRow(deps, entry, 'throw'))
   const members = await planMemberRemovals(deps, candidates)
   // 独占判定提到批级：这里只吐本组被删目录（附件候选来源），一次批一扫由批驱动做。
   const attachmentDirs = [...trash.map((row) => row.dir), ...members.map((member) => member.dir)]
@@ -285,11 +309,13 @@ export async function plannedAttachmentDirs(
   deps: CoreDeps,
   rows: readonly TrashEntry[],
   targets: readonly TrashEntry[],
+  /** 同 `planTrashRemoval`：批量入口一次算好传进来。 */
+  manifestIds: ReadonlySet<string> = manifestSessionIds(rows),
 ): Promise<{ readonly dirs: readonly string[]; readonly complete: boolean }> {
   const dirs = targets.map((entry) => trashDirOf(entry.id, deps.home))
   try {
-    const candidates = (await selectStrandedMembers(deps.host, rows, targets.map((entry) => entry.sessionId))).flat()
-    const members = await measureMembers(deps, candidates)
+    const candidates = (await selectStrandedMembers(deps.host, manifestIds, targets.map((entry) => entry.sessionId))).flat()
+    const members = await measureMembers(deps, candidates, 'throw')
     return { dirs: [...dirs, ...members.map((member) => member.dir)], complete: true }
   } catch {
     return { dirs, complete: false }
@@ -341,6 +367,11 @@ export type RemovalExecutor = (plan: RemovalPlan) => Promise<RemovalStats>
  * 顺序：整批摘归档集 → 摘有账本的成员的账本 → 逐条回收站行（在才删目录 → 摘清册行 → 通告离场）→ 逐条盘上成员（删目录 → 通告离场）。
  * 目录删掉就没有"退回去"这回事，中途失败**不回滚目录**；已删的由计数器如实交回。附件对象不在这条管线里——
  * 归批级尾（`executeAttachmentTail`），见文件头注的口径。
+ *
+ * **账本与工作区归属**（ADR-0077）：摘账本前对每个计划成员复核一次 `workspaceOf`——执行时已无归属就跳过
+ * （同批先手已摘 / 用户解绑 / 工作区已删，`detach` 本就是空转），有归属但与计划不一致则响亮失败等重试。
+ * 失败出口按 detach 记录的反向顺序，对目录仍在的成员 `attach(..., 'if-unassigned')` 补回原工作区
+ * （已删目录 / 用户已重新归组 / 工作区已删都跳过）；回滚失败与归档回滚一样进 `details.rollbackFailures`。
  *
  * **归档态回滚**：`unarchive` 排在所有删除之前，所以失败时目录还在、归档位却已摘。失败出口把**目录还在**的那些按删除前的读数
  * 重新归档（预读 `isArchived`，不按 `wasArchived` 猜），目录不在的跳过——否则会造幽灵 id。回滚失败走 `details.rollbackFailures`（ADR-0040）。
@@ -404,6 +435,8 @@ export async function executeRemoval(
   ])
   /** 目录已经真删掉的 id：没有归档态可放回去，跳过——否则会在 registry 里留下幽灵 id。 */
   const deleted = new Set<string>()
+  /** 走到过 `detach` 这一步的成员（含失败那一条）：失败时按它补回工作区归属。 */
+  const detaching: { readonly sessionId: string; readonly dir: string; readonly workspaceId: string }[] = []
 
   try {
     // 归档集与账本在**任何删除之前**退掉：失败时目录还在，重试还能清；也不会留下"会话没了、归档集还挂着"的幽灵 id。
@@ -414,10 +447,21 @@ export async function executeRemoval(
       await step('取消归档失败', sessionId, () => deps.host.unarchive(sessionId))
     }
     for (const member of plan.members) {
-      const workspaceId = member.workspaceId
-      if (workspaceId === undefined) continue
-      writeProgress.step('ledger')
-      await step('摘账本失败', member.sessionId, () => deps.host.detach(member.sessionId, workspaceId))
+      const { sessionId, dir, workspaceId } = member
+      await step('摘账本失败', sessionId, async () => {
+        const current = await deps.host.workspaceOf(sessionId)
+        // 执行时已经无归属：同批先手已摘（共享后代的第二次删是空转成功，ADR-0070）、用户解绑、或工作区已删。
+        // 没有可摘的，也不需要回滚；不把 undefined 当成「工作区已变更」。
+        if (current === undefined) return
+        // 有归属但与计划不一致：用户重新归组（含计划时未归属、执行前被挂上）。不拿旧归属摘错，响亮失败等重试。
+        if (workspaceId === undefined || current !== workspaceId) {
+          throw new Error(`会话工作区已变更，请重试：${sessionId}`)
+        }
+        // 步骤 tick（只加观测）：真摘账本才亮 ledger；未归属成员的复核不冒充这一步。
+        writeProgress.step('ledger')
+        detaching.push({ sessionId, dir, workspaceId: current })
+        await deps.host.detach(sessionId, current)
+      })
     }
 
     // 回收站行：计划里 `present:false` 的行没有目录可删（执行期也不再问盘），但清册行仍要摘。
@@ -475,6 +519,18 @@ export async function executeRemoval(
     // 目录不回滚（删了就是删了）；归档态不是——条目还在回收站、目录也还在的那些，用户随后恢复时
     // 恢复路径不会替他补归档（它只按 `wasArchived` 迁移旧条目），所以这里必须放回去（ADR-0040）。
     const rollbackFailures: string[] = []
+    // 盘上成员没有"回收站条目"可走恢复路径：detach 成功后目录还在，它就是一条未分组会话。
+    // 失败回滚在目录仍在、且没有被用户重新归组时补回原工作区；已删目录 / 已重新归组都跳过。
+    for (const { sessionId, dir, workspaceId } of [...detaching].reverse()) {
+      if (deleted.has(sessionId)) continue
+      try {
+        if (await deps.fs.exists(dir)) {
+          await deps.host.attach(sessionId, workspaceId, 'if-unassigned')
+        }
+      } catch (rollbackError) {
+        rollbackFailures.push(rollbackReason(`恢复工作区失败（${sessionId}）`, rollbackError))
+      }
+    }
     for (const sessionId of [...unarchived].reverse()) {
       if (!archivedBefore.has(sessionId) || deleted.has(sessionId) || !onDisk.has(sessionId)) continue
       try {

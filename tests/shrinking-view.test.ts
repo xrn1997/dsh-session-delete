@@ -29,7 +29,16 @@ describe('createShrinkingView：收缩视图的持有机制（entry 适配与清
     expect(view.claim('ghost').verdict).toBe('absent')
   })
 
-  it('take 按组收缩当前视图：组根整组走（判据与 withoutGroup 同一条口径）', () => {
+  // 挂起条目的附件扫描吃「批初的整组」，不是执行期剩下的行：take 之后 originalGroup 仍交原组。
+  it('originalGroup 始终交批初整组，take 不改变它', () => {
+    const view = createShrinkingView(rows)
+    view.take('p')
+    expect(ids(view.view())).toEqual(['solo'])
+    expect(ids(view.originalGroup('p'))).toEqual(['p', 'k'])
+    expect(view.claim('p').verdict).toBe('carried')
+  })
+
+  it('take 按组收缩当前视图：组根整组走（判据与 `groupOf` 同一条口径）', () => {
     const view = createShrinkingView(rows)
     expect(ids(view.view())).toEqual(['p', 'k', 'solo'])
     view.take('p')
@@ -40,6 +49,26 @@ describe('createShrinkingView：收缩视图的持有机制（entry 适配与清
     const view = createShrinkingView(rows)
     view.take('k')
     expect(ids(view.view())).toEqual(['p', 'solo'])
+  })
+
+  // 嵌套组：`mid` 自己也是孩子，整组只有它自己——收缩不许把孙代 `leaf` 一起带走。
+  it('嵌套组：take `mid` 不动孙代 `leaf`', () => {
+    const view = createShrinkingView([row('top'), row('mid', 'top'), row('leaf', 'mid')])
+    view.take('mid')
+    expect(ids(view.view())).toEqual(['top', 'leaf'])
+  })
+
+  // 父行已被别的路径摘掉：指着它的孩子自己占一行，take 这个幽灵父要收掉那批孩子。
+  it('幽灵父：take 清册里没有的父 id 收掉指向它的那批孩子', () => {
+    const view = createShrinkingView([row('k1', 'p'), row('k2', 'p'), row('solo')])
+    view.take('p')
+    expect(ids(view.view())).toEqual(['solo'])
+  })
+
+  it('take 清册里没有的 id：视图一条不少', () => {
+    const view = createShrinkingView(rows)
+    view.take('nope')
+    expect(ids(view.view())).toEqual(['p', 'k', 'solo'])
   })
 
   it('takeAll 收缩到底：视图空、原始快照里认得出的全 carried，认不出的仍是 absent', () => {

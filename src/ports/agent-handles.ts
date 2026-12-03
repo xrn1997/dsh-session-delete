@@ -170,7 +170,9 @@ export function captureAgentHandles(ctx: AgentCtxLike): AgentHandleStore {
       try {
         await dispose()
       } finally {
-        handles.delete(sessionId)
+        // 只摘**这一份**：dispose 在飞时同一会话可能已重新 resume 并装上新句柄，
+        // 旧收尾不能把新句柄从表里抹掉（否则下一次 evictLive 会漏掉它）。
+        if (handles.get(sessionId) === dispose) handles.delete(sessionId)
       }
     },
   }

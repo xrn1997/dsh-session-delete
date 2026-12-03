@@ -47,11 +47,12 @@ function world(
     corpus?: readonly SessionIdentity[]
     members?: Record<string, readonly SubagentMember[] | undefined> | undefined
     membersAvailable?: boolean
+    workspaceOf?: ((sessionId: string) => string | undefined) | undefined
   } = {},
 ) {
   const made = createFakeDeps({
     seed, now: NOW, fs: { size: 0 }, corpus: over.corpus,
-    members: over.members, membersAvailable: over.membersAvailable,
+    members: over.members, membersAvailable: over.membersAvailable, workspaceOf: over.workspaceOf,
   })
   const ledger = counting(made.manifest)
   const deps: DeleteDeps = { ...made.deps, ledger }
@@ -362,8 +363,19 @@ describe('批量层 · carried 预裁决 + 第二波补跑 + 批内有界并发'
     const rowA = trashEntry(makeEntryId(NOW, 'session-a'), { sessionId: 'session-a', deletedAt: NOW })
     const rowB = trashEntry(makeEntryId(NOW, 'session-b'), { sessionId: 'session-b', deletedAt: NOW })
     const shared = { sessionId: 'session-shared', projectDir: '--p--' }
+    // 账本归属是**有状态的**：第一组 detach 之后，第二组执行时必须看到「已无归属」。
+    // 常量假件（恒返 ws-1）会把「同一共享成员被摘两次」的回归盖住。
+    const attached = new Map([['session-shared', 'ws-1']])
     const { deps, fs } = world([rowA, rowB], {
       members: { 'session-a': [shared], 'session-b': [shared] },
+      workspaceOf: (id) => attached.get(id),
+    })
+    // 账本归属有状态：原始替身只记账、不改世界，这里直接换成会摘/挂的版本。
+    deps.host.detach = vi.fn(async (id: string, _workspace: string) => {
+      attached.delete(id)
+    })
+    deps.host.attach = vi.fn(async (id: string, workspace: string) => {
+      attached.set(id, workspace)
     })
     const original = fs.removeDir
     let inFlight = 0
@@ -376,6 +388,7 @@ describe('批量层 · carried 预裁决 + 第二波补跑 + 批内有界并发'
       inFlight -= 1
     })
     const outcomes = await applyActions(deps, 'purge', [rowA.id, rowB.id])
+    // 第二组的计划里也有这条共享成员，但执行时归属已空 ⇒ 跳过 detach、删目录空转成功（ADR-0070）。
     expect(outcomes.map((item) => item.ok)).toEqual([true, true])
     // 串行是组判据的目的：共享目录被两条计划命中 ⇒ 同一条链，删目录从不同时在飞。
     expect(peak).toBe(1)

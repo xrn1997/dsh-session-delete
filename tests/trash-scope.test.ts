@@ -368,6 +368,17 @@ describe('清册作用域：批预裁决（claimAll）与组执行（runGroup）
     expect(fs.removeDir).toHaveBeenCalledTimes(2)
   })
 
+  it('originalGroup / claim：执行期收缩后，挂起条仍拿得到批初整组', async () => {
+    const { d, manifest, open } = deps([parent, kid])
+    const { scope } = await open()
+    const claim = scope.claimAll([parent.id])[0]
+    const plan = await planTrashRemoval(d, await manifest.list(), claim?.verdict === 'fresh' ? claim.group : [])
+    await scope.runGroup(plan)
+    expect(scope.claim(parent.id).verdict).toBe('carried')
+    // 批初整组不随执行期收缩：第二波挂起条的附件扫描要吃原组的目录。
+    expect(scope.originalGroup(parent.id).map((row) => row.id)).toEqual([parent.id, kid.id])
+  })
+
   it('runGroup 失败视图不动：这一组的后来者仍认领得到（第二波补跑的前提）', async () => {
     const { d, fs, manifest, open } = deps([parent, kid])
     const { scope } = await open()

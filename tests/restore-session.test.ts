@@ -3,7 +3,7 @@ import { applyActions } from '../src/verbs/batch.js'
 import { attachableWorkspaceId, isWorkspaceMissing, restoreSession } from '../src/verbs/restore-session.js'
 import { resetWriteProgress } from '../src/verbs/write-progress.js'
 import { makeEntryId, sessionDirOf, trashDirOf, type TrashEntry } from '../src/trash/entry.js'
-import { groupOf } from '../src/trash/groups.js'
+import { groupOf, indexGroups } from '../src/trash/groups.js'
 import type { HostIdentityPort } from '../src/ports/host-port.js'
 import { createFakeDeps, type FakeDeps, type FakeFs, type FakeHost } from './support/fake-deps.js'
 import { createLogWorld, expectSteps, failureOf, holdCalls, stepProbe, trashEntry } from './support/world.js'
@@ -41,7 +41,7 @@ function deps(over: { workspaceExists?: boolean; archived?: boolean; host?: Part
 /** 直调路径自己按清册算组（`ledger.list()` 先对账，与批量层走同一条读面）；批量层由
  *  `batch-carried.ts` 递下来。 */
 async function restore(d: FakeDeps, entryId: string): Promise<TrashEntry> {
-  return await restoreSession(d)(entryId, groupOf(await d.ledger.list(), entryId))
+  return await restoreSession(d)(entryId, groupOf(indexGroups(await d.ledger.list()), entryId))
 }
 
 describe('恢复动词', () => {

@@ -76,7 +76,7 @@ export async function loadOrphanGroups(
   for (const group of groups) {
     const members: OrphanMember[] = []
     for (const member of group.members) {
-      const measured = await measureMemberDir(deps, member)
+      const measured = await measureMemberDir(deps, member, 'absent')
       members.push({
         sessionId: member.sessionId,
         projectDir: member.projectDir,

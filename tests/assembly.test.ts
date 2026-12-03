@@ -601,6 +601,27 @@ describe('宿主服务层端口的接线', () => {
     expect(calls).toEqual(['get(agents)', 'registry.get(ws-1)', 'detachSession(ws-1,s1)', 'registry.get(ws-1)', 'attachSession(ws-1,s1)'])
   })
 
+  // 失败回滚用的窄口：不是"重新分配"——会话已被归到别处、或原工作区已删，都保持现状。
+  it('attach 的 if-unassigned：已归属 / 工作区已删时安静跳过，未归属才挂', async () => {
+    const { ctx, calls } = makeEnv({
+      workspaces: [{ id: 'ws-1', sessionIds: ['s1'] }, { id: 'ws-2', sessionIds: ['s2'] }],
+    })
+    const host = createHostPort(ctx)
+    const attached = (): string[] => calls.filter((call) => call.startsWith('attachSession'))
+
+    // 已归属到**别的工作区**：保持现状，不拽回原工作区。
+    await host.attach('s2', 'ws-1', 'if-unassigned')
+    expect(attached()).toEqual([])
+
+    // 原工作区在计划后消失 + 未归属：安静跳过，不抛、不造幽灵归属。
+    await expect(host.attach('s3', 'gone', 'if-unassigned')).resolves.toBeUndefined()
+    expect(attached()).toEqual([])
+
+    // 未归属 + 原工作区还在：正常挂回。
+    await host.attach('s3', 'ws-1', 'if-unassigned')
+    expect(attached()).toEqual(['attachSession(ws-1,s3)'])
+  })
+
   it('detach / attach 遇到未知工作区**响亮失败**，不静默当成功', async () => {
     const { ctx } = makeEnv()
     const host = createHostPort(ctx)

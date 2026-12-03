@@ -1,6 +1,6 @@
 import type { TrashEntry } from '../trash/entry.js'
 import { createShrinkingView } from '../trash/shrinking-view.js'
-import { type IdGroupClaim } from '../trash/groups.js'
+import { type GroupClaim, type IdGroupClaim } from '../trash/groups.js'
 import type { RemovalExecutor, RemovalPlan, RemovalStats } from './permanent-removal.js'
 
 /**
@@ -22,6 +22,10 @@ import type { RemovalExecutor, RemovalPlan, RemovalStats } from './permanent-rem
 export interface TrashScope {
   /** 一批 id 的输入序预裁决：`fresh` 带整组；carried / absent 没有组可交（判别联合不给误用的机会）。 */
   claimAll(ids: readonly string[]): readonly IdGroupClaim[]
+  /** 单条按当前视图裁决（第二波补跑用：实况为准，不拿预裁决结果当答案）。 */
+  claim(id: string): GroupClaim
+  /** 整批开始时这条 id 所属的组（挂起条目的附件扫描用，不随执行期收缩）。 */
+  originalGroup(id: string): readonly TrashEntry[]
   /** 把这一组的计划递交给执行器；**成功才**收缩视图（收缩面 = 计划里真删的行，不二次扩组）。 */
   runGroup(plan: RemovalPlan): Promise<RemovalStats>
   /** 清空：全部行当一组递进执行器；成功收缩到底（同一作用域再 claimAll 走 carried 幂等）。 */
@@ -38,6 +42,8 @@ export function createTrashScope(
   return {
     // 演化循环不在这里再抄一份：同批判据的唯一家住 `createShrinkingView` 的 `claimAll`（id 同条交回，不按下标配对）。
     claimAll: (ids) => view.claimAll(ids),
+    claim: (id) => view.claim(id),
+    originalGroup: (id) => view.originalGroup(id),
     runGroup: async (plan) => {
       const stats = await execute(plan)
       // 只摘掉本次计划实际删除的条目行：先子后父且子失败时，parent 自己的计划不含 kid，不能二次整组收缩误抹未删子。

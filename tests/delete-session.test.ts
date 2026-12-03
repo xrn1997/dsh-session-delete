@@ -29,6 +29,38 @@ describe('删除动词', () => {
     expect(fs.rename).not.toHaveBeenCalled()
   })
 
+  // 准入查完到搬目录之间有一个真实窗口：会话可能被 resume 起来。第一拍读现场后再查一次，
+  // 不通过就整组回滚、一个字节都不写；不替用户终止活体。
+  it('准入之后、第一笔写之前被 resume 起来 ⇒ 复查拒绝，不产生任何写', async () => {
+    const { deps: d, calls, host, fs } = deps()
+    let checks = 0
+    host.isLive = vi.fn(async () => { checks += 1; return checks > 1 })
+    await expect(deleteSession(d)('session-abc')).rejects.toMatchObject({ code: 'sessiondelete/live' })
+    expect(calls).toEqual([])
+    expect(host.detach).not.toHaveBeenCalled()
+    expect(fs.rename).not.toHaveBeenCalled()
+  })
+
+  // 跟随者的复查只查自己：根已经搬进去之后孩子才被 resume，孩子那一拍要拒绝并把整组退回去。
+  it('孩子在第一拍复查时才被 resume ⇒ 整组回滚，父目录与账本都退回', async () => {
+    const kid = { sessionId: 'session-kid', projectDir: '--p--' }
+    const { deps: d, calls, host, fs, manifest } = deps({ members: { 'session-parent': [kid] } })
+    let kidChecks = 0
+    host.isLive = vi.fn(async (id: string) => {
+      if (id !== kid.sessionId) return false
+      kidChecks += 1
+      // 初始准入 + 根的第一拍整组复查都放行；轮到孩子自己的复查时已经在跑。
+      return kidChecks >= 3
+    })
+
+    await expect(deleteSession(d)('session-parent')).rejects.toMatchObject({ code: 'sessiondelete/live' })
+
+    // 父已搬进去又被退回：两次 rename（进 + 回），账本挂回，清册没有行。
+    expect(fs.rename).toHaveBeenCalledTimes(2)
+    expect(calls).toEqual(['detach', 'rename', 'evictLive', 'announceRemoved', 'rename', 'attach', 'announceRestored'])
+    expect(await manifest.list()).toEqual([])
+  })
+
   // 删除不再用归档藏会话：先摘账本，搬目录，再让 `memberGone` 把 session + agent 一起摘掉，
   // 最后发 `api-session/removed`。归档集在删除前后都不变（用户原本归档的仍归档）。
   it('顺序固定为 detach → rename → evictLive → announceRemoved（不碰归档）', async () => {

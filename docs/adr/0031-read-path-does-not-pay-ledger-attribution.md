@@ -7,7 +7,7 @@ ADR-0027 决定 2 曾让 `/list` 与 purge 共用 `planMemberRemovals`；那一�
 ## 决定
 
 1. **测量与补账本归属分家**：`measureMembers` 只量字节（`exists`→`sizeOfDir`，零账本读）；`planMemberRemovals` 在它之上补逐成员的 `workspaceOf`，只给 purge / orphan-clean 的删除计划用。
-2. `/list` 的只读计划只吃 `measureMembers`；`host.workspaceOf` 只由真要摘账本的删除计划付。
+2. `/list` 的只读计划只吃 `measureMembers`；`host.workspaceOf` 只由真要摘账本的删除计划、以及执行器摘账本前的归属复核付（后者见 ADR-0077）。
 3. 共用的是**字节口径**（两边都量同一个目录、同一套 `exists`→`sizeOfDir`），不是「两边跑同一个函数」。
 
 ## 边界
@@ -17,7 +17,7 @@ ADR-0027 决定 2 曾让 `/list` 与 purge 共用 `planMemberRemovals`；那一�
 
 ## 后果
 
-- `/list` 不再为每个盘上后代多开一次 `workspaceOf`；它另有一条逐组根的只读判别 `isWorkspaceMissing`（供 `workspaceMissing` 那一格），失败面只覆盖这一格。
+- `/list` 不再为每个盘上后代多开一次 `workspaceOf`；它另有一条按**工作区**去重的只读判别 `isWorkspaceMissing`（供 `workspaceMissing` 那一格；同一工作区的多组行只问一次），失败面只覆盖这一格。
 - 行上说的释放量仍是清空真删的合计；两边量的是同一套盘上字节，只剩两次读之间的盘上变化。
 
 ## 被否掉的替代

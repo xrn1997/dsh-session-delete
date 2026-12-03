@@ -130,6 +130,23 @@ describe('文件层端口', () => {
     expect(await fs.realpath(join(root, 'linked-project'))).toBe(await fs.realpath(join(root, 'real-project')))
   })
 
+  // 软链目标读得出还是读不出是两件事：断链可以当"没有"，权限/IO 读不出必须抛（ADR-0039）。
+  // 旧实现把这条 stat 的所有错误都吞了，引用扫描会把读不出的目标当成"这里没有目录"，
+  // 独占判断据此可能删掉仍被引用的副本。root 下 chmod 不生效，跳过。
+  it.runIf(process.platform !== 'win32' && process.getuid?.() !== 0)('listDirs 遇到软链目标 EACCES 抛错，不折成"没有目录"', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dshdel-'))
+    temps.push(root)
+    const locked = join(root, 'locked')
+    await mkdir(join(locked, 'target'), { recursive: true })
+    await symlink(join(locked, 'target'), join(root, 'linked-project'), 'dir')
+    await chmod(locked, 0o000)
+    try {
+      await expect(createFsPort().listDirs(root)).rejects.toThrow()
+    } finally {
+      await chmod(locked, 0o700)
+    }
+  })
+
   it('rename 搬目录；目标已存在就拒绝——Linux 会静默替代空目录，两个平台必须一个语义', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dshdel-'))
     temps.push(root)

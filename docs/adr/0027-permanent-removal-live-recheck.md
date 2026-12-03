@@ -33,11 +33,11 @@ ADR-0006 把永久删除收成两半，结束了三件事各说各话：
 
 ## 后果
 
-- **`/list` 每条可见行多一次 `sizeOfDir`**（组根与折进它的每个孩子；盘上后代本来就量过）：读清单从「念清册」变成部分「量盘」。回收站行数少，可以接受；盘很慢时这里是新的读放大点。**账本归属不进 `/list`**（ADR-0031）：`/list` 只吃 `measureMembers`，每个盘上后代那一次 `host.workspaceOf` 只由 purge / orphan-clean 的删除计划付——`/list` 不用 `workspaceId`，也就不该为它多开一次宿主调用、多担一类失败来源。
-- **`releaseBytes` 改由盘上实测后，`/list` 多了一整类失败来源**：任一条可见行的目录读不了（EACCES / EIO 等非 ENOENT 错误）会让整个清单读失败、回 200 + `sessiondelete/io` 信封。ENOENT 在 `exists` 与 `sizeOfDir` 之间发生仍按「目录不在」折叠成 0 字节，不伪装成其它失败。
+- **`/list` 每条可见行多一次 `sizeOfDir`**（组根与折进它的每个孩子；盘上后代本来就量过）：读清单从「念清册」变成部分「量盘」。回收站行数少，可以接受；盘很慢时这里是新的读放大点。**账本归属不进 `/list`**（ADR-0031）：`/list` 只吃 `measureMembers`，每个盘上后代那一次 `host.workspaceOf` 只由 purge / orphan-clean 的删除计划与执行器摘账本前的归属复核付（ADR-0077）——`/list` 不用 `workspaceId`，也就不该为它多开一次宿主调用、多担一类失败来源。
+- **`releaseBytes` 改由盘上实测后，`/list` 多了一整类失败来源**：任一条可见行的目录读不了（EACCES / EIO 等非 ENOENT 错误）会让整个清单读失败、回 200 + `sessiondelete/io` 信封。ENOENT 在 `exists` 与 `sizeOfDir` 之间发生：读路径（`/list`、`/orphans`）仍按「目录不在」折叠成 0 字节，写计划（purge / orphan-clean / 批级附件扫描）复核根目录、根仍在就响亮失败（ADR-0078）。
 - **回收站目录不在的行报 0 字节、清册行照样摘**：`measureTrashRow` 回 `present:false` / 0，执行器不再问盘，`removed` 照样 +1——否则永远多一条点不开的行。
 - **盘上后代按全部清册 id 排除**（不再只按这次的 targets）：跟着任一条进回收站的孩子都不会按「盘上残留」再算或再删一遍；同一个 bare id 全局只计划一次。
-- **`/list` ↔ purge ↔ 清空 三处同一条口径**：`planVisibleTrash` 与 `planTrashRemoval` 共用 `selectStrandedMembers` / `measureTrashRow` / `measureMembers`（字节都出自同一套 `exists`→`sizeOfDir`）；`planMemberRemovals` 只在删除计划这一支——它是 `measureMembers` 加逐成员的 `workspaceOf`（ADR-0031）。行上说的释放量就是清空真删的合计（只剩两次读之间的盘上变化）。
+- **`/list` ↔ purge ↔ 清空 三处同一条口径**：`planVisibleTrash` 与 `planTrashRemoval` 共用 `selectStrandedMembers` / `measureTrashRow` / `measureMembers`（字节都出自同一套 `exists`→`sizeOfDir`；ENOENT 竞态的处置按调用路径分策，见 ADR-0078）；`planMemberRemovals` 只在删除计划这一支——它是 `measureMembers` 加逐成员的 `workspaceOf`（ADR-0031）。行上说的释放量就是清空真删的合计（只剩两次读之间的盘上变化）。
 - **能力面 + 源码护栏**：`fs.removeDir` 由 `RemovalDeps` 在类型面收口到动词；执行器与把能力交给它的分发层拿 `RemovalDeps`。路由这一侧不再靠「全量表 + 护栏」：每行声明 `slice`，`src/api/dispatch.ts` 的 `slicesOf` 交出去的对象里读段根本没有 `removeDir` 那一格（见 ADR-0032）。组合根仍持有全量 `DeleteDeps`，所以「除执行器外没有第二处 `removeDir` 调用」继续用源码护栏钉住；`createJournal(` 的允许名单同理（import confinement 与「不要自己调」无法用类型表达）。这些护栏彼此分开钉（「有没有第二处」+「第一处还在」）。
 - **执行器多一次只读的 live 复查**：名单来自计划里的 `plan.unarchive`，只会在真要写时发生；失败仍零写入。它不复用计划期那一次查询的读数，因为窗口正是为了捕获两查之间的变化。
 

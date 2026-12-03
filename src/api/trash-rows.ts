@@ -33,14 +33,18 @@ export function toWire(row: TrashEntry, readouts: TrashRowReadouts): TrashRowWir
 export async function assembleTrashRows(deps: CoreDeps, rows: readonly TrashEntry[]): Promise<TrashRowWire[]> {
   // 「折进谁」与「谁露面」由 `trash/groups.ts` 算出（ADR-0001）：**接得住孩子的只有根行**。
   const groups = visibleGroups(rows)
-  // 三个取数面可并行：`planVisibleTrash` 量盘、`isWorkspaceMissing` 逐行只读、顺序位表一次读；
-  // 按 id 键控，不靠下标。
-  const [planned, missingByRowId, ranks] = await Promise.all([
+  // 三个取数面可并行：`planVisibleTrash` 量盘、`isWorkspaceMissing` 按**工作区**去重后只读、顺序位表一次读；
+  // 同一工作区的多组行问一次就够（工作区缺失是工作区的属性，不是行的）。按工作区键控，不靠下标。
+  const workspaces = new Map(groups.map(({ root }) => [root.workspaceId, root]))
+  const [planned, missingByWorkspace, ranks] = await Promise.all([
     planVisibleTrash(deps, rows, groups),
-    Promise.all(groups.map(async ({ root }) => [root.id, await isWorkspaceMissing(deps.host, root)] as const)),
+    Promise.all(Array.from(workspaces, async ([workspaceId, row]) => [
+      workspaceId,
+      await isWorkspaceMissing(deps.host, row),
+    ] as const)),
     projectRankTableOf(deps.host),
   ])
-  const gone = new Map(missingByRowId)
+  const gone = new Map(missingByWorkspace)
 
   return planned.map(({ root, kids, releaseBytes, subagentBytes, strandedCount, strandedBytes }) => {
     // 项目不在账本里 ⇒ 没有序位，这一格不落键（不是 0）。
@@ -50,7 +54,7 @@ export async function assembleTrashRows(deps: CoreDeps, rows: readonly TrashEntr
       ...(projectRank === undefined ? {} : { projectRank }),
       ...(kids.length === 0 ? {} : { subagentCount: kids.length, subagentBytes }),
       ...(strandedCount === 0 ? {} : { strandedSubagents: strandedCount, strandedBytes }),
-      ...(gone.get(root.id) === true ? { workspaceMissing: true } : {}),
+      ...(gone.get(root.workspaceId) === true ? { workspaceMissing: true } : {}),
     })
   })
 }

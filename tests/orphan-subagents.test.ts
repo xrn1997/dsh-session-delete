@@ -123,6 +123,21 @@ describe('扫描报告与清理', () => {
     expect(fs.sizeOfDir.mock.calls.map(([p]) => p)).toEqual([sessionDirOf('--p--', 'session-a', HOME)])
   })
 
+  // 读路径没有删除动作（ADR-0078）：递归量尺寸撞 ENOENT 只让这一条少算字节，不许整张扫描失败。
+  it('递归量尺寸撞 ENOENT、根目录仍在 ⇒ 这一条按 0 字节报，不整张失败', async () => {
+    const { d, fs } = deps([s('session-root', { parentSessionId: 'session-gone' })])
+    const dir = sessionDirOf('--p--', 'session-root', HOME)
+    fs.sizeOfDir.mockImplementation(async (p: string) => {
+      if (p === dir) throw Object.assign(new Error(`ENOENT: no such file or directory, scandir '${p}'`), { code: 'ENOENT' })
+      return 100
+    })
+
+    const groups = await loadOrphanGroups(d, [])
+
+    expect(groups.map((group) => group.root.sessionId)).toEqual(['session-root'])
+    expect(pick(groups, 0).root.bytes).toBe(0)
+  })
+
   it('清册行由调用方交：传进来的行决定谁是孤儿，动词不再自己挑 raw', async () => {
     const { d } = deps([s('session-root', { parentSessionId: 'session-trashed' })])
     expect(await loadOrphanGroups(d, [])).toHaveLength(1)

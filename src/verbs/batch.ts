@@ -10,10 +10,10 @@
  */
 import { toRemoteFailure } from '../remote/map-error.js'
 import { bareSessionId } from '../domain/closure.js'
+import type { GroupClaim } from '../trash/groups.js'
 import { ATTACHMENT_SKIPPED_SEPARATOR, FAILURE_DETAILS_ATTACHMENTS_KEY, isApplyOutcomeOf, type ApplyAction, type ApplyOutcome, type ApplyValueByAction, type AttachmentCleanupWire } from '../shared/wire.js'
 import type { CoreDeps, DeleteDeps, DeleteSessionDeps, RemovalDeps } from '../deps.js'
 import { parseEntryId, sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
-import { groupOf, type GroupClaim } from '../trash/groups.js'
 import { mapLimit } from '../trash/session-rows.js'
 import { planBatchImageAttachmentRemoval, unreadableCandidatesReason, unreadableObjectsReason, type BatchAttachmentGroup, type BatchAttachmentPlan } from '../trash/attachments.js'
 import { createEntryCarried, createSessionCarried, preAdjudicateSession } from './batch-carried.js'
@@ -23,6 +23,7 @@ import { loadOrphanGroups, planOrphanGroup, runOrphanGroup, type OrphanGroup } f
 import {
   executeAttachmentTail,
   executeRemoval,
+  manifestSessionIds,
   planTrashRemoval,
   plannedAttachmentDirs,
   type AttachmentTailResult,
@@ -459,6 +460,8 @@ export async function runPurgeBatch(
   wanted: readonly string[],
 ): Promise<StatsOutcome[]> {
   const claims = scope.claimAll(wanted)
+  /** 整批只算一次「清册里的会话 id 集」：计划 / 挂起扫描都吃它，不再逐组重建（批量面的 n² 就在这里）。 */
+  const manifestIds = manifestSessionIds(rows)
   const slots = new Map<number, IdSlot>()
   /** 槽位落定与条目 tick 的唯一闸：done 与「已处理条数」同义（含失败条），每处收口都走它。 */
   const closeSlot = (index: number, slot: IdSlot): void => {
@@ -474,7 +477,7 @@ export async function runPurgeBatch(
     }
     if (claim.verdict === 'carried') continue // 挂起：第二波按实况裁决
     try {
-      prepared.push({ index, id: claim.id, plan: await planTrashRemoval(deps, rows, claim.group) })
+      prepared.push({ index, id: claim.id, plan: await planTrashRemoval(deps, rows, claim.group, manifestIds) })
     } catch (error) {
       // 计划是执行前的第一道闸：闸拒了也只折进这一条（活体准入 `live` 就从这里出来），下一条照常。
       closeSlot(index, { kind: 'failed', error })
@@ -488,20 +491,26 @@ export async function runPurgeBatch(
   // 多组命中时对象单归属先到先得 ⇒ 共享后代归第一个声明者，批内相加不双计。
   const plannedDirs = new Set(prepared.flatMap((item) => item.plan.attachmentDirs))
   const carriedScan: BatchAttachmentGroup[] = []
-  const seenGroups = new Set<string>()
-  const incompleteGroups = new Set<string>()
-  const groupKeyOf = (id: string): string => groupOf(rows, id).map((row) => row.id).sort().join('\u0000')
+  /** 同一原始组只扫一次：key = 组内行 id 排序；值 = 这次扫描是否读全。 */
+  const scannedGroups = new Map<string, boolean>()
+  /** 某一组的扫描读不出：这一组的所有挂起条第二波都失败关闭（不是整组号，逐条记）。 */
+  const incompleteIds = new Set<string>()
   for (const claim of claims) {
     if (claim.verdict !== 'carried') continue
-    const group = groupOf(rows, claim.id)
-    const groupKey = groupKeyOf(claim.id)
-    if (seenGroups.has(groupKey)) continue
+    // 挂起条目的扫描面按**批初**的组取（`originalGroup`）：它不随第二波前的收缩变；这一拍还没执行，
+// 与当前视图相同，但语义上要的是整批开始时的那一组（行目录 + 当时的盘上残离子目录）。
+    const group = scope.originalGroup(claim.id)
     if (group.every((row) => plannedDirs.has(trashDirOf(row.id, deps.home)))) continue
-    seenGroups.add(groupKey)
-    const planned = await plannedAttachmentDirs(deps, rows, group)
-    carriedScan.push({ id: claim.id, dirs: planned.dirs })
+    const key = group.map((row) => row.id).sort().join('\u0000')
+    let complete = scannedGroups.get(key)
+    if (complete === undefined) {
+      const planned = await plannedAttachmentDirs(deps, rows, group, manifestIds)
+      carriedScan.push({ id: claim.id, dirs: planned.dirs })
+      complete = planned.complete
+      scannedGroups.set(key, complete)
+    }
     // 盘上后代读不出 ⇒ 这一组的第二波补跑不能删：它可能删掉没进过扫描面的目录，留下孤儿附件。
-    if (!planned.complete) incompleteGroups.add(groupKey)
+    if (!complete) incompleteIds.add(claim.id)
   }
   const scan: readonly BatchAttachmentGroup[] = [
     ...prepared.map((item) => ({ id: item.id, dirs: item.plan.attachmentDirs })),
@@ -528,8 +537,8 @@ export async function runPurgeBatch(
   // 没带走（载体失败/没搬它）⇒ 重新认领补跑（动态 carried 语义：claim → 跑或 carried）。
   for (const [index, claim] of claims.entries()) {
     if (claim.verdict !== 'carried') continue
-    const again = scope.claimAll([claim.id])[0]
-    if (again === undefined || again.verdict === 'carried') {
+    const again = scope.claim(claim.id)
+    if (again.verdict === 'carried') {
       closeSlot(index, { kind: 'carried' })
       continue
     }
@@ -538,14 +547,14 @@ export async function runPurgeBatch(
       continue
     }
     // 扫描期读不出这一组的盘上后代 ⇒ 补跑会删掉没进过候选面的目录：宁可留着重试，也不留孤儿附件。
-    if (incompleteGroups.has(groupKeyOf(claim.id))) {
+    if (incompleteIds.has(claim.id)) {
       closeSlot(index, { kind: 'failed', error: verbError('io', `批级附件扫描读不出这一组的盘上后代：${claim.id}`) })
       continue
     }
     try {
       // 第二波的组从**当前视图**认领（载体没收缩它）；计划照 `planTrashRemoval` 的口径重做——`'measuring'`
       // tick 的唯一落点在它进门，不另写一份。扫描后新出现的目录没进过候选面，补跑必须 fail closed。
-      const plan = await planTrashRemoval(deps, rows, again.group)
+      const plan = await planTrashRemoval(deps, rows, again.group, manifestIds)
       const removalDirs = [
         ...plan.trash.filter((row) => row.present).map((row) => row.dir),
         ...plan.members.map((member) => member.dir),

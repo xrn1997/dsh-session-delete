@@ -22,6 +22,7 @@ import {
   executeAttachmentTail,
   executeRemoval,
   planOrphanRemoval,
+  plannedAttachmentDirs,
   planTrashRemoval,
   planVisibleTrash,
   type RemovalPlan,
@@ -333,8 +334,8 @@ describe('planVisibleTrash：/list 的只读计划', () => {
     expect(deps.fs.sizeOfDir).toHaveBeenCalledWith(dir)
   })
 
-  // 有界并发（`VISIBLE_MEASURE_CONCURRENCY`）：组与组内 kids 两级各一扇窗。无界 `Promise.all`
-  // 在几百组 × 几百孩子的清单上会同时挂起上千个盘上递归量尺寸。
+  // 有界并发（`VISIBLE_MEASURE_CONCURRENCY`）：一次刷新**共用一扇窗**。旧实现是「外 8 组 × 组内 8 孩子」，
+  // 几百组 × 几百孩子时会同时挂起上千个盘上递归量尺寸；现在组与孩子排同一条队列。
   it('实测有界：20 个组 / 一组 20 个孩子，同时挂起的 sizeOfDir 都不超过 8', async () => {
     const groupRows = Array.from({ length: 20 }, (_unused, index) => entry(`session-g${index}`))
     const manyGroups = world({ rows: groupRows })
@@ -374,6 +375,26 @@ describe('planVisibleTrash：/list 的只读计划', () => {
 
     expect(group?.kids).toHaveLength(20)
     expect(kidPeak).toBeLessThanOrEqual(8)
+
+    // 旧实现会在这里叠出「8 组 × 8 孩子」：20 个组、每组 20 个孩子时峰值可到 64+。
+    const wideRows = Array.from({ length: 20 }, (_unused, index) => {
+      const wideRoot = entry(`session-wide${index}`)
+      return [wideRoot, ...Array.from({ length: 20 }, (_child, childIndex) =>
+        entry(`session-wide${index}-k${childIndex}`, { parentEntryId: wideRoot.id }))] as const
+    }).flat()
+    const wide = world({ rows: wideRows })
+    let wideInFlight = 0
+    let widePeak = 0
+    wide.deps.fs.sizeOfDir.mockImplementation(async () => {
+      wideInFlight += 1
+      widePeak = Math.max(widePeak, wideInFlight)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      wideInFlight -= 1
+      return 1
+    })
+
+    await planVisibleTrash(wide.deps, wideRows, wide.groups)
+    expect(widePeak).toBeLessThanOrEqual(8)
   })
 })
 
@@ -384,6 +405,12 @@ describe('测量：exists 之后目录消失当"不在"，别的失败照旧响�
     const rootDir = trashDirOf(root.id, HOME)
     const kidDir = trashDirOf(kid.id, HOME)
     const { deps, groups } = world({ rows: [root, kid], sizes: { [rootDir]: 100 } })
+    // 竞态的形状是「第一问 exists 还是 true，sizeOfDir 已 ENOENT，复核时根目录也没了」。
+    let kidChecks = 0
+    deps.fs.exists.mockImplementation(async (p: string) => {
+      if (p === kidDir) return kidChecks++ === 0
+      return true
+    })
     deps.fs.sizeOfDir.mockImplementation(async (p: string) => {
       if (p === kidDir) throw enoent(p)
       return p === rootDir ? 100 : 0
@@ -396,7 +423,85 @@ describe('测量：exists 之后目录消失当"不在"，别的失败照旧响�
     expect(group?.releaseBytes).toBe(100)
   })
 
+  it('回收站目录的递归量尺寸撞 ENOENT、根目录仍在 ⇒ /list 仍折叠成 present:false', async () => {
+    const root = entry('session-p')
+    const rootDir = trashDirOf(root.id, HOME)
+    const { deps, groups } = world({ rows: [root], sizes: { [rootDir]: 100 } })
+    // exists 恒 true（根目录还在），只有递归 sizeOfDir 报 ENOENT：读路径不许因此整张失败。
+    deps.fs.sizeOfDir.mockImplementation(async (p: string) => {
+      if (p === rootDir) throw enoent(p)
+      return 0
+    })
+
+    const [group] = await planVisibleTrash(deps, [root], groups)
+
+    expect(group?.trash).toEqual([{ entry: root, dir: rootDir, present: false, bytes: 0 }])
+    expect(group?.releaseBytes).toBe(0)
+  })
+
   it('成员目录在 exists 与 sizeOfDir 之间消失（ENOENT）⇒ 不进 members，不抛', async () => {
+    const root = entry('session-p')
+    const rootDir = trashDirOf(root.id, HOME)
+    const memberDir = sessionDirOf('--p--', 'session-x', HOME)
+    const { deps, groups } = world({
+      rows: [root],
+      sizes: { [rootDir]: 100 },
+      members: { 'session-p': [member('session-x')] },
+    })
+    let memberChecks = 0
+    deps.fs.exists.mockImplementation(async (p: string) => {
+      if (p === memberDir) return memberChecks++ === 0
+      return true
+    })
+    deps.fs.sizeOfDir.mockImplementation(async (p: string) => {
+      if (p === memberDir) throw enoent(p)
+      return p === rootDir ? 100 : 0
+    })
+
+    const [group] = await planVisibleTrash(deps, [root], groups)
+
+    expect(group?.members).toEqual([])
+    expect(group?.strandedBytes).toBe(0)
+    expect(group?.releaseBytes).toBe(100)
+    expect(deps.host.workspaceOf).not.toHaveBeenCalled()
+  })
+
+  // 根目录还在，只是递归量尺寸时某个子文件消失了：写计划不能把它当「目录不在」——
+  // 否则跳过删目录、照样摘清册行，留下「行没了、目录还在」的孤儿（下一次对账能重建行，
+  // 但 workspaceId / wasArchived / parentEntryId 已经降级）。写计划复核根目录把这条竞态打红。
+  it('回收站目录仍在、子文件在 sizeOfDir 里消失（ENOENT）⇒ 写计划失败，不跳过删目录', async () => {
+    const root = entry('session-p')
+    const rootDir = trashDirOf(root.id, HOME)
+    const { deps } = world({ rows: [root], sizes: { [rootDir]: 100 } })
+    deps.fs.sizeOfDir.mockImplementation(async (p: string) => {
+      if (p === rootDir) throw enoent(p)
+      return 0
+    })
+
+    await expect(planTrashRemoval(deps, [root], [root])).rejects.toThrow(/ENOENT/)
+    expect(deps.fs.removeDir).not.toHaveBeenCalled()
+  })
+
+  it('盘上成员目录仍在、子文件在 sizeOfDir 里消失（ENOENT）⇒ 写计划失败，不把成员记成缺席', async () => {
+    const root = entry('session-p')
+    const rootDir = trashDirOf(root.id, HOME)
+    const memberDir = sessionDirOf('--p--', 'session-x', HOME)
+    const { deps } = world({
+      rows: [root],
+      sizes: { [rootDir]: 100 },
+      members: { 'session-p': [member('session-x')] },
+    })
+    deps.fs.sizeOfDir.mockImplementation(async (p: string) => {
+      if (p === memberDir) throw enoent(p)
+      return p === rootDir ? 100 : 0
+    })
+
+    await expect(planTrashRemoval(deps, [root], [root])).rejects.toThrow(/ENOENT/)
+    expect(deps.fs.removeDir).not.toHaveBeenCalled()
+  })
+
+  // 读路径没有删除动作：一次子文件瞬态竞态不该让整张 `/list` 读失败（ADR-0078）。
+  it('盘上成员目录仍在、子文件在 sizeOfDir 里消失（ENOENT）⇒ /list 仍折叠成缺席，不整张读失败', async () => {
     const root = entry('session-p')
     const rootDir = trashDirOf(root.id, HOME)
     const memberDir = sessionDirOf('--p--', 'session-x', HOME)
@@ -413,9 +518,28 @@ describe('测量：exists 之后目录消失当"不在"，别的失败照旧响�
     const [group] = await planVisibleTrash(deps, [root], groups)
 
     expect(group?.members).toEqual([])
-    expect(group?.strandedBytes).toBe(0)
     expect(group?.releaseBytes).toBe(100)
-    expect(deps.host.workspaceOf).not.toHaveBeenCalled()
+  })
+
+  // 批级附件扫描也属写计划一侧：读不全不许冒充「全扫过」，否则第二波补跑会删掉没进过候选面的目录。
+  it('批级扫描：成员目录仍在、子文件在 sizeOfDir 里消失（ENOENT）⇒ complete:false', async () => {
+    const root = entry('session-p')
+    const rootDir = trashDirOf(root.id, HOME)
+    const memberDir = sessionDirOf('--p--', 'session-x', HOME)
+    const { deps } = world({
+      rows: [root],
+      sizes: { [rootDir]: 100 },
+      members: { 'session-p': [member('session-x')] },
+    })
+    deps.fs.sizeOfDir.mockImplementation(async (p: string) => {
+      if (p === memberDir) throw enoent(p)
+      return p === rootDir ? 100 : 0
+    })
+
+    await expect(plannedAttachmentDirs(deps, [root], [root])).resolves.toEqual({
+      dirs: [rootDir],
+      complete: false,
+    })
   })
 
   it('非 ENOENT 的 sizeOfDir 失败照旧抛（不拿 0 / 缺席冒充）', async () => {
@@ -1201,6 +1325,67 @@ describe('executeRemoval：执行器', () => {
     expect(deps.host.archive).toHaveBeenCalledWith('session-k')
   })
 
+  // 盘上成员没有回收站条目可走恢复路径：detach 成功后目录还在，失败回滚必须把原工作区补回去，
+  // 否则它会以"未分组"留在 sessions/ 里；已删掉的成员跳过（用户重新归组就摘账本时响亮失败，见下面用例）。
+  it('摘账本后删目录失败：目录还在的成员补回原工作区，已删掉的跳过', async () => {
+    const x = member('session-x')
+    const y = member('session-y')
+    const xDir = sessionDirOf('--p--', 'session-x', HOME)
+    const yDir = sessionDirOf('--p--', 'session-y', HOME)
+    const { deps } = execWorld({
+      rows: [],
+      sizes: { [xDir]: 10, [yDir]: 20 },
+      workspaceOf: () => 'ws-1',
+    })
+    const plan = await planOrphanRemoval(deps, [x, y])
+    deps.fs.removeDir.mockImplementation(async (p: string) => {
+      if (p === yDir) throw new Error('EBUSY')
+    })
+
+    const error = await failureOf(executeRemoval(deps, plan))
+
+    expect(error.message).toContain('删除会话目录失败')
+    // 只补还没删掉的那一条；x 目录已经删掉，补回去只会在 registry 里造幽灵归属。
+    expect(deps.host.attach).toHaveBeenCalledTimes(1)
+    expect(deps.host.attach).toHaveBeenCalledWith('session-y', 'ws-1', 'if-unassigned')
+  })
+
+  // detach 记录按执行序；回滚必须反向补回（与归档回滚同一条纪律）。
+  it('工作区回滚按 detach 记录的反向顺序补回', async () => {
+    const x = member('session-x')
+    const y = member('session-y')
+    const xDir = sessionDirOf('--p--', 'session-x', HOME)
+    const yDir = sessionDirOf('--p--', 'session-y', HOME)
+    const { deps } = execWorld({
+      rows: [],
+      sizes: { [xDir]: 10, [yDir]: 20 },
+      workspaceOf: () => 'ws-1',
+    })
+    const plan = await planOrphanRemoval(deps, [x, y])
+    // 第一条删目录就失败：x、y 都还在盘上，两条都要补回。
+    deps.fs.removeDir.mockImplementation(async () => { throw new Error('EBUSY') })
+
+    await failureOf(executeRemoval(deps, plan))
+
+    expect(deps.host.attach.mock.calls.map((call) => call[0])).toEqual(['session-y', 'session-x'])
+    for (const call of deps.host.attach.mock.calls) expect(call[2]).toBe('if-unassigned')
+  })
+
+  // 同批共享的盘上残离子成员：第一组 detach 后，第二组看到「已无归属」不是工作区变更，
+  // 而是 ADR-0070 的空转成功。按旧归属摘错才会把第二组整条判失败。
+  it('同批先手已摘的共享成员：执行时已无归属就跳过，不判「工作区已变更」', async () => {
+    const x = member('session-x')
+    const xDir = sessionDirOf('--p--', 'session-x', HOME)
+    const { deps } = execWorld({ rows: [], sizes: { [xDir]: 10 }, workspaceOf: () => 'ws-1' })
+    const plan = await planOrphanRemoval(deps, [x])
+    // 计划建好之后，另一组已把这条成员 detach 掉。
+    deps.host.workspaceOf.mockResolvedValue(undefined)
+
+    await expect(executeRemoval(deps, plan)).resolves.toMatchObject({ removed: 1 })
+    expect(deps.host.detach).not.toHaveBeenCalled()
+    expect(deps.fs.removeDir).toHaveBeenCalledWith(xDir)
+  })
+
   it('删目录之前就失败（摘账本）：整批还没删掉的会话都放回归档态', async () => {
     const root = entry('session-p')
     const x = member('session-x')
@@ -1220,6 +1405,51 @@ describe('executeRemoval：执行器', () => {
     expect(error).toMatchObject({ code: 'sessiondelete/io', message: '摘账本失败：Error: registry boom' })
     expect(error.details).toBeUndefined()
     expect(deps.host.archive.mock.calls.map((call) => call[0]).sort()).toEqual(['session-p', 'session-x'])
+    expect(deps.fs.removeDir).not.toHaveBeenCalled()
+  })
+
+  it('恢复工作区失败：原错误仍在，回滚明细进 details.rollbackFailures', async () => {
+    const x = member('session-x')
+    const xDir = sessionDirOf('--p--', 'session-x', HOME)
+    const { deps } = execWorld({ rows: [], sizes: { [xDir]: 10 }, workspaceOf: () => 'ws-1' })
+    const plan = await planOrphanRemoval(deps, [x])
+    deps.fs.removeDir.mockImplementation(async () => { throw new Error('EBUSY') })
+    deps.host.attach.mockImplementation(async () => { throw new Error('registry down') })
+
+    const error = await failureOf(executeRemoval(deps, plan))
+
+    expect(error.code).toBe('sessiondelete/io')
+    expect(error.message).toContain('删除会话目录失败：Error: EBUSY')
+    const rollbackFailures: unknown = expect.arrayContaining([expect.stringContaining('恢复工作区失败')])
+    expect(error.details).toMatchObject({ rollbackFailures })
+  })
+
+  it('执行前会话已被重新归组：摘账本响亮失败，不按旧归属摘错', async () => {
+    const x = member('session-x')
+    const xDir = sessionDirOf('--p--', 'session-x', HOME)
+    const { deps } = execWorld({ rows: [], sizes: { [xDir]: 10 }, workspaceOf: () => 'ws-1' })
+    const plan = await planOrphanRemoval(deps, [x])
+    deps.host.workspaceOf.mockResolvedValue('ws-2')
+
+    const error = await failureOf(executeRemoval(deps, plan))
+
+    expect(error.message).toContain('会话工作区已变更，请重试')
+    expect(deps.host.detach).not.toHaveBeenCalled()
+    expect(deps.fs.removeDir).not.toHaveBeenCalled()
+  })
+
+  // 计划时未归属、执行前被挂到工作区：同样算「与计划不一致」，不能删目录后把归属留在 registry。
+  it('计划时未归属、执行前被挂上工作区：响亮失败，不留下幽灵归属', async () => {
+    const x = member('session-x')
+    const xDir = sessionDirOf('--p--', 'session-x', HOME)
+    const { deps } = execWorld({ rows: [], sizes: { [xDir]: 10 }, workspaceOf: () => undefined })
+    const plan = await planOrphanRemoval(deps, [x])
+    deps.host.workspaceOf.mockResolvedValue('ws-1')
+
+    const error = await failureOf(executeRemoval(deps, plan))
+
+    expect(error.message).toContain('会话工作区已变更，请重试')
+    expect(deps.host.detach).not.toHaveBeenCalled()
     expect(deps.fs.removeDir).not.toHaveBeenCalled()
   })
 

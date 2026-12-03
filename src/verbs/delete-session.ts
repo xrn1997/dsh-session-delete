@@ -46,8 +46,10 @@ export function deleteSession(deps: DeleteSessionDeps) {
     if (parentProjectDir === undefined) throw verbError('not-found', `宿主的持久化里没有这个会话：${sessionId}`)
 
     // ① 准入：父与孩子逐个查活体（判据与原文住 `verbs/live-admission.ts`）；查的是宿主报的全部孩子，
-    //    **不是**后面按盘上目录筛过的 `members`——目录不在不代表它没在跑。
-    await assertNoLive(deps.host, [sessionId, ...kids.map((kid) => kid.sessionId)])
+    //    **不是**后面按盘上目录筛过的 `members`——目录不在不代表它没在跑。`groupIds` 还要交给
+    //    每个成员的第一拍复查：查完到这里之间，任何一个成员都可能被 resume 起来。
+    const groupIds = [sessionId, ...kids.map((kid) => kid.sessionId)]
+    await assertNoLive(deps.host, groupIds)
 
     // 父的目录必须在盘上（不在就是"账本说有、盘上没有"，按 not-found）；孩子的目录缺席**跳过它**：
     // 宿主记录与磁盘不一致是孩子的问题，不该让父删不掉。路径先编成宿主目录段，不拿原始 id 拼。
@@ -70,7 +72,10 @@ export function deleteSession(deps: DeleteSessionDeps) {
       move: async (member, rootResult) => {
         // 组根（父）由 interface 直接交回；跟随者拿到的根结果就是父条目，孩子用它记 `parentEntryId`。
         const parentEntryId = rootResult?.id
-        const move = await memberMove(deps, presence, member, deletedAt, parentEntryId)
+        // 根的第一拍复查整组（还没轮到搬的孩子也在名单里，这是提前闸）；跟随者只复查自己——
+        // 根搬完后孩子还在盘上，轮到它时再查一次就够。
+        const recheckIds = rootResult === undefined ? groupIds : [member.sessionId]
+        const move = await memberMove(deps, presence, member, deletedAt, parentEntryId, recheckIds)
         return { journal: move.journal, result: move.entry }
       },
     })
@@ -94,6 +99,7 @@ async function memberMove(
   member: Member,
   deletedAt: number,
   parentEntryId: string | undefined,
+  recheckIds: readonly string[],
 ): Promise<{ entry: TrashEntry; journal: Journal }> {
   const { sessionId, projectDir } = member
   const workspaceId = await deps.host.workspaceOf(sessionId)
@@ -122,6 +128,9 @@ async function memberMove(
         writeProgress.step('measuring')
         entry.title = await deps.host.titleOf(sessionId)
         entry.sizeBytes = await deps.fs.sizeOfDir(sessionDir)
+        // 第一笔写之前的复查（ADR-0027 的同一纪律）：查完到搬目录之间可能被 resume 起来；
+        // 这里不通过就整组回滚，不替用户终止活体。
+        await assertNoLive(deps.host, recheckIds)
       },
     },
     ...(workspaceId === undefined ? [] : [{

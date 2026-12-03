@@ -427,6 +427,17 @@ describe('路由层 · 段名契约（/apply 一段管所有动作，2026-10-17�
     expect(pick(aliveRows, 0).workspaceMissing).toBeUndefined()
   })
 
+  // 工作区缺失是工作区的属性，不是行的：同一工作区的多组行只查一次账本。
+  it('/list 对同一工作区的多行只查一次 workspaceExists', async () => {
+    const { deps, host } = makeDeps({
+      seed: [entry('a', { workspaceId: 'ws-1' }), entry('b', { workspaceId: 'ws-1' })],
+    })
+    const base = await start(deps)
+    await call(base, ROUTES.list.path)
+    expect(host.workspaceExists).toHaveBeenCalledTimes(1)
+    expect(host.workspaceExists).toHaveBeenCalledWith('ws-1')
+  })
+
   it('未分组条目（workspaceId 空串）不去问账本，也不带 workspaceMissing', async () => {
     const { deps, host } = makeDeps({ seed: [entry('a', { workspaceId: '' })] })
     const base = await start(deps)
@@ -1597,7 +1608,7 @@ describe('路由层 · GET /progress 在写在飞时会动（条目级 tick）',
 // 附件段（2026-10-27）：附件字节。全仓唯一的二进制响应段；读的是宿主附件库
 //（`$DSH_HOME/attachments/v1/objects` 图片 / `file-objects` 普通文件），不碰回收站清册。
 // 请求本身不对（id/kind 形状）⇒ 400 + JSON 信封；对象不在 / 超过上限 ⇒ 200 + JSON 信封
-//（图片的 `img onError` 会换成占位；普通文件走 `<a download>`，没有页面内失败面）。
+//（图片的 `img onError` 会换成占位；文件由客户端经同一段响应校验保存，失败原文落在附件那一行）。
 describe('路由层 · GET /attachment（二进制附件字节，2026-10-27）', () => {
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])
   const imageId = `sha256:${'a'.repeat(64)}`

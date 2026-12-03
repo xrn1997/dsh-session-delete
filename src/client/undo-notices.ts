@@ -39,6 +39,9 @@ export type UndoNotice = {
     }
 )
 
+/** 发布输入 = 对应 `UndoNotice` 去掉由通知台自己写的三格；字号字段只写在 `UndoNotice` 一处，不再手抄第二份。 */
+type UndoInput<K extends UndoNotice['kind']> = Omit<Extract<UndoNotice, { kind: K }>, 'kind' | 'seq' | 'failure'>
+
 /** 一条待显示的撤销失败：撤销在飞时横幅被新的移入回收站覆盖或被面板恢复熄灭，失败就失去了落点；
  *  `failNotice` 把原文留在这里，等当前没有横幅时由 `undo-toast.tsx` 顶上——失败不被吞掉。 */
 export interface UndoFailureNotice {
@@ -50,14 +53,9 @@ export interface UndoFailureNotice {
 /** 一台撤销通知台：发布 / 改写 / 熄灭 / 两份读数。 */
 export interface UndoNoticeScene {
   /** 移入回收站成功后发布一条撤销提示（单条）。 */
-  publishOne(input: { entryId: string; title: string; archived?: boolean }): void
+  publishOne(input: UndoInput<'one'>): void
   /** 批量移入回收站成功后发布一条撤销提示：覆盖上一条，只报这一次移走的条数（部分失败同屏随行）。 */
-  publishBatch(input: {
-    entryIds: readonly string[]
-    n: number
-    archived?: boolean
-    partialFailure?: UndoPartialFailure
-  }): void
+  publishBatch(input: UndoInput<'batch'>): void
   /** 整条横幅不再留。 */
   clear(): void
   /** 指向这些条目的横幅熄掉（任一命中就清整条；清空回收站按发起时名单调它）。 */
@@ -91,24 +89,11 @@ export function createUndoNoticeScene(): UndoNoticeScene {
       // 旧失败已经上屏（当前无撤销横幅）⇒ 新成功发布时清掉它，避免 6 秒后旧失败回魂；
       // 若当前正挂着撤销横幅，failureStore 里可能躺着刚排队进来的旧撤销失败，继续保留给下个空档。
       if (noticeStore.get() === null) failureStore.set(null)
-      noticeStore.publish((seq) => ({
-        seq,
-        kind: 'one',
-        entryId: input.entryId,
-        title: input.title,
-        ...(input.archived === undefined ? {} : { archived: input.archived }),
-      }))
+      noticeStore.publish((seq) => ({ ...input, seq, kind: 'one' }))
     },
     publishBatch(input): void {
       if (noticeStore.get() === null) failureStore.set(null)
-      noticeStore.publish((seq) => ({
-        seq,
-        kind: 'batch',
-        entryIds: input.entryIds,
-        n: input.n,
-        ...(input.archived === undefined ? {} : { archived: input.archived }),
-        ...(input.partialFailure === undefined ? {} : { partialFailure: input.partialFailure }),
-      }))
+      noticeStore.publish((seq) => ({ ...input, seq, kind: 'batch' }))
     },
     clear(): void {
       noticeStore.set(null)
@@ -153,16 +138,11 @@ export function createUndoNoticeScene(): UndoNoticeScene {
 
 /* ── 兼容自由函数（旧调用点与测试）：委托默认场景的实例 ────────────────────────── */
 
-export function publishUndoNotice(input: { entryId: string; title: string; archived?: boolean }): void {
+export function publishUndoNotice(input: UndoInput<'one'>): void {
   getDefaultClientScene().undo.publishOne(input)
 }
 
-export function publishUndoBatchNotice(input: {
-  entryIds: readonly string[]
-  n: number
-  archived?: boolean
-  partialFailure?: UndoPartialFailure
-}): void {
+export function publishUndoBatchNotice(input: UndoInput<'batch'>): void {
   getDefaultClientScene().undo.publishBatch(input)
 }
 
