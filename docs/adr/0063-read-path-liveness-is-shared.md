@@ -17,7 +17,7 @@ Status: accepted
 
 ## 决定
 
-1. **一条生命周期负责节奏，消费者只负责内容。** `src/client/use-gated-refresh.ts` 的 `useGatedRefresh` 是「修订到达 → 作废 → 按需排读」的唯一实现。它管：修订到达时同步置脏、按消费者策略跑**便宜**的 `onInvalidate`、档位门、合并窗、单飞与追补、卸载与晚到结算的边界。`latest-wins`、失败上屏、账本与快照语义仍归各消费者自己的 `refresh`/状态机——生命周期不知道读的是什么，也不产生渲染态。
+1. **一条生命周期负责节奏，消费者只负责内容。** `src/client/core/use-gated-refresh.ts` 的 `useGatedRefresh` 是「修订到达 → 作废 → 按需排读」的唯一实现。它管：修订到达时同步置脏、按消费者策略跑**便宜**的 `onInvalidate`、档位门、合并窗、单飞与追补、卸载与晚到结算的边界。`latest-wins`、失败上屏、账本与快照语义仍归各消费者自己的 `refresh`/状态机——生命周期不知道读的是什么，也不产生渲染态。
 2. **两道门：`active` 与 `demand`。** `active` 是档位在眼前（面板传档位判据），`demand` 是这一档此刻有没有读需求（归档 reader 传 `subject !== null`）。两道门都开才发起读；不活动/无需求时只记 dirty，门开那一拍补读。门在**排读时**与**落地前**各验一次：排队期间关档/丢主体，票作废、dirty 留着，切回时恰好一次。
 3. **挂载不是一次修订。** 挂载只记签名，不作废、不置脏。清单类在挂载/激活时读第一趟（`initialDirty`、归档清单的 `refreshOnActivate`）；详情类等主体出现后由调用方自己的首读逻辑负责。这样 `initialDirty` 才是真选项，而不是「挂载恒脏」的别名。
 4. **修订风暴收敛。** 同一窗口内的多次修订合并成一次读：清单类用微任务合批，详情类用 `DEFAULT_REFRESH_COALESCE_MS`（120ms）的 trailing 窗——整本详情读比清单读贵，值得多等一个不可感的窗口。在飞期间的新修订只置脏；结算后至多一轮追补，生命周期自己的 refresh 绝不并发第二条（点选/意图预取这类带外读可与在途 refresh 重叠，旧票换代丢弃——有界，且是本决定之前就有的既有行为）。强制激活（`refreshOnActivate`）同样吃两道门与单飞。
@@ -42,4 +42,4 @@ Status: accepted
 - **把合并窗做成用户可调项**：内部实现细节不外露；120ms 是「短到不可感、长到能收一批写后通告」的折中，需要时改常量。
 - **强制激活无视 demand 门**：会给未来消费者留一个「无需求也读」的后门；强制的是「激活时必读」，不是「没有主体也读」。
 
-锚点：`src/client/use-gated-refresh.ts`（`useGatedRefresh` / `GatedRefreshPolicy` / `DEFAULT_REFRESH_COALESCE_MS`）；`src/client/use-archive-query.ts`（`useArchiveQuery`）；`src/client/use-archive-detail-reader.ts`（`useArchiveDetailReader`）；`src/client/use-trash-panel-controller.ts`（`useTrashPanelController`）；`tests/client/use-gated-refresh.test.tsx`；`docs/architecture.md` §3/§4；ADR-0036（订阅不轮询）；ADR-0060（归档档分开的现场与失效链）；ADR-0048（首帧快照与挂载读）。
+锚点：`src/client/core/use-gated-refresh.ts`（`useGatedRefresh` / `GatedRefreshPolicy` / `DEFAULT_REFRESH_COALESCE_MS`）；`src/client/panel/use-archive-query.ts`（`useArchiveQuery`）；`src/client/detail/use-archive-detail-reader.ts`（`useArchiveDetailReader`）；`src/client/panel/use-trash-panel-controller.ts`（`useTrashPanelController`）；`tests/client/core/use-gated-refresh.test.tsx`；`docs/architecture.md` §3/§4；ADR-0036（订阅不轮询）；ADR-0060（归档档分开的现场与失效链）；ADR-0048（首帧快照与挂载读）。

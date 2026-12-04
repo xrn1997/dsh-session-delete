@@ -2,7 +2,7 @@
 
 Status: superseded by 0021
 
-「无主子会话」那一块在写入之后要不要重扫，此前由调用方传 `rescan: true` 决定：漏传就留下盘上不露面的新孤儿，全传则每次写都付一次全量扫描。`src/client/use-trash-query.ts` 的 `needsOrphanRescan` 把这条判据收成一处——调用方只交这次的 `WriteOutcome`，要不要扫由动作、请求的 id 与发读前的清单自己算。
+「无主子会话」那一块在写入之后要不要重扫，此前由调用方传 `rescan: true` 决定：漏传就留下盘上不露面的新孤儿，全传则每次写都付一次全量扫描。`src/client/panel/use-trash-query.ts` 的 `needsOrphanRescan` 把这条判据收成一处——调用方只交这次的 `WriteOutcome`，要不要扫由动作、请求的 id 与发读前的清单自己算。
 
 ## 决定
 
@@ -17,7 +17,7 @@ Status: superseded by 0021
 
 ## 边界
 
-- 重读策略（最新票、在飞旧响应不盖新态、清单读失败清空报告与提示）仍归 `src/client/use-trash-query.ts`；settlement 不决定重读，也不把 refresh 收进自己（ADR-0013）。
+- 重读策略（最新票、在飞旧响应不盖新态、清单读失败清空报告与提示）仍归 `src/client/panel/use-trash-query.ts`；settlement 不决定重读，也不把 refresh 收进自己（ADR-0013）。
 - `/empty` 是聚合回执，没有逐条 outcome，`emptyTrash` 自己强制扫。
 - 强制重扫的标记先记再读清单：这一读输给后发的读时由赢家补扫，强制不丢。
 - 「报告 `null` 不等于空报告」这条判据不变：它讲的是未知，不是零。
@@ -29,4 +29,4 @@ Status: superseded by 0021
 - **刷新完清单之后再反推**：判据要看的是「这次动作动了谁」，而清单已经是动作的后果。
 - **把判定搬进 settlement**：那里没有当前清单，也不该知道最新票与在飞的那次读。
 
-锚点：写后重扫的名单 / 失败面判据已随 ADR-0021 删除（孤儿扫描只由维护卡手动发起）；写入成败事实仍住 `src/client/write-seats.ts` 的 `WriteOutcome`；`tests/client/use-trash-query.test.tsx`；`docs/architecture.md` §4；ADR-0013。
+锚点：写后重扫的名单 / 失败面判据已随 ADR-0021 删除（孤儿扫描只由维护卡手动发起）；写入成败事实仍住 `src/client/write/write-seats.ts` 的 `WriteOutcome`；`tests/client/panel/use-trash-query.test.tsx`；`docs/architecture.md` §4；ADR-0013。

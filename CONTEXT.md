@@ -14,7 +14,7 @@ _唯一实现_: `src/ports/home.ts` 的 `resolveHome`。
 
 **通道（channel）**:
 浏览器半到 Node 半的唯一取数路径：宿主 `connection` 的 exact Fetch 路由（`/api` + 插件前缀）；Host / Origin 与浏览器认证归宿主 `/api`。
-_唯一实现_: `src/api/connection-route.ts` 的 `registerConnectionRoutes`；`src/client/remote.ts` 的 `createHttpRemote` / `probeChannel`；`src/client/api-base.ts` 的 `apiPath`。
+_唯一实现_: `src/api/connection-route.ts` 的 `registerConnectionRoutes`；`src/client/core/remote.ts` 的 `createHttpRemote` / `probeChannel`；`src/client/core/api-base.ts` 的 `apiPath`。
 _Avoid_: 接口、API（太泛）；fallback（旧前缀已删）。
 
 **会话（session）**:
@@ -85,7 +85,7 @@ _Avoid_: 行、记录（太泛）。
 
 **条目显示名（entry display name）**:
 清单行、详情标题排与子会话行显示的名字。次序：子会话 label → 清册 `title` → 日志 `session/title` → 未命名兜底。
-_唯一实现_: `src/client/trash-view.ts` 的 `preferredNameOf` / `detailNameOf` / `displayNameOf`；子会话行兜底住 `src/client/subagent-section.tsx` 的 `rowName`。裁决见 ADR-0058。
+_唯一实现_: `src/client/widgets/trash-view.ts` 的 `preferredNameOf` / `detailNameOf` / `displayNameOf`；子会话行兜底住 `src/client/detail/subagent-section.tsx` 的 `rowName`。裁决见 ADR-0058。
 _Avoid_: 拿主会话的 `title` 给子会话起名（同批会撞名）。
 
 **详情块（detail block）**:
@@ -95,25 +95,25 @@ _Avoid_: 消息（一条消息可以拆成多个块）。
 
 **工作步骤展示（work steps view）**:
 详情的阅读档位：简洁 / 标准 / 详细 / 完全展开——同一份块的四种投影，不是四套渲染器；档位不跨会话记住。
-_唯一实现_: `src/client/session-detail.tsx` 的 `ViewMode`；分组住 `src/client/detail-blocks.ts` 的 `threadItems`；自动连翻预算住 `src/client/use-detail-pager.ts` 的 `AUTO_OLDER_PAGE_LIMIT`。
+_唯一实现_: `src/client/detail/block-render.tsx` 的 `ViewMode` / `VIEW_MODES`；壳里的档位状态与分段控件住 `src/client/detail/session-detail.tsx`；分组住 `src/client/detail/detail-blocks.ts` 的 `threadItems`；自动连翻预算住 `src/client/detail/use-detail-pager.ts` 的 `AUTO_OLDER_PAGE_LIMIT`。
 
 **提问轨（prompt rail）**:
 详情右缘的提问导航：有提问时出现，一句一格，悬停出预览，点一下补页到那句。
-_唯一实现_: `src/client/prompt-rail.tsx` 的 `PromptRail`；补页与当前句住 `src/client/use-prompt-rail.ts` 的 `usePromptRail`；判据住 `src/client/use-detail-rail.ts` 的 `useDetailRail`。
+_唯一实现_: `src/client/detail/prompt-rail.tsx` 的 `PromptRail`；补页与当前句住 `src/client/detail/use-prompt-rail.ts` 的 `usePromptRail`；判据住 `src/client/detail/use-detail-rail.ts` 的 `useDetailRail`。
 _Avoid_: 轮次轨（这里按用户提问分格，不按 turn）。
 
 **档（panel tab）**:
 回收站面板里与另一档平级的一份内容（回收站档 / 归档档）：一条装配线 + 四格版面；两档状态各一份、互不读写（ADR-0060 第 4 条），差异全在 adapter。
-_唯一实现_: `src/client/use-panel-tab.ts` 的 `usePanelTab` / `PanelTabAdapter`；四格版面住 `src/client/panel-tab.tsx` 的 `PanelTabFrame`；两档视图住 `src/client/trash-tab.tsx` / `src/client/archive-pane.tsx`。
+_唯一实现_: `src/client/panel/use-panel-tab.ts` 的 `usePanelTab` / `PanelTabAdapter`；四格版面住 `src/client/panel/panel-tab.tsx` 的 `PanelTabFrame`；两档视图住 `src/client/panel/trash-tab.tsx` / `src/client/panel/archive-pane.tsx`。
 _Avoid_: 标签页 / tab（宿主 tab 是导航控件）。
 
 **未分组（ungrouped）**:
 原工作区已从宿主账本删掉的条目归入的组；永远沉底。与空 cwd 的「未记录项目」不是同一件事。
-_唯一实现_: `src/client/trash-view.ts` 的 `UNGROUPED_PROJECT_DIR` / `groupByProject`。
+_唯一实现_: `src/client/widgets/trash-view.ts` 的 `UNGROUPED_PROJECT_DIR` / `groupByProject`。
 
 **工作区顺序（workspace order）**:
 宿主 `workspaceRegistry` 里工作区的**持久显示顺序**（新工作区前插，重排只经显式动作）；回收站与归档清单把它当**组间**顺序，组内仍按事件时间。
-_唯一实现_: `src/ports/host-port.ts` 的 `projectOrder`；行上的序位由 `src/api/project-ranks.ts` 的 `projectRankTableOf` 派生，消费判据住 `src/client/trash-view.ts` 的 `groupByProject`。
+_唯一实现_: `src/ports/host-port.ts` 的 `projectOrder`；行上的序位由 `src/api/project-ranks.ts` 的 `projectRankTableOf` 派生，消费判据住 `src/client/widgets/trash-view.ts` 的 `groupByProject`。
 
 **清册（manifest）**:
 条目的索引，住宿主 storage 域（介质在 `storages/`）；**内部索引、不用手碰**，外部真相是 `session-trash/` 的目录，两者由对账拉平。只记文件里真有的事实。
@@ -142,11 +142,11 @@ _唯一实现_: `src/verbs/write-progress.ts` 的 `writeProgress` / `readWritePr
 
 **进度面（write progress face）**:
 写入进度按写身份认领后的界面脸，渲染成进度行：认领上出 k/N、当前步骤与已用秒数；认领不上只说排队中（不冒领另一趟写的 k/N）；没认领到就不出进度行，按钮忙碌文案兜底。
-_唯一实现_: `src/client/use-write-progress.ts` 的 `WriteProgressFace`；渲染住 `src/client/write-progress.tsx` 的 `WriteProgressLine`。
+_唯一实现_: `src/client/write/use-write-progress.ts` 的 `WriteProgressFace`；渲染住 `src/client/write/write-progress.tsx` 的 `WriteProgressLine`。
 
 **写身份认领（write-identity claim）**:
 浏览器半判定「这条进度是不是我这趟写」的机制：`action` 相同且 `ids` 与本批有交集才认领；空集名单归「没认领到」，同 action 不相交出「排队中」。
-_唯一实现_: `src/client/use-write-progress.ts` 的 `claimProgress`。
+_唯一实现_: `src/client/write/use-write-progress.ts` 的 `claimProgress`。
 
 **路由读面（route read）**:
 路由记录上的一格：`none` / `list`（真相读）/ `raw`（索引快照）；处理函数只消费路由交来的 `RouteRead`。
@@ -201,35 +201,35 @@ _唯一实现_: `src/client/scene.ts` 的 `ClientScene` / `createClientScene` / 
 
 **清单状态（trash list state）**:
 `useTrashQuery` 交出的唯一清单真相：`loading` / `ready(rows)` / `unknown(failure)`；`unknown` 不向下游交任何行。`refreshing` 不是第四态。
-_唯一实现_: `src/client/use-trash-query.ts` 的 `useTrashQuery`。
+_唯一实现_: `src/client/panel/use-trash-query.ts` 的 `useTrashQuery`。
 
 **首帧快照（first-paint snapshot）**:
 面板跨挂载留下的上一次成功读数（清单、选中、详情账本）；挂载首帧先画它，随后静默重读。只活在进程内。
-_唯一实现_: `src/client/trash-snapshot.ts` 的 `readTrashSnapshot`。
+_唯一实现_: `src/client/state/trash-snapshot.ts` 的 `readTrashSnapshot`。
 
 **意图名（intent name）**:
 首帧快照「何时丢什么」的命名动作：`reloadSucceeded` / `reloadFailed` / `emptiedTrash` / `rowGone` / `writeSucceeded` / `noteSelection`。
-_唯一实现_: `src/client/trash-snapshot.ts` 的 `reloadSucceeded` / `reloadFailed` / `emptiedTrash` / `rowGone` / `writeSucceeded` / `noteSelection`。
+_唯一实现_: `src/client/state/trash-snapshot.ts` 的 `reloadSucceeded` / `reloadFailed` / `emptiedTrash` / `rowGone` / `writeSucceeded` / `noteSelection`。
 
 **详情账本（detail ledger）**:
 按行身份记下的已成功读到的详情；两档各持一份、互不读写。上限与淘汰口径只有一条。
-_唯一实现_: `src/client/detail-ledger.ts` 的 `DetailLedger` / `writeDetail` / `DETAIL_LEDGER_LIMIT`。
+_唯一实现_: `src/client/core/detail-ledger.ts` 的 `DetailLedger` / `writeDetail` / `DETAIL_LEDGER_LIMIT`。
 
 **详情保持（detail hold）**:
 换到还没读过的条目时，详情先继续画上一条已就绪的那一帧（正文 `inert` + `aria-busy`）；不是骨架。
-_唯一实现_: `src/client/use-detail-reader.ts` 的 `useDetailReader` / `DetailState`。
+_唯一实现_: `src/client/detail/use-detail-reader.ts` 的 `useDetailReader` / `DetailState`。
 
 **意图预取（intent prefetch）**:
 hover / focus 过预设延时才读，连续划过只认最后一次；只热身账本，不动选中。
-_唯一实现_: `src/client/use-prefetch.ts` 的 `useDelayedPrefetch`。
+_唯一实现_: `src/client/core/use-prefetch.ts` 的 `useDelayedPrefetch`。
 
 **写入座位（write seat）**:
 一次写入发生在哪个界面位置，就在哪个座位绑定呈现材质、闸与重读通道；各座位共用一条生命周期。
-_唯一实现_: `src/client/write-seats.ts` 的 `deleteSessionFromMenu` / `deleteSessionsFromBatch` / `restoreFromUndo` / `restoreFromPanel` / `purgeFromPanel` / `unarchiveFromArchiveTab`。
+_唯一实现_: `src/client/write/write-seats.ts` 的 `deleteSessionFromMenu` / `deleteSessionsFromBatch` / `restoreFromUndo` / `restoreFromPanel` / `purgeFromPanel` / `unarchiveFromArchiveTab`。
 
 **回执摘要（receipt summary）**:
 `/apply` 回执的读法与摘要：落地 id、中性失败、逐条失败与附件读数一次派生。
-_唯一实现_: `src/client/receipt.ts` 的 `summarizeReceipt`。
+_唯一实现_: `src/client/core/receipt.ts` 的 `summarizeReceipt`。
 
 **顶层浮层（top layer）**:
 文档序里最上层的模态对话框与菜单；Esc 的归属判据（清单只问有没有，它自己不是其中一员）。
@@ -237,39 +237,39 @@ _唯一实现_: `src/client/ui/top-layer.ts` 的 `hasTopLayer` / `isTopLayer`。
 
 **重开等待（pending open）**:
 移入回收站 / 恢复后等目标重新出现在清单里再打开：一张票、一条订阅、一个放弃 timer，不轮询。
-_唯一实现_: `src/client/pending-open.ts` 的 `createPendingOpen`。
+_唯一实现_: `src/client/state/pending-open.ts` 的 `createPendingOpen`。
 
 **孩子视图（child view）**:
 两档详情正在看某个孩子时的离清单导航态：主体切到孩子，清单选中仍在父行；单级，返回回到父的详情。
-_唯一实现_: `src/client/use-trash-panel-controller.ts` 的 `childView`；`src/client/use-archive-panel-controller.ts` 的 `ArchiveChildView`；收尾顺序、返回两程与导航面住 `src/client/use-panel-child-view.ts` 的 `usePanelChildView`。
+_唯一实现_: `src/client/panel/use-trash-panel-controller.ts` 的 `childView`；`src/client/panel/use-archive-panel-controller.ts` 的 `ArchiveChildView`；收尾顺序、返回两程与导航面住 `src/client/panel/use-panel-child-view.ts` 的 `usePanelChildView`。
 _Avoid_: 下钻（那专指窄档清单→详情）。
 
 **后发读赢（latest-wins）**:
 同一类异步读里只有最新发起的那次允许落地；只做 compare-and-set。重读节奏与清单读路都投影它。
-_唯一实现_: `src/client/store.ts` 的 `createLatestWins`；消费者 `src/client/use-gated-refresh.ts` / `src/client/use-panel-list-read.ts`。
+_唯一实现_: `src/client/core/value-store.ts` 的 `createLatestWins`；消费者 `src/client/core/use-gated-refresh.ts` / `src/client/panel/use-panel-list-read.ts`。
 _Avoid_: 防抖、节流（它不改变发起时机）。
 
 **拖放移入回收站（drag to trash）**:
 会话行拖到侧栏「回收站」入口松手即移入回收站：不弹确认框，撤销横幅兜底；payload 是宿主拖拽写进 `text/plain` 的 session id，未登记 id 静默忽略；拒收（运行中的行、写入被拒）是**动效**不是状态——抖动 + 原因胶囊，「移不进回收站」只有一套视觉；拖的行在多选勾选集里时一拖把整集移入回收站。
-_唯一实现_: `src/client/trash-drop.ts` 的 `DropPlan` / `resolveDropPlan`；状态机 `src/client/drop-machine.ts` 的 `createDropTargetMachine`；投放面 `src/client/trash-entry.tsx` 的 `TrashPanelIcon`。
+_唯一实现_: `src/client/panel/trash-drop.ts` 的 `DropPlan` / `resolveDropPlan`；状态机 `src/client/panel/drop-machine.ts` 的 `createDropTargetMachine`；投放面 `src/client/panel/trash-entry.tsx` 的 `TrashPanelIcon`。
 _Avoid_: 拖拽回收（是移入回收站不是归档）、拖拽彻底删除（永久删除永远走确认框）。
 
 **范围勾选（range check）**:
 多选模式内 Shift+点把「锚点→目标」整段并入勾选（不替换、不反勾）；锚点 = 最近一次单条勾 / 取消的那条，锚点缺失或不可见就退化成单条；范围只跨可见行。
-_唯一实现_: `src/client/batch-selection-store.ts` 的 `toggleRange` / `toggleRangePick`；`src/client/use-list-selection.ts` 的 `rangeCheck`；宿主列表的分派 `src/client/batch-pick.ts` 的 `rangePick`。
+_唯一实现_: `src/client/state/batch-selection-store.ts` 的 `toggleRange` / `toggleRangePick`；`src/client/panel/use-list-selection.ts` 的 `rangeCheck`；宿主列表的分派 `src/client/batch/batch-pick.ts` 的 `rangePick`。
 _Avoid_: 范围选择（与「选中看详情」的「选中」撞词）。
 
 **检索（search）**:
 在回收站档与归档档按 `标题 + 对话正文` 找回会话的只读面：不建索引、不缓存；回收站每次现解压走帧，归档读宿主 `readSession` 事件流。标题命中首页一次给全，正文命中按游标续页追加；游标锚点行在分页间消失时结果标 `incomplete`，不冒充搜完。只搜用户与助手文字——思考、工具调用与结果、注入上下文、系统消息、压缩摘要都不进语料。
-_唯一实现_: `src/verbs/search.ts` 的 `runSearch` / `runArchiveSearch`（两档各自成段：回收站读清册目录日志、归档读宿主 `readSession` 事件流，归档档平铺且只认归档集成员）；分页 / 预算 / 游标的共用驱动作 `src/verbs/search.ts` 的 `runPagedSearch` / `SearchSource`（两档只交适配器）；纯函数面 `src/trash/search-text.ts` 的 `normalizeQuery` / `findRanges` / `windowOf` / `snippetOf`；语料抽取 `src/trash/search-corpus.ts` 的 `createMessageExtractor`；通道 `src/api/search.ts` 的 `searchBodyOf`；检索框 `src/client/search-box.tsx` 的 `SearchBox`。
+_唯一实现_: `src/verbs/search.ts` 的 `runSearch` / `runArchiveSearch`（两档各自成段：回收站读清册目录日志、归档读宿主 `readSession` 事件流，归档档平铺且只认归档集成员）；分页 / 预算 / 游标的共用驱动作 `src/verbs/search.ts` 的 `runPagedSearch` / `SearchSource`（两档只交适配器）；纯函数面 `src/trash/search-text.ts` 的 `normalizeQuery` / `findRanges` / `windowOf` / `snippetOf`；语料抽取 `src/trash/search-corpus.ts` 的 `createMessageExtractor`；通道 `src/api/search.ts` 的 `searchBodyOf`；检索框 `src/client/search/search-box.tsx` 的 `SearchBox`。
 _Avoid_: 过滤（那是客户端在已有行上筛，检索是要读日志的）。
 
 **命中（search hit）**:
 一处命中 = 一条**命中消息**（同一消息里出现多次算一处）；标题命中另算一类、不产生预览（判别式联合：标题分支没有消息字段，不用哨兵值冒充）。正文命中按会话收成结果行（一行最多两条摘录、标「已加载 N 处」），恢复 / 彻底删除按**组根**走——与清单行同一口径。
-_唯一实现_: `src/shared/wire.ts` 的 `SearchHitWire` / `SearchTitleHitWire` / `SearchBodyHitWire`；结果行分组 `src/client/search-results.tsx` 的 `resultRowsOf`；组根归属 `src/trash/groups.ts` 的 `rootIdOf`。
+_唯一实现_: `src/shared/wire.ts` 的 `SearchHitWire` / `SearchTitleHitWire` / `SearchBodyHitWire`；结果行分组 `src/client/search/search-results.tsx` 的 `resultRowsOf`；组根归属 `src/trash/groups.ts` 的 `rootIdOf`。
 _Avoid_: 匹配条数（「处」按消息算，不按词频算）。
 
 **命中预览（search preview）**:
 一条正文命中的上下文窗口：前邻 / 命中 / 后邻至多三格，命中格以命中为中心开窗（前后各 300 字符）并带高亮区间，邻句各截 200 字符、不带高亮；不动正文详情读路。标题命中不走预览——直接打开那条的正常详情。
-_唯一实现_: `src/verbs/search.ts` 的 `buildPreview`（两个 preview 段共用同一构造，相邻命中由服务端在整条会话的命中序上指路）；呈现 `src/client/search-preview.tsx` 的 `SearchPreview`；取数 `src/client/use-search.ts` 的 `useSearchPreview`；选中与预览目标 `src/client/use-search-view.ts` 的 `useSearchViewState`。
+_唯一实现_: `src/verbs/search.ts` 的 `buildPreview`（两个 preview 段共用同一构造，相邻命中由服务端在整条会话的命中序上指路）；呈现 `src/client/search/search-preview.tsx` 的 `SearchPreview`；取数 `src/client/search/use-search.ts` 的 `useSearchPreview`；选中与预览目标 `src/client/search/use-search-view.ts` 的 `useSearchViewState`。
 _Avoid_: 摘要（那是列表里的一行摘录）、详情（那是整本投影）。

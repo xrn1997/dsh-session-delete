@@ -29,4 +29,4 @@ Status: accepted
 - **继续逐框复制页脚**：差异只有几个旋钮，页脚与关框规则却各写一份；改一处危险层级或按钮材质要逐张动。
 - **把这些框合成一张「通用确认框」**：状态机、失败面与正文结构差异太大，合成会把不相干的判据绑在一起，正是上一轮否掉的那种共壳。
 
-锚点：`src/client/confirm-dialog.tsx` 的 `ConfirmDialog`；`src/client/trash-confirm.tsx` 的 `TrashConfirm` / `OrphanConfirm`；`src/client/maintenance-settings.tsx` 的 `AttachmentConfirm` / `ProjectionConfirm`；`tests/client/confirm-dialog.test.tsx`；`docs/ui-spec.md` 的危险层级；`tests/client/trash-panel.test.tsx`；`tests/client/maintenance-settings.test.tsx`。
+锚点：`src/client/widgets/confirm-dialog.tsx` 的 `ConfirmDialog`；`src/client/panel/trash-confirm.tsx` 的 `TrashConfirm`；`src/client/settings/orphan-confirm.tsx` 的 `OrphanConfirm`；`src/client/settings/maintenance-settings.tsx` 的 `AttachmentConfirm` / `ProjectionConfirm`；`tests/client/widgets/confirm-dialog.test.tsx`；`docs/ui-spec.md` 的危险层级；`tests/client/panel/trash-panel.test.tsx`；`tests/client/settings/maintenance-settings.test.tsx`。

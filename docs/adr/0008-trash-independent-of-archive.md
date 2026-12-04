@@ -83,7 +83,7 @@ Status: accepted
    新实例的 `removed` 从 false 开始；期间用户选了别的会话就不抢焦点（等摘要的方式见 ADR-0036：订阅
    snapshot store，不轮询）。
 3. 通过浏览器半的 `ctx.get('uiWorkspace')` **可选读**服务（不 import 宿主客户端包，不进 `inject`；
-   缺席/形状不符都安静退回）。形状依据住 `src/client/main-view.ts` 的头注。
+   缺席/形状不符都安静退回）。形状依据住 `src/client/state/main-view.ts` 的头注。
 
 被否掉的替代：直接改宿主 `Session.removed` 字段（那是更深一层内部状态，且删除后事件流已经断了，
 还得补 `resync`）；只在恢复时发 `api-session/added`（截图证明它不清粘性位）；让用户重载页面

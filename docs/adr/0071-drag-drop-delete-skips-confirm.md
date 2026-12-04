@@ -33,4 +33,4 @@ Status: superseded by 0072
 
 拖拽删除与行菜单删除对"误操作的容错"不一致（一个有确认、一个没有）；接受它是因为两条路的显式程度不同，且撤销横幅对两者一视同仁。
 
-锚点：`src/client/trash-entry.tsx` `TrashPanelIcon`；`src/client/trash-drop.ts` `DropPlan` / `resolveDropPlan`；范围勾选的视觉序 `src/client/batch-pick.ts` 的 `rangePick`；`src/client/write-seats.ts` `deleteSessionFromMenu` / `deleteSessionsFromBatch`；`src/client/undo-notices.ts` `publishFailureNotice`；`tests/client/trash-entry.test.tsx`「拖到回收站入口」；`docs/ui-spec.md` §1。
+锚点：`src/client/panel/trash-entry.tsx` `TrashPanelIcon`；`src/client/panel/trash-drop.ts` `DropPlan` / `resolveDropPlan`；范围勾选的视觉序 `src/client/batch/batch-pick.ts` 的 `rangePick`；`src/client/write/write-seats.ts` `deleteSessionFromMenu` / `deleteSessionsFromBatch`；`src/client/state/undo-notices.ts` `publishFailureNotice`；`tests/client/panel/trash-entry.test.tsx`「拖到回收站入口」；`docs/ui-spec.md` §1。

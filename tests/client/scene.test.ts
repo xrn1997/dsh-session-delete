@@ -5,7 +5,7 @@
 import { createElement, type ReactElement } from 'react'
 import { act, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { ClientContextLike } from '../../src/client/context.js'
+import type { ClientContextLike } from '../../src/client/core/context.js'
 import {
   ClientSceneProvider,
   createClientScene,
@@ -13,15 +13,15 @@ import {
   installClientScene,
   type ClientScene,
 } from '../../src/client/scene.js'
-import type { TrashEntryLike } from '../../src/client/remote.js'
+import type { TrashEntryLike } from '../../src/client/core/remote.js'
 import {
   publishUndoBatchNotice,
   useUndoNotice,
-} from '../../src/client/undo-notices.js'
-import { useTrashRevision } from '../../src/client/trash-store.js'
-import { useSelection } from '../../src/client/batch-selection-store.js'
-import { useDeleteActionRequest } from '../../src/client/delete-action.js'
-import { useVisibleSelectableRows } from '../../src/client/host-rows.js'
+} from '../../src/client/state/undo-notices.js'
+import { useTrashRevision } from '../../src/client/state/trash-store.js'
+import { useSelection } from '../../src/client/state/batch-selection-store.js'
+import { useDeleteActionRequest } from '../../src/client/state/delete-action.js'
+import { useVisibleSelectableRows } from '../../src/client/state/host-rows.js'
 
 const ROW: TrashEntryLike = {
   id: 'a',

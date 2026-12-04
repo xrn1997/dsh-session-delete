@@ -26,4 +26,4 @@ Status: accepted
 
 删前不再显示目标卡与后代数量，用户要依靠明确的「移入回收站」文案、撤销横幅和回收站恢复来纠错。确认框一族的 `/progress` 进度行也随框一起消失：移入回收站不再有 k/N 进度行（写入遥测照旧记录，只是没有界面认领；恢复、彻底删除与清空的进度面不动），点击到完成之间只有批量按钮的忙碌转圈与置灰挡重按。接受这些代价，是因为移入回收站本身可恢复，而旧确认框在计数读不到时本来也不会禁用操作。
 
-锚点：`src/client/delete-action.tsx` `DeleteActionHost`；`src/client/batch-bar.tsx` `BatchBar`；`src/client/use-archive-panel-controller.ts` `deleteOne` / `deleteMany`；`src/client/write-seats.ts` `deleteSessionFromMenu` / `deleteSessionsFromBatch`；`src/client/undo-notices.ts` `UndoNoticeScene`；`tests/client/delete-menu-item.test.tsx`「点击即移入回收站，不弹确认框，也不问子会话数」；`tests/client/batch-bar.test.tsx`「点「移入回收站 N 条」即执行，不弹确认框；退出多选仍独立可用」；`docs/ui-spec.md` §2。
+锚点：`src/client/write/delete-action-host.tsx` `DeleteActionHost`；`src/client/batch/batch-bar.tsx` `BatchBar`；`src/client/panel/use-archive-panel-controller.ts` `deleteOne` / `deleteMany`；`src/client/write/write-seats.ts` `deleteSessionFromMenu` / `deleteSessionsFromBatch`；`src/client/state/undo-notices.ts` `UndoNoticeScene`；`tests/client/batch/delete-menu-item.test.tsx`「点击即移入回收站，不弹确认框，也不问子会话数」；`tests/client/batch/batch-bar.test.tsx`「点「移入回收站 N 条」即执行，不弹确认框；退出多选仍独立可用」；`docs/ui-spec.md` §2。

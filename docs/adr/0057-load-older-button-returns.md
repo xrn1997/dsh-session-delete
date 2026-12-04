@@ -11,7 +11,7 @@ ADR-0054 撤掉按钮时，把「连续往前读」交给「从下方滚回离�
 ## 决定
 
 1. **按钮回归工具栏左端**：`olderCursor` 非空时常驻；在飞时禁用并改说「正在加载更早…」；读失败原文落在同一行的 `role="status"` 里，正文仍是「有内容」。
-2. **取数只由显式动作发起**：这颗按钮、切进简洁档时的那一次联动、提问轨上点某一格。滚动只管阅读——`src/client/use-detail-pager.ts` 的 scroll 监听与它的边界常量删除。
+2. **取数只由显式动作发起**：这颗按钮、切进简洁档时的那一次联动、提问轨上点某一格。滚动只管阅读——`src/client/detail/use-detail-pager.ts` 的 scroll 监听与它的边界常量删除。
 3. **提问轨不动**：右缘一句提问一格、悬停 / 聚焦出预览、点一下跳到那句；没加载的按 `olderCursor` 一页页补到它进窗，上限 `JUMP_PAGE_LIMIT`，超限只说一句「这句离现在太远，先点更近的一条」；落位只对齐、不画高亮框。跳转是读者点出来的动作，不是滚动的副作用。整条会话的提问索引仍随首次 `/detail` 过线（`src/shared/wire.ts` 的 `TrashDetailPromptWire`；本篇承接），后续分页不重复搬。详情保持期轨跟着上一条的帧顶住、整条禁用（ADR-0049），换到新详情才恢复。
 4. **简洁档的自动连翻保留**：补回来的一页全是被藏起来的过程块时继续往前翻，直到出现对话内容、翻完或到 `AUTO_OLDER_PAGE_LIMIT`；触发源是按钮点击或切档，不再是滚动。prepend 后的滚动高度补偿不变——新页落在视口上方，读者往上滚就是读它。四档工作步骤见本篇「沿用」节；界面事实源是 `docs/ui-spec.md` ⑥。这一篇只动分页入口，不动档位与折叠语法。
 
@@ -38,8 +38,8 @@ ADR-0054 撤掉按钮时，把「连续往前读」交给「从下方滚回离�
 
 ## 后果
 
-- `src/client/use-detail-pager.ts` 少了滚动监听与它的边界常量；`src/client/session-detail.tsx` 的工具栏恢复按钮；`src/client/copy.ts` 恢复 `detail.loadOlder` / `detail.loadOlder.loading`，`detail.compact.pageOnly` 说回「点『加载更早』」。
+- `src/client/detail/use-detail-pager.ts` 少了滚动监听与它的边界常量；`src/client/detail/session-detail.tsx` 的工具栏恢复按钮；`src/client/core/copy.ts` 恢复 `detail.loadOlder` / `detail.loadOlder.loading`，`detail.compact.pageOnly` 说回「点『加载更早』」。
 - 连续往前读回到「一次点击一页」；要一次跨很多页，走右缘的轨。
-- 测试：`tests/client/trash-detail.test.tsx` 的「滚到顶自动补页」一组换成「点按钮才取数 + 不挂滚动监听」；`tests/client/trash-panel.test.tsx` 的补页触发改成点按钮。
+- 测试：`tests/client/panel/trash-detail.test.tsx` 的「滚到顶自动补页」一组换成「点按钮才取数 + 不挂滚动监听」；`tests/client/panel/trash-panel.test.tsx` 的补页触发改成点按钮。
 
-锚点：`src/client/session-detail.tsx`；`src/client/use-detail-pager.ts` 的 `AUTO_OLDER_PAGE_LIMIT`；`src/client/use-prompt-rail.ts` 的 `JUMP_PAGE_LIMIT`；`src/client/use-detail-rail.ts`（两档共用的接线）；`src/client/prompt-rail.tsx`；`src/client/detail-pane.tsx` 的 `DETAIL_PANE` / `RAIL_GUTTER`；`src/client/copy.ts`；`docs/ui-spec.md` ⑥；`tests/client/trash-detail.test.tsx`；`tests/client/trash-panel.test.tsx`；`tests/client/prompt-rail.test.tsx`。ADR-0054 整篇由本篇取代。
+锚点：`src/client/detail/session-detail.tsx`；`src/client/detail/use-detail-pager.ts` 的 `AUTO_OLDER_PAGE_LIMIT`；`src/client/detail/use-prompt-rail.ts` 的 `JUMP_PAGE_LIMIT`；`src/client/detail/use-detail-rail.ts`（两档共用的接线）；`src/client/detail/prompt-rail.tsx`；`src/client/panel/detail-pane.tsx` 的 `DETAIL_PANE` / `RAIL_GUTTER`；`src/client/core/copy.ts`；`docs/ui-spec.md` ⑥；`tests/client/panel/trash-detail.test.tsx`；`tests/client/panel/trash-panel.test.tsx`；`tests/client/detail/prompt-rail.test.tsx`。ADR-0054 整篇由本篇取代。

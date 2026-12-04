@@ -26,7 +26,7 @@ import {
   isWriteProgressWire,
   type TrashRowWire,
 } from '../src/shared/wire.js'
-import type { PurgeResultLike, TrashDetailLike, TrashEntryLike } from '../src/client/remote.js'
+import type { PurgeResultLike, TrashDetailLike, TrashEntryLike } from '../src/client/core/remote.js'
 import type {
   ArchiveDetailWire,
   ArchiveSubagentWire,

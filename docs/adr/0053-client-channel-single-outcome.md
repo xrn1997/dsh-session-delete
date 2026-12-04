@@ -17,7 +17,7 @@ Status: accepted
 ## 边界
 
 - 信封形状（`RemoteResult` / `RemoteFailure` / `isRemoteResult` / `isDSHRemoteError`）仍住 `src/shared/wire.ts`；这条通道只是它的**浏览器半解析者**。
-- `/attachment` 仍是二进制段：它由 `src/client/attachment-view.tsx` 从同一张表拼地址，不经过 JSON 通道。
+- `/attachment` 仍是二进制段：它由 `src/client/widgets/attachment-view.tsx` 从同一张表拼地址，不经过 JSON 通道。
 - 鉴权仍归宿主 `/api` bridge（ADR-0033）；`ROUTES` 只描述传输，不描述权限。
 - 测试假件与生产 adapter 同说一种语言：方法直接交落地面（用例设成什么样，组件收到什么），没有抬升 / 归一层；生产适配器不替调用方兜业务失败。（**2026-11-14 就地订正**：本行原文把「抬升」记成假件的职责，与 `tests/client/support/fake-remote.ts` 的现状相反；按本仓口径，事实漂移就地改正文。）
 
@@ -32,4 +32,4 @@ Status: accepted
 - **让调用点各自 `try/catch`**：`callRemote` 证明失败归一是通道的职责；把它推给七个调用点，等于把同一条判据抄七遍。
 - **只改命名、不动分层**：失败仍在三种形状里换手，类型面仍允许把「没跑 / 跑失败 / 幂等」混成一个 `undefined`。
 
-锚点：`src/client/remote.ts` 的 `SessionDeleteRemote` / `RemoteOutcome` / `requestOutcome` / `applyOne`；`src/shared/wire.ts` 的 `ROUTES` / `RouteBody`；`src/api/route-table.ts` 的 `bodyOf`；`src/client/use-maintenance-section.ts` 的 `afterClean` / `secondaryNotice`；`src/client/use-maintenance.ts`；`tests/client/remote.test.ts`；`tests/client/support/fake-remote.ts`。相关 ADR-0003、ADR-0033。
+锚点：`src/client/core/remote.ts` 的 `SessionDeleteRemote` / `RemoteOutcome` / `requestOutcome` / `applyOne`；`src/shared/wire.ts` 的 `ROUTES` / `RouteBody`；`src/api/route-table.ts` 的 `bodyOf`；`src/client/settings/use-maintenance-section.ts` 的 `afterClean` / `secondaryNotice`；`src/client/settings/use-maintenance.ts`；`tests/client/core/remote.test.ts`；`tests/client/support/fake-remote.ts`。相关 ADR-0003、ADR-0033。

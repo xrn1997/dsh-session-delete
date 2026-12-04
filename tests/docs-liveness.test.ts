@@ -11,7 +11,7 @@
  * - `tests/comment-altitude.test.ts`：代码注释是不是在抄代码；
  * - 本文件：**文档与代码注释**的路径与引用形态、职责边界、文档分层与 ADR 形状，以及投影对账——
  *   兼容性事实（窗口 / 已测代次 / 徽章与 alt）、可调项名单、`docs/ui-spec.md` §1 的段名与动作枚举、
- *   README 的安装命令与数据路径、撤销停留秒数、截图清单、场景份数。
+ *   README 的安装命令与数据路径、撤销停留秒数、截图清单、场景份数、浏览器半目录表（与层清单对账）。
  *
  * 两类例外要写明理由再进白名单：留在 ADR 里的「当时」坐标，与看着像路径其实不是路径的串。
  * 白名单不是「改不动就跳过」——那种条目应当改文档。死名没有豁免。
@@ -24,6 +24,7 @@ import { APPLY_ACTION_TABLE } from '../src/api/route-table.js'
 import { DEFAULT_CONFIG } from '../src/config.js'
 import { APPLY_ACTIONS } from '../src/shared/apply-actions.js'
 import { OFFICIAL_SESSION_DELETE_API_PREFIX, ROUTES, TRASH_DIR_NAME } from '../src/shared/wire.js'
+import { CLIENT_DIRS, CLIENT_DIR_ORDER } from './support/client-layers.js'
 import { collectFiles } from './support/corpus.js'
 import { anchorOwnershipProblems, clauses, docCorpus as docFilesCorpus } from './support/doc-anchors.js'
 import { pick } from './support/fixture.js'
@@ -823,6 +824,36 @@ describe('文档门 · 相对链接与锚点', () => {
   })
 })
 
+describe('文档门 · 浏览器半的目录表投影', () => {
+  /** 目录表的行形：`  ui/        抄来的控件库……        库`；名字、顺序与形态都要对得上层清单。 */
+  function clientDirTable(): Array<{ name: string; kind: string }> {
+    const section = read('docs/architecture.md').slice(read('docs/architecture.md').indexOf('## 3. 浏览器半'))
+    const fence = /```\n([\s\S]*?)```/.exec(section)
+    if (fence === null) throw new Error('architecture §3 缺目录表代码块')
+    const rows = pick(fence, 1).split('\n')
+      .map((line) => /^ {2}([a-z]+)\/\s+.+?\s+(库|模块)\s*$/.exec(line))
+      .filter((match): match is RegExpExecArray => match !== null)
+    return rows.map((match) => ({ name: pick(match, 1), kind: pick(match, 2) }))
+  }
+
+  it('§3 目录表的目录名、顺序、形态与 tests/support/client-layers.ts 一致', () => {
+    const table = clientDirTable()
+    expect(table.map((row) => row.name)).toEqual([...CLIENT_DIR_ORDER])
+    for (const row of table) {
+      const kind = CLIENT_DIRS[row.name]
+      expect(kind, `${row.name}/ 不在层清单里`).toBeDefined()
+      expect(row.kind, `${row.name}/ 的形态`).toBe(kind === 'module' ? '模块' : '库')
+    }
+    expect(table.length).toBe(Object.keys(CLIENT_DIRS).length)
+  })
+
+  it('判据认得出目录表漂移（正控）', () => {
+    const rows = clientDirTable()
+    expect(rows.map((row) => row.name)).not.toEqual([...CLIENT_DIR_ORDER].reverse())
+    expect(rows.some((row) => row.name === 'panel')).toBe(true)
+  })
+})
+
 describe('文档门 · 截图清单', () => {
   const manifest = JSON.parse(read('screenshots.json')) as string[]
   const images = [...read('README.md').matchAll(/!\[[^\]]*\]\(([^)\s]+)/g)]
@@ -863,7 +894,7 @@ describe('文档门 · README 撤销停留秒数投影', () => {
   // 停留时长一改 README 就静默说谎。判据从常量派生整秒数，README 里每一处「N 秒」（阿拉伯或中文数字）
   // 都必须与它一致；常量不是整秒时判据先红，免得四舍五入替它圆谎。
   // 口径代价：README 目前每处秒数都指撤销停留；将来出现别的秒数时，先想清楚它是谁的投影再放行。
-  const holdMs = Number(/export const UNDO_HOLD_MS = (\d+)/.exec(read('src/client/undo-notices.ts'))?.[1] ?? '')
+  const holdMs = Number(/export const UNDO_HOLD_MS = (\d+)/.exec(read('src/client/state/undo-notices.ts'))?.[1] ?? '')
   const holdSeconds = holdMs / 1000
   // 数字 token 连小数一起收：「1.6 秒」是本仓的动效时长词，只收整数会把它截成「6 秒」与停留秒数撞车、误判为投影一致。
   const PHRASE = /([0-9零一二两三四五六七八九十]+(?:\.[0-9]+)?)\s*秒/g
@@ -884,7 +915,7 @@ describe('文档门 · README 撤销停留秒数投影', () => {
 
   it('README 的「N 秒」全部投影 UNDO_HOLD_MS', () => {
     const drift = holdDrift(read('README.md'))
-    expect(drift, `README 与 src/client/undo-notices.ts 不一致：\n${drift.join('\n')}`).toEqual([])
+    expect(drift, `README 与 src/client/state/undo-notices.ts 不一致：\n${drift.join('\n')}`).toEqual([])
   })
 
   it('判据认得出停留秒数漂移（正控）', () => {

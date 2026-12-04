@@ -38,4 +38,4 @@ Status: accepted
 - 多一个视图状态要进 `docs/ui-spec.md`，且它和「清单 / 多选 / 窄档下钻」的互斥关系要写清（否则下一个人会把多选加进结果区）。
 - 结果区的键盘契约与清单那一套是两套实现：清单走 roving tabindex，结果区走**容器焦点 + `aria-activedescendant`**，视线跟随与 `rowcount` 由结果区自己维护。
 
-锚点：`src/client/search-results.tsx` 的 `resultRowsOf` / `SearchResults`；`src/client/search-preview.tsx` 的 `SearchPreview`；`src/client/use-search.ts` 的 `useSearch` / `useSearchPreview`；`src/client/use-search-view.ts` 的 `useSearchViewState`；`src/client/trash-tab.tsx` 的 `TrashTabView`；`tests/client/trash-tab-search.test.tsx`；`tests/client/search-results.test.tsx`；`tests/client/use-search-view.test.tsx`；`docs/ui-spec.md` §3.2。检索的扫描与预算裁决见 ADR-0074。
+锚点：`src/client/search/search-results.tsx` 的 `resultRowsOf` / `SearchResults`；`src/client/search/search-preview.tsx` 的 `SearchPreview`；`src/client/search/use-search.ts` 的 `useSearch` / `useSearchPreview`；`src/client/search/use-search-view.ts` 的 `useSearchViewState`；`src/client/panel/trash-tab.tsx` 的 `TrashTabView`；`tests/client/panel/trash-tab-search.test.tsx`；`tests/client/search/search-results.test.tsx`；`tests/client/search/use-search-view.test.tsx`；`docs/ui-spec.md` §3.2。检索的扫描与预算裁决见 ADR-0074。

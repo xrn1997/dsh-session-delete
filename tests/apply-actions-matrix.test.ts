@@ -21,13 +21,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { APPLY_ACTIONS, APPLY_ACTION_INDEX } from '../src/shared/apply-actions.js'
 import { APPLY_VALUE_SCHEMAS } from '../src/shared/apply-values.js'
 import { APPLY_ACTION_TABLE, ROUTE_APPLY_ACTIONS, routeOf } from '../src/api/route-table.js'
-import { readReceipt, summarizeReceipt } from '../src/client/receipt.js'
+import { readReceipt, summarizeReceipt } from '../src/client/core/receipt.js'
 import {
   createHttpRemote,
   REQUEST_TIMEOUT_MS,
   SLOW_REQUEST_TIMEOUT_MS,
-} from '../src/client/remote.js'
-import type { SeatedAction } from '../src/client/write-seats.js'
+} from '../src/client/core/remote.js'
+import type { SeatedAction } from '../src/client/write/write-seats.js'
 import {
   PARAMS,
   ROUTES,

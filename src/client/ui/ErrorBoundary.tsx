@@ -8,9 +8,10 @@
  * 边界只包**渲染期**：事件处理器 / 异步回调里的抛错不经过它，那些地方各自有失败面（`RemoteOutcome`、
  * 行失败原文等）。也**不提供重试按钮**：一条贡献崩了通常是这一代宿主契约变了，原样重渲染只会再崩
  * 一次；刷新页面 / HMR 换代才是恢复路径。文案由注册处按 `t` 给（见 `copy.ts`）。
+ *
+ * 场景实例**不**在这里进子树：包装件住 `src/client/host/guard.tsx`，边界保持通用（`ui/` 是库，不 import 上层）。
  */
-import { Component, type ComponentType, type ErrorInfo, type ReactElement, type ReactNode } from 'react'
-import { ClientSceneProvider, type ClientScene } from '../scene.js'
+import { Component, type ErrorInfo, type ReactNode } from 'react'
 
 export interface ErrorBoundaryProps {
   /** 崩溃时上屏的本地化文案（注册处按 `t` 给）。 */
@@ -57,28 +58,4 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
     return this.props.children
   }
-}
-
-/**
- * 把一条槽位贡献包进边界：注册表里登记的组件就是这一层。`displayName` 带上来源，测试与
- * 宿主调试面板都能一眼看出这是被隔离过的那颗。
- */
-export function withErrorBoundary<P extends object>(
-  Wrapped: ComponentType<P>,
-  fallback: string,
-  scene?: ClientScene,
-): ComponentType<P> {
-  const Guarded = (props: P): ReactElement => (
-    <ErrorBoundary fallback={fallback}>
-      {/* 注册面把同一个场景实例交给每个贡献：跨槽位共享靠实例本身，不靠 React 树。
-          生产传实例；测试/旧调用点省略 ⇒ 组件里的 `useClientScene()` 回退默认场景。 */}
-      {scene === undefined
-        ? <Wrapped {...props} />
-        : <ClientSceneProvider scene={scene}><Wrapped {...props} /></ClientSceneProvider>}
-    </ErrorBoundary>
-  )
-  // 先认显式 `displayName`，再认函数/类的名字（宿主调试面板与测试都靠它认出这是哪一颗被隔离过）。
-  const named = Wrapped as { displayName?: string; name?: string }
-  Guarded.displayName = `withErrorBoundary(${named.displayName ?? named.name ?? 'Component'})`
-  return Guarded
 }

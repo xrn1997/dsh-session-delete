@@ -42,4 +42,4 @@ DSH 官方实践要求把可调项放进插件 `Config`，而不是散在代码�
 - **环境变量**：宿主已经有 profile 的 patch 层；再造一套环境变量等于第二个配置家。
 - **不写 `Config`，只读 `apply` 的第二参**：能跑，但宿主无法在激活前校验，未知键/越界会拖到运行期才炸。
 
-锚点：`src/config.ts`；`src/index.ts`；`src/deps.ts`；`cordis.patch.yml`；`src/api/attachment.ts`；`src/api/attachment-orphans.ts`；`src/trash/attachments.ts`；`src/verbs/config.ts`；`src/client/config-settings.tsx`；`tests/config.test.ts`；`tests/client/config-settings.test.tsx`；`tests/deps.test.ts`；`README.md`；`docs/architecture.md` §4；`AGENTS.md`；ADR-0035；ADR-0043。
+锚点：`src/config.ts`；`src/index.ts`；`src/deps.ts`；`cordis.patch.yml`；`src/api/attachment.ts`；`src/api/attachment-orphans.ts`；`src/trash/attachments.ts`；`src/verbs/config.ts`；`src/client/settings/config-settings.tsx`；`tests/config.test.ts`；`tests/client/settings/config-settings.test.tsx`；`tests/deps.test.ts`；`README.md`；`docs/architecture.md` §4；`AGENTS.md`；ADR-0035；ADR-0043。

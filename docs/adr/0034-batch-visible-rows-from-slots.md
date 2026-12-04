@@ -2,7 +2,7 @@
 
 Status: accepted
 
-批量浮条要知道「页面上此刻有哪些可勾选的会话行」。ADR-0015 让 `src/client/host-rows.ts` 用 `MutationObserver` + `data-row-key` 扫描宿主 DOM 来回答；这违反 DSH 官方插件实践（框架驱动、插件不自己 rescan DOM），也把宿主行结构当成事实源。现在改成：**每个会话行的插件槽位组件在挂载时登记自己、卸载时注销**，批量浮条订阅这份登记；DOM 只剩受约束的读取——整行点击守卫把指针下的 `data-row-key` 映射成会话 id，不再用于枚举可见行；拖放与范围勾选后来新增的读取见 ADR-0071。
+批量浮条要知道「页面上此刻有哪些可勾选的会话行」。ADR-0015 让 `src/client/state/host-rows.ts` 用 `MutationObserver` + `data-row-key` 扫描宿主 DOM 来回答；这违反 DSH 官方插件实践（框架驱动、插件不自己 rescan DOM），也把宿主行结构当成事实源。现在改成：**每个会话行的插件槽位组件在挂载时登记自己、卸载时注销**，批量浮条订阅这份登记；DOM 只剩受约束的读取——整行点击守卫把指针下的 `data-row-key` 映射成会话 id，不再用于枚举可见行；拖放与范围勾选后来新增的读取见 ADR-0071。
 
 本文取代 ADR-0015：可见行的数据源从 DOM 观察换成槽位登记；ADR-0015 的渲染快照订阅骨架（`createLazyStore`）继续沿用。
 
@@ -22,14 +22,14 @@ Status: accepted
 
 ## 边界
 
-- 点击守卫仍是 DOM 依赖：宿主改掉 `data-row-key` 或行的点击结构，「点整行选中」会失效；行首/行尾勾选框仍可用。守卫住 `src/client/batch-pick.ts`，`tests/client/host-rows.test.ts` 钉住当前形状，宿主换代先复核。
-- 不改变选择集合语义（`src/client/batch-selection-store.ts`）与移入回收站/撤销的现有路径。
+- 点击守卫仍是 DOM 依赖：宿主改掉 `data-row-key` 或行的点击结构，「点整行选中」会失效；行首/行尾勾选框仍可用。守卫住 `src/client/batch/batch-pick.ts`，`tests/client/state/host-rows.test.ts` 钉住当前形状，宿主换代先复核。
+- 不改变选择集合语义（`src/client/state/batch-selection-store.ts`）与移入回收站/撤销的现有路径。
 - 不引入新槽位：只用已经注册的 `sidebar.session.row.leading` 与 `sidebar.workspaces.session.row.action`。
 - 上游请求：给第三方一个「行选择/多选」的官方 API；拿到后删掉守卫里的最后一次 DOM 读取。
 
 ## 后果
 
-- `src/client/host-rows.ts` 从「DOM 观察 + 行登记」缩成「可见行 registry + 行查找」；`useVisibleSelectableRows` 的订阅骨架保留，数据源换成 registry。
+- `src/client/state/host-rows.ts` 从「DOM 观察 + 行登记」缩成「可见行 registry + 行查找」；`useVisibleSelectableRows` 的订阅骨架保留，数据源换成 registry。
 - 批量浮条的「已选 / 可见」计数与全选不再依赖 MutationObserver；DOM 变更不会触发整条浮条重算。
 - 宿主行的标题/live 从槽位 props 来，不再有第二份 DOM 读数。
 - 受约束偏离不止一处：批量选择这一面的点击守卫住 `batch-pick.ts` 头注与本文边界；拖放投放与范围勾选新增的宿主 DOM 读取是另一面，逐条登记在 ADR-0071，不并入本文。
@@ -40,4 +40,4 @@ Status: accepted
 - **每个组件在渲染期各自 `querySelectorAll`**：同帧读数取决于副作用顺序，DOM 变了也不重渲染（ADR-0015 已否）。
 - **给守卫也套一层「官方 API」想象**：当前宿主没有这个 API；先把它记录成受约束偏离，比假装没有 DOM 更诚实。
 
-锚点：`src/client/host-rows.ts`；`src/client/batch-pick.ts`；`src/client/batch-select.tsx`；`src/client/batch-selection-store.ts`；`src/client/batch-bar.tsx`；`src/client/use-list-selection.ts`；`tests/client/host-rows.test.ts`；`docs/ui-spec.md`；ADR-0015。
+锚点：`src/client/state/host-rows.ts`；`src/client/batch/batch-pick.ts`；`src/client/batch/batch-select.tsx`；`src/client/state/batch-selection-store.ts`；`src/client/batch/batch-bar.tsx`；`src/client/panel/use-list-selection.ts`；`tests/client/state/host-rows.test.ts`；`docs/ui-spec.md`；ADR-0015。

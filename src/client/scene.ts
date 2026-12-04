@@ -5,14 +5,14 @@
  * **环内模块顶层只许字面量初始化**：本文件与八个现场模块互相 import，顶层读环内导出会踩 TDZ / `undefined`。
  */
 import { createContext, createElement, useContext, type ReactElement, type ReactNode } from 'react'
-import { createArchiveRevisionScene, type ArchiveRevisionScene } from './archive-store.js'
-import { createBatchSelectionScene, type BatchSelectionScene } from './batch-selection-store.js'
-import { createDeleteActionScene, type DeleteActionScene } from './delete-action.js'
-import { createHostRowsScene, type HostRowsScene } from './host-rows.js'
-import { createMainViewScene, type MainViewScene } from './main-view.js'
-import { createTrashRevisionScene, type TrashRevisionScene } from './trash-store.js'
-import { createTrashSnapshotScene, type TrashSnapshotScene } from './trash-snapshot.js'
-import { createUndoNoticeScene, type UndoNoticeScene } from './undo-notices.js'
+import { createArchiveRevisionScene, type ArchiveRevisionScene } from './state/archive-store.js'
+import { createBatchSelectionScene, type BatchSelectionScene } from './state/batch-selection-store.js'
+import { createDeleteActionScene, type DeleteActionScene } from './state/delete-action.js'
+import { createHostRowsScene, type HostRowsScene } from './state/host-rows.js'
+import { createMainViewScene, type MainViewScene } from './state/main-view.js'
+import { createTrashRevisionScene, type TrashRevisionScene } from './state/trash-store.js'
+import { createTrashSnapshotScene, type TrashSnapshotScene } from './state/trash-snapshot.js'
+import { createUndoNoticeScene, type UndoNoticeScene } from './state/undo-notices.js'
 
 export interface ClientScene {
   readonly trashRevisions: TrashRevisionScene

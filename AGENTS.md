@@ -32,7 +32,8 @@ DSH 的「会话删除」插件。这份文件只回答三件事：先读哪份�
 - **移入回收站 / 恢复不碰归档**：回收站与归档是两套状态；移入回收站必须把 session 和它的 agent handle 一起摘掉，恢复走冷 resume（ADR-0008）。`unarchive` 是用户显式动作，不是移入回收站 / 恢复的副作用（ADR-0060）。
 - **附件红线**：附件只随永久删除清 `.dsh` 内独占图片副本——不碰源文件、不碰普通文件、共享引用保留；剩余引用源读不出就跳过。判据住 `src/trash/attachments.ts`（ADR-0020）。孤儿会话、孤儿附件与孤儿投影缓存的检查/清理都是**手动**：只在插件设置页的维护卡里触发（ADR-0021 / ADR-0062）；永久删除逐条带走被删会话的缓存。
 - **浏览器半不许 import 任何宿主客户端包**（type-only 也不留）；跨插件一律 `import type`；宿主类型面用本地窄镜像，不装宿主类型包、不做 `declare module` 增强。
-- **客户端条目注册只在 `src/client/index.tsx`**（唯一例外：会话菜单两行的双轨注册与 `contextMenu.icon` 两个 key 归 `src/client/context-menu-actions.tsx` 的 `installSessionMenus`，由 `index.tsx` 调一次；ADR-0059）：槽位只挂官方已声明的；可选服务走 `ctx.get`，不进条目的 `inject`（条目 pending = 宿主进程死）；可能迟到的服务用 `ctx.inject([...])` 的 scoped 等待切过去。
+- **客户端条目注册只在 `src/client/index.tsx`**（唯一例外：会话菜单两行的双轨注册与 `contextMenu.icon` 两个 key 归 `src/client/host/context-menu-actions.tsx` 的 `installSessionMenus`，由 `index.tsx` 调一次；ADR-0059）：槽位只挂官方已声明的；可选服务走 `ctx.get`，不进条目的 `inject`（条目 pending = 宿主进程死）；可能迟到的服务用 `ctx.inject([...])` 的 scoped 等待切过去。
+- **`src/client` 的子目录只有两种形态**：模块（`src/` 内的外部代码只 import `<dir>/index.ts`；测试可直接钉内部文件）与库（逐个文件可用）；两者都服从层序（值 import 只许向下，同层不横连，`scene.ts` 是唯一 hub）。测试按源目录镜像（`tests/client/<dir>/`）。新开子目录先在 `tests/support/client-layers.ts` 的 `CLIENT_DIRS` / `CLIENT_TIERS` 登记（文档表由文档门对账）——Node 半的层间方向也在同一份依赖门里。
 - **宿主要求只在顶层 `engines.dsh`**；`@deepseek-ai/dsh*` peer 保持零条。窗口值与真机名单的事实源是 `package.json`；README 与徽章是投影（文档门校验窗口 / 名单 / 徽章三句），`tests/skeleton.test.ts` 双向钉住 `package.json` 与实测代次。
 - **对外注册名带插件专属前缀**（路由前缀、locale 命名空间、插件 key、`data-dsh-session-delete`、工具 / 服务名）：宿主对重名直接抛错，不是显示难看，是整个面挂掉。
 - **`lib/` 是构建产物且不入库**：先 `pnpm build`；`files` 是精确清单，构建每新多出一个要发布的产物就同步加进去。运行时数据不在仓库：回收站、清册与会话本体都在 `$DSH_HOME`（缺省 `~/.dsh`）下，且**回收站必须与 `sessions/` 同卷**。

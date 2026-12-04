@@ -12,8 +12,8 @@ ADR-0008 的客户端段要求「撤销恢复成功后，等客户端摘要表�
 
 ## 决定
 
-1. **订阅优先**：`src/client/main-view.ts` 的 `UiWorkspaceLike.sessions.list` 窄镜像补 `subscribe(listener) => unsubscribe`；`openWhenListed` 先查一次 `getSnapshot`，没有就订阅，回调里再查，出现且票仍当前、当前会话仍是目标（或空）时 `openSession`。
-2. **一个 2 秒放弃边界**：订阅后起一个 `setTimeout(2000)`；不是轮询。到点、打开、失焦、被新动作作废、插件卸载都走同一个 cleanup：清 timer、退订、清句柄里的 pending 引用（`src/client/pending-open.ts`）。
+1. **订阅优先**：`src/client/state/main-view.ts` 的 `UiWorkspaceLike.sessions.list` 窄镜像补 `subscribe(listener) => unsubscribe`；`openWhenListed` 先查一次 `getSnapshot`，没有就订阅，回调里再查，出现且票仍当前、当前会话仍是目标（或空）时 `openSession`。
+2. **一个 2 秒放弃边界**：订阅后起一个 `setTimeout(2000)`；不是轮询。到点、打开、失焦、被新动作作废、插件卸载都走同一个 cleanup：清 timer、退订、清句柄里的 pending 引用（`src/client/state/pending-open.ts`）。
 3. **pending 归属**：重开等待收成一个可取消句柄，只保留最新一次等待；`afterDelete` / `afterRestore` / `resetMainView` 都只调 `pendingOpen.cancel()`，不再手工同步票与 cleanup 两套取消。
 4. **插件卸载清理**：`bindMainView` 在 ctx 上挂一个 `ctx.effect`，卸载时 `pendingOpen.cancel()`、清 `closedByUs`。测试用的窄 ctx 没有 `effect` 时安静跳过。
 5. **没有 `subscribe` 的旧 store**：不轮询、不猜；直接放弃这次重开（会话行仍在清单里，用户可手动点开）。这是兼容下界，不是新禁用态。
@@ -40,4 +40,4 @@ ADR-0008 的客户端段要求「撤销恢复成功后，等客户端摘要表�
 - **不设 2 秒上限**：宿主迟迟不落地时会留一个永久订阅；放弃边界是必要的。
 - **旧 store 退回轮询**：兼容分支会把本 ADR 要消灭的行为保留一半；宁可这次不重开。
 
-锚点：`src/client/main-view.ts`；`src/client/pending-open.ts`；`src/client/context.ts`；`tests/client/main-view.test.ts`；`tests/client/pending-open.test.ts`；`docs/architecture.md` §4；ADR-0008。
+锚点：`src/client/state/main-view.ts`；`src/client/state/pending-open.ts`；`src/client/core/context.ts`；`tests/client/state/main-view.test.ts`；`tests/client/state/pending-open.test.ts`；`docs/architecture.md` §4；ADR-0008。

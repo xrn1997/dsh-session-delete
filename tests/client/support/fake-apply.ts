@@ -9,7 +9,7 @@
  * 必须是个数（缺省 0——"读不到就不说那半句"由调用方判，不在这里冒充）。
  */
 import { vi } from 'vitest'
-import type { RemoteOutcome } from '../../../src/client/remote.js'
+import type { RemoteOutcome } from '../../../src/client/core/remote.js'
 import type { ApplyAction, ApplyOutcome, ApplyValueByAction } from '../../../src/shared/wire.js'
 import { failed, NEUTRAL_VALUE, ok } from './outcomes.js'
 import { remoteOk } from './fake-remote.js'

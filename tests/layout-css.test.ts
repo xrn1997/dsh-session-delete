@@ -73,9 +73,9 @@ describe('layout.css', () => {
   // 判据：滚动条档位配方（overflow / 内边距 / thumb token）只住 `detail-pane.tsx` 的 `SCROLL_COLUMN`，
   // `ListPane` 自己合上；面板再抄一份 thumb token，两栏就会各自漂移。
   it('滚动条档位配方住 detail-pane.tsx，面板不抄第二份', () => {
-    const pane = readSource('../src/client/detail-pane.tsx')
+    const pane = readSource('../src/client/panel/detail-pane.tsx')
     expect(pane).toContain("'--dsh-scrollbar-thumb': 'var(--sd-scrollbar-bg-l2)'")
-    const panel = readSource('../src/client/trash-panel.tsx')
+    const panel = readSource('../src/client/panel/trash-panel.tsx')
     expect(panel).not.toContain('--dsh-scrollbar-thumb')
   })
 
@@ -98,10 +98,10 @@ describe('layout.css', () => {
     expect(css).not.toMatch(/\.sd-prompt-rail\s*\{[^}]*right:/)
     expect(css).not.toMatch(/\.sd-prompt-rail\s*\{[^}]*width:/)
     expect(css).not.toContain('894px')
-    const pane = readSource('../src/client/detail-pane.tsx')
+    const pane = readSource('../src/client/panel/detail-pane.tsx')
     expect(pane).toContain('max(14px, calc(100% - ${DETAIL_TEXT_MAX_WIDTH}px))')
     expect(pane).toContain('const RAIL_GUTTER = RAIL_WIDTH + 14')
-    const rail = readSource('../src/client/prompt-rail.tsx')
+    const rail = readSource('../src/client/detail/prompt-rail.tsx')
     expect(rail).toContain('style={{ right, width: RAIL_WIDTH }}')
   })
 
@@ -122,10 +122,10 @@ describe('layout.css', () => {
   it('落位让位住 TS 单源，样式表不写第二份像素，也不画落地高亮框', () => {
     expect(css).not.toMatch(/scroll-margin-top:\s*\d/)
     expect(css).not.toContain('.sd-jump-flash')
-    const rail = readSource('../src/client/use-prompt-rail.ts')
+    const rail = readSource('../src/client/detail/use-prompt-rail.ts')
     expect(rail).toContain('export const ACTIVE_EDGE_PX = JUMP_SCROLL_MARGIN_PX + 4')
-    const detail = readSource('../src/client/session-detail.tsx')
-    expect(detail).toContain('scrollMarginTop: JUMP_SCROLL_MARGIN_PX')
+    const style = readSource('../src/client/detail/detail-style.ts')
+    expect(style).toContain('scrollMarginTop: JUMP_SCROLL_MARGIN_PX')
   })
 
   it('刻度的悬停档与选中档分开：悬停次级色、选中主色', () => {
@@ -134,7 +134,7 @@ describe('layout.css', () => {
   })
 
   it('检索框收掉原生清除钮：两条声明一起写', () => {
-    // 判据住 `search-box.tsx` 文件头；元素上的契约归 `tests/client/search-box.test.tsx` 按角色钉。
+    // 判据住 `search-box.tsx` 文件头；元素上的契约归 `tests/client/search/search-box.test.tsx` 按角色钉。
     // 这里只钉规则本身：两条声明一条都不能少；先剥注释再找，注释掉的规则不算数。
     const body = /\.sd-search-input::-webkit-search-cancel-button\s*\{[^}]*\}/.exec(withoutComments(css))?.[0] ?? ''
     expect(body).toMatch(/display:\s*none/)

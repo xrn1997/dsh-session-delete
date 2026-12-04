@@ -32,7 +32,7 @@ Status: accepted
 
 ## 后果
 
-- 线上形状换了：`messages` / `omittedByPayloadCap` 删除，`blocks` / `olderCursor` 上线；`src/client/copy.ts` 的 `detail.messages.hidden` / `detail.messages.omitted` 删除。
+- 线上形状换了：`messages` / `omittedByPayloadCap` 删除，`blocks` / `olderCursor` 上线；`src/client/core/copy.ts` 的 `detail.messages.hidden` / `detail.messages.omitted` 删除。
 - `/detail` 的 body 多一格 `before`；不是非负整数 ⇒ 400。详情仍是 pure/raw，不对账。
 - **单页响应有界**：正文总量由 `PAGE_CHAR_LIMIT` 封顶（游标之后回填的工具结果也计入，超了从页首挤出，被挤出的调用在更早一页重新配对），再加块数与附件条数闸；响应大小不随会话长度增长。
 - 详情每次取一页都要重走整条日志，换来的内存上限是“当前页 + 一帧明文”，不是整条会话的正文。
@@ -45,4 +45,4 @@ Status: accepted
 - **一次返回全部块、只提高总闸**：超大工具结果仍会被截，且一次 JSON 可能几 MB；分页把“能翻到全部历史”和“单次响应有界”拆成两件事。
 - **继续隐藏注入、只加思考/工具折叠**：最接近宿主 Chat，但满足不了“全部”，也会留下那条“另有 N 条未显示”的提示。
 
-锚点：`docs/architecture.md` §4（详情主人行与块渲染行）；`docs/ui-spec.md` ⑥；`src/trash/detail.ts`；`src/client/session-detail.tsx`（通用壳 / 块视图 / 分页）；`src/client/detail-blocks.ts`（过程块分组）；`src/client/use-detail-pager.ts`（分页）；`src/client/trash-detail.tsx`（回收站投影）；`src/client/use-trash-panel-controller.ts`；`src/shared/wire.ts`；`tests/trash-detail.test.ts`；`tests/client/trash-detail.test.tsx`。
+锚点：`docs/architecture.md` §4（详情主人行与块渲染行）；`docs/ui-spec.md` ⑥；`src/trash/detail.ts`；`src/client/detail/session-detail.tsx`（通用壳 / 块视图 / 分页）；`src/client/detail/detail-blocks.ts`（过程块分组）；`src/client/detail/use-detail-pager.ts`（分页）；`src/client/panel/trash-detail.tsx`（回收站投影）；`src/client/panel/use-trash-panel-controller.ts`；`src/shared/wire.ts`；`tests/trash-detail.test.ts`；`tests/client/panel/trash-detail.test.tsx`。

@@ -219,7 +219,7 @@ export interface TrashDetailPromptWire {
 
 /** 会话详情公共基座（回收站与归档两档共用）：块按页给，计数按整条日志。 */
 export interface SessionDetailWire {
-  /** 日志 header 里的原串（**无损**，比从 `projectKey` 反推那一路强；组头怎么念项目名见 `src/client/trash-view.ts` 的 `projectLabel`，那是另一回事）。 */
+  /** 日志 header 里的原串（**无损**，比从 `projectKey` 反推那一路强；组头怎么念项目名见 `src/client/widgets/trash-view.ts` 的 `projectLabel`，那是另一回事）。 */
   cwd: string
   createdAt: number
   lastActivity: number
@@ -952,7 +952,7 @@ export function isWriteProgressWire(value: unknown): value is WriteProgressWire 
     && isSafeNonNegativeInteger(value.startedAt)
 }
 
-/** 段名表逐段的 JSON 值判形（`src/client/remote.ts` 的成功支只在这里问一次）。 */
+/** 段名表逐段的 JSON 值判形（`src/client/core/remote.ts` 的成功支只在这里问一次）。 */
 export const WIRE_VALUE_GUARDS: Record<JsonRouteName, WireValueGuard> = {
   list: (value) => Array.isArray(value) && value.every((row) => isRecordValue(row) && isTrashRowFields(row)),
   ping: isStringValue,

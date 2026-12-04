@@ -90,7 +90,7 @@ purge 照旧清这一组；其余目标按组整体处理。
   （`createJournal` 的失败出口与组级 `rollbackJournals` 各一处）。
 - 测试落点前移：**步骤顺序**与**回滚顺序**可以拿一个假 journal 直接断言（现有测试已经在用
   `calls.push(...)` 记顺序，形态不用改），不必每次都跑完整动词。
-- 验收断言（`tests/client/remote.test.ts` 的「注入面 · 一个动作只有一条路」）：回收站面板的依赖面里不再同时出现 `applyOutcomes` 与 `restore`。
+- 验收断言（`tests/client/core/remote.test.ts` 的「注入面 · 一个动作只有一条路」）：回收站面板的依赖面里不再同时出现 `applyOutcomes` 与 `restore`。
 
 ## 被否掉的替代
 

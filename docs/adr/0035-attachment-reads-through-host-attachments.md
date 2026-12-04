@@ -43,4 +43,4 @@ Status: accepted
 - **用服务做孤儿清理**：宿主没有对象列表与删除 API；硬做只能再拼目录，反而多一层假装。
 - **把 `attachments` 塞进 `CoreDeps`**：动词不需要它，扩大动词的依赖面；放在 `attachment` 切片只给读段。
 
-锚点：`src/api/attachment.ts`；`src/ports/attachments-port.ts`；`src/api/route-table.ts`；`src/deps.ts`；`src/client/attachment-view.tsx`；`tests/api.test.ts`；`tests/attachments-port.test.ts`；`docs/architecture.md` §2 / §4 / §6；ADR-0020；ADR-0033。
+锚点：`src/api/attachment.ts`；`src/ports/attachments-port.ts`；`src/api/route-table.ts`；`src/deps.ts`；`src/client/widgets/attachment-view.tsx`；`tests/api.test.ts`；`tests/attachments-port.test.ts`；`docs/architecture.md` §2 / §4 / §6；ADR-0020；ADR-0033。

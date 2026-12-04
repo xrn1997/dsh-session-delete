@@ -15,7 +15,7 @@ Status: accepted
 
 1. 清单 ARIA 模式定为 **grid**：容器只在真有行时挂 `role=grid` 与它的 aria（`aria-label` / `aria-colcount` / `aria-activedescendant` / `aria-multiselectable`）；失败、加载、空态是普通内容块，不是「空的 grid」（generic 上不背 aria 名字）。
 2. 组是**带名字的 `rowgroup`**（`aria-label` = 项目名）；条目行与组头行都是 `row`；行内内容、动作与勾选框各自住进一格 `gridcell`（按模式取其中两格）——交互内容在 cell 里才被 AT 真实暴露。
-3. **键盘契约不动**（`src/client/trash-nav.ts` 仍是行级分工：↑↓ 走环、Enter/Space 说行、Esc 交还焦点）；只把事件判据从 `role=option` 改成 `role=row`。grid 允许行级导航，`aria-selected` / `aria-multiselectable` 语义与原模型一一对应。
+3. **键盘契约不动**（`src/client/panel/trash-nav.ts` 仍是行级分工：↑↓ 走环、Enter/Space 说行、Esc 交还焦点）；只把事件判据从 `role=option` 改成 `role=row`。grid 允许行级导航，`aria-selected` / `aria-multiselectable` 语义与原模型一一对应。
 
 ## 边界
 
@@ -32,6 +32,6 @@ Status: accepted
 
 ## 后果
 
-按 ARIA 语义，读屏播报从「选项」变成「行、n/N、选中」，行内按钮以真实按钮暴露（AT 实测仍属真机边界）。`tests/client/trash-panel.test.tsx` 钉住 grid/row/rowgroup/gridcell 四层、「树里没有 option」与列数声明（`aria-colcount` / 组头 `aria-colspan`）；`docs/ui-spec.md` 的④与「键盘」两段是这条语义的界面家。
+按 ARIA 语义，读屏播报从「选项」变成「行、n/N、选中」，行内按钮以真实按钮暴露（AT 实测仍属真机边界）。`tests/client/panel/trash-panel.test.tsx` 钉住 grid/row/rowgroup/gridcell 四层、「树里没有 option」与列数声明（`aria-colcount` / 组头 `aria-colspan`）；`docs/ui-spec.md` 的④与「键盘」两段是这条语义的界面家。
 
-锚点：`src/client/session-list.tsx`（`gridActive`、`COLUMN_COUNT`、`domIdOf`、`role="rowgroup"`、`role="gridcell"`）、`src/client/trash-nav.ts`（`isListOwnedEvent`）、`tests/client/session-list.test.tsx`、`tests/client/trash-panel.test.tsx`、`docs/ui-spec.md` 的④与「键盘」。
+锚点：`src/client/panel/session-list.tsx`（`gridActive`、`COLUMN_COUNT`、`domIdOf`、`role="rowgroup"`、`role="gridcell"`）、`src/client/panel/trash-nav.ts`（`isListOwnedEvent`）、`tests/client/panel/session-list.test.tsx`、`tests/client/panel/trash-panel.test.tsx`、`docs/ui-spec.md` 的④与「键盘」。

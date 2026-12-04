@@ -28,7 +28,7 @@ ADR-0037 决定 `Config` 走本地 Standard Schema，代价是 `Config.listConfi
 
 - README「可调项」同时写 patch 与设置页卡两条路；`cordis.patch.yml` 仍是默认值与覆盖的家。
 - `src/config.ts` 多一个 wire 别名与 `CONFIG_LIMITS` 的引用；`DeleteDeps` 多 `configEditor` / `entry` 两格，路由表多一个 `config` 切片（`CoreDeps & { configEditor?, entry? }`）。
-- 新增测试：`tests/api.test.ts` 的 `/config` 用例、`tests/client/config-settings.test.tsx`、`tests/route-table.test.ts` 的段名 / 纯度 / 切片行、`tests/connection-route.test.ts` 的全部段名表。
+- 新增测试：`tests/api.test.ts` 的 `/config` 用例、`tests/client/settings/config-settings.test.tsx`、`tests/route-table.test.ts` 的段名 / 纯度 / 切片行、`tests/connection-route.test.ts` 的全部段名表。
 - 宿主的字段表单仍不出现；用户若在插件页保存，这一行会重启一次（与直接改 patch 后宿主重启这一行的语义相同）。
 
 ## 被否掉的替代
@@ -38,4 +38,4 @@ ADR-0037 决定 `Config` 走本地 Standard Schema，代价是 `Config.listConfi
 - **另开 `GET /config`**：多一段只为读；`/detail` 已有「POST 表达读」的先例，空体与写共用一段。
 - **先回包再异步 `configEditor.edit`**：无法把编辑器的拒绝（更高层覆盖）报给用户；宿主文档要求报告拒绝，不假装保存成功。
 
-锚点：`src/api/route-table.ts`；`src/verbs/config.ts`；`src/index.ts`；`src/shared/wire.ts`；`src/config.ts`；`src/client/config-settings.tsx`；`src/client/settings-cards.tsx`（两张卡的槽位占用者）；`src/client/settings-view.ts`（共用外壳）；`src/client/remote.ts`；`tests/api.test.ts`；`tests/client/config-settings.test.tsx`；`tests/client/settings-cards.test.tsx`；`tests/route-table.test.ts`；`tests/connection-route.test.ts`；`README.md`；`docs/ui-spec.md` §5；ADR-0037。
+锚点：`src/api/route-table.ts`；`src/verbs/config.ts`；`src/index.ts`；`src/shared/wire.ts`；`src/config.ts`；`src/client/settings/config-settings.tsx`；`src/client/settings/settings-cards.tsx`（两张卡的槽位占用者）；`src/client/settings/settings-view.ts`（共用外壳）；`src/client/core/remote.ts`；`tests/api.test.ts`；`tests/client/settings/config-settings.test.tsx`；`tests/client/settings/settings-cards.test.tsx`；`tests/route-table.test.ts`；`tests/connection-route.test.ts`；`README.md`；`docs/ui-spec.md` §5；ADR-0037。

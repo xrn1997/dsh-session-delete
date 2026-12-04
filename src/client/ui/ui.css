@@ -2,7 +2,7 @@
  * 本插件自己的控件样式（**不再 require 宿主的 `@deepseek-ai/dsh-client-ui-primitives`**）。
  *
  * 出处：逐条抄自 `@deepseek-ai/dsh-client-ui-primitives@0.2.0-rc.2` 随包发布的明文 CSS
- * （`lib/Button.module.css`、`Tag.module.css`、`Modal.module.css`、`Tooltip.module.css`、
+ * （`lib/Button.module.css`、`Modal.module.css`、`Tooltip.module.css`、
  * `Toast.module.css`、`Menu.module.css`；2026-10-15 又加两张：`lib/Checkbox.module.css`、
  * `lib/DisclosureRow.module.css`，以及 `dsh-client-ui-conversation` 里的
  * `ConversationRoot.module.css` 的 `.widthHandle` 那一族——宿主自己那根可拖的宽度把手；
@@ -22,7 +22,7 @@
  * 3. **`@keyframes` 全部改名**（`sd-` 前缀）：它们是全局命名空间，撞名会互相覆盖。
  *
  * 只收本插件真正用到的部分：Button 的 `primary`/`ghost`/`outline` 三档与 `md`/`sm` 两号
- * （没有 `toolbar` 变体、没有 `lg`）、Tag 的 `danger` 一档、Modal 的全部骨架、Tooltip 的三个方位、
+ * （没有 `toolbar` 变体、没有 `lg`）、Modal 的全部骨架、Tooltip 的三个方位、
  * Toast 全部、Menu 行的全部（含 danger 态与 separator）、Checkbox 的全部、DisclosureRow 的
  * 折叠头那一半（没有 `data-state` 那档状态点）、宽度把手的视觉与光标。**没抄进来的就是本插件不用的**，
  * 不预先铺开——宿主那套里还有几十个变体与控件，抄全了等于把它的表面积整个搬进来。
@@ -57,7 +57,7 @@
  * **另有一处已知差异不住在本文件**：回收站组头那颗按钮的整套 UA reset。宿主 `DisclosureRow` 那份是
  * `div`，没有这个坑；我们这行要做成可点的 `<button>`，UA 样式表会把背景、边框、内距、字体、居中与
  * flex 基线一起渗进来（真机上就是项目名整条居中，2026-10-15 截图）。它写在
- * `src/client/trash-panel.tsx` 组头那一行的 inline 样式上，**具体 reset 了哪几项由
+ * `src/client/panel/trash-panel.tsx` 组头那一行的 inline 样式上，**具体 reset 了哪几项由
  * `tests/skeleton.test.ts` 逐条钉住**（不在这里再抄一份名单）——所以「与官方逐条比对」时本表仍然只数
  * 上面那些，这条不算进抄本差异。
  */
@@ -231,27 +231,6 @@ body {
   .sd-spinner {
     animation: none;
   }
-}
-
-/* ────────────────────────── Tag ────────────────────────── */
-
-/* 胶囊几何固定：一个 tag 在哪里都是同一个尺寸，只有色板随 tone 走。 */
-.sd-tag {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 999px;
-  corner-shape: round;
-  padding: 1px 8px;
-  font-size: 11px;
-  line-height: 17px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-/* 状态色自带填充：底色由自身颜色 10% 混出，换色板时底与字一起走，不需要第二个 token。 */
-.sd-tag-danger {
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
-  color: var(--dsw-alias-state-error-primary);
 }
 
 /* ────────────────────────── Modal ────────────────────────── */

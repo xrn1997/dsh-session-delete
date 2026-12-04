@@ -1,7 +1,7 @@
 /**
  * 浏览器半的**第二个 adapter**：一份实现 `SessionDeleteRemote` 的内存假件。
  *
- * 生产 adapter 是 `src/client/remote.ts` 的同源 fetch；这里补齐测试那一个。用例与假件说**同一种语言**：
+ * 生产 adapter 是 `src/client/core/remote.ts` 的同源 fetch；这里补齐测试那一个。用例与假件说**同一种语言**：
  * 每个方法直接交 `RemoteOutcome`（成功 {@link remoteOk} / 失败 {@link remoteFail}），与生产通道同一条
  * 契约——没有「裸值 + 抛出」的第二套口径，也没有假件自己的抬升 / 归一层（通道不抛，失败是数据）。
  * 用例只翻自己关心的那一格，不再各自拿对象字面量凑依赖、也不再用 `as never` 跨过 interface——
@@ -16,7 +16,7 @@ import {
   type SearchPageLike,
   type SessionDeleteRemote,
   type TrashDetailLike,
-} from '../../../src/client/remote.js'
+} from '../../../src/client/core/remote.js'
 import type {
   ApplyAction,
   ApplyOutcome,

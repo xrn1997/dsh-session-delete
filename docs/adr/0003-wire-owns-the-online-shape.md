@@ -8,9 +8,9 @@ Status: superseded by 0068
 
 | 形状 | 当时写在哪些地方 |
 | --- | --- |
-| 回收站那一行 | `trash/entry.ts` `TrashEntry` · `api/dispatch.ts` `TrashRow` · `client/remote.ts` `TrashEntryLike` · `shared/wire.ts` `TrashEntryWire`（**并行的第四份**） |
-| 清空回执 | `shared/wire.ts` `PurgeStatsWire` · `client/remote.ts` `PurgeResultLike` · `verbs/purge-trash.ts` 的内联返回类型 |
-| 单条详情 | `trash/detail.ts` `TrashDetail` · `client/remote.ts` `TrashDetailLike` |
+| 回收站那一行 | `trash/entry.ts` `TrashEntry` · `api/dispatch.ts` `TrashRow` · `client/core/remote.ts` `TrashEntryLike` · `shared/wire.ts` `TrashEntryWire`（**并行的第四份**） |
+| 清空回执 | `shared/wire.ts` `PurgeStatsWire` · `client/core/remote.ts` `PurgeResultLike` · `verbs/purge-trash.ts` 的内联返回类型 |
+| 单条详情 | `trash/detail.ts` `TrashDetail` · `client/core/remote.ts` `TrashDetailLike` |
 | 条目必填字段（运行期） | `index.ts` `TRASH_ENTRY_FIELDS` |
 
 两条事实让这个问题不是「风格」：

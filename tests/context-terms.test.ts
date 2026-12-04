@@ -102,8 +102,8 @@ describe('CONTEXT.md 的词条与锚点', () => {
   })
 
   it('子句归属判据认得出假符号与缺路径（正控）', () => {
-    expect(clauseOwnershipProblems('`src/client/trash-view.ts` 的 `groupByProject`')).toEqual([])
-    expect(clauseOwnershipProblems('`src/client/trash-view.ts` 的 `groupByProjectRenamedAway`').length).toBeGreaterThan(0)
+    expect(clauseOwnershipProblems('`src/client/widgets/trash-view.ts` 的 `groupByProject`')).toEqual([])
+    expect(clauseOwnershipProblems('`src/client/widgets/trash-view.ts` 的 `groupByProjectRenamedAway`').length).toBeGreaterThan(0)
     expect(clauseOwnershipProblems('`groupByProject`').join('\n')).toContain('没有点名路径')
   })
 
@@ -143,7 +143,7 @@ describe('CONTEXT.md 的写入座位名单', () => {
   // 「写入座位」词条枚举的是 `write-seats.ts` 的座位导出：枚举名单天然被读成完整名单，漏列就是
   // 两个家对不上（名单只住词条、导出只住文件，谁都不是第二本账）。已有门只验「列出来的符号存在」，
   // 查不出漏列——这里补双向对账，正控在下一条。
-  const WRITE_SEATS_FILE = 'src/client/write-seats.ts'
+  const WRITE_SEATS_FILE = 'src/client/write/write-seats.ts'
   const exported = new Set(
     [...readFileSync(join(ROOT, WRITE_SEATS_FILE), 'utf8').matchAll(/^export (?:async )?function (\w+)/gm)]
       .map((match) => pick(match, 1)),

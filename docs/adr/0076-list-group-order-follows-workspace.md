@@ -32,4 +32,4 @@ Status: accepted
 - 行类型多一格可选读数（`TrashRowWire` / `ArchiveRowWire`），宿主端口多一条只读方法，两档清单装配共用一张 `projectDir → rank` 表。
 - 组间顺序不再提供「最近删除的项目在最上面」这条线索：换来的是清单不会因为一次彻底删除或恢复而重排。
 
-锚点：`src/ports/host-port.ts` 的 `projectOrder`；`src/api/project-ranks.ts` 的 `projectRankTableOf`；`src/api/trash-rows.ts` 的 `toWire`；`src/client/trash-view.ts` 的 `groupByProject`；`src/client/trash-tab.tsx` 的 `TRASH_TAB_ADAPTER`；`src/client/archive-pane.tsx` 的 `ARCHIVE_TAB_ADAPTER`；`tests/client/trash-view.test.ts`；`docs/ui-spec.md` §3；`ADR-0074`。
+锚点：`src/ports/host-port.ts` 的 `projectOrder`；`src/api/project-ranks.ts` 的 `projectRankTableOf`；`src/api/trash-rows.ts` 的 `toWire`；`src/client/widgets/trash-view.ts` 的 `groupByProject`；`src/client/panel/trash-tab.tsx` 的 `TRASH_TAB_ADAPTER`；`src/client/panel/archive-pane.tsx` 的 `ARCHIVE_TAB_ADAPTER`；`tests/client/widgets/trash-view.test.ts`；`docs/ui-spec.md` §3；`ADR-0074`。

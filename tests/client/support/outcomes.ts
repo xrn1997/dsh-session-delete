@@ -14,8 +14,8 @@
  *
  * 本 module 只造数据、不碰宿主：`readReceipt` 是浏览器半的纯读法，所以这里也只用它起空回执。
  */
-import { readReceipt, summarizeReceipt, type ReceiptRead } from '../../../src/client/receipt.js'
-import type { SeatedAction, WriteFailure, WriteSuccess } from '../../../src/client/write-seats.js'
+import { readReceipt, summarizeReceipt, type ReceiptRead } from '../../../src/client/core/receipt.js'
+import type { SeatedAction, WriteFailure, WriteSuccess } from '../../../src/client/write/write-seats.js'
 import {
   SESSION_DELETE_CODES,
   type ApplyAction,
@@ -99,7 +99,7 @@ export function deleteOutcomes(
 }
 
 /** 逐条恢复：`failIds` 里的 id 落失败原文，其余给一行**回到清册**的条目（会话 id 是 `session-<id>`）。
- *  单条恢复也用它——N=1 的 `null` 是协议错（`src/client/receipt.ts` 的读法），成功支必须是一行。 */
+ *  单条恢复也用它——N=1 的 `null` 是协议错（`src/client/core/receipt.ts` 的读法），成功支必须是一行。 */
 export function restoreOutcomes(
   ids: readonly string[], failIds: readonly string[] = [], message: string = DEFAULT_MESSAGE,
 ): ApplyOutcome[] {

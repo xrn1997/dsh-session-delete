@@ -6,10 +6,10 @@ Status: accepted
 
 ## 决定
 
-1. **各维护段都是手动的**：检查 → 预览 → 清理，一次只做用户点的那一步。维护卡不挂 `useEffect`、没有定时器；报告 `null` 表示尚未检查，**或上一次检查失败**——失败是单独的一格（各段各自的 `failure`，判据与状态机住 `src/client/use-maintenance-section.ts`），任何时候都不折成 0，也不冒充"没有发现"。
+1. **各维护段都是手动的**：检查 → 预览 → 清理，一次只做用户点的那一步。维护卡不挂 `useEffect`、没有定时器；报告 `null` 表示尚未检查，**或上一次检查失败**——失败是单独的一格（各段各自的 `failure`，判据与状态机住 `src/client/settings/use-maintenance-section.ts`），任何时候都不折成 0，也不冒充"没有发现"。
 2. **挂点是插件详情页的 `plugins.bundle.config`**：它是按 bundle 包名寻址的 keyed 子槽位，位于插件描述与组件行之间。宿主页面挂载后才声明它，`inject` 在那里等着；更早的宿主没有这个页，就不挂这张卡，不硬注册一个不存在的槽位。
 3. **三类残留共用一张卡**：共用的是界面与手动触发，不是判据——无主子会话看父会话还在不在，孤儿附件看还有没有引用源引用，投影缓存看缓存 id 还有没有会话痕迹；对象与清理动作也不同（会话清盘上目录，附件清 `.dsh` 里的图片对象，缓存清 `session_projcache` 的记录）。放一起，用户一次看见三类残留，也共享同一条手动纪律。
-4. **回收站面板不再扫孤儿**：面板的取数只剩清单与清空（`src/client/use-trash-query.ts`），ADR-0016 的"写后按 outcome 重扫"随之不再成立。面板上只留自己的附件清理 warning（purge / 清空回执），那不是孤儿维护。
+4. **回收站面板不再扫孤儿**：面板的取数只剩清单与清空（`src/client/panel/use-trash-query.ts`），ADR-0016 的"写后按 outcome 重扫"随之不再成立。面板上只留自己的附件清理 warning（purge / 清空回执），那不是孤儿维护。
 5. **附件的报告与清理是两段**：`GET /attachment-orphans` 只读、回数量/字节 + 对象清单（`id`/`bytes`，供设置页缩略图预览；不含路径/文件名；清单默认最多 200 条，`orphanPreviewLimit` 可配见 ADR-0037，数量与清理都按全量算）；`POST /attachment-clean` 是聚合写，在这一次调用里重新扫描并直接执行，清掉**点击那一刻**无引用的图片对象。两段走 `src/trash/attachments.ts` 的同一套引用扫描，但各自现扫，不共享一份检查快照。
 
 ## 边界
@@ -29,8 +29,8 @@ Status: accepted
 
 ## 后果
 
-- 线上契约多两段，浏览器半多一个 keyed 槽位贡献（`src/client/index.tsx`），并新增 `src/client/maintenance-settings.tsx`、`src/client/use-maintenance.ts` 与 `src/api/attachment-orphans.ts`。
-- `src/client/write-seats.ts` 不再有孤儿清理座位；`src/client/use-trash-query.ts` 少掉整条孤儿扫描路径与写后重扫判据。
+- 线上契约多两段，浏览器半多一个 keyed 槽位贡献（`src/client/index.tsx`），并新增 `src/client/settings/maintenance-settings.tsx`、`src/client/settings/use-maintenance.ts` 与 `src/api/attachment-orphans.ts`。
+- `src/client/write/write-seats.ts` 不再有孤儿清理座位；`src/client/panel/use-trash-query.ts` 少掉整条孤儿扫描路径与写后重扫判据。
 - 界面规格的维护面从回收站面板搬到设置页（`docs/ui-spec.md` §5）；面板只保留附件清理 warning。
 
-锚点：`src/client/maintenance-settings.tsx`；`src/client/use-maintenance.ts`；`src/api/attachment-orphans.ts`；`src/trash/attachments.ts` 的 `scanOrphanImageAttachments` / `cleanOrphanImageAttachments`；`src/trash/projection-cache.ts` 的 `orphanProjectionCacheIds` / `cleanProjectionCacheOrphans`；`tests/client/maintenance-settings.test.tsx`；`tests/client/use-maintenance.test.tsx`；`docs/ui-spec.md` §5；ADR-0016；ADR-0020；ADR-0062。
+锚点：`src/client/settings/maintenance-settings.tsx`；`src/client/settings/use-maintenance.ts`；`src/api/attachment-orphans.ts`；`src/trash/attachments.ts` 的 `scanOrphanImageAttachments` / `cleanOrphanImageAttachments`；`src/trash/projection-cache.ts` 的 `orphanProjectionCacheIds` / `cleanProjectionCacheOrphans`；`tests/client/settings/maintenance-settings.test.tsx`；`tests/client/settings/use-maintenance.test.tsx`；`docs/ui-spec.md` §5；ADR-0016；ADR-0020；ADR-0062。

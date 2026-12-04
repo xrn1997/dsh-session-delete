@@ -10,10 +10,10 @@ Status: accepted
 
 ## 决定
 
-1. **新增「档」：`src/client/use-panel-tab.ts` 的 `usePanelTab(adapter, ctx)`。** 一档 = 清单读数 → 分组 → 选择面 → 控制器 → 键盘导航 → 意图预取 → 详情帧；共享判据只写一份（`split = wide && rows 非空`、详情栏挂载、`drillEnabled = !split && active` 等）。两个实例在面板顶层**无条件调用**：常驻挂载、切档保留已读缓存的语义不变。
+1. **新增「档」：`src/client/panel/use-panel-tab.ts` 的 `usePanelTab(adapter, ctx)`。** 一档 = 清单读数 → 分组 → 选择面 → 控制器 → 键盘导航 → 意图预取 → 详情帧；共享判据只写一份（`split = wide && rows 非空`、详情栏挂载、`drillEnabled = !split && active` 等）。两个实例在面板顶层**无条件调用**：常驻挂载、切档保留已读缓存的语义不变。
 2. **两档差异全交 `PanelTabAdapter`。** 行身份、行读数投影、分组键、两个 hook、活动行 id、键盘的 drilled / select、预取参数域、窄档详情挂载判据、详情帧挂载判据——每一条只回答「本档与另一档不同的那一点」；装配线本身不认识任何一档的具体形状。
 3. **控制器收成共有面。** `PanelTabController` 只声明两档共有（busy / selected / detail / canNavigate / 分页 / detailNav / openChild / closeChild / actionFailure / back / loadOlder / retry）；两档控制器改为 `extends` 它，只声明本档差异（待确认动作、光标、下钻位、解除归档、删除座位）。`panelDetailNav` 与 `useGuardedLoadOlder` 收掉两档各写一遍的详情导航装配与保持期守卫。
-4. **四格版面只写一次：`src/client/panel-tab.tsx` 的 `PanelTabFrame`。** 容器、分栏/下钻分支、详情栏外壳接线与样式集中；返回 fragment，不新增 DOM 容器。两档视图件搬到 `trash-tab.tsx` / `archive-pane.tsx`，面板只留页面骨架、两档分段、布局几何与互斥（Esc 归属、切档清勾选、归档惰性读）与 header / notice / 确认框宿主。
+4. **四格版面只写一次：`src/client/panel/panel-tab.tsx` 的 `PanelTabFrame`。** 容器、分栏/下钻分支、详情栏外壳接线与样式集中；返回 fragment，不新增 DOM 容器。两档视图件搬到 `trash-tab.tsx` / `archive-pane.tsx`，面板只留页面骨架、两档分段、布局几何与互斥（Esc 归属、切档清勾选、归档惰性读）与 header / notice / 确认框宿主。
 
 ## 边界
 
@@ -37,4 +37,4 @@ Status: accepted
 - **adapter 走运行时注册表 / 依赖注入容器**：两档是编译期已知的两份，不是插件生态；静态 interface + 两个常量 adapter 已够，容器只会多一层运行期查找。
 - **把 hook 也做成运行时对象**：两档 hook 仍是模块级自定义 hook 引用，由装配线按固定顺序顶层调用；改成运行时函数对象不会减少代码，还会让 rules-of-hooks 更难审。
 
-锚点：`src/client/use-panel-tab.ts`（`usePanelTab` / `PanelTabAdapter` / `PanelTabController` / `panelDetailNav` / `useGuardedLoadOlder`）；`src/client/panel-tab.tsx`（`PanelTabFrame` / `PanelTabFrameLayout`）；`src/client/trash-tab.tsx`（`TRASH_TAB_ADAPTER` / `TrashTabView` / `useTrashTab`）；`src/client/archive-pane.tsx`（`ARCHIVE_TAB_ADAPTER` / `ArchiveTabView` / `useArchiveTab`）；`src/client/trash-panel.tsx`（`TrashPanel`）；`tests/client/trash-panel.test.tsx`；`tests/client/use-trash-panel-controller.test.tsx`；`tests/client/use-archive-panel-controller.test.tsx`；`docs/architecture.md` §3 / §4.3；`CONTEXT.md` 的「档」；ADR-0060（两档状态独立）。
+锚点：`src/client/panel/use-panel-tab.ts`（`usePanelTab` / `PanelTabAdapter` / `PanelTabController` / `panelDetailNav` / `useGuardedLoadOlder`）；`src/client/panel/panel-tab.tsx`（`PanelTabFrame` / `PanelTabFrameLayout`）；`src/client/panel/trash-tab.tsx`（`TRASH_TAB_ADAPTER` / `TrashTabView` / `useTrashTab`）；`src/client/panel/archive-pane.tsx`（`ARCHIVE_TAB_ADAPTER` / `ArchiveTabView` / `useArchiveTab`）；`src/client/panel/trash-panel.tsx`（`TrashPanel`）；`tests/client/panel/trash-panel.test.tsx`；`tests/client/panel/use-trash-panel-controller.test.tsx`；`tests/client/panel/use-archive-panel-controller.test.tsx`；`docs/architecture.md` §3 / §4.3；`CONTEXT.md` 的「档」；ADR-0060（两档状态独立）。

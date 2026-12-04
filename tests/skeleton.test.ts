@@ -336,7 +336,6 @@ describe('宿主要求声明与浏览器半声明', () => {
       'icon.svg',
       'src/client/ui/icons.tsx',
       'src/client/ui/Button.tsx',
-      'src/client/ui/Tag.tsx',
       'src/client/ui/Modal.tsx',
       'src/client/ui/Tooltip.tsx',
       'src/client/ui/Toast.tsx',
@@ -402,7 +401,7 @@ describe('抄本表点名的自造差异（界面保真复核门：除 ui.css �
     expect(/十处不是抄本/.test(css)).toBe(true)
     // 组头 reset 是文件头点名的例外，七项必须全在**组头那一块**的 inline 样式里（不能只 reset text-align）。
     // 组头的 DOM 现在只由 `session-list.tsx` 拼一次（两档共用），所以钉那一处的配方。
-    const list = readFileSync(fileURLToPath(new URL('../src/client/session-list.tsx', import.meta.url)), 'utf8')
+    const list = readFileSync(fileURLToPath(new URL('../src/client/panel/session-list.tsx', import.meta.url)), 'utf8')
     const headStyle = /const GROUP_HEAD: CSSProperties = \{([^}]*)\}/.exec(list)?.[1] ?? ''
     expect(headStyle, '没找到组头的 inline style').not.toBe('')
     for (const prop of ["background: 'none'", "border: 'none'", 'padding: 0', "font: 'inherit'", "textAlign: 'start'", "'1 1 auto'", 'gap: 6']) {

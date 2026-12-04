@@ -2,7 +2,7 @@
 
 Status: accepted
 
-客户端条目注册仍只有 `src/client/index.tsx` 一张贡献表 + 一个注册循环；唯一例外是会话菜单那两行与 `contextMenu.icon` 的两个 key，归 `src/client/context-menu-actions.tsx` 的 `installSessionMenus`，由 `index.tsx` 调一次。例外只到「菜单这一项贡献什么」，不把勾选行的 live 读法也塞进菜单模块（后者住 `src/client/session-live.ts`）。
+客户端条目注册仍只有 `src/client/index.tsx` 一张贡献表 + 一个注册循环；唯一例外是会话菜单那两行与 `contextMenu.icon` 的两个 key，归 `src/client/host/context-menu-actions.tsx` 的 `installSessionMenus`，由 `index.tsx` 调一次。例外只到「菜单这一项贡献什么」，不把勾选行的 live 读法也塞进菜单模块（后者住 `src/client/host/session-live.ts`）。
 
 ## 背景
 
@@ -26,4 +26,4 @@ Status: accepted
 - **把勾选行也搬进菜单模块**：两类变化绑在一起，菜单模块会因勾选行的读法而变（Divergent Change）。
 - **抽一个事件总线 / 全局 store 给菜单与勾选行**：多一层间接，仍然没有回答「菜单这一项贡献什么」；现有 `useSessionLive` 的 root hook 读法已经够窄。
 
-锚点：`src/client/index.tsx`；`src/client/context-menu-actions.tsx` 的 `installSessionMenus`；`src/client/session-live.ts`；`src/client/plugin.ts`；`AGENTS.md` 的客户端注册硬约束；`docs/architecture.md` §3；`tests/client/index.test.tsx`；`tests/client/context-menu-actions.test.tsx`。
+锚点：`src/client/index.tsx`；`src/client/host/context-menu-actions.tsx` 的 `installSessionMenus`；`src/client/host/session-live.ts`；`src/client/core/plugin.ts`；`AGENTS.md` 的客户端注册硬约束；`docs/architecture.md` §3；`tests/client/index.test.tsx`；`tests/client/host/context-menu-actions.test.tsx`。

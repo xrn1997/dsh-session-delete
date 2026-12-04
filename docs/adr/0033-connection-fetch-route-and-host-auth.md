@@ -22,7 +22,7 @@ Status: accepted
 
 1. **官方通道唯一**：`connection.fetch.register` 可用时，全部段名注册到 `/api${SESSION_DELETE_API_PREFIX}${ROUTES.<name>.path}`（即 `/api/dsh-session-delete-api/<segment>`）；段名、方法与请求体形状住 `src/shared/wire.ts` 的 `ROUTES`（ADR-0003），方法、body 的预读投影（`bodyOf`）、纯度、读面、deps 切片从 `src/api/route-table.ts` 取；body 的字节闸 / JSON 解析、响应头与 `Response` 构造、失败信封的落地都归适配器。
 2. **`connection` 是硬依赖**：`inject` 用 `connection` 替代 `webServer`；服务缺席时插件停在 pending（`inject` 不会激活它），服务在场但 `connection.fetch.register` 形状不符时激活失败（响亮）。两种情况都不静默注册零条路由。插件不再直接注册 `webServer` 前缀——exact route 仍由宿主的 `connection` 挂在其 `/api` 前缀上。
-3. **客户端只探 `/api/dsh-session-delete-api/ping`**：只有**成功信封**（`ping` 回 `pong`）才注册入口；401/403、失败信封、404、非信封都按不可用处理（入口不出现）。401/403 在宿主 `/api` 是纯文本，客户端映射为固定中文原文；两条原文住 `src/client/remote.ts`。
+3. **客户端只探 `/api/dsh-session-delete-api/ping`**：只有**成功信封**（`ping` 回 `pong`）才注册入口；401/403、失败信封、404、非信封都按不可用处理（入口不出现）。401/403 在宿主 `/api` 是纯文本，客户端映射为固定中文原文；两条原文住 `src/client/core/remote.ts`。
 4. **路由 / 线上形状不变**：`ROUTES` 的段名、方法、body、纯度、读面、deps 切片与信封形状不动；单条仍是长度为 1 的批量。
 5. **附件读取**：`GET /attachment` 的寻址与鉴权不变；ADR-0035 的「宿主 `attachments` 服务优先、直接 fs fallback」保留——孤儿预览只有 `id` / `bytes`，凑不出宿主 ref，直接 fs 不是传输 fallback。
 6. **附件段另有同源取数闸**：`GET /attachment` 的响应能被任意页面当 `<img>` 渲染，字节 oracle 不随宿主鉴权消失。路由记录给它声明 `fetchGate: 'same-origin'`；适配器**直接放行 `Sec-Fetch-Site: same-origin`**（浏览器写的 Fetch Metadata，页面 JS 伪造不了，也不把常见路径押在 `Host` 是否被中间层保留上），拒 `same-site` / `cross-site`，并在没有 Fetch Metadata 时要求 authority 与 `Host` 一致的 http(s) `Origin` / `Referer`；桌面壳的 `dsh-app:` 来源与三头全缺的非浏览器客户端放行。拒绝是 **403 + 失败信封**（走插件自己的错误面，不与宿主纯文本 401/403 混形）。`Host` 由宿主 bridge 原样保留（它只改写 `request.url`），`tests/api.test.ts` 的真 `node:http` 桥钉住同源 `Referer` 能对上。其余各段是 JSON，跨源读不到（没有 CORS），不设闸。
@@ -39,7 +39,7 @@ Status: accepted
 ## 后果
 
 - 删除 `src/api/request-trust.ts`、`src/ports/connection-port.ts`、`createApiHandler` 的 Node 适配器、客户端旧前缀探测与 `activeBase`；`src/index.ts` 的 `inject` 从 `webServer` 换成 `connection`。
-- 客户端只保留一个基础路径常量 `OFFICIAL_SESSION_DELETE_API_PREFIX`；附件 URL 与其余各段 fetch 都从它起。浏览器半在它前面只再叠一层**文档挂载点**（`src/client/api-base.ts`：根部署下与旧版逐字相同，反代到 `/dsh/` 时得 `/dsh/api/…`），不另写段名或 `/api`。
+- 客户端只保留一个基础路径常量 `OFFICIAL_SESSION_DELETE_API_PREFIX`；附件 URL 与其余各段 fetch 都从它起。浏览器半在它前面只再叠一层**文档挂载点**（`src/client/core/api-base.ts`：根部署下与旧版逐字相同，反代到 `/dsh/` 时得 `/dsh/api/…`），不另写段名或 `/api`。
 - 本机 `curl` 便利消失（要出示宿主签发的 Web 身份）；README 的 LAN / 本机 FAQ 同步。
 - 发版时在 `CHANGELOG.md` 的升级注意写明：自定义 `webServer`-only profile 不再支持，必须装 `client-connection`；这是 URL 面与依赖面的破坏性变化。
 - `tests/connection-route.test.ts` 钉注册 / `Request`·`Response` 适配 / body 闸 / 附件段的同源取数闸；`tests/api.test.ts` 用真 `node:http` + 测试桥钉路由契约；`tests/assembly.test.ts` 钉组合根的 `connection` 接线与响亮失败。
@@ -53,4 +53,4 @@ Status: accepted
 - **只在 raw 路由上补 `requestRejection`**：仍保留自建路由与双基础路径；收益不抵复杂度。
 - **官方 `remote.<namespace>`**：第三方仍无动态发现挂载点。
 
-锚点：`src/api/connection-route.ts`；`src/api/dispatch.ts`；`src/api/route-table.ts`（`fetchGate`）；`src/shared/wire.ts`；`src/index.ts`；`src/client/remote.ts`；`src/client/api-base.ts`；`src/client/index.tsx`；`tests/connection-route.test.ts`；`tests/api.test.ts`；`tests/assembly.test.ts`；`docs/architecture.md` §1 / §4；ADR-0009；ADR-0022；ADR-0023。
+锚点：`src/api/connection-route.ts`；`src/api/dispatch.ts`；`src/api/route-table.ts`（`fetchGate`）；`src/shared/wire.ts`；`src/index.ts`；`src/client/core/remote.ts`；`src/client/core/api-base.ts`；`src/client/index.tsx`；`tests/connection-route.test.ts`；`tests/api.test.ts`；`tests/assembly.test.ts`；`docs/architecture.md` §1 / §4；ADR-0009；ADR-0022；ADR-0023。

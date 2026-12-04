@@ -2,7 +2,7 @@
 
 Status: superseded by 0018
 
-`src/client/undo-toast.tsx` 要调 `src/client/write-seats.ts` 的恢复座位（`restoreFromUndo`），`write-seats.ts` 要调 `undo-toast.tsx` 的横幅发布与熄灭（`publishUndoNotice` / `publishUndoBatchNotice` / `dismissUndoNotice`）——两端互为依赖，成环。决定：**收下这条环**，约束是两边都不得在模块求值期读对方绑定。它是 init-safe 的：`write-seats.ts` 的顶层只有 import、类型与函数声明，`undo-toast.tsx` 的顶层只调 `store.ts` 的 `createStore`，且浏览器半打成一颗 CJS 工厂、函数声明提升，环先转起来也撞不上未初始化的绑定。
+`src/client/write/undo-toast.tsx` 要调 `src/client/write/write-seats.ts` 的恢复座位（`restoreFromUndo`），`write-seats.ts` 要调 `undo-toast.tsx` 的横幅发布与熄灭（`publishUndoNotice` / `publishUndoBatchNotice` / `dismissUndoNotice`）——两端互为依赖，成环。决定：**收下这条环**，约束是两边都不得在模块求值期读对方绑定。它是 init-safe 的：`write-seats.ts` 的顶层只有 import、类型与函数声明，`undo-toast.tsx` 的顶层只调 `src/client/core/value-store.ts` 的 `createStore`，且浏览器半打成一颗 CJS 工厂、函数声明提升，环先转起来也撞不上未初始化的绑定。
 
 ## 边界
 
@@ -15,4 +15,4 @@ Status: superseded by 0018
 - **横幅改事件总线、座位订阅**：为一对固定的调用引入一条间接层，发布时序从直读变成监听，横幅的现场与熄灭反而更难追踪。
 - **把 `restoreFromUndo` 挪进 `undo-toast.tsx`**：呈现材质按调用位置各归一个座位是本仓的收法（ADR-0013），撤销恢复的座位就该住在 `write-seats.ts`。
 
-锚点：`src/client/write-seats.ts`；`src/client/undo-toast.tsx`；`tests/client/write-seats.test.ts`；`docs/architecture.md` §4；ADR-0013。
+锚点：`src/client/write/write-seats.ts`；`src/client/write/undo-toast.tsx`；`tests/client/write/write-seats.test.ts`；`docs/architecture.md` §4；ADR-0013。

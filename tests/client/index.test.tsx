@@ -20,8 +20,8 @@ import { type ComponentType, type ReactElement, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apply, inject } from '../../src/client/index.js'
 import type { ApplyAction, ApplyOutcome } from '../../src/shared/wire.js'
-import type { TrashDetailLike, TrashEntryLike } from '../../src/client/remote.js'
-import { enterSelection } from '../../src/client/batch-selection-store.js'
+import type { TrashDetailLike, TrashEntryLike } from '../../src/client/core/remote.js'
+import { enterSelection } from '../../src/client/state/batch-selection-store.js'
 import { DEFAULT_CONFIG } from '../../src/config.js'
 import {
   ROUTES,

@@ -10,24 +10,35 @@
  * 宿主 ctx 用本地窄镜像：只声明用到的成员 + 一次强转，不装宿主类型包、不做 declare module 增强。
  */
 import type { ComponentProps, ComponentType } from 'react'
-import { BatchBar } from './batch-bar.js'
-import { BatchPickButton, BatchPickCheckbox } from './batch-select.js'
-import { installSessionMenus } from './context-menu-actions.js'
-import { NEVER_SESSIONS, useSessionLive, type UseSessions } from './session-live.js'
-import { type ClientContextLike, type SlotRegistration } from './context.js'
-import { createTranslate, type Translate } from './copy.js'
-import { DeleteActionHost } from './delete-action.js'
-import { installArchiveHostWatch } from './host-archive-watch.js'
-import { bindMainView } from './main-view.js'
-import { PLUGIN_ID } from './plugin.js'
-import { createHttpRemote, probeChannel, type SessionDeleteRemote } from './remote.js'
-import { SettingsCards } from './settings-cards.js'
-import { TrashPanelIcon } from './trash-entry.js'
-import { TrashPanel } from './trash-panel.js'
+import {
+  BatchBar,
+  BatchPickButton,
+  BatchPickCheckbox,
+} from './batch/index.js'
+import {
+  installSessionMenus,
+  NEVER_SESSIONS,
+  useSessionLive,
+  installArchiveHostWatch,
+  withErrorBoundary,
+  type UseSessions,
+} from './host/index.js'
+import { type ClientContextLike, type SlotRegistration } from './core/context.js'
+import { createTranslate, type Translate } from './core/copy.js'
+import {
+  DeleteActionHost,
+  UndoToast,
+} from './write/index.js'
+import { bindMainView } from './state/main-view.js'
+import { PLUGIN_ID } from './core/plugin.js'
+import { createHttpRemote, probeChannel, type SessionDeleteRemote } from './core/remote.js'
+import { SettingsCards } from './settings/index.js'
+import {
+  TrashPanelIcon,
+  TrashPanel,
+} from './panel/index.js'
 import { installClientScene, type ClientScene } from './scene.js'
-import { withErrorBoundary } from './ui/ErrorBoundary.js'
 import { installPointerModality } from './ui/styles.js'
-import { UndoToast } from './undo-toast.js'
 
 export const name = '@xrn1997/dsh-session-delete/client'
 

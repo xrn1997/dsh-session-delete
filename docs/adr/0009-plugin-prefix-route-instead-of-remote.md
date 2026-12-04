@@ -10,7 +10,7 @@ Status: superseded by 0033
 
 ## 决定
 
-1. 通道是宿主 web server 上的插件专属前缀 `/dsh-session-delete-api`（`src/api/dispatch.ts` ↔ `src/client/remote.ts` 同源 fetch），信封与官方 unary 面同形：`{ok:true,value}` / `{ok:false,error:{code,message,details?}}`。
+1. 通道是宿主 web server 上的插件专属前缀 `/dsh-session-delete-api`（`src/api/dispatch.ts` ↔ `src/client/core/remote.ts` 同源 fetch），信封与官方 unary 面同形：`{ok:true,value}` / `{ok:false,error:{code,message,details?}}`。
 2. 段名与请求字段只住 `src/shared/wire.ts`；纯度 / 读面 / body 只住 `src/api/route-table.ts`（段名的方法随结构化段名表住 `wire.ts`——`ROUTES` 每项 `{ path, method }`，路由记录只投影；见 ADR-0004 的就地订正）。段名与各自方法的枚举只住那张段名表，此处不抄第二份；动作全走 `/apply`（`delete` / `restore` / `purge` / `count` / `orphan-clean` / `unarchive`），其中 `count` 是纯读、其余是写动作。`attachment` 是唯一的二进制段，只发附件字节、失败仍回 JSON 信封；`attachment-orphans` 是无引用图片的报告（纯读），`attachment-clean` 是它的聚合清理（写动作）。一组 id 进、逐条结果出，单条就是长度为 1 的批量，**不留第二条执行路径**。
 3. **状态语义**：请求本身不对用 4xx（400 请求体 / 405 方法 / 404 未知路由，请求栅栏拒 403）；**操作失败**回 200 + 信封。浏览器半先解信封再看状态。
 4. **请求栅栏认得桌面壳那条路**：桌面壳 `forwardWebRequest` 转发前删掉 `host`/`origin`/`cookie`/`sec-fetch-site` 四个头 ⇒ 真机到插件路由的请求没有 `Origin`、只有 `Referer: dsh-app://app/`。漏认它 = 真机上探测永远 403、所有入口一个都不出现。判据按 `protocol` + `host` 比，不能比 `URL.origin`：`dsh-app:` 不是 WHATWG special scheme，`new URL('dsh-app://app/').origin` 是字符串 `"null"`，比 `URL.origin` 永远为假。
@@ -20,7 +20,7 @@ Status: superseded by 0033
 - 不发布官方生成的 `typert.*` 文件，也不在 client 半 `inject` 里声明 `remote.<ns>`。
 - 段名 / 动作 / 形状 / 失败码的家仍是 `src/shared/wire.ts`；加一个新段名改 `wire.ts` 与 `src/api/route-table.ts` 两处，漏任一都是编译错误或测试红（ADR-0004）。
 - 浏览器半只做同源 fetch，不 import 任何宿主客户端包（type-only 也不留）。
-- 通道错误原文（`src/client/receipt.ts` 的 missing-id 与单条幂等空值、`src/client/remote.ts` 的取数通道错误）固定中文，不随 locale；它们是协议诊断，不是界面标签。
+- 通道错误原文（`src/client/core/receipt.ts` 的 missing-id 与单条幂等空值、`src/client/core/remote.ts` 的取数通道错误）固定中文，不随 locale；它们是协议诊断，不是界面标签。
 
 ## 后果
 
@@ -35,4 +35,4 @@ Status: superseded by 0033
 - **一个动作一条路由**：单条与批量各有一条执行路径，判据会分叉；现在单条就是长度为 1 的批量。
 - **只比 `Origin`**：桌面壳转发前删掉它，真机上所有请求都会被栅栏挡成 403，而 headless http 的过门读数完全看不出来。
 
-锚点：ADR-0003（线上形状）；ADR-0004（路由表）；`src/shared/wire.ts`；`src/api/dispatch.ts`；`src/api/request-trust.ts`；`src/client/remote.ts`；`docs/architecture.md` §1
+锚点：ADR-0003（线上形状）；ADR-0004（路由表）；`src/shared/wire.ts`；`src/api/dispatch.ts`；`src/api/request-trust.ts`；`src/client/core/remote.ts`；`docs/architecture.md` §1
