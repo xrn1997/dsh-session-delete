@@ -8,11 +8,15 @@
  *
  * 为什么不是一行 `npm pack --dry-run`：它只证明"能产出 tarball"，不证明包里的树与 `files` 对得上，
  * 也不证明产物能加载。漏一件的后果是用户装到断入口的包（客户端条目激活失败会拖死宿主进程）。
+ *
+ * 换行判据在 `scripts/eol-check.mjs`：包里的文本与两支 bundle 不许带 CR。它守的是「同一 tag 两条
+ * 发布渠道应当可复现到字节」——检出形态不在提交面上，只能从包门口头查。
  */
 import { execFileSync, execSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { checkEndings } from './eol-check.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const posix = (path) => path.replaceAll('\\', '/')
@@ -132,6 +136,17 @@ if (mode === '--tarball') {
   const result = Array.isArray(packed) ? packed[0] : packed
   const actual = new Set((result?.files ?? []).map((file) => posix(file.path)))
   compare(expected, actual)
+
+  // 换行判据只走默认支：发版工作流是 gates（含这一格）→ pack → `--tarball`，同一份检出已经查过，
+  // tarball 支再解一遍包不增加判据，只多烧一次 CI。
+  const endings = checkEndings((path) => {
+    try {
+      return readFileSync(join(ROOT, path), 'latin1')
+    } catch {
+      return undefined
+    }
+  }, [...actual])
+  if (endings.length > 0) fail(endings)
 
   for (const path of ['lib/index.js', 'lib/client.js']) {
     try {

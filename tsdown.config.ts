@@ -40,8 +40,19 @@ const isPlatformModule = (spec: string): boolean => PLATFORM_MODULES.includes(sp
  *
  * **只对 `.css` 生效**，且 Node 半那条配置不挂它 ⇒ 哪天有人在 `src/index.ts` 里 import 了 `.css`，
  * 构建期会**响亮失败**（这正是想要的：样式只属于浏览器半）。
+ *
+ * **换行在这里归一成 LF**：CSS 是被当**字符串**抄进产物的，构建机工作树的换行会跟着进包。
+ * `.gitattributes` 的 `eol=lf` 只约束 git 检出，管不到检出后被本机工具改回 CRLF 的工作树文件
+ * （git 读入时归一，所以 `git status` 一直干净，这条漂移在提交面隐形）。审计实测过一次：同一 tag 的
+ * npm 包与 GitHub Release 资产，`lib/client.js` 差 482 字节，全部来自一份 CSS 的真实 CRLF。
+ * 两条发布渠道要能复现到字节，所以归一落在这一步——它是换行进产物的唯一入口。
  */
 const CSS_TEXT_SUFFIX = '?dsh-css-text'
+
+/** CSS 原文 → 产物里那句模块体。归一换行是这一步契约的一部分，不是顺手的美化。 */
+export function cssTextModule(content: string): string {
+  return `export default ${JSON.stringify(content.replace(/\r\n/g, '\n'))}`
+}
 
 const cssTextPlugin = {
   name: 'dsh-session-delete-css-text',
@@ -53,7 +64,7 @@ const cssTextPlugin = {
   load(id: string): string | null {
     if (!id.endsWith(CSS_TEXT_SUFFIX)) return null
     const path = id.slice(0, -CSS_TEXT_SUFFIX.length)
-    return `export default ${JSON.stringify(readFileSync(path.startsWith('file:') ? fileURLToPath(path) : path, 'utf8'))}`
+    return cssTextModule(readFileSync(path.startsWith('file:') ? fileURLToPath(path) : path, 'utf8'))
   },
 }
 

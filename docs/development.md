@@ -28,7 +28,7 @@ dsh plugin --profile <profile> add "link:<本仓绝对路径>"
 
 ## 门（自动）
 
-门的唯一入口是 `pnpm gates`（typecheck / lint / test / build / pack dry-run，任一红即红；pack 不重复跑 build）；`pnpm typecheck` 与 `pnpm test` 仍必须同批跑。最后一格 `pack:dry` 的执行体是 `scripts/verify-pack.mjs`：期望树从 `files` 展开，并加上包必带的 `package.json` 与它声明的挂载面（main / types / icon / exports / dsh.bundle.patch），与 `npm pack --dry-run --json` 的实际文件集**双向对账**（缺一件红、多一件也红、混进 sourcemap 红），再把 `lib/` 构建树逐文件对回 `files`，最后做语法检查与 `import lib/index.js` 的模块面冒烟。发版 tarball 用同一支脚本的 `--tarball` 模式，判据只有一份。
+门的唯一入口是 `pnpm gates`（typecheck / lint / test / build / pack dry-run，任一红即红；pack 不重复跑 build）；`pnpm typecheck` 与 `pnpm test` 仍必须同批跑。最后一格 `pack:dry` 的执行体是 `scripts/verify-pack.mjs`：期望树从 `files` 展开，并加上包必带的 `package.json` 与它声明的挂载面（main / types / icon / exports / dsh.bundle.patch），与 `npm pack --dry-run --json` 的实际文件集**双向对账**（缺一件红、多一件也红、混进 sourcemap 红），再把随包文本过一遍换行判据（`scripts/eol-check.mjs`：不许带 CR，二进制豁免；口径见「已知的环境坑」那条），然后把 `lib/` 构建树逐文件对回 `files`，最后做语法检查与 `import lib/index.js` 的模块面冒烟。发版 tarball 用同一支脚本的 `--tarball` 模式，判据只有一份。
 
 ### 编译器档位与 lint 归属
 
@@ -99,5 +99,5 @@ GitHub Actions 在 push 到 `main` 与每个 PR 上跑 `pnpm gates`（`.github/w
 - 回收站的运行时数据不在本仓：`$DSH_HOME/session-trash/`（本体）与 `$DSH_HOME/storages/`（内部索引，别手碰）；`DSH_HOME` 缺省是 `~/.dsh`。
 - 会话文件是**多帧** zstd，Node 自带 API 只给第一帧——读法与用例住 `src/log/zstd-frames.ts` 与 `tests/zstd-frames.test.ts`。
 - **冒烟启动宿主时日志里那行带 token 的 URL 是活的凭据**：别留在日志或会话输出里，测完删文件。
-- **入库文本的换行由 `.gitattributes` 固定为 LF**；工作树可能被本机工具写成 CRLF，git 按属性归一后再入库。测试与文档门按 `/\r?\n/` 处理，不依赖工作树形态。
+- **入库文本的换行由 `.gitattributes` 固定为 LF**；工作树可能被本机工具写成 CRLF，git 按属性归一后再入库。测试与文档门按 `/\r?\n/` 处理，不依赖工作树形态。**但构建与打包读的都是工作树**：`eol=lf` 只约束 git 检出，检出后被工具原地改回 CRLF 的文件在提交面隐形（`git status` 照样干净），而同一 tag 的两条发布渠道分别在 Windows 本机与 Linux runner 上构建——审计实测过一次 npm 包与 Release 资产的 `lib/client.js` 差 482 字节。所以归一与判据各有其家：CSS 内联成字符串那一步在 `tsdown.config.ts` 归一成 LF，包门口径在 `scripts/eol-check.mjs`（随包文本不许带 CR，二进制豁免）。本机工作树若已漂，用 `git rm --cached -r .` + `git reset --hard` 重新检出；仓库本地 `core.autocrlf` 保持 `false`，归一交给属性而不是交给检出开关。
 - **`.qoder/repowiki` 是生成的知识库快照，而且不入库**：它既不是事实源、也不随 clone 走；本机那份可能落后于代码，判断口径见 `docs/AGENTS.md`。
