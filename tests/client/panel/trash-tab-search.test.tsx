@@ -467,11 +467,9 @@ describe('回收站档 · 检索接线', () => {
     await typeSearch('附件')
     const grid = document.querySelector<HTMLElement>('[role="grid"]')
     if (grid === null) throw new Error('夹具脱节：窄档也应有结果 grid')
-    // 结果视图自己会先选中第一条（`use-search-view.ts` 的「结果集换落到第一条」effect）；那是 passive
-    // effect，DOM 先上屏、选中后落一拍——不等它，方向键就从"没有选中"起跳，落到的会是标题行。
-    await waitFor(() => {
-      expect(document.querySelector('[data-search-row][aria-selected="true"]')).not.toBeNull()
-    })
+    // 结果视图在首帧绘制前已选中第一条（`use-search-view.ts` 在 layout 阶段收口，同 ADR-0050），
+    // 不必再等一拍 passive effect；方向键直接从标题行起跳落到正文行。
+    expect(document.querySelector('[data-search-row="title:a"]')?.getAttribute('aria-selected')).toBe('true')
     fireEvent.keyDown(grid, { key: 'ArrowDown' })
     await waitFor(() => {
       expect(document.querySelector('[data-search-row="body:a"]')?.getAttribute('aria-selected')).toBe('true')

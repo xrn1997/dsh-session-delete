@@ -5,7 +5,7 @@
  * 语义：`set` / `update` 用 `Object.is` 判变；`publish` 递增本实例 seq 且总是通告（seq 是重挂载 key，不是版本号）；
  * `use()` 即 `useSyncExternalStore(subscribe, get, get)`；`reset()` 只给测试收场。
  */
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 
 export interface ClientStore<T> {
   get(): T
@@ -133,10 +133,10 @@ export function createLatestWins(): LatestWins {
   }
 }
 
-/** 引用归一：回调只经这份 ref 读最新值，身份恒稳、可进 effect 依赖（写回在 effect 里，与渲染期只读约定一致）。
+/** 引用归一：回调只经这份 ref 读最新值，身份恒稳、可进 effect 依赖（layout 阶段写回：既遵守渲染期只读约定，又保证同帧后续 layout effect 与事件处理都能直接读到最新输入）。
  *  别在调用方再手写「useRef + 每渲染写回」（issue #8 第 3 条）。 */
 export function useLatest<T>(value: T): { readonly current: T } {
   const ref = useRef(value)
-  useEffect(() => { ref.current = value })
+  useLayoutEffect(() => { ref.current = value })
   return ref
 }

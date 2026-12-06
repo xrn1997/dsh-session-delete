@@ -2,6 +2,7 @@
 //
 // 语义只有三条：同引用不发通告（`Object.is`）、`publish` 每次递增**本实例**的 seq、
 // `reset` 只给测试收场（回初值 + seq 清零）。`use()` 走 React 自带的 `useSyncExternalStore`。
+import { useLayoutEffect } from 'react'
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { createLatestWins, createLazyStore, createStore, useLatest } from '../../../src/client/core/value-store.js'
@@ -220,5 +221,21 @@ describe('useLatest', () => {
     rerender({ value: { n: 2 } })
     expect(result.current).toBe(first)
     expect(first.current).toEqual({ n: 2 })
+  })
+
+  it('随后的 useLayoutEffect 在 rerender 当帧就能读到新值，不落后一拍', () => {
+    const seen: number[] = []
+    const { rerender } = renderHook(
+      ({ value }) => {
+        const latest = useLatest(value)
+        useLayoutEffect(() => {
+          seen.push(latest.current.n)
+        }, [latest, value])
+        return latest
+      },
+      { initialProps: { value: { n: 1 } } },
+    )
+    rerender({ value: { n: 2 } })
+    expect(seen).toEqual([1, 2])
   })
 })

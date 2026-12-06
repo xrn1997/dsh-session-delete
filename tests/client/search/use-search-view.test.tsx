@@ -1,9 +1,10 @@
 // 检索视图状态机（`src/client/search/use-search-view.ts`）：页版本作废预览目标、检索态挂载也记进入点、
 // 预览导航只用服务端相邻命中下标。两档视图共用这一台，所以它自己的边界单独钉。
-import { act, renderHook } from '@testing-library/react'
+import { useEffect, useState } from 'react'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { useSearchViewState, type SearchViewStateInput } from '../../../src/client/search/use-search-view.js'
-import type { BodyResultRow } from '../../../src/client/search/search-results.js'
+import type { BodyResultRow, ResultRow, TitleResultRow } from '../../../src/client/search/search-results.js'
 import type { RemoteOutcome, SearchPreviewLike } from '../../../src/client/core/remote.js'
 import type { SessionDeleteRemote } from '../../../src/client/core/remote.js'
 import type { SearchPreviewWire } from '../../../src/shared/wire.js'
@@ -24,6 +25,20 @@ const bodyHit = (messageIndex: number) => ({
   isChild: false,
 })
 
+const titleRow = (): TitleResultRow => ({
+  key: 'title:a',
+  kind: 'title',
+  groupId: 'a',
+  hit: {
+    rowId: 'a',
+    groupId: 'a',
+    kind: 'title',
+    snippet: '竞品调研',
+    ranges: [],
+    isChild: false,
+  },
+})
+
 const bodyRow = (hits = [bodyHit(0)]): BodyResultRow => ({
   key: 'body:a',
   kind: 'body',
@@ -32,6 +47,57 @@ const bodyRow = (hits = [bodyHit(0)]): BodyResultRow => ({
   hits,
   isChild: false,
 })
+
+function SearchViewRaceHarness({
+  searchPreview,
+  onPushReady,
+}: {
+  readonly searchPreview: Preview
+  readonly onPushReady: (push: () => void) => void
+}) {
+  const [page, setPage] = useState<{
+    readonly rows: readonly ResultRow[]
+    readonly query: string
+    readonly pageVersion: number
+  }>({ rows: [], query: '', pageVersion: 0 })
+
+  useEffect(() => {
+    onPushReady(() => {
+      setPage({ rows: [titleRow(), bodyRow()], query: '附件', pageVersion: 1 })
+    })
+  }, [onPushReady])
+
+  const state = useSearchViewState<null>({
+    active: true,
+    rows: page.rows,
+    searchPreview,
+    scope: 'trash',
+    query: page.query,
+    pageVersion: page.pageVersion,
+    listVersion: ['v1'],
+    refresh: () => undefined,
+    captureSelection: () => null,
+    restoreSelection: () => undefined,
+    selectTitleRow: () => undefined,
+  })
+
+  return (
+    <div>
+      <span data-testid="selected-key">{state.selectedKey ?? ''}</span>
+      {page.rows.map((row) => (
+        <button
+          key={row.key}
+          type="button"
+          data-search-row={row.key}
+          aria-selected={state.selectedKey === row.key}
+          onClick={() => { state.selectRow(row) }}
+        >
+          {row.key}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 const previewOf = (over: Partial<SearchPreviewWire> = {}): SearchPreviewLike => ({
   groupId: 'a',
@@ -138,5 +204,47 @@ describe('useSearchViewState', () => {
     view.rerender({ ...base, listVersion: ['v2'], refresh })
     await act(async () => { await Promise.resolve() })
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('结果提交即完成首行自动选中与 pageVersion 同步：DOM 提交微任务紧接点击不被旧效果覆写', async () => {
+    const searchPreview = vi.fn<Preview>(async (input) => ok(previewOf({ rowId: input.rowId })))
+    let push: (() => void) | null = null
+    const { container } = render(
+      <SearchViewRaceHarness
+        searchPreview={searchPreview}
+        onPushReady={(fn) => { push = fn }}
+      />,
+    )
+
+    let commitSnap: { readonly bodyPresent: boolean; readonly titleSelected: string | null } | null = null
+    const observer = new MutationObserver(() => {
+      const bodyButton = container.querySelector<HTMLElement>('[data-search-row="body:a"]')
+      if (bodyButton === null) return
+      observer.disconnect()
+      commitSnap = {
+        bodyPresent: true,
+        titleSelected: container.querySelector('[data-search-row="title:a"]')?.getAttribute('aria-selected') ?? null,
+      }
+      fireEvent.click(bodyButton)
+    })
+    observer.observe(container, { childList: true, subtree: true })
+
+    setTimeout(() => { push?.() }, 0)
+
+    try {
+      await waitFor(() => {
+        expect(commitSnap).not.toBeNull()
+      })
+    } finally {
+      observer.disconnect()
+    }
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+
+    expect(commitSnap).toEqual({ bodyPresent: true, titleSelected: 'true' })
+    expect(screen.getByTestId('selected-key')).toHaveTextContent('body:a')
+    expect(searchPreview).toHaveBeenCalledWith(
+      expect.objectContaining({ rowId: 'a', messageIndex: 0, query: '附件' }),
+      expect.any(AbortSignal),
+    )
   })
 })

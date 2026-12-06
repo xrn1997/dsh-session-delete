@@ -14,7 +14,7 @@
  *    调用方先 `cancelRestore()`，不许被还原覆盖。视图在检索态挂载（切档往返）也算一次进入。
  * ④ **写后重跑只认清单换版**：`listVersion` 是视图给的稳定身份（不是每帧新建的对象）。
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useSearchPreview, type SearchPreviewState } from './use-search.js'
 import { useLatest } from '../core/value-store.js'
 import type { SessionDeleteRemote } from '../core/remote.js'
@@ -115,7 +115,7 @@ export function useSearchViewState<TSelection>(input: SearchViewStateInput<TSele
   const savedSelectionRef = useRef(input.savedSelection)
   const restoreOnExitRef = useRef(false)
   const prevActiveRef = useRef<boolean | null>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const was = prevActiveRef.current
     prevActiveRef.current = input.active
     // 视图在检索态挂载（切档往返）：还原点住面板壳；没有它才拿当前选中记一次。
@@ -144,8 +144,8 @@ export function useSearchViewState<TSelection>(input: SearchViewStateInput<TSele
     latest.current.restoreSelection(saved)
   }, [input.active, latest])
 
-  /** 结果集换了（首次到达 / 重跑 / 续页）：选中行不在新结果里就落到第一条，预览跟着换到那条的第一处。 */
-  useEffect(() => {
+  /** 结果集换了（首次到达 / 重跑 / 续页）：在首帧绘制前（layout 阶段，同 ADR-0050）把选中落到第一条并对齐预览目标，避免空选闪烁及事件处理与滞后效果互相覆写。 */
+  useLayoutEffect(() => {
     if (!input.active) return
     if (input.rows.length === 0) {
       if (selectedKey !== null) setSelectedKey(null)
@@ -185,8 +185,8 @@ export function useSearchViewState<TSelection>(input: SearchViewStateInput<TSele
     latest.current.refresh()
   }, [input.listVersion, latest])
 
-  /** 结果行变空（清空检索）：选中行与预览归零，清单与它的选中交给还原回调。 */
-  useEffect(() => {
+  /** 结果行变空（清空检索）：选中行与预览在 layout 阶段归零，清单与它的选中交给还原回调。 */
+  useLayoutEffect(() => {
     if (input.active) return
     if (selectedKey !== null) setSelectedKey(null)
     if (previewTarget !== null) setPreviewTarget(null)
