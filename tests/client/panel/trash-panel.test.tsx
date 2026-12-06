@@ -1337,6 +1337,10 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
   it('点行 = 切换勾选；再点回退；详情那条不动', async () => {
     const { container } = renderWide(depsOf())
     await screen.findAllByText('第一条')
+    // 基线要在详情落稳之后取：宽档自动选中首行的详情读是在飞的，清单那道屏障不判它。
+    // 不等一下落点，`before` 抓到的是加载态占位，而落地那一帧会被后面那次点击的 act 冲进来
+    // ⇒ 快照比较跨了一次异步边界，快机器绿、慢机器红（2026-12-06 CI windows 腿实测假红）。
+    await screen.findByText('先看改动')
     const detail = () => (container.querySelector('[data-dsh-session-delete="trash-detail"]') as HTMLElement).textContent
     const before = detail()
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
