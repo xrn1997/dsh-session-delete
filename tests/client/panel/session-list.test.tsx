@@ -89,7 +89,7 @@ function renderList(over: {
   refreshing?: boolean
   navActiveId?: string | null
 } = {}) {
-  const listRef: RefObject<HTMLDivElement> = { current: null }
+  const listRef: RefObject<HTMLDivElement | null> = { current: null }
   const selection = makeSelection(over)
   const nav: TrashNav = {
     activeDescendantId: over.navActiveId === undefined ? 'a2' : over.navActiveId,

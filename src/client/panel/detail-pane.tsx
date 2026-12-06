@@ -68,7 +68,7 @@ export interface DetailPaneProps {
   /** 这一档的 DOM 身份：详情容器标成 `<kind>-detail`。 */
   kind: ListDom['kind']
   /** 详情栏的滚动容器：分页 prepend 后按高度差补偿滚动位置，提问轨也按它算当前那句。 */
-  scrollRef: RefObject<HTMLDivElement>
+  scrollRef: RefObject<HTMLDivElement | null>
   /** 这一档的提问轨接线（`useDetailRail`）：没有轨那一拍只画正文。 */
   rail: DetailRail
   children: ReactNode

@@ -99,7 +99,7 @@ export interface SessionRowView {
 }
 
 export interface SessionListProps<R> {
-  listRef: RefObject<HTMLDivElement>
+  listRef: RefObject<HTMLDivElement | null>
   dom: ListDom
   gridLabel: string
   /** 重读在飞 ⇒ 容器 `aria-busy`（不是第四态，ADR-0048）。 */

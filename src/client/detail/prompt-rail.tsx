@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { absoluteText, type Translate } from '../core/copy.js'
+import { inertProps } from '../ui/inert.js'
 import type { PromptRailNotice } from './use-prompt-rail.js'
 import type { TrashDetailPromptWire } from '../../shared/wire.js'
 
@@ -96,7 +97,7 @@ export function PromptRail({ prompts, loadedIds, activeId, busyId, notice, onJum
       style={{ right, width: RAIL_WIDTH }}
       aria-label={t('detail.rail.label')}
       data-disabled={disabled ? 'true' : undefined}
-      {...(disabled ? { inert: '' } : {})}
+      {...inertProps(disabled)}
       onPointerLeave={() => { setPeek(null) }}
     >
       <div className="sd-prompt-rail-scroll" ref={scrollRef} role="group" onKeyDown={onKeyDown}>

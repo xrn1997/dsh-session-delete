@@ -72,7 +72,7 @@ export function toolbarVisible({ hasRows, selectMode, searchQuery }: ToolbarVisi
 /** 详情格的槽位：外壳由帧统一画，调用方只交外壳要的四格（档位、滚动容器、轨接线、正文）。 */
 export interface PanelTabDetail {
   readonly kind: ListDom['kind']
-  readonly scrollRef: RefObject<HTMLDivElement>
+  readonly scrollRef: RefObject<HTMLDivElement | null>
   readonly rail: DetailRail
   readonly children: ReactNode
 }

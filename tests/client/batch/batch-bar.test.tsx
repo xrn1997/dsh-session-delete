@@ -264,8 +264,11 @@ describe('浮条', () => {
     expect(screen.getByRole('button', { name: '取消全选' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '取消勾选「A」' })).toBeDisabled()
     release(remoteOk(deleteOutcomes(['a'])))
-    await waitFor(() => expect(button).not.toBeDisabled())
-    expect(screen.getByRole('button', { name: '移入回收站 0 条' })).toBeDisabled()
+    // 这一批全成功 ⇒ 勾选清空、忙碌态收掉：按钮转成「0 条」并因没有选择而禁用。
+    // React 19 会把「解除忙碌」与「清空勾选」并进同一拍提交（18 下能读到中间那一帧"可点"），
+    // 所以这里断的是落点状态，不是中间帧。
+    await waitFor(() => expect(screen.getByRole('button', { name: '移入回收站 0 条' })).toBeDisabled())
+    expect(button).not.toHaveTextContent('正在移入回收站')
   })
 
   it('部分失败时勾选收缩到失败项，原文立即可见于同一撤销横幅，可再点重试', async () => {

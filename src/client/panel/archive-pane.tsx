@@ -4,7 +4,7 @@
  */
 import {
   useCallback, useEffect, useMemo, useRef, useState,
-  type MutableRefObject, type ReactElement, type RefObject,
+  type ReactElement, type RefObject,
 } from 'react'
 import { absoluteText, agoText, type Translate } from '../core/copy.js'
 import type { ArchiveRowWire, SearchBodyHitWire, SearchPreviewWire } from '../../shared/wire.js'
@@ -73,7 +73,7 @@ export interface ArchiveListProps {
   groups: readonly ProjectGroup<ArchiveRowWire>[]
   controller: Pick<ArchivePanelController, 'selectRow' | 'unarchive' | 'deleteOne' | 'actionFailure' | 'busy'>
   prefetch: DelayedPrefetch<ArchiveRowWire>
-  listRef: RefObject<HTMLDivElement>
+  listRef: RefObject<HTMLDivElement | null>
   /** 键盘契约（导航状态住档的装配线，窄档下钻时清单卸载也不丢 Esc 与焦点交还）。 */
   nav: TrashNav
   /** 当前活动行（选中优先，回落光标）：只在非多选态参与 `aria-selected`。 */
@@ -354,7 +354,7 @@ export interface ArchiveTabViewProps {
   readonly onSearchQuery: (next: string) => void
   readonly searchInputRef: SearchInputRef
   /** 面板壳持有的还原点：切档往返时视图会卸载，本地 ref 活不过去。 */
-  readonly searchRestoreRef: MutableRefObject<ArchiveSearchView | null>
+  readonly searchRestoreRef: RefObject<ArchiveSearchView | null>
   readonly t: Translate
 }
 

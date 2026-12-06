@@ -14,8 +14,9 @@
  * （本插件唯一一处用的是零延迟默认值）。**没有砍掉 `side`/`gap`**：定位数学是三行分支，
  * 留着才与官方同形。
  *
- * **与官方的一处差异**：官方把锚点自己的 `ref` 与它的 `ref` 合并后一起挂；这里要求锚点**不带
- * 自己的 ref**（本插件唯一的调用点是一个裸 `<span>`），所以直接挂。要合并再补。
+ * **与官方的一处差异**：官方把锚点自己的 `ref` 与它的 `ref` 合并后一起挂；这里 `cloneElement`
+ * 会直接覆写 `children` 的 `ref`，因此要求锚点**不带自己的 ref**（现有调用点为 `<span>` 与 `<button>`，
+ * 均未自带 `ref`）。以后若需传 `ref` 给锚点，再补 ref 合并。
  */
 import {
   Fragment,
@@ -135,7 +136,14 @@ export function Tooltip({ label, side = 'right', gap = 8, disabled = false, port
     onBlur?: (event: ReactFocusEvent) => void
   }
 
-  const anchorElement = cloneElement(children, {
+  /**
+   * 克隆锚点时追加的 props。`ref` 在 React 19 里是**普通 prop**：cloneElement 把它原样写进
+   * `element.props`（`react.development.js` 的 cloneElement 只跳过 `key` / `__self` / `__source`），
+   * 类型面却把它从 `Partial<unknown> & Attributes` 拿掉了。先落成具名变量（而不是对象字面量），
+   * 绕开「多余属性」检查；行为与两代一致。注意 `cloneElement` 会直接覆写锚点自带的 `ref`
+   * （要求锚点不自带 `ref`，见头注）。
+   */
+  const anchorProps = {
     ref: (element: HTMLElement | null) => {
       anchor.current = element
     },
@@ -161,7 +169,9 @@ export function Tooltip({ label, side = 'right', gap = 8, disabled = false, port
       inner.onBlur?.(event)
       withdraw()
     },
-  })
+  }
+
+  const anchorElement = cloneElement(children, anchorProps)
 
   const content =
     visible ? (

@@ -116,8 +116,8 @@ export interface PanelTab<Q, R, S, D extends RailDetailLike, C extends PanelTabC
   readonly nav: TrashNav
   readonly prefetch: DelayedPrefetch<R>
   readonly frame: DetailFrame<S, D>
-  readonly listRef: RefObject<HTMLDivElement>
-  readonly scrollRef: RefObject<HTMLDivElement>
+  readonly listRef: RefObject<HTMLDivElement | null>
+  readonly scrollRef: RefObject<HTMLDivElement | null>
   /** 盒子够宽且清单有行：两栏成立（空态/读失败不分栏）。 */
   readonly split: boolean
   /** 窄档下详情栏该不该在 DOM 里（宽档恒真）。 */

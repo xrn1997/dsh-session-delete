@@ -152,6 +152,7 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 拖放投放目标 / 拖放判定 / 状态机 | `src/client/panel/trash-entry.tsx` · `src/client/panel/trash-drop.ts` · `src/client/panel/drop-machine.ts` |
 | 清单 DOM / 键盘契约 / 顶层浮层名单 | `src/client/panel/session-list.tsx` · `src/client/panel/trash-nav.ts` · `src/client/ui/top-layer.ts` |
 | 浮层翻转与夹边数学（Tooltip / 拖放胶囊共用一份） | `src/client/ui/anchor-fit.ts` |
+| `inert` 跨代写法（React 18 / 19 共用） | `src/client/ui/inert.ts` 的 `inertProps` |
 | 详情壳（状态壳 / 信息表 / 计量行 / 分页工具栏）/ 详情读路 / 详情帧 / 子会话段 | `src/client/detail/session-detail.tsx` · `src/client/detail/use-detail-reader.ts` · `src/client/detail/use-detail-frame.ts` · `src/client/detail/subagent-section.tsx` |
 | 详情正文的块视图词汇（哪些块算过程内容 / 连续过程块怎么收组） | `src/client/detail/detail-blocks.ts` |
 | 详情正文的块渲染（用户 / 助手 / 折叠块）与工作步骤四档展开 | `src/client/detail/block-render.tsx` |

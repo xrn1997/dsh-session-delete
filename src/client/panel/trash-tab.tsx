@@ -4,7 +4,7 @@
  */
 import {
   useCallback, useEffect, useMemo, useRef, useState,
-  type MutableRefObject, type ReactElement,
+  type ReactElement, type RefObject,
 } from 'react'
 import { TRASH_DIR_LABEL, type SearchBodyHitWire, type SearchPreviewWire, type TrashEntryWire } from '../../shared/wire.js'
 import type { Translate } from '../core/copy.js'
@@ -127,7 +127,7 @@ export interface TrashTabViewProps {
   readonly onSearchQuery: (next: string) => void
   readonly searchInputRef: SearchInputRef
   /** 面板壳持有的还原点：切档往返时视图会卸载，本地 ref 活不过去。 */
-  readonly searchRestoreRef: MutableRefObject<TrashSearchView | null>
+  readonly searchRestoreRef: RefObject<TrashSearchView | null>
   readonly t: Translate
 }
 

@@ -142,7 +142,7 @@ describe('ArchiveList', () => {
     })
     const unarchive = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error('row unarchive boom'))
     const deleteOne = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error('row delete boom'))
-    const listRef: RefObject<HTMLDivElement> = { current: null }
+    const listRef: RefObject<HTMLDivElement | null> = { current: null }
     const nav: TrashNav = { activeDescendantId: null, tabStopId: null, onListKeyDown: vi.fn() }
     const prefetch: DelayedPrefetch<ArchiveRowWire> = { schedule: vi.fn(), cancel: vi.fn() }
 

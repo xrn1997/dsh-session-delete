@@ -6,7 +6,8 @@
  * 官方还有 `toolbar` 变体与 `className` 之外的转发面，这里不铺开。
  *
  * **转发 `ref`**：官方把 `ref` 交给原生按钮（"for focus management and overlay anchors"），
- * `Modal` 的初始焦点与外壳的对齐测量都吃这个。React 18 的 `forwardRef` 与官方实现同形。
+ * `Modal` 的初始焦点与外壳的对齐测量都吃这个。`forwardRef` 在宿主两代（18 / 19）里都能用
+ * ——19 把 `ref` 也算普通 prop，但 `forwardRef` 没有移除，官方实现同形。
  */
 import { forwardRef, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from 'react'
 import './styles.js'

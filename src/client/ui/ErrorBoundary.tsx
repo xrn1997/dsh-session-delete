@@ -2,7 +2,7 @@
  * 槽位条目的**错误边界**：单个贡献在渲染期抛错时只画一块本地化占位，不把宿主那一格打空，
  * 更不让整棵槽位树跟着白屏。原错与组件栈留给 `console.error`（诊断不吞）。
  *
- * 为什么是 class：React 18 里只有 class 的 `getDerivedStateFromError` / `componentDidCatch`
+ * 为什么是 class：宿主两代（18 / 19）里只有 class 的 `getDerivedStateFromError` / `componentDidCatch`
  * 能接住渲染期异常，函数组件 + hook 没有等价物。
  *
  * 边界只包**渲染期**：事件处理器 / 异步回调里的抛错不经过它，那些地方各自有失败面（`RemoteOutcome`、

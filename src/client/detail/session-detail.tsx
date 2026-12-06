@@ -13,6 +13,7 @@ import { renderBlock, VIEW_MODES, type ViewMode } from './block-render.js'
 import { spanText } from './detail-text.js'
 import { hasDialogue, isDisclosureBlock, threadItems } from './detail-blocks.js'
 import { QUIET_DANGER } from '../ui/recipe.js'
+import { inertProps } from '../ui/inert.js'
 import { IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconWarningOutlineRegular } from '../ui/icons.js'
 import { Button } from '../ui/Button.js'
 import { useDetailFramePager, type DetailFrameView } from './use-detail-frame.js'
@@ -269,7 +270,7 @@ export function SessionDetail<S, D extends SessionDetailWire>({
 
       {detail === undefined ? null : holding ? (
         // 保持期：正文按上一条画，但整块 inert + aria-busy，不能把 A 的分页读到 B 上。
-        <div data-dsh-session-delete="session-detail-hold-body" aria-busy="true" {...{ inert: '' }}>
+        <div data-dsh-session-delete="session-detail-hold-body" aria-busy="true" {...inertProps(true)}>
           {body}
         </div>
       ) : body}

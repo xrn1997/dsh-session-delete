@@ -61,7 +61,7 @@ function focusWithoutRing(element: HTMLElement): void {
 }
 
 /** Escape（最上层才生效）与 Tab 环绕；关闭时把焦点还给打开它的元素。 */
-function useModalLayer(dialog: RefObject<HTMLDivElement>, open: boolean, onClose: () => void): void {
+function useModalLayer(dialog: RefObject<HTMLDivElement | null>, open: boolean, onClose: () => void): void {
   const close = useRef(onClose)
   close.current = onClose
   useLayoutEffect(() => {

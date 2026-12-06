@@ -5,7 +5,7 @@
 // （`renderWide` / `renderNarrow`，替身见 support/observe-width.ts）。jsdom 没有真实布局，
 // `clientWidth` 恒 0 ⇒ 不装替身就是窄档，正好也是"读不到就当窄"那条默认。
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { fileSizeText } from '../../../src/client/ui/format.js'
 import { TrashPanel } from '../../../src/client/panel/trash-panel.js'
 import { UndoToast } from '../../../src/client/write/undo-toast.js'
@@ -23,6 +23,7 @@ import type { ArchiveDetailLike, PurgeResultLike, RemoteOutcome, TrashDetailLike
 import type { ArchiveListWire } from '../../../src/shared/wire.js'
 import type { ArchiveRowWire } from '../../../src/shared/wire.js'
 import { installWidthObserver, type WidthObserver } from '../support/observe-width.js'
+import { installBlockGeometry } from '../support/block-geometry.js'
 import { createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../support/fake-remote.js'
 import { failed, ok, outcomes, restoreOutcomes, trashRow } from '../support/outcomes.js'
 import { firePointer } from '../support/pointer.js'
@@ -358,6 +359,8 @@ describe('回收站面板 · 详情分页与折叠状态', () => {
   })
 
   it('详情带提问索引时右缘出提问轨：点已加载的那句高亮，点没加载的走补页再落位', async () => {
+    // 提问轨的当前句读位置：jsdom 没有布局，不装几何时"每一句都在视口顶之上"（见 support/block-geometry.ts）。
+    onTestFinished(installBlockGeometry())
     const tail: TrashDetailLike = {
       ...detailFixture,
       prompts: [
@@ -384,7 +387,7 @@ describe('回收站面板 · 详情分页与折叠状态', () => {
     const rail = container.querySelector<HTMLElement>('nav.sd-prompt-rail')
     expect(rail?.style.right).toContain('calc(100% - ')
 
-    // 已加载的那句：不发请求，直接落位（只对齐、不画落地框；jsdom 没有 scrollIntoView）。
+    // 已加载的那句：不发请求，直接落位（只对齐、不画落地框）。
     fireEvent.click(marks[0] as Element)
     expect(deps.detail).toHaveBeenCalledTimes(1)
     expect(marks[0]).toHaveAttribute('aria-current', 'true')
@@ -395,6 +398,15 @@ describe('回收站面板 · 详情分页与折叠状态', () => {
       expect(marks[1]).toHaveAttribute('aria-current', 'true')
     })
     expect(deps.detail).toHaveBeenLastCalledWith('a', 2)
+
+    // 再点回已加载的那句：补页后目标前面已有块（DOM 序在它之前的块要被认成「已滚过」，
+    // 见 support/block-geometry.ts 的按序记账——一律放下面的旧账会在这一步静默丢高亮）。
+    fireEvent.click(marks[0] as Element)
+    await waitFor(() => {
+      expect(marks[0]).toHaveAttribute('aria-current', 'true')
+    })
+    expect(marks[1]).not.toHaveAttribute('aria-current', 'true')
+    expect(deps.detail).toHaveBeenCalledTimes(2)
   })
 
   it('窄档未下钻不画提问轨；下钻后随详情挂上，退回清单再收掉', async () => {

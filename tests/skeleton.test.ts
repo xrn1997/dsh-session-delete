@@ -188,6 +188,14 @@ describe('宿主要求声明与浏览器半声明', () => {
     for (const status of Object.values(releases)) expect(status).toBe('compatible')
   })
 
+  // 声明面不收 alpha：就算真机跑过 alpha 代次，也不进账本、不进 README 名单——提前适配只为
+  // 「用户装了 alpha，插件照样能用」（engines.dsh 照盖 alpha），正式声明等 rc 落账。
+  it('真机账本不声明 alpha 代次（实测过也不进名单）', () => {
+    for (const generation of Object.keys(manifest.xrn1997.dshReleases)) {
+      expect(generation, `${generation} 是 alpha 代次，不声明适配`).not.toContain('alpha')
+    }
+  })
+
   // **包形不变式**（官方 `reference/cookbook/adding-a-package` 逐字：`main: "lib/index.js"`、
   // `types: "lib/types/index.d.ts"`、`exports["."].types: "./lib/types/index.d.ts"`、
   // `exports["."].default: "./lib/index.js"`，并且**不发布** `src`、声明映射、JS map、陈旧的根声明文件）。
@@ -230,10 +238,44 @@ describe('宿主要求声明与浏览器半声明', () => {
 
   // 官方那条"peer 与 dev **同范围**、每条 dsh 对等依赖都在 devDependencies 里镜像"要防的是这一件事：
   // 声明的地板是 4.0.2、编译时装的是 4.0.4 ⇒ 那个地板从没被编译过，却写进了契约。
-  it('每条 peer 若在 devDependencies 里镜像，范围必须逐字相同', () => {
+  //
+  // React 家族只在**区间包含**这一层放宽：宿主窗口跨 React 18 / 19 两代（0.2.3-alpha.2 起 Web 与桌面
+  // 外壳换成 19），peer 声明的是"宿主平台表交来的那份 React 可以落在哪几代"，dev 只能装一代——最新
+  // 那代（19），18 那一支由真机名单背书（名单里 0.2.0-rc.2 … 0.2.2-rc.5 全是 React 18）。
+  it('每条 peer 若在 devDependencies 里镜像，dev 区间必须是 peer 区间的子集', () => {
     for (const [dep, range] of Object.entries(manifest.peerDependencies)) {
-      if (dep in manifest.devDependencies) expect(manifest.devDependencies[dep], dep).toBe(range)
+      const dev = manifest.devDependencies[dep]
+      if (dev === undefined) continue
+      expect(
+        semver.subset(dev, range),
+        `${dep} 的 dev 区间必须落在 peer 窗口内`,
+      ).toBe(true)
     }
+  })
+
+  // 这条钉的是"提前适配"本身：宿主的 Web / 桌面外壳已换 React 19（换代点的事实见
+  // docs/development.md 的「宿主换代复核」），而窗口里的老代次仍是 18——两代都算支持面，
+  // 编译面（dev 运行时与 types）跟最新那代走。删了它，把 peer 收窄回单边不会红。
+  // 19 那半的宿主背书不在这里钉：窗口靠区间照盖 alpha（提前适配只为装了 alpha 的用户能用，
+  // 不是适配声明），正式声明等 rc——rc 实测进真机名单后由「窗口盖住全部真机代次」那条接管
+  //（ADR-0080 决定 4）。
+  it('React 家族：peer 同时收 18 / 19 两代，编译面跟 19', () => {
+    for (const dep of ['react', 'react-dom'] as const) {
+      const range = manifest.peerDependencies[dep]
+      if (range === undefined) throw new Error(`${dep} 必须是 peer`)
+      expect(semver.satisfies('18.3.1', range, { includePrerelease: true }), dep).toBe(true)
+      expect(semver.satisfies('19.3.1', range, { includePrerelease: true }), dep).toBe(true)
+      // dev 装的运行时也必须是 19 那一代：只钉 types 时把运行时降回 18 仍然全绿，
+      // 套件却开始在 18 上跑——正是上面「声明的地板从没被编译过」那条要防的漂移。
+      const dev = manifest.devDependencies[dep]
+      if (dev === undefined) throw new Error(`${dep} 必须在 devDependencies 里镜像`)
+      expect(
+        semver.minVersion(dev)?.major,
+        `${dep} 的 dev 运行时必须装 19 那一代`,
+      ).toBe(19)
+    }
+    expect(manifest.devDependencies['@types/react']).toMatch(/^~19\./)
+    expect(manifest.devDependencies['@types/react-dom']).toMatch(/^~19\./)
   })
 
   it('两条半产物的入口在 manifest 里声明齐全', () => {
