@@ -1,5 +1,5 @@
 /**
- * 逐条 `/apply` 的写入链一个家：座位只拥有「这次是谁在写、交哪些材质、闸在哪」，六个座位共用同一条
+ * 逐条 `/apply` 的写入链一个家：座位只拥有「这次是谁在写、交哪些材质、闸在哪」，七个座位共用同一条
  * 生命周期与**按 action 的收尾顺序**（收尾一个家是 ADR-0013，闸面是 ADR-0056）。面板重读与清空回收站
  * 的收尾住 `use-trash-query.ts`。闸包住整趟：给了 `gate` 就把 apply → settle → refresh 一起包进去——
  * refresh 落在闸外时旧清单还在屏上，同一个动作能被再点一次；被挡回的那趟什么都不落地，交回 blocked。
@@ -110,6 +110,23 @@ export async function deleteSessionsFromBatch(
     failureSink,
   })
   return outcome.kind === 'blocked' ? outcome : { kind: 'ran', value: outcome.value.failures }
+}
+
+/** 维护卡「按条件移入回收站」的批量座位：与批量移入共用同一条写链与 settlement（`afterDelete` /
+ *  清册失效 / 逐条失败表），但**不发布撤销横幅**——维护卡是跨块的收敛执行，结果由它自己的结果块收敛；
+ *  也不接面板闸：维护卡用自己的在飞状态挡重入。 */
+export async function moveSessionsFromMaintenance(
+  deps: OneShotDeps,
+  ids: readonly string[],
+  refresh?: (outcome: WriteOutcome<'delete'>) => void | Promise<void>,
+): Promise<WriteOutcome<'delete'>> {
+  return await runWrite({
+    deps,
+    action: 'delete',
+    ids,
+    presentation: { invalidate: invalidateTrash },
+    refresh,
+  })
 }
 
 /** 外部恢复座位：闸在调用方，座位不传（双套会让外层 busy 提前落）；多条失败横幅要说清条数与去重

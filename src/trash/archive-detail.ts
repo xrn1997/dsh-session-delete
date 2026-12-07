@@ -16,7 +16,7 @@ import type { SessionRecord } from '../log/session-log.js'
 import type { CorpusEvent, CorpusLogRead } from '../ports/host-port.js'
 import { bareSessionId } from '../domain/closure.js'
 import { createDetailFold, type DetailLimits } from './detail.js'
-import { projectRowFacts, readRowSurfaces, sizeTotalsForIds } from './session-rows.js'
+import { activityOf, cachedRowToFact, projectRowFacts, readRowSurfaces, sizeTotalsForIds, type SessionRowFact } from './session-rows.js'
 import { displayedSubagentCount, summarizeSubagents } from './subagent-summary.js'
 import { verbError, type VerbError } from '../errors.js'
 
@@ -123,20 +123,53 @@ async function readArchiveSubagents(
   const kids = members.value[sessionId] ?? []
   if (kids.length === 0) return undefined
 
-  // 条数闸先落：只对**显示的**孩子付逐行读与归档态读，显示外的一条逐行读都不发（条数闸判据住 `subagent-summary.ts`）。
+  // 条数闸先落：只对**显示的**孩子付归档态读，显示外不付逐行读（条数闸判据住 `subagent-summary.ts`）。
   const displayed = kids.slice(0, displayedSubagentCount(kids.length, limits?.subagents))
-  // 与归档清单同一份读面，只换两条策略：大小读失败**不许**坏正文（`absent` ⇒ 逐行缺大小）；子会话没有创建时间可回落 ⇒ 读不到提问时间就整格缺席。
-  const surfaces = await readRowSurfaces(deps, displayed.map((kid) => kid.sessionId), { sizeFailure: 'absent' })
-  const facts = await projectRowFacts(deps, surfaces, displayed.map((kid) => ({
-    sessionId: kid.sessionId,
-    wantsLabel: true,
-  })))
+  const cached = await deps.host.cachedSessionRows(kids.map((kid) => kid.sessionId), { sizeFailure: 'absent' })
+  let facts: readonly SessionRowFact[]
+  let totals: { readonly totalBytes: number; readonly missingSizeCount: number }
+  if (cached.status === 'ready') {
+    const byId = new Map(cached.rows.map((row) => [row.sessionId, row]))
+    facts = displayed.map((kid): SessionRowFact => {
+      const hit = byId.get(kid.sessionId)
+      if (hit === undefined) return { sessionId: kid.sessionId, title: '' }
+      const fact = cachedRowToFact(hit)
+      // 子会话没有「创建时间」可回落（旧口径）：只认 lastPromptAt 的提问时间。不能按
+      // `cachedRowToFact` 的 max 来源判——createdAt 更大时 max 的来源会变成 created，
+      // 把真实存在的提问时间一起丢掉。缓存与回退两条路径因此同形。
+      const promptAt = activityOf(hit.lastPromptAt, undefined)
+      return {
+        sessionId: fact.sessionId,
+        title: fact.title,
+        ...(fact.label === undefined ? {} : { label: fact.label }),
+        ...(promptAt.updatedAt === undefined
+          ? {}
+          : { updatedAt: promptAt.updatedAt, updatedAtSource: 'prompt' as const }),
+        ...(fact.sizeBytes === undefined ? {} : { sizeBytes: fact.sizeBytes }),
+      }
+    })
+    let totalBytes = 0
+    let missingSizeCount = 0
+    for (const kid of kids) {
+      const sizeBytes = byId.get(kid.sessionId)?.sizeBytes
+      if (sizeBytes === undefined) missingSizeCount += 1
+      else totalBytes += sizeBytes
+    }
+    totals = { totalBytes, missingSizeCount }
+  } else {
+    // 与归档清单同一份读面，只换两条策略：大小读失败**不许**坏正文（`absent` ⇒ 逐行缺大小）；子会话没有创建时间可回落 ⇒ 读不到提问时间就整格缺席。
+    const surfaces = await readRowSurfaces(deps, displayed.map((kid) => kid.sessionId), { sizeFailure: 'absent' })
+    facts = await projectRowFacts(deps, surfaces, displayed.map((kid) => ({
+      sessionId: kid.sessionId,
+      wantsLabel: true,
+    })))
+    // 摘要条报的是**全部**孩子的合计，不是已列前 N 条的和（ADR-0055）；超闸只报总数，不静默截断。
+    // 这三条判据（显示条数之外）归 `subagent-summary.ts`：这里只交合计 / 缺席计数。
+    totals = sizeTotalsForIds(kids.map((kid) => kid.sessionId), surfaces.sizes)
+  }
   // 孩子自己的归档态：**不**拿「在不在归档清单里」推（清单是交集投影、会缺席）——认宿主归档集这条权威判据（`isArchived`，id 原样）。
   // 这一格读不出就整段不画（与闭包同一条「读不出不画」策略），不拿 false 冒充「未归档」。
   const archived = await Promise.all(displayed.map((kid) => deps.host.isArchived(kid.sessionId)))
-  // 摘要条报的是**全部**孩子的合计，不是已列前 N 条的和（ADR-0055）；超闸只报总数，不静默截断。
-  // 这三条判据（显示条数之外）归 `subagent-summary.ts`：这里只交合计 / 缺席计数。
-  const totals = sizeTotalsForIds(kids.map((kid) => kid.sessionId), surfaces.sizes)
   const summary = summarizeSubagents({
     count: kids.length,
     limit: limits?.subagents,

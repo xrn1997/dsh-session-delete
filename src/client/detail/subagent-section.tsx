@@ -4,7 +4,7 @@
  */
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { agoText, type Translate } from '../core/copy.js'
-import { preferredNameOf } from '../widgets/trash-view.js'
+import { preferredNameOf } from '../../shared/display-name.js'
 import { fileSizeText } from '../ui/format.js'
 import { intentPrefetchHandlers, useDelayedPrefetch } from '../core/use-prefetch.js'
 import {

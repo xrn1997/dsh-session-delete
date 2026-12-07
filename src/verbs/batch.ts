@@ -11,13 +11,15 @@
 import { toRemoteFailure } from '../remote/map-error.js'
 import { bareSessionId } from '../domain/closure.js'
 import type { GroupClaim } from '../trash/groups.js'
-import { ATTACHMENT_SKIPPED_SEPARATOR, FAILURE_DETAILS_ATTACHMENTS_KEY, isApplyOutcomeOf, type ApplyAction, type ApplyOutcome, type ApplyValueByAction, type AttachmentCleanupWire } from '../shared/wire.js'
+import { ATTACHMENT_SKIPPED_SEPARATOR, FAILURE_DETAILS_ATTACHMENTS_KEY, TRASH_DIR_NAME, isApplyOutcomeOf, type ApplyAction, type ApplyOutcome, type ApplyValueByAction, type AttachmentCleanupWire } from '../shared/wire.js'
 import type { CoreDeps, DeleteDeps, DeleteSessionDeps, RemovalDeps } from '../deps.js'
+import { preferredNameOf } from '../shared/display-name.js'
 import { parseEntryId, sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
 import { mapLimit } from '../trash/session-rows.js'
 import { planBatchImageAttachmentRemoval, unreadableCandidatesReason, unreadableObjectsReason, type BatchAttachmentGroup, type BatchAttachmentPlan } from '../trash/attachments.js'
 import { createEntryCarried, createSessionCarried, preAdjudicateSession } from './batch-carried.js'
-import { deleteSession } from './delete-session.js'
+import { deleteSession, type DeleteSessionPrefetch } from './delete-session.js'
+import type { BatchSessionSnapshot, SubagentMember } from '../ports/host-port.js'
 import { trashEmpty, verbError } from '../errors.js'
 import { loadOrphanGroups, planOrphanGroup, runOrphanGroup, type OrphanGroup } from './orphan-subagents.js'
 import {
@@ -26,6 +28,7 @@ import {
   manifestSessionIds,
   planTrashRemoval,
   plannedAttachmentDirs,
+  strandedMembersFrom,
   type AttachmentTailResult,
   type RemovalPlan,
   type RemovalStats,
@@ -174,10 +177,11 @@ function entryReceipts(
   })
 }
 
-/** 批级一次实况读的产物：预测搬走组（预裁决表吃）+ 语料闭包（波次 1 的组判据吃）。 */
+/** 批级一次实况读的产物：预测搬走组（预裁决表吃）+ 语料闭包（波次 1 的组判据吃）+ 复用给单条删除的子会话表。 */
 interface SessionGroupScan {
   readonly moved: ReadonlyMap<string, readonly string[]>
   readonly raw: ReadonlyMap<string, readonly string[]>
+  readonly kidsByParent?: ReadonlyMap<string, readonly SubagentMember[]>
 }
 
 /** 批级实况读缺席（语料看不见 / 真读失败）时的组判据：人人同一个键 ⇒ 整批退成一条组（串行）。 */
@@ -188,38 +192,29 @@ const SERIAL_CHAIN_KEY = '批级实况读缺席'
 const PRESENCE_PROBE_CONCURRENCY = 8
 
 /**
- * 批开始**一次** `subagentMembersOf`（它本来就是批量口）+ 盘上在场预测组：预测「这条跑起来会一起搬走谁」。
+ * 已读到的后代表 → 盘上在场预测组：预测「这条跑起来会一起搬走谁」。
  * `moved` = 自己 + 盘上在场的孩子（会被一起搬走的成员）；`raw` = 去重前的语料闭包（**含盘上缺席的孩子**）
  * ——执行期才出现的子目录也在同一组里，同组必须串行，双搬红线不许赌预测对。
- * **预判只管调度**：真搬走谁以动词自己的实况读为准（动词 interface 不动、仍自己读实况），第二波按
- * `movedSessionIds` 裁决。语料缺席 / 真读失败不整批炸（逐条失败不传染），也不拿不成立的预测排并发：
- * 退回**人人同组的串行批**——预测没了，串行兜住不双搬，语义与单条依次执行一格不动；读失败照旧由各自动词
- * 在自己那条里再问一遍、折进自己的信封。
+ * **预判只管调度**：成员枚举以批级语料读那一刻为准（ADR-0083），批读之后新出现的子会话留给 `GET /orphans`；
+ * 第二波按 `movedSessionIds` 裁决。盘上在场探测只为调度服务：探测本身出错按「在场」收（宁可多算进预测组，
+ * 第二波按实况裁决兜底）；全批一趟有界并发（`PRESENCE_PROBE_CONCURRENCY`），结果按 index 落位（`mapLimit`）。
  */
-async function scanSessionGroups(deps: CoreDeps, wanted: readonly string[]): Promise<SessionGroupScan> {
-  const serial = (): SessionGroupScan => ({
-    moved: new Map(wanted.map((id) => [id, [id] as readonly string[]])),
-    raw: new Map(wanted.map((id) => [id, [SERIAL_CHAIN_KEY] as readonly string[]])),
-  })
-  let read: Awaited<ReturnType<CoreDeps['host']['subagentMembersOf']>>
-  try {
-    read = await deps.host.subagentMembersOf(wanted)
-  } catch {
-    return serial()
-  }
-  // 语料看不见：动词也只会删父（写侧只许降级），预测同样只认自己；实况可能与预测不符 ⇒ 串行兜底。
-  if (!read.available) return serial()
+async function scanGroupsWith(
+  deps: CoreDeps,
+  wanted: readonly string[],
+  kidsOf: (id: string) => readonly SubagentMember[],
+): Promise<SessionGroupScan> {
   const moved = new Map<string, string[]>()
   const raw = new Map<string, readonly string[]>()
+  const kidsByParent = new Map<string, readonly SubagentMember[]>()
   for (const id of wanted) {
-    const kids = read.value[id] ?? []
+    const kids = kidsOf(id)
+    kidsByParent.set(id, kids)
     raw.set(id, [id, ...kids.map((kid) => kid.sessionId)])
     moved.set(id, [id])
   }
-  // 盘上在场探测只为预测服务：探测本身出错按「在场」收（宁可多算进预测组，第二波按实况裁决兜底）。
-  // 探测全批一趟有界并发（`PRESENCE_PROBE_CONCURRENCY`），不逐 kid 串行放大预读；结果按 index 落位（`mapLimit`）。
   const probes = await mapLimit(
-    wanted.flatMap((id) => (read.value[id] ?? []).map((kid) => ({ id, kid }))),
+    wanted.flatMap((id) => kidsOf(id).map((kid) => ({ id, kid }))),
     PRESENCE_PROBE_CONCURRENCY,
     async ({ id, kid }) => {
       try {
@@ -236,16 +231,83 @@ async function scanSessionGroups(deps: CoreDeps, wanted: readonly string[]): Pro
   for (const probe of probes) {
     if (probe.present) moved.get(probe.id)?.push(probe.sessionId)
   }
-  return { moved, raw }
+  return { moved, raw, kidsByParent }
+}
+
+/**
+ * 批开始**一次** `subagentMembersOf`（它本来就是批量口）+ 盘上在场预测组。语料缺席 / 真读失败不整批炸
+ * （逐条失败不传染），也不拿不成立的预测排并发：退回**人人同组的串行批**——预测没了，串行兜住不双搬，
+ * 语义与单条依次执行一格不动；读失败照旧由各自动词在自己那条里再问一遍、折进自己的信封。
+ */
+async function scanSessionGroups(deps: CoreDeps, wanted: readonly string[]): Promise<SessionGroupScan> {
+  const serial = (): SessionGroupScan => ({
+    moved: new Map(wanted.map((id) => [id, [id] as readonly string[]])),
+    raw: new Map(wanted.map((id) => [id, [SERIAL_CHAIN_KEY] as readonly string[]])),
+  })
+  let read: Awaited<ReturnType<CoreDeps['host']['subagentMembersOf']>>
+  try {
+    read = await deps.host.subagentMembersOf(wanted)
+  } catch {
+    return serial()
+  }
+  // 语料看不见：动词也只会删父（写侧只许降级），预测同样只认自己；实况可能与预测不符 ⇒ 串行兜底。
+  if (!read.available) return serial()
+  return await scanGroupsWith(deps, wanted, (id) => read.value[id] ?? [])
+}
+
+/** 批级快照路径：后代闭包与预取行来自同一次语料采集（`batchSessionSnapshot`），不再另发 `subagentMembersOf`。 */
+async function scanSessionGroupsFromSnapshot(
+  deps: CoreDeps,
+  wanted: readonly string[],
+  snapshot: BatchSessionSnapshot,
+): Promise<SessionGroupScan> {
+  return await scanGroupsWith(deps, wanted, (id) => snapshot.members[id] ?? [])
 }
 
 async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[]): Promise<ApplyOutcome[]> {
   const wanted = unique(ids)
+  // 多条：批级一次语料快照同时给预裁决闭包与行预取（不再先扫 `subagentMembersOf` 再扫缓存投影）；
+  // 单条不付批级快照，仍只问一次 `subagentMembersOf`。
+  let scan: SessionGroupScan
+  let prefetchedRows: ReadonlyMap<string, { readonly projectDir: string; readonly title: string }> | undefined
+  if (wanted.length > 1) {
+    let snapshot: BatchSessionSnapshot | undefined
+    try {
+      const read = await deps.host.batchSessionSnapshot(wanted)
+      if (read.status === 'ready') snapshot = read.snapshot
+    } catch {
+      // 批级快照读不出只退回逐类读取，不阻断批量移入回收站。
+    }
+    if (snapshot === undefined) {
+      scan = await scanSessionGroups(deps, wanted)
+    } else {
+      scan = await scanSessionGroupsFromSnapshot(deps, wanted, snapshot)
+      prefetchedRows = new Map([...snapshot.rows].map(([id, row]) => [
+        id,
+        { projectDir: row.projectDir, title: preferredNameOf(row) },
+      ]))
+    }
+  } else {
+    scan = await scanSessionGroups(deps, wanted)
+  }
   // 预裁决（输入序）：carried 挂不挂先落表（预判只管调度），实况为准在动词与第二波。
-  const scan = await scanSessionGroups(deps, wanted)
   const table = preAdjudicateSession(wanted, scan.moved)
   // 同批父先被删时孩子跟着父一起搬走，后到的孩子 id 是一次幂等 no-op；名单由动词结果长出（这次真的搬走的整组），删完不再读清册。
   const carried = createSessionCarried()
+  // 批内共享的回收站根建目录闸：并发条目共享同一次尝试，成功一直复用；失败清掉在飞快照，下一条会再试
+  // （逐条 journal 的失败语义不变）。
+  let trashRootAttempt: Promise<void> | undefined
+  const ensureTrashRoot = async (): Promise<void> => {
+    if (trashRootAttempt !== undefined) return await trashRootAttempt
+    const attempt = deps.fs.ensureDir(`${deps.home}/${TRASH_DIR_NAME}`)
+    trashRootAttempt = attempt
+    try {
+      await attempt
+    } catch (error) {
+      if (trashRootAttempt === attempt) trashRootAttempt = undefined
+      throw error
+    }
+  }
   const run = deleteSession(deps)
   const slots = new Map<number, EntrySlot>()
   const settle = async (index: number, id: string) => {
@@ -255,7 +317,16 @@ async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[]): Pro
         slots.set(index, { kind: 'carried' })
         return
       }
-      const { entry, movedSessionIds } = await run(id)
+      // 批级语料读的 kids 是批内成员枚举的权威（ADR-0083）：单条也直接交预取，动词只在预取缺席时自己读；
+      // 批读之后新出现的子会话不在本次搬迁范围，留给 `GET /orphans`。
+      const kids = scan.kidsByParent?.get(id)
+      const cachedRow = prefetchedRows?.get(id)
+      const prefetched: DeleteSessionPrefetch = {
+        ensureTrashRoot,
+        ...(kids === undefined ? {} : { kids }),
+        ...(cachedRow === undefined ? {} : { projectDir: cachedRow.projectDir, title: cachedRow.title }),
+      }
+      const { entry, movedSessionIds } = await run(id, prefetched)
       for (const movedId of movedSessionIds) carried.take(movedId)
       slots.set(index, { kind: 'done', entry, sessionIds: [] })
     } catch (error) {
@@ -468,6 +539,40 @@ export async function runPurgeBatch(
     slots.set(index, slot)
     writeProgress.advance()
   }
+  // 批首一次问全部 fresh 组的盘上后代：逐组计划不再各扫一遍语料（100 条 = 1 趟而不是 100 趟）。
+  // 读失败 / 缺席退回逐组权威读（各自把失败折进自己的信封）；第二波重规划**不复用**这份读数——
+  // 实况只在计划那一刻成立，补跑必须按执行后的语料重读（ADR-0070 决定 3）。
+  const freshParents: string[] = []
+  const seenParents = new Set<string>()
+  for (const claim of claims) {
+    if (claim.verdict !== 'fresh') continue
+    for (const row of claim.group) {
+      if (seenParents.has(row.sessionId)) continue
+      seenParents.add(row.sessionId)
+      freshParents.push(row.sessionId)
+    }
+  }
+  let batchMembers: Record<string, readonly SubagentMember[]> | undefined
+  /** 批级读**成功但语料看不见**：逐组读也只会得到空成员（写侧只删父），不再各问一次。真读失败仍回退逐组。 */
+  let corpusMissing = false
+  if (freshParents.length > 0) {
+    try {
+      const read = await deps.host.subagentMembersOf(freshParents)
+      if (read.available) batchMembers = read.value
+      else corpusMissing = true
+    } catch {
+      // 与逐组读同口径：这一趟读不出不整批炸，各组的计划会自己再问一次。
+    }
+  }
+  /** 本组在批级读里的候选：每个父都必须出现在键集里才敢复用（未预读的组回退逐组读，不拿空表冒充）。 */
+  const candidatesFor = (group: readonly TrashEntry[]): readonly SubagentMember[] | undefined => {
+    if (corpusMissing) return []
+    const read = batchMembers
+    if (read === undefined) return undefined
+    const ids = group.map((row) => row.sessionId)
+    if (!ids.every((id) => Object.hasOwn(read, id))) return undefined
+    return strandedMembersFrom(read, manifestIds, ids)
+  }
   const prepared: Array<{ readonly index: number; readonly id: string; readonly plan: RemovalPlan }> = []
   for (const [index, claim] of claims.entries()) {
     if (claim.verdict === 'absent') {
@@ -477,7 +582,11 @@ export async function runPurgeBatch(
     }
     if (claim.verdict === 'carried') continue // 挂起：第二波按实况裁决
     try {
-      prepared.push({ index, id: claim.id, plan: await planTrashRemoval(deps, rows, claim.group, manifestIds) })
+      prepared.push({
+        index,
+        id: claim.id,
+        plan: await planTrashRemoval(deps, rows, claim.group, manifestIds, candidatesFor(claim.group)),
+      })
     } catch (error) {
       // 计划是执行前的第一道闸：闸拒了也只折进这一条（活体准入 `live` 就从这里出来），下一条照常。
       closeSlot(index, { kind: 'failed', error })

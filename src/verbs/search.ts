@@ -17,6 +17,7 @@
  * 只写一遍（{@link runPagedSearch}），档差异由 {@link SearchSource} 的七格适配器注入。
  */
 import { trashDirOf, type TrashEntry } from '../trash/entry.js'
+import { preferredNameOf } from '../shared/display-name.js'
 import { pickSessionLog, readWholeSessionLog, walkSessionLog } from '../log/session-log.js'
 import { rootIdOf, visibleGroups } from '../trash/groups.js'
 import { createMessageExtractor } from '../trash/search-corpus.js'
@@ -187,6 +188,14 @@ interface ArchiveCell {
  *  「没有这条命中」——归档检索的标题区与正文区一样，读不出就是读不出。 */
 async function archiveCellsOf(deps: CoreDeps, withTitles: boolean): Promise<ArchiveCell[]> {
   const archived = await deps.host.archivedSessionIds()
+  const cached = await deps.host.cachedSessionRows(archived, { sizeFailure: 'absent' })
+  if (cached.status === 'corpus-missing') throw verbError('io', '归档语料不可见，检索无法进行')
+  if (cached.status === 'ready') {
+    return cached.rows.map((row) => ({
+      sessionId: row.sessionId,
+      title: !withTitles ? '' : preferredNameOf(row),
+    }))
+  }
   const corpus = await deps.host.listSessions()
   if (!corpus.available) throw verbError('io', '归档语料不可见，检索无法进行')
   const archivedSet = new Set(archived)
@@ -202,9 +211,9 @@ async function archiveCellsOf(deps: CoreDeps, withTitles: boolean): Promise<Arch
   return await mapLimit(identities, ROW_READ_CONCURRENCY, async (identity) => {
     const logTitle = titles.value.get(identity.sessionId) ?? ''
     if (!identity.subagent) return { sessionId: identity.sessionId, title: logTitle }
-    // 子代理的显示名是 label；空 label 才回落日志标题（与 `displayNameOf` 同序）。
+    // 子代理的显示名是 label；空 label 才回落日志标题（与 Node 半的显示名同序，ADR-0058）。
     const label = await deps.host.labelOf(identity.sessionId)
-    return { sessionId: identity.sessionId, title: label === '' ? logTitle : label }
+    return { sessionId: identity.sessionId, title: preferredNameOf({ label, title: logTitle }) }
   })
 }
 

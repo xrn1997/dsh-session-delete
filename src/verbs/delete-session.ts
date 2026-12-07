@@ -6,6 +6,7 @@ import { attempt, createJournal, stepUndo, type Journal, type JournalStep } from
 import { assertNoLive } from './live-admission.js'
 import { withPresenceTail } from './member-presence.js'
 import type { PresenceCapability } from '../ports/presence-port.js'
+import type { SubagentMember } from '../ports/host-port.js'
 import { moveDirectoryWithRetry } from './move-directory.js'
 import { moveGroup } from './move-group.js'
 import { writeProgress } from './write-progress.js'
@@ -14,6 +15,16 @@ export interface DeleteResult {
   readonly entry: TrashEntry
   /** 这一次真的搬进回收站的成员（父 + 盘上存在的孩子）；批量层用它建同批已带走集。 */
   readonly movedSessionIds: readonly string[]
+}
+
+/** 批量移入回收站传入的批级预取读数：存在时跳过逐条重复问宿主，不影响准入与回滚语义。
+ *  `kids` 是批级语料读的成员枚举结果；批读之后才出现的子会话不在预取里，留给 `GET /orphans`（ADR-0083）。 */
+export interface DeleteSessionPrefetch {
+  readonly kids?: readonly SubagentMember[]
+  readonly projectDir?: string
+  readonly title?: string
+  /** 批内共享的回收站根建目录闸：第一次真建、之后空转；失败不缓存（下一条会再试）。 */
+  readonly ensureTrashRoot?: () => Promise<void>
 }
 
 /** 组里的一个成员（父自己也是一个成员）。 */
@@ -37,12 +48,20 @@ interface Member {
  */
 export function deleteSession(deps: DeleteSessionDeps) {
   const presence = deps.presence
-  return async function deleteSession(sessionId: string): Promise<DeleteResult> {
-    // 语料看不见（`available: false`）⇒ 只删父：写侧只许降级，盘上残留留给 `GET /orphans` 兜底。
-    const read = await deps.host.subagentMembersOf([sessionId])
-    const kids = read.available ? (read.value[sessionId] ?? []) : []
+  return async function deleteSession(
+    sessionId: string,
+    prefetched?: DeleteSessionPrefetch,
+  ): Promise<DeleteResult> {
+    let kids: readonly SubagentMember[]
+    if (prefetched?.kids !== undefined) {
+      kids = prefetched.kids
+    } else {
+      // 语料看不见（`available: false`）⇒ 只删父：写侧只许降级，盘上残留留给 `GET /orphans` 兜底。
+      const read = await deps.host.subagentMembersOf([sessionId])
+      kids = read.available ? (read.value[sessionId] ?? []) : []
+    }
 
-    const parentProjectDir = await deps.host.projectDirOf(sessionId)
+    const parentProjectDir = prefetched?.projectDir ?? await deps.host.projectDirOf(sessionId)
     if (parentProjectDir === undefined) throw verbError('not-found', `宿主的持久化里没有这个会话：${sessionId}`)
 
     // ① 准入：父与孩子逐个查活体（判据与原文住 `verbs/live-admission.ts`）；查的是宿主报的全部孩子，
@@ -75,7 +94,10 @@ export function deleteSession(deps: DeleteSessionDeps) {
         // 根的第一拍复查整组（还没轮到搬的孩子也在名单里，这是提前闸）；跟随者只复查自己——
         // 根搬完后孩子还在盘上，轮到它时再查一次就够。
         const recheckIds = rootResult === undefined ? groupIds : [member.sessionId]
-        const move = await memberMove(deps, presence, member, deletedAt, parentEntryId, recheckIds)
+        const prefetchedTitle = rootResult === undefined ? prefetched?.title : undefined
+        const move = await memberMove(
+          deps, presence, member, deletedAt, parentEntryId, recheckIds, prefetchedTitle, prefetched?.ensureTrashRoot,
+        )
         return { journal: move.journal, result: move.entry }
       },
     })
@@ -100,6 +122,8 @@ async function memberMove(
   deletedAt: number,
   parentEntryId: string | undefined,
   recheckIds: readonly string[],
+  prefetchedTitle?: string,
+  ensureTrashRoot?: () => Promise<void>,
 ): Promise<{ entry: TrashEntry; journal: Journal }> {
   const { sessionId, projectDir } = member
   const workspaceId = await deps.host.workspaceOf(sessionId)
@@ -126,7 +150,7 @@ async function memberMove(
       run: async () => {
         // 步骤 tick（只加观测，下同）：量现场。
         writeProgress.step('measuring')
-        entry.title = await deps.host.titleOf(sessionId)
+        entry.title = prefetchedTitle ?? await deps.host.titleOf(sessionId)
         entry.sizeBytes = await deps.fs.sizeOfDir(sessionDir)
         // 第一笔写之前的复查（ADR-0027 的同一纪律）：查完到搬目录之间可能被 resume 起来；
         // 这里不通过就整组回滚，不替用户终止活体。
@@ -152,7 +176,9 @@ async function memberMove(
       undoOnFailure: true,
       run: async () => {
         writeProgress.step('moving')
-        await deps.fs.ensureDir(`${deps.home}/${TRASH_DIR_NAME}`)
+        await (ensureTrashRoot === undefined
+          ? deps.fs.ensureDir(`${deps.home}/${TRASH_DIR_NAME}`)
+          : ensureTrashRoot())
         await moveDirectoryWithRetry(deps.fs.rename, sessionDir, trashDir)
         moved = true
         try {

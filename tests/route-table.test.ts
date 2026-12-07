@@ -91,6 +91,7 @@ describe('路由表 · 段名表逐行', () => {
         || segment === ROUTES.config.path || segment === ROUTES.archiveDetail.path
         || segment === ROUTES.search.path || segment === ROUTES.archiveSearch.path
         || segment === ROUTES.searchPreview.path || segment === ROUTES.archiveSearchPreview.path
+        || segment === ROUTES.filterPreview.path
       expect(`${segment}:${routeOf(segment)?.body}`).toBe(`${segment}:${expectsBody ? 'json' : 'none'}`)
     }
   })
@@ -241,6 +242,7 @@ describe('路由表 · 按段声明 deps 切片', () => {
     const core: readonly string[] = [
       ROUTES.list.path, ROUTES.ping.path, ROUTES.attachmentOrphans.path, ROUTES.orphans.path,
       ROUTES.detail.path, ROUTES.archiveList.path, ROUTES.archiveDetail.path, ROUTES.projectionOrphans.path,
+      ROUTES.filterPreview.path,
     ]
     for (const segment of core) {
       expect(`${segment}:${routeOf(segment)?.slice}`).toBe(`${segment}:core`)

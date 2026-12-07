@@ -35,4 +35,4 @@ Status: accepted
 - **挡回时抛错**：连点是常态交互不是异常，抛错会把「点快了」渲染成错误面，还要在每个调用点 try/catch。
 - **挡回时排队执行**：连点的第二下会真发第二次请求，与「同一 tick 只发一次」的既有判据冲突，且把闸做成了队列（边界里明确不拥有）。
 
-锚点：`src/client/write/busy-gate.ts`（`GateRun` / `BusyGate.around`）；`src/client/write/write-seats.ts`（六个座位与模块私有的 `runWrite`）；`src/client/panel/use-trash-query.ts`（`emptyTrash`）；`tests/client/write/busy-gate.test.tsx`；`tests/client/write/write-seats.test.ts`。
+锚点：`src/client/write/busy-gate.ts`（`GateRun` / `BusyGate.around`）；`src/client/write/write-seats.ts`（七个座位与模块私有的 `runWrite`）；`src/client/panel/use-trash-query.ts`（`emptyTrash`）；`tests/client/write/busy-gate.test.tsx`；`tests/client/write/write-seats.test.ts`。

@@ -149,6 +149,43 @@ export function manifestSessionIds(rows: readonly TrashEntry[]): ReadonlySet<str
   return new Set(rows.map((row) => bareSessionId(row.sessionId)))
 }
 
+/** 一份 `subagentMembersOf` 读数按父 id 分桶：排除全部清册 id、按 bare 全局去重（`firstByBare`）、
+ *  同一个 bare id 只认遍历顺序里第一次出现的那条。判据与宿主读面无关，批级一次读与逐组读共用这一份。 */
+function strandedBuckets(
+  read: Record<string, readonly SubagentMember[]>,
+  manifestIds: ReadonlySet<string>,
+  parentIds: readonly string[],
+): SubagentMember[][] {
+  // 每条候选与它第一次出现的组号绑成一条记录；全局去重仍走 `firstByBare`——跨根共享的后代只算给先出现的组根。
+  const flat: GroupedMember[] = []
+  parentIds.forEach((parentId, groupIndex) => {
+    for (const member of read[parentId] ?? []) {
+      if (manifestIds.has(bareSessionId(member.sessionId))) continue
+      flat.push({ sessionId: member.sessionId, projectDir: member.projectDir, member, groupIndex })
+    }
+  })
+  const out: SubagentMember[][] = parentIds.map(() => [])
+  for (const entry of firstByBare(flat)) {
+    const bucket = out[entry.groupIndex]
+    // 组号来自 `parentIds.forEach` 的下标，必在界内；这一句只满足 `noUncheckedIndexedAccess`。
+    if (bucket === undefined) throw verbError('io', `子会话分组越界：${entry.member.sessionId}`)
+    bucket.push(entry.member)
+  }
+  return out
+}
+
+/**
+ * 盘上后代的选择判据（purge 的批级入口）：把一次 `subagentMembersOf` 的读数按**一个组的父名单**切候选。
+ * 组内仍走 `firstByBare`（同一条会话的两种写法只算一次）；批级一次读的调用方按组各调一次，判据与逐组读完全同一份。
+ */
+export function strandedMembersFrom(
+  read: Record<string, readonly SubagentMember[]>,
+  manifestIds: ReadonlySet<string>,
+  parentIds: readonly string[],
+): SubagentMember[] {
+  return strandedBuckets(read, manifestIds, parentIds).flat()
+}
+
 /**
  * 盘上后代的选择判据（`/list` 与 purge 共用）：`subagentMembersOf` 一次问全部父，再按 `bareSessionId` **排除全部清册 id**，
  * 同一个 bare id 只认**遍历顺序里第一次**出现的那条（去重口径住 `firstByBare`）。语料看不见 ⇒ 每个根按空成员收（盘上残留留给 `GET /orphans`）。
@@ -164,22 +201,7 @@ async function selectStrandedMembers(
 ): Promise<SubagentMember[][]> {
   const read = await host.subagentMembersOf(parentIds)
   if (!read.available) return parentIds.map(() => [])
-  // 每条候选与它第一次出现的组号绑成一条记录；全局去重仍走 `firstByBare`——跨根共享的后代只算给先出现的组根。
-  const flat: GroupedMember[] = []
-  parentIds.forEach((parentId, groupIndex) => {
-    for (const member of read.value[parentId] ?? []) {
-      if (manifestIds.has(bareSessionId(member.sessionId))) continue
-      flat.push({ sessionId: member.sessionId, projectDir: member.projectDir, member, groupIndex })
-    }
-  })
-  const out: SubagentMember[][] = parentIds.map(() => [])
-  for (const entry of firstByBare(flat)) {
-    const bucket = out[entry.groupIndex]
-    // 组号来自 `parentIds.forEach` 的下标，必在界内；这一句只满足 `noUncheckedIndexedAccess`。
-    if (bucket === undefined) throw verbError('io', `子会话分组越界：${entry.member.sessionId}`)
-    bucket.push(entry.member)
-  }
-  return out
+  return strandedBuckets(read.value, manifestIds, parentIds)
 }
 
 /** `/list` 的一行（一组）：`releaseBytes` 是这一组**实测**会释放的字节；`members` 是测量读数（无账本归属格）。 */
@@ -265,6 +287,8 @@ function totalBytes(items: readonly { readonly bytes: number }[]): number {
  * - `attachmentDirs` = 本组被删目录（附件候选来源），独占判定提到批级（`planBatchImageAttachmentRemoval` 一次扫描）。
  * - 活体准入在量目录与任何写之前逐个查 targets 与**全部枚举到的**盘上后代；没有跳过它的开关（执行器首笔写前还会复查）。
  * - `sessionQuery` 缺席 ⇒ members 为空、不抛（盘上残留留给 `GET /orphans` 兜底）。
+ * - `candidates` 给了就跳过本组那次宿主读（批量入口批首一次 `subagentMembersOf` 后按组切好传进来）；
+ *   没给则照旧只为本组问一次，逐组调用语义不变。
  */
 export async function planTrashRemoval(
   deps: CoreDeps,
@@ -272,19 +296,22 @@ export async function planTrashRemoval(
   targets: readonly TrashEntry[],
   /** 批量入口一次算好的清册 id 集；单条/直接调用缺省按 `rows` 现算。 */
   manifestIds: ReadonlySet<string> = manifestSessionIds(rows),
+  /** 批级预读的盘上后代（`strandedMembersFrom` 按本组切好）；缺席 = 本组自己问宿主。 */
+  candidates?: readonly SubagentMember[],
 ): Promise<RemovalPlan> {
   // 步骤 tick（只加观测）：计划期量目录进门报 measuring。**只在写路径计划函数进门处报**——
   // `planVisibleTrash` 与 `loadOrphanGroups` 是读路径共用面，读也在别人的在飞写记录上 tick 就是假进度。
   writeProgress.step('measuring')
-  const candidates = (await selectStrandedMembers(deps.host, manifestIds, targets.map((entry) => entry.sessionId))).flat()
+  const stranded = candidates
+    ?? (await selectStrandedMembers(deps.host, manifestIds, targets.map((entry) => entry.sessionId))).flat()
   // 准入住在计划里、量目录与任何写之前（判据与那句原文住 `verbs/live-admission.ts`）。
   await assertNoLive(deps.host, [
     ...targets.map((entry) => entry.sessionId),
-    ...candidates.map((member) => member.sessionId),
+    ...stranded.map((member) => member.sessionId),
   ])
   // 批量 purge 的 targets 可能一次上百条：盘上测量同样走那份有界预算，不拿宿主并发换自己的省事。
   const trash = await mapLimit(targets, VISIBLE_MEASURE_CONCURRENCY, (entry) => measureTrashRow(deps, entry, 'throw'))
-  const members = await planMemberRemovals(deps, candidates)
+  const members = await planMemberRemovals(deps, stranded)
   // 独占判定提到批级：这里只吐本组被删目录（附件候选来源），一次批一扫由批驱动做。
   const attachmentDirs = [...trash.map((row) => row.dir), ...members.map((member) => member.dir)]
   return {

@@ -1,5 +1,6 @@
 /**
- * 插件设置页的「维护」卡（ADR-0021）。三段都是**手动**的（检查 → 预览 → 清理，没有挂载即扫、没有定时器），
+ * 插件设置页的「维护」卡（ADR-0021）。孤儿三段都是**手动**的（检查 → 预览 → 清理，没有挂载即扫、没有定时器），
+ * 另附按条件移入回收站段（ADR-0082）；
  * 卡片只呈现，读数与动作归 `use-maintenance.ts`；孤儿会话段复用 `OrphanMaintenance`，另两段在本文件。
  */
 import type { ReactElement, ReactNode } from 'react'
@@ -8,6 +9,7 @@ import { ConfirmDialog } from '../widgets/confirm-dialog.js'
 import { zhTranslate, type Translate } from '../core/copy.js'
 import type { AttachmentOrphanItemWire, AttachmentOrphanReportWire, ProjectionCacheOrphanReportWire } from '../../shared/wire.js'
 import { MaintenanceBanner, MaintenanceFailure } from './maintenance-parts.js'
+import { FilterMoveSection } from './filter-move.js'
 import { Notice } from '../widgets/notice.js'
 import { OrphanMaintenance } from './orphan-maintenance.js'
 import { settingsCardShell } from './settings-view.js'
@@ -19,7 +21,7 @@ import type { MaintenanceSectionView, MaintenancePhase } from './use-maintenance
 /** 卡片外壳：与「可调项」卡同款，只差本卡的内容节奏。 */
 const CARD_SHELL = settingsCardShell(18)
 
-/** 三段的计数文案键；段壳与状态行共用这一格，别在两处各写一份联合。 */
+/** 孤儿三段的计数文案键；段壳与状态行共用这一格，别在两处各写一份联合。 */
 type MaintenanceCountKey = 'maintenance.orphans.count' | 'maintenance.attachments.count' | 'maintenance.projection.count'
 
 interface MaintenanceSectionProps {
@@ -89,7 +91,7 @@ function statusText(input: {
   return input.t(input.countKey, { count: input.count })
 }
 
-/** 三段共用的正文骨架：横幅（报告 > 0 且在飞时不画）/ 失败块 / 回执行 / 确认框；正文与危险层级归各段。 */
+/** 孤儿三段共用的正文骨架：横幅（报告 > 0 且在飞时不画）/ 失败块 / 回执行 / 确认框；正文与危险层级归各段。 */
 function MaintenanceSectionBody<R extends { count: number }>({
   section,
   slot,
@@ -281,7 +283,7 @@ function ProjectionConfirm({
 }
 
 export interface MaintenanceSettingsProps {
-  /** 维护七件（三段读数与动作 + 进度认领那一读）；可调项两件由占用者另发给「可调项」卡。 */
+  /** 维护依赖（孤儿三段读数与动作 + 按条件筛选预览与批量移入 + 进度认领那一读）；可调项两件由占用者另发给「可调项」卡。 */
   deps: MaintenanceDeps
   /** 文案（缺省 = 内置 zh；宿主 locale 服务缺席时也是它，见 `copy.ts`）。 */
   t?: Translate
@@ -334,6 +336,8 @@ export function MaintenanceSettings({ deps, t = zhTranslate }: MaintenanceSettin
       >
         <ProjectionMaintenance section={maintenance.projection} t={t} />
       </MaintenanceSection>
+
+      <FilterMoveSection deps={deps} t={t} />
     </div>
   )
 }

@@ -4,21 +4,33 @@
  *  缺席口径住 `src/trash/session-rows.ts`；交集按 id 原样，ghost id 宁可少显示也不显示死行（ADR-0008）。 */
 import type { CoreDeps } from '../deps.js'
 import type { ArchiveListWire, ArchiveRowWire } from '../shared/wire.js'
-import { projectSessionRows, sizeTotals } from '../trash/session-rows.js'
+import { cachedRowToFact, projectSessionRows, sizeTotals, type SessionRowFact } from '../trash/session-rows.js'
 import { projectRankTableOf } from './project-ranks.js'
 
 export async function assembleArchiveRows(deps: CoreDeps): Promise<ArchiveListWire> {
   const archived = await deps.host.archivedSessionIds()
-  const corpus = await deps.host.listSessions()
-  if (!corpus.available) return { available: false }
-  const archivedSet = new Set(archived)
-  const identities = corpus.value.filter((row) => archivedSet.has(row.sessionId))
-  // 创建时间是可选事实：缺席或非正数就不进目标，不拿 0 冒充「1970 年创建」。
-  const facts = await projectSessionRows(deps, identities.map((identity) => ({
-    sessionId: identity.sessionId,
-    ...(identity.createdAt === undefined || identity.createdAt <= 0 ? {} : { createdAt: identity.createdAt }),
-    wantsLabel: identity.subagent,
-  })), { sizeFailure: 'throw' })
+  const cached = await deps.host.cachedSessionRows(archived, { sizeFailure: 'throw' })
+  if (cached.status === 'corpus-missing') return { available: false }
+
+  let identities: readonly { readonly sessionId: string; readonly projectDir: string; readonly subagent: boolean }[]
+  let facts: readonly SessionRowFact[]
+  if (cached.status === 'ready') {
+    identities = cached.rows
+    facts = cached.rows.map(cachedRowToFact)
+  } else {
+    const corpus = await deps.host.listSessions()
+    if (!corpus.available) return { available: false }
+    const archivedSet = new Set(archived)
+    const matched = corpus.value.filter((row) => archivedSet.has(row.sessionId))
+    identities = matched
+    // 创建时间是可选事实：缺席或非正数就不进目标，不拿 0 冒充「1970 年创建」。
+    facts = await projectSessionRows(deps, matched.map((identity) => ({
+      sessionId: identity.sessionId,
+      ...(identity.createdAt === undefined || identity.createdAt <= 0 ? {} : { createdAt: identity.createdAt }),
+      wantsLabel: identity.subagent,
+    })), { sizeFailure: 'throw' })
+  }
+
   const { totalBytes, missingSizeCount } = sizeTotals(facts)
   /** 与回收站同一张顺序表：项目不在账本里 ⇒ 这一格不落键（不是 0）。 */
   const ranks = await projectRankTableOf(deps.host)

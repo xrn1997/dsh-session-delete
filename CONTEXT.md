@@ -85,7 +85,7 @@ _Avoid_: 行、记录（太泛）。
 
 **条目显示名（entry display name）**:
 清单行、详情标题排与子会话行显示的名字。次序：子会话 label → 清册 `title` → 日志 `session/title` → 未命名兜底。
-_唯一实现_: `src/client/widgets/trash-view.ts` 的 `preferredNameOf` / `detailNameOf` / `displayNameOf`；子会话行兜底住 `src/client/detail/subagent-section.tsx` 的 `rowName`。裁决见 ADR-0058。
+_唯一实现_: `src/shared/display-name.ts` 的 `preferredNameOf`；归档显示名的未命名兜底与详情次序住 `src/client/widgets/trash-view.ts` 的 `detailNameOf` / `displayNameOf`；子会话行兜底住 `src/client/detail/subagent-section.tsx` 的 `rowName`。裁决见 ADR-0058。
 _Avoid_: 拿主会话的 `title` 给子会话起名（同批会撞名）。
 
 **详情块（detail block）**:
@@ -225,7 +225,7 @@ _唯一实现_: `src/client/core/use-prefetch.ts` 的 `useDelayedPrefetch`。
 
 **写入座位（write seat）**:
 一次写入发生在哪个界面位置，就在哪个座位绑定呈现材质、闸与重读通道；各座位共用一条生命周期。
-_唯一实现_: `src/client/write/write-seats.ts` 的 `deleteSessionFromMenu` / `deleteSessionsFromBatch` / `restoreFromUndo` / `restoreFromPanel` / `purgeFromPanel` / `unarchiveFromArchiveTab`。
+_唯一实现_: `src/client/write/write-seats.ts` 的 `deleteSessionFromMenu` / `deleteSessionsFromBatch` / `moveSessionsFromMaintenance` / `restoreFromUndo` / `restoreFromPanel` / `purgeFromPanel` / `unarchiveFromArchiveTab`。
 
 **回执摘要（receipt summary）**:
 `/apply` 回执的读法与摘要：落地 id、中性失败、逐条失败与附件读数一次派生。
@@ -273,3 +273,8 @@ _Avoid_: 匹配条数（「处」按消息算，不按词频算）。
 一条正文命中的上下文窗口：前邻 / 命中 / 后邻至多三格，命中格以命中为中心开窗（前后各 300 字符）并带高亮区间，邻句各截 200 字符、不带高亮；不动正文详情读路。标题命中不走预览——直接打开那条的正常详情。
 _唯一实现_: `src/verbs/search.ts` 的 `buildPreview`（两个 preview 段共用同一构造，相邻命中由服务端在整条会话的命中序上指路）；呈现 `src/client/search/search-preview.tsx` 的 `SearchPreview`；取数 `src/client/search/use-search.ts` 的 `useSearchPreview`；选中与预览目标 `src/client/search/use-search-view.ts` 的 `useSearchViewState`。
 _Avoid_: 摘要（那是列表里的一行摘录）、详情（那是整本投影）。
+
+**按条件筛选预览（filter preview）**:
+维护卡里先按会话 ID 前缀、标题关键字与来源范围（未归属工作区 / 已归档）算出命中清单与聚合读数，只读不写；用户确认后才分块移入回收站。不是检索，也不会自动跑。
+_唯一实现_: `src/verbs/filter-preview.ts` 的 `runFilterPreview` / `filterBodyOf`；ID 前缀规则住 `src/shared/id-prefix.ts` 的 `parseIdPrefixes` / `hasUsableIdPrefix`；浏览器半呈现 `src/client/settings/filter-move.tsx` 的 `FilterMoveSection` / `FILTER_DELETE_CHUNK_SIZE`；段名住 `src/shared/wire.ts` 的 `ROUTES.filterPreview`。
+_Avoid_: 检索（要读日志找正文）；自动清理（维护动作一律手动触发）。

@@ -155,6 +155,8 @@ export function SessionList<R>({
       {gridActive
         ? groups.map((group) => {
           const collapsed = selection.isCollapsed(group.projectDir)
+          const visibleRows = collapsed ? [] : selection.visibleRowsOf(group)
+          const remaining = group.rows.length - visibleRows.length
           return (
             <section
               key={group.projectDir}
@@ -207,7 +209,7 @@ export function SessionList<R>({
                 </div>
               </div>
 
-              {collapsed ? null : group.rows.map((row) => {
+              {collapsed ? null : visibleRows.map((row) => {
                 const view = rowOf(row)
                 const checked = selection.checked.has(view.id)
                 const selected = view.id === activeId
@@ -283,6 +285,27 @@ export function SessionList<R>({
                   </div>
                 )
               })}
+              {!collapsed && remaining > 0 ? (
+                <div
+                  role="row"
+                  data-dsh-session-delete={`${dom.kind}-group-more`}
+                  style={{ display: 'flex', alignItems: 'center', padding: '4px 8px 2px' }}
+                >
+                  <div role="gridcell" aria-colspan={COLUMN_COUNT} style={{ display: 'flex', alignItems: 'center' }}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => { selection.showMoreInGroup(group.projectDir) }}
+                    >
+                      {t('list.group.showMore', {
+                        shown: visibleRows.length,
+                        total: group.rows.length,
+                        remaining,
+                      })}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
             </section>
           )
         })

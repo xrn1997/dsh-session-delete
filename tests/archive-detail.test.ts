@@ -339,3 +339,80 @@ it('子会话段：旧宿主标题回退也只读显示行——250 个孩子只
   // 250 个孩子全缺大小 ⇒ 合计格不出线（不拿 0 冒充没有大小）。
   expect(wire.subagentsSizeBytes).toBeUndefined()
 })
+
+it('子会话行不拿 createdAt 冒充最后活动：缓存与回退两条路径同形', async () => {
+  const made = createFakeDeps({
+    archived: true,
+    logs: { 'session-a': { session: { createdAt: 10 }, events: [] } },
+    members: { 'session-a': [{ sessionId: 'kid-1', projectDir: '--p--' }] },
+    cachedRows: {
+      status: 'ready',
+      rows: [{
+        sessionId: 'kid-1', projectDir: '--p--', subagent: true, createdAt: 100, title: '孩子',
+      }],
+    },
+  })
+  const wire = await readArchiveDetail(made.deps)('session-a')
+  expect(wire.subagents).toEqual([{
+    sessionId: 'kid-1', archived: true, projectDir: '--p--', title: '孩子',
+  }])
+})
+
+it('缓存里 createdAt 大于 lastPromptAt 时仍保留真实提问时间（来源恒 prompt）', async () => {
+  const made = createFakeDeps({
+    archived: true,
+    logs: { 'session-a': { session: { createdAt: 10 }, events: [] } },
+    members: { 'session-a': [{ sessionId: 'kid-1', projectDir: '--p--' }] },
+    cachedRows: {
+      status: 'ready',
+      rows: [{
+        sessionId: 'kid-1', projectDir: '--p--', subagent: true, createdAt: 100, lastPromptAt: 50, title: '孩子',
+      }],
+    },
+  })
+  const wire = await readArchiveDetail(made.deps)('session-a')
+  expect(wire.subagents).toEqual([{
+    sessionId: 'kid-1', archived: true, projectDir: '--p--', title: '孩子',
+    updatedAt: 50, updatedAtSource: 'prompt',
+  }])
+})
+
+it('子会话段单趟缓存快路径：只问一次 cachedSessionRows 且合计覆盖全部孩子，不触发批量/逐行重读', async () => {
+  const kidIds = Array.from({ length: 250 }, (_, i) => `session-a-member-${i}`)
+  const made = createFakeDeps({
+    archived: true,
+    logs: { 'session-a': { session: { createdAt: 10 }, events: [] } },
+    counts: { 'session-a': 250 },
+    cachedRows: {
+      status: 'ready',
+      rows: kidIds.map((sessionId, i) => ({
+        sessionId,
+        projectDir: '--p--',
+        subagent: true,
+        title: `标题-${i}`,
+        label: '子任务名',
+        ...(i === 0 ? { lastPromptAt: 50 } : {}),
+        sizeBytes: i + 1,
+      })),
+    },
+  })
+  const wire = await readArchiveDetail(made.deps)('session-a')
+  expect(wire.subagents).toHaveLength(200)
+  expect(wire.subagents?.[0]).toEqual({
+    sessionId: 'session-a-member-0',
+    archived: true,
+    projectDir: '--p--',
+    title: '标题-0',
+    label: '子任务名',
+    updatedAt: 50,
+    updatedAtSource: 'prompt',
+    sizeBytes: 1,
+  })
+  expect(wire.subagentsTotal).toBe(250)
+  expect(wire.subagentsSizeBytes).toBe(31375)
+  expect(made.host.titleSnapshots).not.toHaveBeenCalled()
+  expect(made.host.sessionActivity).not.toHaveBeenCalled()
+  expect(made.host.persistedSizes).not.toHaveBeenCalled()
+  expect(made.host.labelOf).not.toHaveBeenCalled()
+  expect(made.host.titleOf).not.toHaveBeenCalled()
+})

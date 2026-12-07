@@ -3,6 +3,7 @@
  * **配色与圆角一律走 token，字号是字面量 px**：卡片用宿主设置面的底层 token，清单行不铺底不描边。
  */
 import type { CSSProperties } from 'react'
+import { preferredNameOf } from '../../shared/display-name.js'
 import { NO_CWD_PROJECT_DIR, unescapeProjectKey } from '../../shared/project-key.js'
 import type { Translate } from '../core/copy.js'
 
@@ -118,11 +119,6 @@ export function groupByProject<R>(rows: readonly R[], t: Translate, keys: GroupK
       if (rankA !== rankB) return rankA - rankB
       return a.projectDir < b.projectDir ? -1 : a.projectDir > b.projectDir ? 1 : 0
     })
-}
-
-/** 显示名次序前两格（ADR-0058）：`label` 非空优先，否则 `title`；兜底那句归调用方。次序只有这一份。 */
-export function preferredNameOf(row: { readonly label?: string; readonly title: string }): string {
-  return row.label !== undefined && row.label !== '' ? row.label : row.title
 }
 
 /** 归档行显示名：都空回落「未命名 · <短 id>」；清单行、详情标题与撤销提示共用这一条。 */

@@ -59,6 +59,7 @@ const ZH = {
 
   // 两档共用的清单文案；「条目」专属的仍留 `trash.*`（共用键不许带档名，见 `CONTEXT.md`）。
   'list.group.count': '{count} 个会话',
+  'list.group.showMore': '显示更多（已显示 {shown} / {total}，剩余 {remaining} 条）',
   'list.group.ungrouped': '未分组',
   'list.group.collapseAll': '全部折叠',
   'list.group.expandAll': '全部展开',
@@ -158,7 +159,7 @@ const ZH = {
   'config.invalid': '需为 {min}–{max} 的整数',
   'config.unchanged': '没有改动',
 
-  // 维护卡三段都是手动触发（检查 → 预览 → 清理），没有自动扫描也没有定时器。状态行六档：在飞优先，
+  // 维护卡孤儿三段都是手动触发（检查 → 预览 → 清理），另附按条件移入段；没有自动扫描也没有定时器。状态行六档：在飞优先，
   // 检查/清理失败优先于「尚未检查」。孤儿附件确认句必须把三条边界说完（只清 `.dsh` 内无引用副本、
   // 源文件不动、共享引用保留）。
   'maintenance.title': '维护',
@@ -196,6 +197,45 @@ const ZH = {
   'maintenance.projection.cleaned': '已清理 {count} 条投影缓存记录',
   'maintenance.projection.cleanFailed': '{count} 条投影缓存记录未能清理（已清理 {removed} 条）',
   'maintenance.projection.cleanError': '投影缓存清理失败：{message}',
+  // 按条件移入回收站：纯手动触发，支持前缀 / 标题 / 来源范围筛选，先预览再分块移入（不直接删盘）。
+  'maintenance.filter.title': '按条件移入回收站',
+  'maintenance.filter.hint': '按会话 ID 前缀、标题关键字或来源范围筛出后台或不露面的会话，先预览命中再手动移入回收站。',
+  'maintenance.filter.idPrefix': 'ID 前缀',
+  'maintenance.filter.idPrefixPlaceholder': '如 mnemon-*（多个用逗号或换行分隔）',
+  'maintenance.filter.titleQuery': '标题关键字',
+  'maintenance.filter.titleQueryPlaceholder': '按显示标题或子代理名称包含匹配',
+  'maintenance.filter.unownedOnly': '仅未归属任何工作区',
+  'maintenance.filter.archivedOnly': '仅已归档会话',
+  'maintenance.filter.needCondition': '请至少输入一个条件或勾选一个范围。',
+  'maintenance.filter.scan': '筛选预览',
+  'maintenance.filter.scanning': '筛选中…',
+  'maintenance.filter.corpusMissing': '宿主的会话查询服务不可用，暂时无法筛选。',
+  'maintenance.filter.scanFailed': '筛选失败：{message}',
+  'maintenance.filter.none': '没有符合条件的会话',
+  'maintenance.filter.found': '命中 {count} 个会话 · {size}',
+  'maintenance.filter.foundMeta': '未归属 {unowned} · 已归档 {archived} · 子代理 {subagents}',
+  'maintenance.filter.missingSize': '（{count} 条大小缺席）',
+  'maintenance.filter.ownedWarn': '注意：其中 {count} 个会话当前仍属于某个工作区。',
+  'maintenance.filter.openConfirm': '预览并移入回收站…',
+  'maintenance.filter.confirmTitle': '移入回收站 {count} 个匹配会话？',
+  'maintenance.filter.confirmBody':
+    '这会把匹配会话移入回收站，随时可恢复；移入回收站不会立刻释放磁盘空间，彻底删除或清空回收站才会释放。正在运行的会话会被跳过并保留原位。',
+  'maintenance.filter.confirmOwnedWarn': '其中 {count} 个会话仍在工作区列表中可见；移入回收站后会同时从对应工作区摘除。',
+  'maintenance.filter.groupsHeading': '按项目分布',
+  'maintenance.filter.groupRow': '{project} · {count} 个 · {size}',
+  'maintenance.filter.previewHeading': '命中会话列表',
+  'maintenance.filter.previewTruncated':
+    '以下仅预览前 {shown} 条，确认后会处理全部 {total} 条命中会话；请先核对条件无误后再执行。',
+  'maintenance.filter.tag.owned': '工作区内',
+  'maintenance.filter.tag.unowned': '未归属',
+  'maintenance.filter.tag.archived': '已归档',
+  'maintenance.filter.tag.subagent': '子代理',
+  'maintenance.filter.confirmSelected': '移入回收站（{count} 条）',
+  'maintenance.filter.confirmAll': '全部移入回收站（{count} 条）',
+  'maintenance.filter.movingProgress': '正在移入回收站… {done} / {total}',
+  'maintenance.filter.done': '已移入回收站 {count} 个会话（可随时在回收站恢复）。',
+  'maintenance.filter.partialFailure': '已移入 {moved} 个，{failed} 个未能移入：{reason}',
+  'maintenance.filter.chunkAborted': '已移入 {moved} 个，后续 {remaining} 个因通道失败未处理：{message}',
 
   // 详情那一层（docs/ui-spec.md）。键前缀与 `trash.` 分开：那是清单的，这是单条的。
   'detail.notSelected': '选中一条会话，看它讲了什么',
@@ -418,6 +458,7 @@ const EN: Record<CopyKey, string> = {
   'trash.confirm.purge': 'Delete permanently',
 
   'list.group.count': '{count} sessions',
+  'list.group.showMore': 'Show more ({shown} of {total} shown, {remaining} remaining)',
   'list.group.ungrouped': 'Ungrouped',
   'list.group.collapseAll': 'Collapse all',
   'list.group.expandAll': 'Expand all',
@@ -549,6 +590,47 @@ const EN: Record<CopyKey, string> = {
   'maintenance.projection.cleaned': 'Cleaned {count} projection-cache records',
   'maintenance.projection.cleanFailed': '{count} projection-cache records could not be cleaned ({removed} cleaned)',
   'maintenance.projection.cleanError': 'Projection-cache cleanup failed: {message}',
+  'maintenance.filter.title': 'Filter and move to trash',
+  'maintenance.filter.hint':
+    'Filter background or hidden sessions by id prefix, title keyword, or scope, preview matches, then move them to the trash manually.',
+  'maintenance.filter.idPrefix': 'ID prefix',
+  'maintenance.filter.idPrefixPlaceholder': 'e.g. mnemon-* (comma or newline separated)',
+  'maintenance.filter.titleQuery': 'Title keyword',
+  'maintenance.filter.titleQueryPlaceholder': 'Match substring in title or subagent label',
+  'maintenance.filter.unownedOnly': 'Only sessions not in any workspace',
+  'maintenance.filter.archivedOnly': 'Only archived sessions',
+  'maintenance.filter.needCondition': 'Enter at least one filter or check a scope.',
+  'maintenance.filter.scan': 'Preview matches',
+  'maintenance.filter.scanning': 'Filtering…',
+  'maintenance.filter.corpusMissing': 'Host session-query service is unavailable; cannot filter right now.',
+  'maintenance.filter.scanFailed': 'Filter failed: {message}',
+  'maintenance.filter.none': 'No sessions matched',
+  'maintenance.filter.found': 'Matched {count} session(s) · {size}',
+  'maintenance.filter.foundMeta': 'Unassigned {unowned} · Archived {archived} · Subagents {subagents}',
+  'maintenance.filter.missingSize': ' ({count} without size)',
+  'maintenance.filter.ownedWarn': 'Warning: {count} of these sessions currently belong to a workspace.',
+  'maintenance.filter.openConfirm': 'Review and move to trash…',
+  'maintenance.filter.confirmTitle': 'Move {count} matched session(s) to the trash?',
+  'maintenance.filter.confirmBody':
+    'This moves matched sessions to the trash, where they can be restored at any time. Moving to the trash does not free disk space immediately until you empty or permanently delete them. Running sessions are skipped and left untouched.',
+  'maintenance.filter.confirmOwnedWarn':
+    '{count} of these sessions are still visible in workspaces; moving them to the trash detaches them from their workspaces.',
+  'maintenance.filter.groupsHeading': 'By project',
+  'maintenance.filter.groupRow': '{project} · {count} · {size}',
+  'maintenance.filter.previewHeading': 'Matched sessions',
+  'maintenance.filter.previewTruncated':
+    'Previewing only the first {shown} of {total} matched sessions; confirming moves all {total} sessions. Verify your filter carefully before proceeding.',
+  'maintenance.filter.tag.owned': 'In workspace',
+  'maintenance.filter.tag.unowned': 'Unassigned',
+  'maintenance.filter.tag.archived': 'Archived',
+  'maintenance.filter.tag.subagent': 'Subagent',
+  'maintenance.filter.confirmSelected': 'Move {count} to trash',
+  'maintenance.filter.confirmAll': 'Move all {count} to trash',
+  'maintenance.filter.movingProgress': 'Moving to trash… {done} / {total}',
+  'maintenance.filter.done': 'Moved {count} session(s) to the trash (restorable at any time).',
+  'maintenance.filter.partialFailure': 'Moved {moved}, failed {failed}: {reason}',
+  'maintenance.filter.chunkAborted':
+    'Moved {moved}; {remaining} remaining were not processed due to channel failure: {message}',
 
   'detail.notSelected': 'Select a session to see what it was about',
   'detail.loading': 'Reading this session…',

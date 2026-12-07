@@ -16,7 +16,7 @@ export const OFFICIAL_SESSION_DELETE_API_PREFIX = `/api${SESSION_DELETE_API_PREF
 
 /** 请求体线上形状：`none` 无字段、`query` 查询串，其余是 JSON 字段组（字段清单见 {@link BODY_GROUPS}）。
  *  Node 半按它决定是否预读 JSON；浏览器半只投影「有 JSON 字段即 POST」的配对事实。 */
-export type RouteBody = 'none' | 'query' | 'config' | 'entry' | 'apply' | 'sessionId' | 'search' | 'searchPreview'
+export type RouteBody = 'none' | 'query' | 'config' | 'entry' | 'apply' | 'sessionId' | 'search' | 'searchPreview' | 'filterPreview'
 
 /** 段名表（相对前缀）。每项 `{ path, method, body }`：方法与请求体也是线上形状（ADR-0003），
  *  路由记录与浏览器半都从这里派生，不写第二份字面量。写动作统一走一段 `/apply`；
@@ -61,6 +61,8 @@ export const ROUTES = {
   searchPreview: { path: '/search-preview', method: 'POST', body: 'searchPreview' },
   /** 纯读：归档档一条正文命中的窗口；每次重校验归档集成员（ADR-0061 寻址边界）。 */
   archiveSearchPreview: { path: '/archive-search-preview', method: 'POST', body: 'searchPreview' },
+  /** 纯读：按会话 ID 前缀 / 标题关键字 / 来源范围筛选预览待移入回收站的会话清单。 */
+  filterPreview: { path: '/filter-preview', method: 'POST', body: 'filterPreview' },
 } as const
 
 /** 段名 → 那一段的路径；类型闸与运行期键集比对都跟着这张表走。 */
@@ -453,6 +455,43 @@ export interface OrphanReportWire {
 /** 清理一组无主子会话的回执（与 {@link PurgeStatsWire} 同形，计的是删掉的会话目录）。 */
 export type OrphanCleanStatsWire = PurgeStatsWire
 
+/** 按条件筛选预览里的一个项目汇总。 */
+export interface FilterPreviewGroupWire {
+  readonly projectDir: string
+  readonly count: number
+  readonly bytes: number
+}
+
+/** 按条件筛选预览的一条会话样本。 */
+export interface FilterPreviewItemWire {
+  readonly sessionId: string
+  readonly projectDir: string
+  readonly title: string
+  readonly label?: string
+  readonly updatedAt?: number
+  readonly updatedAtSource?: 'prompt' | 'created'
+  readonly sizeBytes?: number
+  readonly archived: boolean
+  readonly owned: boolean
+  readonly subagent: boolean
+}
+
+/** 按条件筛选预览的返回值：`available:false` 为语料不可见；就绪态附带全量待处理 id、聚合统计、项目汇总与前 N 条预览样本。 */
+export type FilterPreviewWire =
+  | {
+      readonly available: true
+      readonly sessionIds: readonly string[]
+      readonly totalSessions: number
+      readonly totalBytes: number
+      readonly missingSizeCount: number
+      readonly archivedCount: number
+      readonly unownedCount: number
+      readonly subagentCount: number
+      readonly groups: readonly FilterPreviewGroupWire[]
+      readonly preview: readonly FilterPreviewItemWire[]
+    }
+  | { readonly available: false }
+
 /** 请求参数名：浏览器半发、Node 半读，同名同义；附件段是 query 参数。 */
 export const PARAMS = {
   entryId: 'entryId',
@@ -481,6 +520,14 @@ export const PARAMS = {
   rowId: 'rowId',
   /** 命中预览要取的那条消息在会话抽取序里的下标。 */
   messageIndex: 'messageIndex',
+  /** 按条件筛选：ID 前缀串（逗号 / 换行分隔，支持末尾 `*`）。 */
+  idPrefix: 'idPrefix',
+  /** 按条件筛选：标题关键字（大小写不敏感子串）。 */
+  titleQuery: 'titleQuery',
+  /** 按条件筛选：仅保留未归属任何工作区的会话。 */
+  unownedOnly: 'unownedOnly',
+  /** 按条件筛选：仅保留已归档会话。 */
+  archivedOnly: 'archivedOnly',
 } as const
 
 /* ── 请求字段组：段名表 `body` 那一格的**内容**（ADR-0003 决定 6） ───────────────────
@@ -490,6 +537,7 @@ export const PARAMS = {
 type ParsedByKind = {
   requiredString: string
   optionalString: string | undefined
+  optionalBoolean: boolean | undefined
   optionalCursor: number | undefined
   requiredNumber: number
   action: ApplyAction
@@ -521,6 +569,13 @@ export const BODY_GROUPS = {
     [PARAMS.rowId]: 'requiredString',
     [PARAMS.messageIndex]: 'requiredNumber',
   },
+  /** 按条件筛选预览：四个可选筛选维度，语义非空校验住 `src/verbs/filter-preview.ts`。 */
+  filterPreview: {
+    [PARAMS.idPrefix]: 'optionalString',
+    [PARAMS.titleQuery]: 'optionalString',
+    [PARAMS.unownedOnly]: 'optionalBoolean',
+    [PARAMS.archivedOnly]: 'optionalBoolean',
+  },
 } as const satisfies Record<RouteBody, BodyGroup>
 
 /** 描述 → 解析后的字段类型：描述与本型同源 ⇒ 解析手交回的字段，用法在类型层就对得上。 */
@@ -529,6 +584,7 @@ export type ParsedBody<G extends BodyGroup> = { [K in keyof G]: ParsedByKind[G[K
 /** 检索两段的请求字段（通用解析手交回的类型面）：语义校验住 `src/api/search.ts`，字段形状只住这里。 */
 export type SearchBodyFields = ParsedBody<typeof BODY_GROUPS.search>
 export type SearchPreviewBodyFields = ParsedBody<typeof BODY_GROUPS.searchPreview>
+export type FilterPreviewBodyFields = ParsedBody<typeof BODY_GROUPS.filterPreview>
 
 /** 失败信封的线上形状：`code` 判别、`message` 上屏、`details` 可选结构化附带物（对齐官方 `rpcErrorSchema`）。
  *  没有附带物时整件缺席，不写空表。 */
@@ -856,6 +912,39 @@ function isArchiveListValue(value: unknown): boolean {
     && isFiniteNumberValue(value.missingSizeCount)
 }
 
+function isFilterPreviewItemFields(value: Record<string, unknown>): boolean {
+  return isStringValue(value.sessionId)
+    && isStringValue(value.projectDir)
+    && isStringValue(value.title)
+    && isOptionalStringValue(value.label)
+    && isOptionalNumberValue(value.updatedAt)
+    && (value.updatedAtSource === undefined || value.updatedAtSource === 'prompt' || value.updatedAtSource === 'created')
+    && isOptionalNumberValue(value.sizeBytes)
+    && isBooleanValue(value.archived)
+    && isBooleanValue(value.owned)
+    && isBooleanValue(value.subagent)
+}
+
+function isFilterPreviewValue(value: unknown): boolean {
+  if (!isRecordValue(value)) return false
+  if (value.available === false) return true
+  if (value.available !== true) return false
+  return isStringArrayValue(value.sessionIds)
+    && isFiniteNumberValue(value.totalSessions)
+    && isFiniteNumberValue(value.totalBytes)
+    && isFiniteNumberValue(value.missingSizeCount)
+    && isFiniteNumberValue(value.archivedCount)
+    && isFiniteNumberValue(value.unownedCount)
+    && isFiniteNumberValue(value.subagentCount)
+    && Array.isArray(value.groups)
+    && value.groups.every((group) => isRecordValue(group)
+      && isStringValue(group.projectDir)
+      && isFiniteNumberValue(group.count)
+      && isFiniteNumberValue(group.bytes))
+    && Array.isArray(value.preview)
+    && value.preview.every((item) => isRecordValue(item) && isFilterPreviewItemFields(item))
+}
+
 /** 附件清理读数（`AttachmentCleanupWire`）：字段清单住 `ATTACHMENT_CLEANUP_SCHEMA`。 */
 function isAttachmentCleanupValue(value: unknown): boolean {
   return ATTACHMENT_CLEANUP_SCHEMA.check(value)
@@ -987,4 +1076,5 @@ export const WIRE_VALUE_GUARDS: Record<JsonRouteName, WireValueGuard> = {
   archiveSearch: isSearchPageValue,
   searchPreview: isSearchPreviewValue,
   archiveSearchPreview: isSearchPreviewValue,
+  filterPreview: isFilterPreviewValue,
 }

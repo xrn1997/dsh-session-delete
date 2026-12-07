@@ -208,3 +208,53 @@ describe('选择面 · 实例独立', () => {
     expect(b.result.current.isCollapsed('--A--')).toBe(false)
   })
 })
+
+describe('选择面 · 分组渐进渲染窗口', () => {
+  const manyRows: TrashEntryLike[] = [
+    row('a5', '--A--', 5),
+    row('a4', '--A--', 4),
+    row('a3', '--A--', 3),
+    row('a2', '--A--', 2),
+    row('a1', '--A--', 1),
+    row('b1', '--B--', 10),
+  ]
+
+  it('每组默认只交 pageSize 条给 visibleRowsOf 与 ordered；showMoreInGroup 按页增开；组头勾选仍覆盖全量', () => {
+    const groups = groupByProject(manyRows, zhTranslate, trashKeys)
+    const { result } = renderHook(() => useListSelection({ rows: manyRows, groups, idOf, pageSize: 2 }))
+    const groupA = groups.find((g) => g.projectDir === '--A--')
+    if (groupA === undefined) throw new Error('missing group A')
+    expect(result.current.visibleRowsOf(groupA).map((r) => r.id)).toEqual(['a5', 'a4'])
+    expect(result.current.ordered.map((r) => r.id)).toEqual(['a5', 'a4', 'b1'])
+
+    act(() => { result.current.toggleGroupCheck(groupA) })
+    expect(result.current.checkedIds).toEqual(['a5', 'a4', 'a3', 'a2', 'a1'])
+    expect(result.current.groupFullyChecked(groupA)).toBe(true)
+
+    act(() => { result.current.showMoreInGroup('--A--') })
+    expect(result.current.visibleRowsOf(groupA).map((r) => r.id)).toEqual(['a5', 'a4', 'a3', 'a2'])
+    expect(result.current.ordered.map((r) => r.id)).toEqual(['a5', 'a4', 'a3', 'a2', 'b1'])
+  })
+
+  it('revealRow 自动扩窗到包含窗口外的目标行', () => {
+    const groups = groupByProject(manyRows, zhTranslate, trashKeys)
+    const { result } = renderHook(() => useListSelection({ rows: manyRows, groups, idOf, pageSize: 2 }))
+    const groupA = groups.find((g) => g.projectDir === '--A--')
+    if (groupA === undefined) throw new Error('missing group A')
+    act(() => { result.current.revealRow('a1') })
+    expect(result.current.visibleRowsOf(groupA).map((r) => r.id)).toEqual(['a5', 'a4', 'a3', 'a2', 'a1'])
+    expect(result.current.ordered.map((r) => r.id)).toContain('a1')
+  })
+
+  it('revealRow 先把目标行所在的折叠组展开，再扩窗到覆盖该行', () => {
+    const groups = groupByProject(manyRows, zhTranslate, trashKeys)
+    const { result } = renderHook(() => useListSelection({ rows: manyRows, groups, idOf, pageSize: 2 }))
+    act(() => { result.current.toggleGroup('--A--') })
+    expect(result.current.isCollapsed('--A--')).toBe(true)
+    expect(result.current.ordered.map((r) => r.id)).not.toContain('a1')
+
+    act(() => { result.current.revealRow('a1') })
+    expect(result.current.isCollapsed('--A--')).toBe(false)
+    expect(result.current.ordered.map((r) => r.id)).toContain('a1')
+  })
+})

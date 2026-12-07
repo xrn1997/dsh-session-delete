@@ -18,7 +18,7 @@
  *   `Record<ApplyAction, …>` 与索引 / schema 的 `satisfies Record<ApplyAction, …>` 各守一侧。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { APPLY_ACTIONS, APPLY_ACTION_INDEX } from '../src/shared/apply-actions.js'
+import { APPLY_ACTIONS, APPLY_ACTION_INDEX, isSlowApplyRequest } from '../src/shared/apply-actions.js'
 import { APPLY_VALUE_SCHEMAS } from '../src/shared/apply-values.js'
 import { APPLY_ACTION_TABLE, ROUTE_APPLY_ACTIONS, routeOf } from '../src/api/route-table.js'
 import { readReceipt, summarizeReceipt } from '../src/client/core/receipt.js'
@@ -221,8 +221,11 @@ describe('/apply 动作矩阵', () => {
     expect([...seated]).toEqual(['delete', 'restore', 'purge', 'unarchive'])
     // 座位动作一定是写（chained）：纯读动作进座位会让写入链替一个读动作做跨槽位收尾。
     for (const action of seated) expect(APPLY_ACTION_INDEX[action].purity).toBe('chained')
-    // 慢请求只落在聚合写上：purge（有座位）与 orphan-clean（无座位、归维护卡），其余动作都是普通档。
+    // 慢请求只落在聚合写上：purge（有座位）与 orphan-clean（无座位、归维护卡），其余动作静态都是普通档。
     expect(APPLY_ACTIONS.filter((action) => APPLY_ACTION_INDEX[action].slow)).toEqual(['purge', 'orphan-clean'])
+    // 多 id 的批量动作按条数升慢档；单条仍走普通档（一条卡住要快快失败）。
+    expect(APPLY_ACTIONS.filter((action) => isSlowApplyRequest(action, 1))).toEqual(['purge', 'orphan-clean'])
+    expect(APPLY_ACTIONS.every((action) => isSlowApplyRequest(action, 2))).toBe(true)
   })
 })
 

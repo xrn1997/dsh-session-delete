@@ -21,7 +21,7 @@ import type {
  * 三条要求都是**编译期 + 运行期各钉一半**：
  *  - `createHostPort` 的返回对象可赋给每个角色（类型检查由 `pnpm typecheck` 跑，运行期是同一颗对象）；
  *  - 每个角色接口的键集合**恰好**是下面那几张表（`ExactKeys` 让"多一个/少一个"都编译不过）；
- *  - adapter 的 25 个方法 == 四张角色表的并集；核心/删除面是角色表上的再收窄。
+ *  - adapter 的 28 个方法 == 四张角色表的并集；核心/删除面是角色表上的再收窄。
  *
  * 另有一组**行为**用例：`subagentMembersOf` 的缺席 / 在场 / 空入参（`CorpusRead` 的判别）、
  * 投影缓存键集与删除面的缺席/部分失败。两个语料读面的完整行为仍逐条钉在 `tests/assembly.test.ts`。
@@ -43,10 +43,13 @@ type Equal<A, B> =
  */
 const IDENTITY_KEYS = [
   'workspaceOf', 'workspaceExists', 'projectDirOf', 'projectOrder', 'titleOf', 'labelOf', 'isLive', 'isArchived',
-  'archivedSessionIds', 'archive', 'unarchive', 'attach', 'detach',
+  'archivedSessionIds', 'workspaceSessionIds', 'archive', 'unarchive', 'attach', 'detach',
 ] as const
 const PRESENCE_KEYS = ['evictLive', 'announceRemoved', 'announceRestored'] as const
-const CORPUS_KEYS = ['listSessions', 'subagentMembersOf', 'titleSnapshots', 'sessionActivity', 'persistedSizes', 'persistenceMounted', 'readSession'] as const
+const CORPUS_KEYS = [
+  'listSessions', 'cachedSessionRows', 'batchSessionSnapshot', 'subagentMembersOf', 'titleSnapshots', 'sessionActivity',
+  'persistedSizes', 'persistenceMounted', 'readSession',
+] as const
 const PROJECTION_READ_KEYS = ['projectionCacheIds'] as const
 const PROJECTION_WRITE_KEYS = ['dropProjectionCache'] as const
 const PROJECTION_KEYS = [...PROJECTION_READ_KEYS, ...PROJECTION_WRITE_KEYS] as const
@@ -110,16 +113,20 @@ const ARCHIVE_ARITY = true satisfies Equal<Parameters<HostIdentityPort['archive'
  */
 function makeCtx(options: {
   readonly sessionQuery?: unknown
+  readonly sessionProjections?: unknown
   readonly projectionCache?: unknown
+  readonly sessionStore?: unknown
   readonly storageDomain?: unknown
   readonly sessionController?: unknown
   readonly sessionPersistence?: unknown
   readonly archived?: readonly string[]
-  readonly workspaces?: readonly { readonly id: string; readonly path: string }[]
+  readonly workspaces?: readonly { readonly id: string; readonly path: string; readonly sessionIds?: readonly string[] }[]
 } = {}): unknown {
   const services: Record<string, unknown> = {
     sessionQuery: options.sessionQuery,
+    sessionProjections: options.sessionProjections,
     sessionProjectionCache: options.projectionCache,
+    sessions: options.sessionStore,
     storageDomain: options.storageDomain,
     sessionController: options.sessionController,
     sessionPersistence: options.sessionPersistence,
@@ -129,7 +136,7 @@ function makeCtx(options: {
       list: () => (options.workspaces ?? []).map((workspace) => ({
         id: workspace.id,
         path: workspace.path,
-        sessionIds: [],
+        sessionIds: workspace.sessionIds ?? [],
         detachSession: async () => {},
         attachSession: async () => {},
       })),
@@ -180,16 +187,16 @@ describe('宿主端口的角色接口', () => {
     expect(rebuilt).toEqual(port)
   })
 
-  it('四个角色拼起来恰好是 adapter 的 25 个方法', () => {
+  it('四个角色拼起来恰好是 adapter 的 28 个方法', () => {
     const actual = Object.keys(createHostPort(makeCtx())).sort()
-    expect(actual).toHaveLength(25)
+    expect(actual).toHaveLength(28)
     expect(actual).toEqual([...COMPOSITE_KEYS].sort())
   })
 
-  it('角色边界是 13 / 3 / 7 / 2，且核心面只拿投影缓存读面', () => {
-    expect(ROLE_KEYS.identity.keys).toHaveLength(13)
+  it('角色边界是 14 / 3 / 9 / 2，且核心面只拿投影缓存读面', () => {
+    expect(ROLE_KEYS.identity.keys).toHaveLength(14)
     expect(ROLE_KEYS.presence.keys).toHaveLength(3)
-    expect(ROLE_KEYS.corpus.keys).toHaveLength(7)
+    expect(ROLE_KEYS.corpus.keys).toHaveLength(9)
     expect(ROLE_KEYS.projection.keys).toHaveLength(2)
     expect(ROLE_KEYS.projectionRead.keys).toHaveLength(1)
     expect(ROLE_KEYS.projectionWrite.keys).toHaveLength(1)
@@ -199,8 +206,8 @@ describe('宿主端口的角色接口', () => {
     expect(COMPOSITE_EXACT).toBe(true)
     expect(CORE_EXACT).toBe(true)
     expect(REMOVAL_EXACT).toBe(true)
-    expect(CORE_KEYS).toHaveLength(21)
-    expect(REMOVAL_KEYS).toHaveLength(22)
+    expect(CORE_KEYS).toHaveLength(24)
+    expect(REMOVAL_KEYS).toHaveLength(25)
   })
 
   it('projectOrder：registry 的顺序原样成项目目录名（不排序、不去重）', async () => {
@@ -214,6 +221,16 @@ describe('宿主端口的角色接口', () => {
       projectDirOfCwd('C:/b'),
       projectDirOfCwd('C:/a'),
     ])
+  })
+
+  it('workspaceSessionIds：汇总所有工作区认领的会话 id', async () => {
+    const port = createHostPort(makeCtx({
+      workspaces: [
+        { id: 'ws-a', path: 'C:/a', sessionIds: ['s1', 's2'] },
+        { id: 'ws-b', path: 'C:/b', sessionIds: ['s3'] },
+      ],
+    }))
+    await expect(port.workspaceSessionIds()).resolves.toEqual(['s1', 's2', 's3'])
   })
 
   it('HostCorpusPort.listSessions 的返回类型就是 CorpusRead<readonly SessionIdentity[]>（undefined 不再是契约的一部分）', () => {
@@ -456,6 +473,278 @@ describe('宿主端口的归档读面（窄镜像）', () => {
     const read = await port.listSessions()
     if (!read.available) throw new Error('sessionQuery 在场时不该缺席')
     expect(read.value.map((row) => [row.sessionId, row.createdAt])).toEqual([['session-a', 123], ['session-b', undefined]])
+  })
+})
+
+describe('HostCorpusPort.cachedSessionRows（单趟缓存投影读）', () => {
+  it('sessionQuery 缺席回 corpus-missing，缓存服务缺席回 cache-missing，空 ids 零宿主读直接就绪', async () => {
+    await expect(createHostPort(makeCtx()).cachedSessionRows(['a'], { sizeFailure: 'throw' }))
+      .resolves.toEqual({ status: 'corpus-missing' })
+    await expect(createHostPort(makeCtx({ sessionQuery: closingQuery([]) })).cachedSessionRows(['a'], { sizeFailure: 'throw' }))
+      .resolves.toEqual({ status: 'corpus-missing' })
+    const listSessions = vi.fn(async () => [])
+    await expect(createHostPort(makeCtx({ sessionQuery: { listSessions } })).cachedSessionRows(['a'], { sizeFailure: 'throw' }))
+      .resolves.toEqual({ status: 'cache-missing' })
+    const persistenceList = vi.fn(async () => [])
+    await expect(createHostPort(makeCtx({
+      sessionQuery: { listSessions },
+      sessionPersistence: { stat: async () => undefined, list: persistenceList },
+      projectionCache: { cachedSnapshot: () => undefined, cachedPredecessorTitle: () => undefined },
+    })).cachedSessionRows([], { sizeFailure: 'throw' })).resolves.toEqual({ status: 'ready', rows: [] })
+    expect(listSessions).not.toHaveBeenCalled()
+    expect(persistenceList).not.toHaveBeenCalled()
+  })
+
+  it('单趟采集 persistence.list + sessions.list：零 listSessions/readTitleSnapshots 调用，活体优先读 sessionProjections', async () => {
+    const listSessions = vi.fn(async () => [])
+    const readTitleSnapshots = vi.fn(async () => [])
+    const persistenceList = vi.fn(async () => [
+      {
+        header: { id: 'session-cold', cwd: 'C:/p', createdAt: 10, origin: 'subagent' },
+        sizeBytes: 120,
+      },
+      {
+        header: { id: 'session-old', cwd: 'C:/p', createdAt: 20 },
+        sizeBytes: 80,
+      },
+      {
+        header: { id: 'session-live', cwd: 'C:/p', createdAt: 30 },
+        sizeBytes: 300,
+      },
+      {
+        header: { id: 'session-ignored', cwd: 'C:/p', createdAt: 99 },
+        sizeBytes: 999,
+      },
+    ])
+    const liveSessionObj = { id: 'session-live', header: { id: 'session-live', cwd: 'C:/p', createdAt: 30 } }
+    const unmaterializedLive = { id: 'session-fresh', header: { id: 'session-fresh', cwd: 'C:/p', createdAt: 40 } }
+    const cachedSnapshot = vi.fn((header: { id?: string }) => {
+      if (header.id === 'session-cold') {
+        return { values: { title: '冷会话标题', subagent: { label: '子任务名' }, sessionListMetadata: { lastPromptAt: 55 } } }
+      }
+      if (header.id === 'session-old') return undefined
+      return undefined
+    })
+    const cachedPredecessorTitle = vi.fn((header: { id?: string }) => (
+      header.id === 'session-old' ? { values: { title: '前代标题' } } : undefined
+    ))
+    const snapshot = vi.fn((session: { id?: string }) => (
+      session.id === 'session-live'
+        ? { values: { title: '活体实时标题', sessionListMetadata: { lastPromptAt: 77 } } }
+        : { values: { title: '新活体' } }
+    ))
+
+    const port = createHostPort(makeCtx({
+      sessionQuery: { listSessions, readTitleSnapshots },
+      sessionPersistence: { stat: async () => undefined, list: persistenceList },
+      sessionStore: {
+        get: () => undefined,
+        liveEntryFor: () => undefined,
+        list: () => [liveSessionObj, unmaterializedLive],
+      },
+      sessionProjections: { snapshot },
+      projectionCache: { cachedSnapshot, cachedPredecessorTitle },
+    }))
+
+    const result = await port.cachedSessionRows(
+      ['session-cold', 'session-old', 'session-live', 'session-fresh', 'session-ghost'],
+      { sizeFailure: 'throw' },
+    )
+    expect(listSessions).not.toHaveBeenCalled()
+    expect(readTitleSnapshots).not.toHaveBeenCalled()
+    expect(persistenceList).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({
+      status: 'ready',
+      rows: [
+        { sessionId: 'session-fresh', projectDir: '--C-p--', subagent: false, createdAt: 40, title: '新活体' },
+        { sessionId: 'session-live', projectDir: '--C-p--', subagent: false, createdAt: 30, title: '活体实时标题', lastPromptAt: 77, sizeBytes: 300 },
+        { sessionId: 'session-old', projectDir: '--C-p--', subagent: false, createdAt: 20, title: '前代标题', sizeBytes: 80 },
+        { sessionId: 'session-cold', projectDir: '--C-p--', subagent: true, createdAt: 10, title: '冷会话标题', label: '子任务名', lastPromptAt: 55, sizeBytes: 120 },
+      ],
+    })
+
+    const all = await port.cachedSessionRows(undefined, { sizeFailure: 'throw' })
+    expect(all.status).toBe('ready')
+    if (all.status === 'ready') {
+      expect(all.rows.map((row) => row.sessionId)).toEqual([
+        'session-ignored', 'session-fresh', 'session-live', 'session-old', 'session-cold',
+      ])
+    }
+  })
+
+  it('可选投影键 sessionListMetadata 读炸只丢提问时间，不连累标题与 label', async () => {
+    const cachedSnapshot = vi.fn((_header: { id?: string }, keys?: readonly string[]) => {
+      if (keys?.includes('sessionListMetadata')) throw new Error('unsupported projection key')
+      return { values: { title: '标题仍在', subagent: { label: '子任务名' } } }
+    })
+    const port = createHostPort(makeCtx({
+      sessionQuery: {
+        listSessions: async () => [{ header: { id: 'session-cold', cwd: 'C:/p', createdAt: 10, origin: 'subagent' } }],
+      },
+      sessionPersistence: {
+        stat: async () => undefined,
+        list: async () => [{ header: { id: 'session-cold' }, sizeBytes: 5 }],
+      },
+      projectionCache: { cachedSnapshot, cachedPredecessorTitle: () => undefined },
+    }))
+    await expect(port.cachedSessionRows(['session-cold'], { sizeFailure: 'throw' })).resolves.toEqual({
+      status: 'ready',
+      rows: [{
+        sessionId: 'session-cold', projectDir: '--C-p--', subagent: true, createdAt: 10,
+        title: '标题仍在', label: '子任务名', sizeBytes: 5,
+      }],
+    })
+  })
+
+  it('活体投影缺 title 时先回看缓存快照（不直接掉到 predecessor）', async () => {
+    const liveSessionObj = { id: 'session-live', header: { id: 'session-live', cwd: 'C:/p', createdAt: 30 } }
+    const cachedSnapshot = vi.fn((header: { id?: string }, keys?: readonly string[]) => (
+      header.id === 'session-live' && keys?.includes('title') ? { values: { title: '缓存标题' } } : undefined
+    ))
+    const port = createHostPort(makeCtx({
+      sessionQuery: { listSessions: async () => [] },
+      sessionPersistence: {
+        stat: async () => undefined,
+        list: async () => [{ header: { id: 'session-live', cwd: 'C:/p', createdAt: 30 }, sizeBytes: 1 }],
+      },
+      sessionStore: { get: () => undefined, liveEntryFor: () => undefined, list: () => [liveSessionObj] },
+      sessionProjections: { snapshot: () => ({ values: {} }) },
+      projectionCache: {
+        cachedSnapshot,
+        cachedPredecessorTitle: () => ({ values: { title: '前代标题' } }),
+      },
+    }))
+    await expect(port.cachedSessionRows(['session-live'], { sizeFailure: 'throw' })).resolves.toEqual({
+      status: 'ready',
+      rows: [{
+        sessionId: 'session-live', projectDir: '--C-p--', subagent: false, createdAt: 30,
+        title: '缓存标题', sizeBytes: 1,
+      }],
+    })
+  })
+
+  it('sizeFailure 按策略分档，单条缓存读炸只降级该行不失败整批', async () => {
+    const persistenceList = vi.fn(async () => { throw new Error('disk boom') })
+    const listSessions = vi.fn(async () => [
+      { header: { id: 'session-a', cwd: 'C:/p', createdAt: 10 } },
+      { header: { id: 'session-b', cwd: 'C:/p', createdAt: 20 } },
+    ])
+    const baseCtx = {
+      sessionQuery: { listSessions },
+      sessionPersistence: { stat: async () => undefined, list: persistenceList },
+      sessionStore: { get: () => undefined, liveEntryFor: () => undefined, list: () => [] },
+      projectionCache: {
+        cachedSnapshot: (header: { id?: string }) => {
+          if (header.id === 'session-a') throw new Error('bad record')
+          return { values: { title: '正常标题' } }
+        },
+        cachedPredecessorTitle: () => undefined,
+      },
+    }
+
+    await expect(createHostPort(makeCtx(baseCtx)).cachedSessionRows(['session-a', 'session-b'], { sizeFailure: 'throw' }))
+      .rejects.toThrow('disk boom')
+    await expect(createHostPort(makeCtx(baseCtx)).cachedSessionRows(['session-a', 'session-b'], { sizeFailure: 'absent' }))
+      .resolves.toEqual({
+        status: 'ready',
+        rows: [
+          { sessionId: 'session-b', projectDir: '--C-p--', subagent: false, createdAt: 20, title: '正常标题' },
+          { sessionId: 'session-a', projectDir: '--C-p--', subagent: false, createdAt: 10, title: '' },
+        ],
+      })
+  })
+})
+
+describe('HostCorpusPort.batchSessionSnapshot（写路径的单趟语料快照）', () => {
+  const headers = [
+    { header: { id: 'session-a', cwd: 'C:/p', createdAt: 1 }, sizeBytes: 10 },
+    { header: { id: 'session-child', cwd: 'C:/p', createdAt: 2, origin: 'subagent', parentSession: 'session-a' }, sizeBytes: 5 },
+    { header: { id: 'session-grand', cwd: 'C:/p', createdAt: 3, origin: 'subagent', parentSession: 'session-child' }, sizeBytes: 4 },
+    // 普通 fork 只记来源，不进闭包也不穿透它的 subagent 孩子。
+    { header: { id: 'session-fork', cwd: 'C:/p', createdAt: 4, parentSession: 'session-a' }, sizeBytes: 3 },
+    { header: { id: 'session-fork-child', cwd: 'C:/p', createdAt: 5, origin: 'subagent', parentSession: 'session-fork' }, sizeBytes: 2 },
+  ]
+  const cache = {
+    cachedSnapshot: (header: { id?: string }, keys?: readonly string[]) => (
+      keys?.includes('title') && header.id !== undefined ? { values: { title: `标题 ${header.id}` } } : undefined
+    ),
+    cachedPredecessorTitle: () => undefined,
+  }
+
+  it('一次采集同时给出请求行预取与后代闭包；不调 filterSessions / listSessions', async () => {
+    const listSessions = vi.fn(async () => { throw new Error('不该走语料列表回退') })
+    const filterSessions = vi.fn(async () => { throw new Error('不该逐层 BFS') })
+    const persistenceList = vi.fn(async () => headers)
+    const port = createHostPort(makeCtx({
+      sessionQuery: { listSessions, filterSessions },
+      sessionPersistence: { stat: async () => undefined, list: persistenceList },
+      sessionStore: { get: () => undefined, liveEntryFor: () => undefined, list: () => [] },
+      projectionCache: cache,
+    }))
+    const read = await port.batchSessionSnapshot(['session-a', 'session-cold'])
+    expect(read).toEqual({
+      status: 'ready',
+      snapshot: {
+        rows: new Map([
+          ['session-a', {
+            sessionId: 'session-a', projectDir: '--C-p--', subagent: false, createdAt: 1,
+            title: '标题 session-a',
+          }],
+        ]),
+        members: {
+          'session-a': [
+            { sessionId: 'session-child', projectDir: '--C-p--' },
+            { sessionId: 'session-grand', projectDir: '--C-p--' },
+          ],
+          'session-cold': [],
+        },
+      },
+    })
+    expect(persistenceList).toHaveBeenCalledTimes(1)
+    expect(listSessions).not.toHaveBeenCalled()
+    expect(filterSessions).not.toHaveBeenCalled()
+  })
+
+  it('缺活体列表回退到语料列表后不再补大小扫描：写路径快照只读一趟', async () => {
+    const listSessions = vi.fn(async () => [
+      { header: { id: 'session-a', cwd: 'C:/p', createdAt: 1 } },
+    ])
+    const persistenceList = vi.fn(async () => headers)
+    const port = createHostPort(makeCtx({
+      sessionQuery: { listSessions },
+      sessionPersistence: { stat: async () => undefined, list: persistenceList },
+      projectionCache: cache,
+    }))
+    const read = await port.batchSessionSnapshot(['session-a'])
+    expect(read.status).toBe('ready')
+    if (read.status === 'ready') {
+      expect(read.snapshot.rows.get('session-a')).toMatchObject({ sessionId: 'session-a', title: '标题 session-a' })
+      expect(read.snapshot.members['session-a']).toEqual([])
+    }
+    expect(listSessions).toHaveBeenCalledTimes(1)
+    expect(persistenceList).not.toHaveBeenCalled()
+  })
+
+  it('两种缺席与 cachedSessionRows 同名：语料服务缺席 / 缓存服务缺席都显式回状态，不拿空快照冒充', async () => {
+    await expect(createHostPort(makeCtx()).batchSessionSnapshot(['a'])).resolves.toEqual({ status: 'corpus-missing' })
+    // 语料列表服务在场、投影缓存服务缺席 ⇒ cache-missing（与 cachedSessionRows 同一判据）。
+    await expect(createHostPort(makeCtx({
+      sessionQuery: { listSessions: async () => [] },
+    })).batchSessionSnapshot(['a'])).resolves.toEqual({ status: 'cache-missing' })
+  })
+
+  it('空 ids：服务与缓存判过之后零宿主读，回空快照', async () => {
+    const persistenceList = vi.fn(async () => headers)
+    const port = createHostPort(makeCtx({
+      sessionQuery: { listSessions: async () => [] },
+      sessionPersistence: { stat: async () => undefined, list: persistenceList },
+      projectionCache: cache,
+    }))
+    await expect(port.batchSessionSnapshot([])).resolves.toEqual({
+      status: 'ready',
+      snapshot: { rows: new Map(), members: {} },
+    })
+    expect(persistenceList).not.toHaveBeenCalled()
   })
 })
 

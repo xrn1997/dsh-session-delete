@@ -3,7 +3,7 @@
  * 意图预取 → 详情帧。装配只写一份，两档差异全由 {@link PanelTabAdapter} 表达；状态仍各一份
  * （两个 `usePanelTab` 实例互不读写，ADR-0060 决定第 4 条）；布局事实由面板算好交进来。
  */
-import { useCallback, useMemo, useRef, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react'
 import {
   type BusyGate,
 } from '../write/index.js'
@@ -157,6 +157,11 @@ export function usePanelTab<Q, R, S, D extends RailDetailLike, C extends PanelTa
   const focusRow = useRowFocus(listRef, adapter.dom.idAttr)
 
   const activeId = adapter.activeRowId(controller)
+  const { revealRow } = selection
+  // 检索跳转或外部选中落在组内默认窗口之外时自动扩窗，确保活动行真的渲染并可落焦。
+  useEffect(() => {
+    if (activeId !== null) revealRow(activeId)
+  }, [activeId, revealRow])
   /** 详情栏的 DOM 判据：宽档常驻；窄档由本档的「已下钻」条件给。 */
   const detailMounted = split || adapter.detailMountedNarrow(controller)
   /** 详情帧的挂载判据（ADR-0057 的挂载事实）：缺省与 DOM 判据同一份，归档档另加档位门。 */

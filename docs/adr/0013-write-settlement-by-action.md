@@ -28,4 +28,4 @@ Status: accepted
 - **把 refresh 也塞进 settlement**：重读策略依赖面板的最新票与在飞的那次读，属于 `use-trash-query.ts`。
 - **让面板恢复也走 `afterRestore`**：它会在恢复后把主视图抢到那条会话上，与 main-view 的“只遗忘、不重开”冲突。
 
-锚点：`src/client/write/write-seats.ts`（六个座位与模块私有的 `runWrite` / `settleWrite`）；`tests/client/write/write-seats.test.ts`；ADR-0017。
+锚点：`src/client/write/write-seats.ts`（七个座位与模块私有的 `runWrite` / `settleWrite`）；`tests/client/write/write-seats.test.ts`；ADR-0017。

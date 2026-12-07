@@ -355,6 +355,7 @@ describe('线上值的轻量判形（WIRE_VALUE_GUARDS）', () => {
       groupId: 's1', rowId: 's1', hitIndex: 0, hitCount: 0,
       previousHitMessageIndex: null, nextHitMessageIndex: null, messages: [],
     },
+    filterPreview: { available: false },
   }
 
   const guardsOf = (): Record<string, (value: unknown) => boolean> => WIRE_VALUE_GUARDS
@@ -383,6 +384,7 @@ describe('线上值的轻量判形（WIRE_VALUE_GUARDS）', () => {
       projectionClean: { removed: 0 },
       archiveList: { available: true, rows: [{}] },
       archiveDetail: { ...DETAIL_VALUE, sessionId: 'session-a' },
+      filterPreview: { available: true, sessionIds: [1] },
       progress: { status: 'running' },
     }
     for (const [name, value] of Object.entries(invalid)) {

@@ -26,6 +26,11 @@ describe('归档清单装配（assembleArchiveRows）', () => {
     expect(wire.rows.map((row) => row.sessionId)).toEqual(['session-a'])
   })
 
+  it('cachedSessionRows 语料缺席 ⇒ 整档缺席（不拿空表冒充）', async () => {
+    const made = createFakeDeps({ archivedIds: ['session-a'], cachedRows: { status: 'corpus-missing' } })
+    await expect(assembleArchiveRows(made.deps)).resolves.toEqual({ available: false })
+  })
+
   it('回收站里的会话（删除后不在语料）不进归档清单——归档集含它也没用', async () => {
     // 删除不改 archivedSessionIds（ADR-0008）：会话离开语料后，归档档靠同一道 ghost 交集把它滤掉。
     const made = createFakeDeps({
@@ -168,5 +173,67 @@ describe('归档清单装配（assembleArchiveRows）', () => {
     const wire = await assembleArchiveRows(made.deps)
     if (!wire.available) throw new Error('语料在场时不该缺席')
     expect(wire.rows.map((row) => row.projectRank)).toEqual([1, 0])
+  })
+
+  it('单趟缓存快路径：直接装配 ArchiveListWire，零重放与逐行读取', async () => {
+    const made = createFakeDeps({
+      archivedIds: ['session-a', 'session-b'],
+      projectOrder: ['--P-b--', '--P-a--'],
+      cachedRows: {
+        status: 'ready',
+        rows: [
+          {
+            sessionId: 'session-a',
+            projectDir: '--P-a--',
+            subagent: true,
+            createdAt: 10,
+            title: '日志标题',
+            label: '子任务名',
+            lastPromptAt: 50,
+            sizeBytes: 100,
+          },
+          {
+            sessionId: 'session-b',
+            projectDir: '--P-b--',
+            subagent: false,
+            createdAt: 20,
+            title: '主标题',
+          },
+        ],
+      },
+    })
+    const wire = await assembleArchiveRows(made.deps)
+    expect(wire).toEqual({
+      available: true,
+      totalBytes: 100,
+      missingSizeCount: 1,
+      rows: [
+        {
+          sessionId: 'session-a',
+          projectDir: '--P-a--',
+          title: '日志标题',
+          label: '子任务名',
+          updatedAt: 50,
+          updatedAtSource: 'prompt',
+          sizeBytes: 100,
+          projectRank: 1,
+          subagent: true,
+        },
+        {
+          sessionId: 'session-b',
+          projectDir: '--P-b--',
+          title: '主标题',
+          updatedAt: 20,
+          updatedAtSource: 'created',
+          projectRank: 0,
+          subagent: false,
+        },
+      ],
+    })
+    expect(made.host.listSessions).not.toHaveBeenCalled()
+    expect(made.host.titleSnapshots).not.toHaveBeenCalled()
+    expect(made.host.sessionActivity).not.toHaveBeenCalled()
+    expect(made.host.persistedSizes).not.toHaveBeenCalled()
+    expect(made.host.labelOf).not.toHaveBeenCalled()
   })
 })

@@ -10,6 +10,7 @@
  */
 import { expect, it } from 'vitest'
 import {
+  cachedRowToFact,
   projectRowFacts,
   projectSessionRows,
   readRowSurfaces,
@@ -67,6 +68,16 @@ it('时间：提问时间优先，读不到才回落 createdAt 并标 created', 
   const made = createFakeDeps({ activity: { a: 100 } })
   const facts = await projectSessionRows(made.deps, targets, { sizeFailure: 'throw' })
   expect(facts.map((fact) => [fact.updatedAt, fact.updatedAtSource])).toEqual([[100, 'prompt'], [9, 'created']])
+})
+
+it('时间：回退路径与单趟缓存同一口径——createdAt 更大时取大值并把来源标回 created', async () => {
+  const made = createFakeDeps({ activity: { a: 50 } })
+  const facts = await projectSessionRows(made.deps, [{ sessionId: 'a', createdAt: 100 }], { sizeFailure: 'throw' })
+  const cached = cachedRowToFact({
+    sessionId: 'a', projectDir: '--p--', subagent: false, createdAt: 100, lastPromptAt: 50, title: '',
+  })
+  expect(cached).toMatchObject({ updatedAt: 100, updatedAtSource: 'created' })
+  expect(facts[0]).toMatchObject({ updatedAt: cached.updatedAt, updatedAtSource: cached.updatedAtSource })
 })
 
 it('时间：调用方没给 createdAt ⇒ 这一格整格缺席（两个键都不落）', async () => {

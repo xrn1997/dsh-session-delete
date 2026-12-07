@@ -4,7 +4,7 @@
  *
  * 路径与方法只从 `src/shared/wire.ts` 的 `ROUTES` 投影，地址归 `api-base.ts`；鉴权归宿主 `/api`（ADR-0033）。
  */
-import { APPLY_ACTION_INDEX } from '../../shared/apply-actions.js'
+import { isSlowApplyRequest } from '../../shared/apply-actions.js'
 import {
   PARAMS,
   ROUTES,
@@ -17,6 +17,7 @@ import {
   type ArchiveListWire,
   type AttachmentCleanupWire,
   type AttachmentOrphanReportWire,
+  type FilterPreviewWire,
   type OrphanReportWire,
   type ProjectionCacheCleanupWire,
   type ProjectionCacheOrphanReportWire,
@@ -54,6 +55,13 @@ export type SearchPageLike = SearchPageWire
 /** 一条正文命中的窗口（前邻 / 命中 / 后邻）与本会话内命中序号。 */
 export type SearchPreviewLike = SearchPreviewWire
 
+export interface FilterPreviewInput {
+  readonly idPrefix?: string
+  readonly titleQuery?: string
+  readonly unownedOnly?: boolean
+  readonly archivedOnly?: boolean
+}
+
 /** 信封与失败形状的家在 `shared/wire.js`：浏览器半不补标记位、不抛失败（异常 → 失败面是 Node 半的活）。 */
 export type RemoteOutcome<T> = { ok: true; value: T } | { ok: false; failure: RemoteFailure }
 
@@ -80,6 +88,8 @@ export interface SessionDeleteRemote {
   archiveList(): Promise<RemoteOutcome<ArchiveListLike>>
   /** 纯读：归档单条详情（subagent 闭包成员也行；寻址红线：只传 id）。 */
   archiveDetail(sessionId: string, before?: number, rootSessionId?: string): Promise<RemoteOutcome<ArchiveDetailLike>>
+  /** 纯读：按 ID 前缀 / 标题关键字 / 来源范围筛选预览待移入回收站的会话。 */
+  filterPreview(input: FilterPreviewInput): Promise<RemoteOutcome<FilterPreviewWire>>
   /** 纯读：按查询串扫一档语料（`scope` 只用来选段名，见实现处的投影）；`cursor` 缺省是首页，`null` 即扫完。 */
   search(input: {
     readonly scope: SearchScopeWire
@@ -106,7 +116,7 @@ export type ConfigDeps = Pick<SessionDeleteRemote, 'config' | 'saveConfig'>
 /** 只做写身份认领轮询的组件只要这一格（窄切片的口径同 {@link ConfigDeps}）：它自己不发起写。 */
 export type ProgressDeps = Pick<SessionDeleteRemote, 'progress'>
 
-/** 需要那一段 `/apply` 的组件只要这一段 deps（单条非写调用见 {@link applyOne}，写动作走 `./write-seats.ts` 的六个座位）；
+/** 需要那一段 `/apply` 的组件只要这一段 deps（单条非写调用见 {@link applyOne}，写动作走 `./write-seats.ts` 的七个座位）；
  *  `progress` 随身是因为写身份认领轮询（`./use-write-progress.ts`）跟写动作同一批组件进出，共用一份 deps。 */
 export type OneShotDeps = Pick<SessionDeleteRemote, 'applyOutcomes' | 'progress'>
 
@@ -289,7 +299,8 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
   const slowTimeoutMs = options.timeoutMs ?? SLOW_REQUEST_TIMEOUT_MS
   return {
     ping: (signal) => requestOutcome<string>(ROUTES.ping, {}, WIRE_VALUE_GUARDS.ping, timeoutMs, signal),
-    list: () => requestOutcome<TrashEntryLike[]>(ROUTES.list, {}, WIRE_VALUE_GUARDS.list, timeoutMs),
+    // 清单测量工作量随回收站会话数量线性变长，大批量移入后需走慢请求档防 30s 超时。
+    list: () => requestOutcome<TrashEntryLike[]>(ROUTES.list, {}, WIRE_VALUE_GUARDS.list, slowTimeoutMs),
     config: () => requestOutcome<SessionDeleteConfigWire>(ROUTES.config, {}, WIRE_VALUE_GUARDS.config, timeoutMs),
     saveConfig: (next) => requestOutcome<SessionDeleteConfigWire>(
       ROUTES.config, { ...next }, WIRE_VALUE_GUARDS.config, slowTimeoutMs),
@@ -307,12 +318,23 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
       [PARAMS.entryId]: entryId,
       ...(before === undefined ? {} : { [PARAMS.before]: before }),
     }, WIRE_VALUE_GUARDS.detail, timeoutMs),
-    archiveList: () => requestOutcome<ArchiveListLike>(ROUTES.archiveList, {}, WIRE_VALUE_GUARDS.archiveList, timeoutMs),
+    // 归档清单工作量随盘上全量会话数线性变长，归入慢请求档避免冷读撞 30s 超时。
+    archiveList: () => requestOutcome<ArchiveListLike>(ROUTES.archiveList, {}, WIRE_VALUE_GUARDS.archiveList, slowTimeoutMs),
     archiveDetail: (sessionId, before, rootSessionId) => requestOutcome<ArchiveDetailLike>(ROUTES.archiveDetail, {
       [PARAMS.sessionId]: sessionId,
       ...(before === undefined ? {} : { [PARAMS.before]: before }),
       ...(rootSessionId === undefined ? {} : { [PARAMS.rootSessionId]: rootSessionId }),
     }, WIRE_VALUE_GUARDS.archiveDetail, timeoutMs),
+    filterPreview: (input) => {
+      const idPrefix = input.idPrefix?.trim()
+      const titleQuery = input.titleQuery?.trim()
+      return requestOutcome<FilterPreviewWire>(ROUTES.filterPreview, {
+        ...(idPrefix === undefined || idPrefix === '' ? {} : { [PARAMS.idPrefix]: idPrefix }),
+        ...(titleQuery === undefined || titleQuery === '' ? {} : { [PARAMS.titleQuery]: titleQuery }),
+        ...(input.unownedOnly === undefined ? {} : { [PARAMS.unownedOnly]: input.unownedOnly }),
+        ...(input.archivedOnly === undefined ? {} : { [PARAMS.archivedOnly]: input.archivedOnly }),
+      }, WIRE_VALUE_GUARDS.filterPreview, slowTimeoutMs)
+    },
     // 检索是「读整本日志」的重活：走慢档超时（单条详情那档 30s 不够一整页扫描），续页由浏览器半自己控制节奏。
     search: (input, signal) => requestOutcome<SearchPageLike>(SEARCH_ROUTE_OF[input.scope].page, {
       [PARAMS.query]: input.query,
@@ -323,11 +345,11 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
       [PARAMS.rowId]: input.rowId,
       [PARAMS.messageIndex]: input.messageIndex,
     }, SEARCH_ROUTE_OF[input.scope].previewGuard, slowTimeoutMs, signal),
-    // 慢请求分档由 `apply-actions.ts` 的 `slow` 投影：purge / orphan-clean 是聚合写，其余很快。
+    // 慢请求分档：聚合写恒慢；其余动作一批多个 id 时也慢（逐条搬目录 / 写清册随条数线性增长）。
     applyOutcomes: (action, ids) => requestOutcome<ApplyOutcome[]>(ROUTES.apply, {
       [PARAMS.action]: action,
       [PARAMS.ids]: [...ids],
-    }, WIRE_VALUE_GUARDS.apply, APPLY_ACTION_INDEX[action].slow ? slowTimeoutMs : timeoutMs),
+    }, WIRE_VALUE_GUARDS.apply, isSlowApplyRequest(action, ids.length) ? slowTimeoutMs : timeoutMs),
     emptyTrash: () => requestOutcome<PurgeResultLike>(ROUTES.empty, {}, WIRE_VALUE_GUARDS.empty, slowTimeoutMs),
     // 进度是遥测小读：独立短上限，半开连接不把 300ms 轮询的脸冻在旧帧。
     progress: (signal) => requestOutcome<WriteProgressWire>(

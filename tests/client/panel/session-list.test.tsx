@@ -15,7 +15,7 @@ import type { ReactNode, RefObject } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionList, type SessionRowView } from '../../../src/client/panel/session-list.js'
 import type { ListSelection } from '../../../src/client/panel/use-list-selection.js'
-import { groupByProject } from '../../../src/client/widgets/trash-view.js'
+import { groupByProject, type ProjectGroup } from '../../../src/client/widgets/trash-view.js'
 import { zhTranslate } from '../../../src/client/core/copy.js'
 import type { TrashNav } from '../../../src/client/panel/trash-nav.js'
 import type { DelayedPrefetch } from '../../../src/client/core/use-prefetch.js'
@@ -50,15 +50,22 @@ function makeSelection(over: {
   selectMode?: boolean
   checked?: readonly string[]
   collapsed?: readonly string[]
-}): ListSelection<TestRow> & {
+  groupLimits?: Readonly<Record<string, number>>
+} = {}): ListSelection<TestRow> & {
   toggleCheck: ReturnType<typeof vi.fn>
   toggleGroupCheck: ReturnType<typeof vi.fn>
   rangeCheck: ReturnType<typeof vi.fn>
+  showMoreInGroup: ReturnType<typeof vi.fn>
 } {
   const checked = new Set(over.checked ?? [])
   const collapsed = new Set(over.collapsed ?? [])
+  const limits = over.groupLimits ?? {}
   const fully = (group: { rows: readonly TestRow[] }): boolean =>
     group.rows.length > 0 && group.rows.every((r) => checked.has(r.id))
+  const visibleRowsOf = (group: ProjectGroup<TestRow>): readonly TestRow[] => {
+    const limit = limits[group.projectDir]
+    return limit === undefined || group.rows.length <= limit ? group.rows : group.rows.slice(0, limit)
+  }
   return {
     selectMode: over.selectMode ?? false,
     checked,
@@ -67,6 +74,9 @@ function makeSelection(over: {
     ordered: rows.filter((r) => !collapsed.has(r.projectDir)),
     allCollapsed: false,
     isCollapsed: (projectDir) => collapsed.has(projectDir),
+    visibleRowsOf,
+    showMoreInGroup: vi.fn(),
+    revealRow: vi.fn(),
     enterSelect: vi.fn(),
     exitSelect: vi.fn(),
     toggleGroup: vi.fn(),
@@ -86,6 +96,7 @@ function renderList(over: {
   selectMode?: boolean
   checked?: readonly string[]
   collapsed?: readonly string[]
+  groupLimits?: Readonly<Record<string, number>>
   refreshing?: boolean
   navActiveId?: string | null
 } = {}) {
@@ -264,5 +275,20 @@ describe('多选态的 Shift+点范围勾选', () => {
     const nonSelectShiftDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, shiftKey: true })
     nonSelectRow.dispatchEvent(nonSelectShiftDown)
     expect(nonSelectShiftDown.defaultPrevented).toBe(false)
+  })
+})
+
+describe('分组列 · 分组渐进渲染', () => {
+  it('组内条数超出可见窗口时只渲染切片，并在行尾显示「显示更多」把点按转给 showMoreInGroup', () => {
+    const many = [row('a1', '--A--', 1), row('a2', '--A--', 2), row('a3', '--A--', 3), row('b1', '--B--', 4)]
+    const { selection } = renderList({ rows: many, groupLimits: { '--A--': 2 } })
+    expect(screen.getByRole('row', { name: /标题 a3/ })).toBeInTheDocument()
+    expect(screen.getByRole('row', { name: /标题 a2/ })).toBeInTheDocument()
+    expect(screen.queryByRole('row', { name: /标题 a1/ })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { expanded: true })).toHaveLength(2)
+    const moreBtn = screen.getByRole('button', { name: '显示更多（已显示 2 / 3，剩余 1 条）' })
+    expect(moreBtn.closest('[role="gridcell"]')).toHaveAttribute('aria-colspan', '2')
+    fireEvent.click(moreBtn)
+    expect(selection.showMoreInGroup).toHaveBeenCalledWith('--A--')
   })
 })

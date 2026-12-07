@@ -103,6 +103,7 @@ describe('createHttpRemote · 文档挂载点', () => {
     await remote.detail('e1')
     await remote.archiveList()
     await remote.archiveDetail('session-a')
+    await remote.filterPreview({ unownedOnly: true })
     await remote.applyOutcomes('purge', ['e1'])
     await remote.emptyTrash()
     await remote.progress()
@@ -120,6 +121,7 @@ describe('createHttpRemote · 文档挂载点', () => {
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.detail.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.archiveList.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.archiveDetail.path}`,
+      `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.filterPreview.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.apply.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.empty.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.progress.path}`,
@@ -590,10 +592,72 @@ describe('取数通道 · 单次往返超时', () => {
     }))
   }
 
-  it('缺省上限是 30s（聚合读/清空 120s；探针另有更短的 5s，见 probeChannel）', () => {
+  it('缺省上限是 30s（聚合读/清空/归档清单 120s；探针另有更短的 5s，见 probeChannel）', () => {
     expect(REQUEST_TIMEOUT_MS).toBe(30_000)
     expect(SLOW_REQUEST_TIMEOUT_MS).toBe(120_000)
     expect(SLOW_REQUEST_TIMEOUT_MS).toBeGreaterThan(REQUEST_TIMEOUT_MS)
+  })
+
+  it('archiveList / list / filterPreview 均走慢请求档（120s 上限），不撞 30s 超时', async () => {
+    vi.useFakeTimers()
+    try {
+      neverSettles()
+      for (const invoke of [
+        () => createHttpRemote().archiveList(),
+        () => createHttpRemote().list(),
+        () => createHttpRemote().filterPreview({ idPrefix: 'mnemon-' }),
+      ]) {
+        const settled = vi.fn()
+        const promise = invoke().then((outcome) => {
+          settled(outcome)
+          return outcome
+        })
+        await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1_000)
+        expect(settled).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(SLOW_REQUEST_TIMEOUT_MS - REQUEST_TIMEOUT_MS)
+        expect(settled).toHaveBeenCalledWith({
+          ok: false,
+          failure: { code: 'client/unknown', message: REQUEST_TIMEOUT_MESSAGE },
+        })
+        await promise
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('批量 /apply 走慢请求档：单条 delete 仍 30s 失败，多 id 不撞 30s', async () => {
+    vi.useFakeTimers()
+    try {
+      neverSettles()
+      const single = vi.fn()
+      const one = createHttpRemote().applyOutcomes('delete', ['a']).then((outcome) => {
+        single(outcome)
+        return outcome
+      })
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1_000)
+      expect(single).toHaveBeenCalledWith({
+        ok: false,
+        failure: { code: 'client/unknown', message: REQUEST_TIMEOUT_MESSAGE },
+      })
+      await one
+
+      const batch = vi.fn()
+      const many = createHttpRemote().applyOutcomes('delete', ['a', 'b']).then((outcome) => {
+        batch(outcome)
+        return outcome
+      })
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1_000)
+      expect(batch).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(SLOW_REQUEST_TIMEOUT_MS - REQUEST_TIMEOUT_MS)
+      expect(batch).toHaveBeenCalledWith({
+        ok: false,
+        failure: { code: 'client/unknown', message: REQUEST_TIMEOUT_MESSAGE },
+      })
+      await many
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('超时：落固定中文失败（不抛、不重试），并打断这一趟的 fetch', async () => {

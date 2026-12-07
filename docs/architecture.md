@@ -19,7 +19,7 @@
 ```
 
 - **通道只有一条**：宿主 `connection` 的 exact Fetch 路由，全部段名注册在 `/api/dsh-session-delete-api/*`；Host / Origin / 浏览器认证归宿主 `/api` bridge（ADR-0033）。没有自建前缀与 fallback；支持面是 web UI 与桌面端。
-- **段名只有一张表**（`src/shared/wire.ts` 的 `ROUTES`，每段 `{ path, method, body }`）。十九段：`/ping`、`/list`、`/detail`、`/empty`、`/orphans`、`/attachment`、`/attachment-orphans`、`/attachment-clean`、`/projection-orphans`、`/projection-clean`、`/archive-list`、`/archive-detail`、`/config`、`/apply`、`/progress`、`/search`、`/archive-search`、`/search-preview`、`/archive-search-preview`。检索按语料分行、读面静态声明（回收站两段 `raw`、归档两段 `none`）。
+- **段名只有一张表**（`src/shared/wire.ts` 的 `ROUTES`，每段 `{ path, method, body }`）。二十段：`/ping`、`/list`、`/detail`、`/empty`、`/orphans`、`/attachment`、`/attachment-orphans`、`/attachment-clean`、`/projection-orphans`、`/projection-clean`、`/archive-list`、`/archive-detail`、`/config`、`/apply`、`/progress`、`/search`、`/archive-search`、`/search-preview`、`/archive-search-preview`、`/filter-preview`。检索按语料分行、读面静态声明（回收站两段 `raw`、归档两段 `none`）。
 - `/apply` **六个动作**：`delete` / `restore` / `purge` / `count` / `orphan-clean` / `unarchive`；`count` 是纯读，其余五个是写动作。
 - **一组 id 进、逐条结果出**：单条就是长度为 1 的批量。
 - **状态语义**：请求体不对 → 400 + 信封；路径/方法不在路由声明内 → 宿主在 handler 之前回 404；401/403 是宿主鉴权；操作失败回 200 + 信封（浏览器半先解信封再看状态）。信封形状 `{ok:true,value}` / `{ok:false,error:{code,message,details?}}`。
@@ -59,7 +59,7 @@ index.ts  组合根：装配 + exact Fetch 注册
   core/      基础层：文案 / 通道 / 取数地址 / 回执 / value store / 账本 / 宿主窄镜像   库
   widgets/   跨模块控件库：附件条、确认框壳、通知、回收站视图词汇                  库
   state/     跨槽位现场的下半：store 与自由函数（场景 seam，ADR-0067）              库
-  write/     写链：六个写入座位 + busy 闸 + 进度 + 撤销横幅 + 删除动作宿主       模块
+  write/     写链：七个写入座位 + busy 闸 + 进度 + 撤销横幅 + 删除动作宿主       模块
   batch/     批量的呈现件（浮条 / 勾选控件 / 菜单行）                              模块
   host/      宿主接线：条目包装件、会话菜单两行、归档旁路观察、活体窄面             模块
   detail/    详情：壳与块、读路与分页、提问轨、子会话段                           模块
@@ -78,8 +78,8 @@ index.ts  组合根：装配 + exact Fetch 注册
 - **档的装配线一条**：`src/client/panel/use-panel-tab.ts` 的 `usePanelTab` 把清单读数 → 分组 → 选择面 → 控制器 → 键盘 → 预取 → 详情帧接成一份，两档差异全交 `PanelTabAdapter`；四格版面住 `src/client/panel/panel-tab.tsx`；两档状态仍各一份（ADR-0060 第 4 条、ADR-0065）。
 - **孩子视图的收口一条**：`src/client/panel/use-panel-child-view.ts` 的 `usePanelChildView` 管收尾顺序、返回两程与 `DetailNav` 装配；孩子怎么找、主体怎么投影归各档（ADR-0055 单级）。
 - **详情读路一条**：`src/client/detail/use-detail-reader.ts` 的 `useDetailReader` 管账本、在飞、失败、保持与分页；右缘提问轨住 `src/client/detail/prompt-rail.tsx` 与 `src/client/detail/use-prompt-rail.ts`。
-- **写链一条**：`src/client/write/write-seats.ts` 六个写入座位共用一条 `apply → 解信封 → 回执摘要 → settlement → refresh` 生命周期；闸住 `src/client/write/busy-gate.ts`。
-- **维护卡**：状态机住 `src/client/settings/use-maintenance-section.ts`，远程与拼句住 `src/client/settings/use-maintenance.ts`；三段都只有手动触发（ADR-0021）。
+- **写链一条**：`src/client/write/write-seats.ts` 七个写入座位共用一条 `apply → 解信封 → 回执摘要 → settlement → refresh` 生命周期；闸住 `src/client/write/busy-gate.ts`。
+- **维护卡**：状态机住 `src/client/settings/use-maintenance-section.ts`，远程与拼句住 `src/client/settings/use-maintenance.ts`；孤儿三段与按条件移入都只有手动触发（ADR-0021 / ADR-0082）。
 - **跨槽位协议**：撤销现场住 `src/client/state/undo-notices.ts`（呈现 `undo-toast.tsx`）；主视图收尾住 `src/client/state/main-view.ts`；首帧快照住 `src/client/state/trash-snapshot.ts`；宿主行登记住 `src/client/state/host-rows.ts`。
 - **文案**住 `src/client/core/copy.ts`；渠道错误原文（`core/remote.ts` / `core/receipt.ts`）是固定中文，不随 locale。
 
@@ -109,6 +109,8 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 宿主身份与归属 / 在场通告 / 会话语料 / 投影缓存四角色 | `src/ports/host-port.ts` |
 | agent handle 捕获 / 附件读取窄镜像 / 盘与路径适配 / 数据根 | `src/ports/agent-handles.ts` · `src/ports/attachments-port.ts` · `src/ports/fs-port.ts` · `src/ports/home.ts` |
 | 项目目录编码 / 会话目录段编解码 | `src/shared/project-key.ts` · `src/shared/session-path.ts` |
+| 条目显示名次序（两半共用） | `src/shared/display-name.ts` 的 `preferredNameOf` |
+| ID 前缀筛选规则（解析与可用判据） | `src/shared/id-prefix.ts` 的 `parseIdPrefixes` / `hasUsableIdPrefix` |
 | 条目 id 与路径闸 / 清册读 / 与目录对账 / storage 域绑定 | `src/trash/entry.ts` · `src/trash/ledger.ts` · `src/trash/reconcile.ts` · `src/trash/storage-manifest.ts` |
 | 组语义 / 收缩视图 / 会话闭包 | `src/trash/groups.ts` · `src/trash/shrinking-view.ts` · `src/domain/closure.ts` |
 | 一批的循环与逐条信封 / 批执行形态（预裁决 → 波次并发 → 第二波补跑） / 同批已带走集 | `src/verbs/batch.ts` · `src/verbs/batch-carried.ts` |
@@ -121,13 +123,14 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 附件内容块、引用扫描、独占计划与复核、孤儿扫描 | `src/trash/attachments.ts` |
 | 孤儿投影缓存的判据与清理、逐会话缓存收尾 | `src/trash/projection-cache.ts` |
 | 无主子会话扫描与分组 | `src/verbs/orphan-subagents.ts` |
+| 按条件筛选预览（标题关键字 / 来源范围与编排） | `src/verbs/filter-preview.ts`；前缀规则住 `src/shared/id-prefix.ts` |
 | 会话日志选代与走帧 / 整本读取上限 | `src/log/session-log.ts` · `src/log/zstd-frames.ts` |
 | 详情块投影、工具配对、分页与子会话摘要 | `src/trash/detail.ts` · `src/trash/display-name.ts` · `src/trash/subagent-summary.ts` |
 | 检索扫描与分页驱动（两档共用一条状态机）/ 匹配与开窗纯函数 / 参与检索的文本边界 | `src/verbs/search.ts` · `src/trash/search-text.ts` · `src/trash/search-corpus.ts` |
 | 正文文字抽取（用户 / 系统 / 压缩块 / 工具结果与检索语料共用一份；助手块按段建块另有切法） | `src/trash/content-text.ts` 的 `contentText` |
 | 检索四段的读面分行（回收站 `raw` / 归档 `none`）与请求面（查询串 / 游标 / 寻址键的语义校验） | `src/api/route-table.ts` 的四个检索行 · `src/api/search.ts` 的 `searchBodyOf` / `searchPreviewBodyOf` |
 | 归档单条详情读路 / 归档列表投影 / 清册行投影 / 工作区组序投影 | `src/trash/archive-detail.ts` · `src/api/archive-rows.ts` · `src/api/trash-rows.ts` · `src/api/project-ranks.ts` |
-| 行读数装配与有界并发 | `src/trash/session-rows.ts` |
+| 行读数装配、单趟缓存折行与有界并发 | `src/trash/session-rows.ts` |
 | 附件二进制读取与下载头 | `src/api/attachment.ts` |
 | 可调项默认值 / 归一 / Schema / 读写段 | `src/config.ts` · `src/verbs/config.ts` |
 
@@ -146,7 +149,7 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 检索态（状态机 / 选中与预览状态机 / 检索框 / 结果视图 / 命中预览 / 高亮切片） | `src/client/search/use-search.ts` · `src/client/search/use-search-view.ts` · `src/client/search/search-box.tsx` · `src/client/search/search-results.tsx` · `src/client/search/search-preview.tsx` · `src/client/search/search-text.tsx` |
 | 检索跳转落点（命中块对齐 / 更早一页提示 / 补页重试） | `src/client/detail/session-detail.tsx` 的 `DetailJump` 与跳转 effect |
 | 孩子视图收口（收尾顺序 / 返回两程 / 导航面） | `src/client/panel/use-panel-child-view.ts` |
-| 选中面 / 选择面 / 批量选中集与整行点击守卫 | `src/client/panel/use-panel-selection.ts` · `src/client/panel/use-list-selection.ts` · `src/client/state/batch-selection-store.ts` · `src/client/batch/batch-pick.ts` |
+| 选中面 / 选择面（含组内渐进渲染窗口）/ 批量选中集与整行点击守卫 | `src/client/panel/use-panel-selection.ts` · `src/client/panel/use-list-selection.ts` · `src/client/state/batch-selection-store.ts` · `src/client/batch/batch-pick.ts` |
 | 移入回收站动作 / 批量移入回收站呈现（请求现场 / 动作宿主 / 浮条 / 勾选控件 / 多选与移入回收站两种菜单行） | `src/client/state/delete-action.ts` · `src/client/write/delete-action-host.tsx` · `src/client/batch/batch-bar.tsx` · `src/client/batch/batch-select.tsx` · `src/client/batch/batch-menu-item.tsx` · `src/client/batch/delete-menu-item.tsx` |
 | 宿主行可见登记（行组件挂载登记，渲染侧只读快照） | `src/client/state/host-rows.ts` |
 | 拖放投放目标 / 拖放判定 / 状态机 | `src/client/panel/trash-entry.tsx` · `src/client/panel/trash-drop.ts` · `src/client/panel/drop-machine.ts` |
@@ -164,7 +167,7 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 进度轮询 / 写身份认领 / 进度行 | `src/client/write/use-write-progress.ts` · `src/client/write/write-progress.tsx` |
 | 撤销现场与呈现 | `src/client/state/undo-notices.ts` · `src/client/write/undo-toast.tsx` |
 | 主视图收尾 / 重开等待 | `src/client/state/main-view.ts` · `src/client/state/pending-open.ts` |
-| 维护状态机 / 远程 glue / 呈现 | `src/client/settings/use-maintenance-section.ts` · `src/client/settings/use-maintenance.ts` · `src/client/settings/maintenance-settings.tsx` · `src/client/settings/orphan-maintenance.tsx` · `src/client/settings/orphan-confirm.tsx` |
+| 维护状态机 / 远程 glue / 呈现 / 按条件筛选批量移入 | `src/client/settings/use-maintenance-section.ts` · `src/client/settings/use-maintenance.ts` · `src/client/settings/maintenance-settings.tsx` · `src/client/settings/orphan-maintenance.tsx` · `src/client/settings/orphan-confirm.tsx` · `src/client/settings/filter-move.tsx` |
 | 可调项表单 | `src/client/settings/config-settings.tsx` |
 | 客户端文案 / 抄来的控件与来源表 | `src/client/core/copy.ts` · `src/client/ui/ui.css` |
 
@@ -189,7 +192,7 @@ index.ts  组合根：装配 + exact Fetch 注册
 - 运行时数据全住数据根（`$DSH_HOME/`，默认 `~/.dsh/`）：会话 `sessions/<项目目录>/<会话目录>/`，回收站 `session-trash/<条目 id>/` 与清册（宿主 storage 域）。**回收站必须与 `sessions/` 同卷**（搬移靠 `rename`）。
 - `session-trash/` 是唯一需要手动动的地方：真相读（`list()`）先与目录对账；纯读面与投影缓存清理只读 `raw()`。
 - **清册只记文件里真有的事实**；随盘上随时变的数（还剩几个孩子、这次释放多少）现算现给。
-- **移入回收站可恢复，永久删除需确认**：移入回收站不自动过期、所有入口即执行（不弹确认框）；永久删除只有三条路：purge、清空回收站、无主子会话清理，都要二次确认。
+- **移入回收站可恢复，永久删除需确认**：移入回收站不自动过期、直接入口即执行（不弹确认框）；维护卡「按条件移入回收站」先预览、确认后分块执行（ADR-0082）。永久删除只有三条路：purge、清空回收站、无主子会话清理，都要二次确认。
 - **有成员在跑 ⇒ 整组拒绝、零副作用**（活体准入）；idle 活体允许移入回收站。
 - **回收站与归档解耦**（ADR-0008）：移入回收站不调 `archiveSession`；`unarchive` 是用户显式动作（ADR-0060）。工作区账本缺席不是恢复失败，归入未分组；`sessions/<projectDir>` 不在是硬拒绝。
 - **维护只走手动**：`/orphans`、`/attachment-orphans`、`/projection-orphans` 与各自的 clean 段都只由插件设置页维护卡发起（ADR-0021）。

@@ -7,6 +7,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLatest } from '../core/value-store.js'
 import type { ProjectGroup } from '../widgets/trash-view.js'
 
+/** 单个项目组默认每批渲染的条数：避免上千行归档会话一次性挂入 DOM 拖慢界面。 */
+export const GROUP_PAGE_SIZE = 100
+
 export interface ListSelection<R> {
   /** 多选模式：入口在工具排（「多选」/「退出多选」），模式内点行说的是"勾/取消"。 */
   readonly selectMode: boolean
@@ -15,12 +18,17 @@ export interface ListSelection<R> {
   readonly checkedRows: readonly R[]
   /** 按**清单从上往下**排好的勾选 id（页脚两颗与批量执行都读这一份）。 */
   readonly checkedIds: readonly string[]
-  /** 键盘 ↑↓ 与下钻走这个顺序：**只含展开的组**（折叠的行不在 DOM 里，方向键别停过去）。 */
+  /** 键盘 ↑↓ 与下钻走这个顺序：**只含展开的组内当前已展开渲染窗口**（没挂进 DOM 的行，方向键与范围勾选别跨过去）。 */
   readonly ordered: readonly R[]
   readonly allCollapsed: boolean
   /** 方法一律写成**属性声明**：面板会把它们摘下来传给导航/行组件，实现体也都不读 `this`——方法简写会被
    *  `unbound-method` 误报。 */
   isCollapsed: (projectDir: string) => boolean
+  /** 返回该组当前可见窗口内应渲染的行切片；分组未折叠但超出窗口时按每批页宽增量展开。 */
+  visibleRowsOf: (group: ProjectGroup<R>) => readonly R[]
+  showMoreInGroup: (projectDir: string) => void
+  /** 若目标行落在该组当前渲染窗口之后，把窗口扩到覆盖该行，供检索跳转或选中时自动显现。 */
+  revealRow: (id: string) => void
   enterSelect: () => void
   exitSelect: () => void
   toggleGroup: (projectDir: string) => void
@@ -39,11 +47,14 @@ export function useListSelection<R>({
   rows,
   groups,
   idOf,
+  pageSize: rawPageSize,
 }: {
   rows: readonly R[] | null
   groups: readonly ProjectGroup<R>[]
   idOf: (row: R) => string
+  pageSize?: number
 }): ListSelection<R> {
+  const pageSize = Math.max(1, Math.floor(rawPageSize ?? GROUP_PAGE_SIZE))
   const [selectMode, setSelectMode] = useState(false)
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   /** `idOf` 允许调用方内联传箭头（逐渲染换新引用）：经 `useLatest` 归一成恒稳回调（判据住 `core/value-store.ts`）。 */
@@ -54,6 +65,8 @@ export function useListSelection<R>({
    * 不透明的 `null`，`localStorage` 那条路在真机上大概率直接抛。
    */
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set())
+  /** 单个分组当前放开渲染的行数上限（缺省为 `pageSize`）。 */
+  const [groupLimits, setGroupLimits] = useState<ReadonlyMap<string, number>>(new Map())
   /** 范围勾选的锚点（Shift+点的起点）；`exitSelect` 清掉。 */
   const anchorRef = useRef<string | null>(null)
 
@@ -79,11 +92,46 @@ export function useListSelection<R>({
   const isCollapsed = (projectDir: string): boolean => collapsedGroups.has(projectDir)
   const allCollapsed = groups.length > 0 && groups.every((group) => isCollapsed(group.projectDir))
 
+  const visibleRowsOf = useCallback((group: ProjectGroup<R>): readonly R[] => {
+    const limit = groupLimits.get(group.projectDir) ?? pageSize
+    return group.rows.length <= limit ? group.rows : group.rows.slice(0, limit)
+  }, [groupLimits, pageSize])
+
+  const showMoreInGroup = useCallback((projectDir: string): void => {
+    setGroupLimits((current) => {
+      const next = new Map(current)
+      next.set(projectDir, (current.get(projectDir) ?? pageSize) + pageSize)
+      return next
+    })
+  }, [pageSize])
+
+  /** 若目标行所在的组被折叠则先展开，再把该组渲染窗口扩到覆盖该行，供检索跳转或选中时自动显现。 */
+  const revealRow = useCallback((id: string): void => {
+    for (const group of groups) {
+      const index = group.rows.findIndex((row) => keyOf(row) === id)
+      if (index < 0) continue
+      setCollapsedGroups((current) => {
+        if (!current.has(group.projectDir)) return current
+        const next = new Set(current)
+        next.delete(group.projectDir)
+        return next
+      })
+      if (index < pageSize) return
+      const needed = Math.ceil((index + 1) / pageSize) * pageSize
+      setGroupLimits((current) => {
+        const existing = current.get(group.projectDir) ?? pageSize
+        if (existing >= needed) return current
+        const next = new Map(current)
+        next.set(group.projectDir, needed)
+        return next
+      })
+      return
+    }
+  }, [groups, keyOf, pageSize])
+
   const ordered = useMemo(
-    () => groups.filter((group) => !isCollapsed(group.projectDir)).flatMap((group) => group.rows),
-    // `collapsedGroups` 是 `isCollapsed` 的闭包来源，必须进依赖
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 漏的 `isCollapsed` 读数就是数组里已有的 `collapsedGroups`（它是闭包来源），再加一层反而制造第二判据。
-    [groups, collapsedGroups],
+    () => groups.filter((group) => !collapsedGroups.has(group.projectDir)).flatMap((group) => visibleRowsOf(group)),
+    [groups, collapsedGroups, visibleRowsOf],
   )
 
   const groupFullyChecked = (group: { rows: readonly R[] }): boolean =>
@@ -110,6 +158,9 @@ export function useListSelection<R>({
     ordered,
     allCollapsed,
     isCollapsed,
+    visibleRowsOf,
+    showMoreInGroup,
+    revealRow,
     enterSelect: () => { setSelectMode(true) },
     /** 退出模式并清空名单：多选态和选中集是同一次交互的两半，退出后不该留下看不见的名单。 */
     exitSelect: () => {

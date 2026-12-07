@@ -23,6 +23,8 @@ import { vi } from 'vitest'
 import type { FsPort } from '../../src/ports/fs-port.js'
 import {
   normalizeParentIds,
+  type BatchSessionSnapshotRead,
+  type CachedSessionRowsRead,
   type CorpusLogRead,
   type CorpusRead,
   type EvictionOutcome,
@@ -91,10 +93,14 @@ export interface FakeHostOptions extends CallLog {
   membersAvailable?: boolean | undefined
   /** 整个语料（live ∪ persisted）；`undefined` = `sessionQuery` 没挂——扫描必须响亮失败。 */
   corpus?: readonly SessionIdentity[] | undefined
+  /** 单趟缓存投影读（`cachedSessionRows`）的假读数；缺省在 `corpus` 存在时回 `cache-missing` 保留旧路径覆盖。 */
+  cachedRows?: CachedSessionRowsRead | undefined
   /** 子会话 label（`labelOf`）；缺省空串 = 没有 label。 */
   label?: string | undefined
   /** registry 归档集（`archivedSessionIds`）；缺省空集。 */
   archivedIds?: readonly string[] | undefined
+  /** 工作区认领集（`workspaceSessionIds`）；缺省空集。 */
+  ownedIds?: readonly string[] | undefined
   /** id → 日志标题（`titleSnapshots` 的 map）；缺省 = 方法缺席（`{available:false}`）。 */
   titles?: Record<string, string> | undefined
   /** id → 最后提问时间（`sessionActivity`）；缺省 = 服务缺席（`{available:false}`）。 */
@@ -118,7 +124,7 @@ export interface FakeHostOptions extends CallLog {
 }
 
 /**
- * 内存里的 `HostPort`：25 个方法全部实现。
+ * 内存里的 `HostPort`：28 个方法全部实现。
  *
  * **声明式的只读数**（`workspaceOf` / `projectDirOf` / `title` / `live` / `archived` / `members` …）
  * 是这一份 adapter 的 interface：用例说"这个世界长什么样"，而不是"第几行会被调到"。
@@ -155,6 +161,7 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
     isArchived: vi.fn(async (sessionId: string) =>
       (typeof over.archived === 'function' ? over.archived(sessionId) : over.archived ?? false)),
     archivedSessionIds: vi.fn(async () => over.archivedIds ?? []),
+    workspaceSessionIds: vi.fn(async () => over.ownedIds ?? []),
     evictLive: vi.fn(async (sessionId: string) => {
       record('evictLive', [sessionId])
       return over.evicted ?? 'not-live'
@@ -169,6 +176,17 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
       (over.corpus === undefined
         ? { available: false }
         : { available: true, value: over.corpus })),
+    cachedSessionRows: vi.fn(async (): Promise<CachedSessionRowsRead> =>
+      over.cachedRows ?? { status: 'cache-missing' }),
+    /** 批快照的假件：委托给 `cachedSessionRows`（用例仍只翻那一格）并带上声明的成员表；
+     *  真实 adapter 的闭包派生由 `tests/host-roles.test.ts` 钉住，这里只保持形状与状态同源。 */
+    batchSessionSnapshot: vi.fn(async (ids: readonly string[]): Promise<BatchSessionSnapshotRead> => {
+      const read = await host.cachedSessionRows(undefined, { sizeFailure: 'absent' })
+      if (read.status !== 'ready') return { status: read.status }
+      const wanted = new Set(ids)
+      const rows = new Map(read.rows.filter((row) => wanted.has(row.sessionId)).map((row) => [row.sessionId, row]))
+      return { status: 'ready', snapshot: { rows, members: membersOf(ids) } }
+    }),
     /** 缺席显式化版的 `members` 读：`membersAvailable:false` 表达"这一趟看不见语料"，
      *  其余情况按「看得见」作答（缺席的父回空表，与真实 adapter 同形）。 */
     subagentMembersOf: vi.fn(async (parentIds: readonly string[]): Promise<CorpusRead<Record<string, readonly SubagentMember[]>>> =>
@@ -400,7 +418,7 @@ export type FakeDeps = Omit<DeleteDeps, 'fs' | 'host'> & {
 /**
  * 一次装配出 `{ deps, host, fs, ledger, manifest }`：**返回值就是 `DeleteDeps`，没有强转**。
  *
- * 这也是"端口窄到可以假"的量尺：这份文件比 `host-port.ts` 的 25 个方法短，说明那 25 个方法没有藏
+ * 这也是"端口窄到可以假"的量尺：这份文件比 `host-port.ts` 的 28 个方法短，说明那 28 个方法没有藏
  * 第二个概念。四个角色切面已就位（`HostIdentityPort` / `HostPresencePort` / `HostCorpusPort` /
  * `HostProjectionPort`，ADR-0007 / ADR-0062），
  * 这份假件仍实现复合面——因为它们共用一颗 adapter，用例也只交一个 `deps`。

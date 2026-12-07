@@ -153,6 +153,12 @@ describe('runSearch · 归档档', () => {
     expect(failure.code).toBe('sessiondelete/io')
   })
 
+  it('cachedSessionRows 语料缺席时回 io（不冒充「零条」）', async () => {
+    const { deps } = createFakeDeps({ archivedIds: [], cachedRows: { status: 'corpus-missing' } })
+    const failure = await failureOf(runArchiveSearch(deps, request()))
+    expect(failure.code).toBe('sessiondelete/io')
+  })
+
   it('读不出的会话进 skipped 且标 unreadable（预览与扫描同一口径）', async () => {
     const { deps } = worldOf({
       archived: ['s1', 'missing'],
@@ -192,6 +198,25 @@ describe('runSearch · 归档档', () => {
     const foreign = 'eyJ2IjoxLCJzY29wZSI6InRyYXNoIiwicXVlcnlIYXNoIjoiZGVhZGJlZWYiLCJyb3dJZCI6InIxIiwibWVzc2FnZUluZGV4IjowfQ'
     const failure = await failureOf(runArchiveSearch(deps, request({ cursor: foreign })))
     expect(failure.code).toBe('sessiondelete/bad-request')
+  })
+
+  it('单趟缓存快路径：首页标题命中直接取缓存与 label，不触发 listSessions/titleSnapshots/labelOf', async () => {
+    const { deps, host } = createFakeDeps({
+      archivedIds: ['sub', 'plain'],
+      cachedRows: {
+        status: 'ready',
+        rows: [
+          { sessionId: 'sub', projectDir: '--p--', subagent: true, title: '日志标题', label: '附件子任务' },
+          { sessionId: 'plain', projectDir: '--p--', subagent: false, title: '主会话附件' },
+        ],
+      },
+      logs: { sub: logOf([]), plain: logOf([]) },
+    })
+    const page = await runArchiveSearch(deps, request())
+    expect(page.titleHits.map((hit) => hit.groupId)).toEqual(['sub', 'plain'])
+    expect(host.listSessions).not.toHaveBeenCalled()
+    expect(host.titleSnapshots).not.toHaveBeenCalled()
+    expect(host.labelOf).not.toHaveBeenCalled()
   })
 })
 

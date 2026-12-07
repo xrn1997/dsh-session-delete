@@ -11,6 +11,7 @@ import { vi } from 'vitest'
 import { DEFAULT_CONFIG } from '../../../src/config.js'
 import {
   type ArchiveDetailLike,
+  type FilterPreviewInput,
   type OneShotDeps,
   type RemoteOutcome,
   type SearchPageLike,
@@ -20,6 +21,7 @@ import {
 import type {
   ApplyAction,
   ApplyOutcome,
+  FilterPreviewWire,
   OrphanReportWire,
   RemoteFailure,
   SessionDeleteConfigWire,
@@ -63,6 +65,20 @@ const ARCHIVE_DETAIL_FIXTURE: ArchiveDetailLike = {
 /** 检索缺省：空标题区、空正文页、已扫完（用例自己覆盖命中）。 */
 const SEARCH_PAGE_FIXTURE: SearchPageLike = { titleHits: [], bodyHits: [], cursor: null, scanned: 0, total: 0, skipped: [] }
 
+/** 筛选预览缺省：零命中空列表。 */
+const FILTER_PREVIEW_FIXTURE: FilterPreviewWire = {
+  available: true,
+  sessionIds: [],
+  totalSessions: 0,
+  totalBytes: 0,
+  missingSizeCount: 0,
+  archivedCount: 0,
+  unownedCount: 0,
+  subagentCount: 0,
+  groups: [],
+  preview: [],
+}
+
 /** 缺省实现：安静成功，每个方法都交通道的落地面；`applyOutcomes` 的逐条回执仍由 `outcomes.ts`
  *  组装（那一层是批量接口的判据，住回执自己的家），假件只把它包进成功信封。 */
 const DEFAULTS: SessionDeleteRemote = {
@@ -78,6 +94,7 @@ const DEFAULTS: SessionDeleteRemote = {
   detail: async () => remoteOk(DETAIL_FIXTURE),
   archiveList: async () => remoteOk({ available: true, rows: [], totalBytes: 0, missingSizeCount: 0 }),
   archiveDetail: async () => remoteOk(ARCHIVE_DETAIL_FIXTURE),
+  filterPreview: async () => remoteOk(FILTER_PREVIEW_FIXTURE),
   applyOutcomes: async (action, ids) => remoteOk(outcomes(action, ids)),
   search: async () => remoteOk(SEARCH_PAGE_FIXTURE),
   searchPreview: async (input) => remoteOk({
@@ -114,6 +131,7 @@ export function createFakeRemote(over: Partial<FakeRemote> = {}): FakeRemote {
     archiveList: vi.fn(async () => DEFAULTS.archiveList()),
     archiveDetail: vi.fn(async (sessionId: string, before?: number, rootSessionId?: string) =>
       DEFAULTS.archiveDetail(sessionId, before, rootSessionId)),
+    filterPreview: vi.fn(async (input: FilterPreviewInput) => DEFAULTS.filterPreview(input)),
     applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) =>
       DEFAULTS.applyOutcomes(action, ids)),
     search: vi.fn(async (input: Parameters<SessionDeleteRemote['search']>[0]) => DEFAULTS.search(input)),

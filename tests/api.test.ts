@@ -2362,6 +2362,10 @@ describe('路由层 · 成功信封的值形状过浏览器半判形（wire 单�
     }))
     await expectGuarded('empty', call(base, ROUTES.empty.path, { method: 'POST', body: {} }))
     await expectGuarded('progress', call(base, ROUTES.progress.path))
+    await expectGuarded('filterPreview', call(base, ROUTES.filterPreview.path, {
+      method: 'POST',
+      body: { [PARAMS.unownedOnly]: true },
+    }))
   })
 
   it('检索四段的读值也能过判形（真路由 + 真动词）', async () => {
@@ -2451,5 +2455,38 @@ describe('路由层 · 成功信封的值形状过浏览器半判形（wire 单�
         expect(failure.message).toMatch(/rowId|messageIndex/)
       }
     }
+  })
+
+  it('POST /filter-preview：全空条件与非布尔开关回 400；命中时回 FilterPreviewWire', async () => {
+    const { deps, host } = makeDeps()
+    host.cachedSessionRows.mockResolvedValue({
+      status: 'ready',
+      rows: [
+        { sessionId: 'mnemon-run-1', projectDir: '--p--', subagent: false, title: '记忆任务', sizeBytes: 42 },
+        { sessionId: 'normal-1', projectDir: '--p--', subagent: false, title: '普通会话', sizeBytes: 10 },
+      ],
+    })
+    const base = await start(deps)
+    const empty = await failureOf(base, ROUTES.filterPreview.path, { method: 'POST', body: {} })
+    expect(empty.status).toBe(400)
+    const badBool = await failureOf(base, ROUTES.filterPreview.path, {
+      method: 'POST',
+      body: { [PARAMS.unownedOnly]: 'yes' },
+    })
+    expect(badBool.status).toBe(400)
+
+    const { status, body } = await call(base, ROUTES.filterPreview.path, {
+      method: 'POST',
+      body: { [PARAMS.idPrefix]: 'mnemon-*', [PARAMS.unownedOnly]: true },
+    })
+    expect(status).toBe(200)
+    expect(body.ok).toBe(true)
+    expect(WIRE_VALUE_GUARDS.filterPreview(body.value)).toBe(true)
+    expect(body.value).toMatchObject({
+      available: true,
+      sessionIds: ['mnemon-run-1'],
+      totalSessions: 1,
+      totalBytes: 42,
+    })
   })
 })

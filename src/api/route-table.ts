@@ -15,6 +15,7 @@ import { readWriteProgress } from '../verbs/write-progress.js'
 import { readTrashDetail } from '../trash/detail.js'
 import { readArchiveDetail } from '../trash/archive-detail.js'
 import { runArchivePreview, runArchiveSearch, runSearch, runSearchPreview } from '../verbs/search.js'
+import { filterBodyOf, runFilterPreview } from '../verbs/filter-preview.js'
 import { searchBodyOf, searchPreviewBodyOf } from './search.js'
 import { cleanOrphanImageAttachments } from '../trash/attachments.js'
 import { cleanProjectionCacheOrphans, reportProjectionCacheOrphans } from '../trash/projection-cache.js'
@@ -36,6 +37,7 @@ const BODY_KIND = {
   sessionId: 'json',
   search: 'json',
   searchPreview: 'json',
+  filterPreview: 'json',
 } as const satisfies Record<RouteBody, BodyKind>
 
 /** 读的是 wire 那一格（`ROUTES.x.body`）：无字段与查询串段不读，带 JSON 字段的段读一次。 */
@@ -220,7 +222,7 @@ function parseBody<G extends BodyGroup>(body: JsonBody, group: G): ParsedBody<G>
   return fields as ParsedBody<G>
 }
 
-/** 描述里的一个字段读成它的值：六种种类各一句 400 原文，原文只住这一处。 */
+/** 描述里的一个字段读成它的值：每种种类各一句 400 原文，原文只住这一处。 */
 function readField(body: JsonBody, field: string, kind: BodyFieldKind): unknown {
   const value = body?.[field]
   switch (kind) {
@@ -233,6 +235,12 @@ function readField(body: JsonBody, field: string, kind: BodyFieldKind): unknown 
       if (value === undefined) return undefined
       if (typeof value !== 'string' || value === '') {
         throw routeError('bad-request', 400, `请求体字段 ${field} 需是非空字符串`)
+      }
+      return value
+    case 'optionalBoolean':
+      if (value === undefined) return undefined
+      if (typeof value !== 'boolean') {
+        throw routeError('bad-request', 400, `请求体字段 ${field} 需是布尔值`)
       }
       return value
     case 'optionalCursor':
@@ -456,6 +464,14 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
       const fields = parseBody(body, BODY_GROUPS.sessionId)
       return readArchiveDetail(deps)(fields.sessionId, fields.before, fields.rootSessionId)
     },
+  }),
+  filterPreview: defineRoute('filterPreview', {
+    slice: 'core',
+    purity: 'pure',
+    read: 'none',
+    response: 'json',
+    // 纯读：按前缀 / 标题 / 来源范围筛选待移入回收站的会话，零写入、只消费单趟缓存或候选集。
+    run: async (deps, body) => runFilterPreview(deps, filterBodyOf(parseBody(body, BODY_GROUPS.filterPreview))),
   }),
 })
 

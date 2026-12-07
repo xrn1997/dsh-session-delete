@@ -88,7 +88,7 @@ import {
 import { outcomes, restoreOutcomes, trashRow } from '../support/outcomes.js'
 import { applyDeps, remoteFail, remoteOk } from '../support/fake-remote.js'
 import {
-  deleteSessionFromMenu, deleteSessionsFromBatch,
+  deleteSessionFromMenu, deleteSessionsFromBatch, moveSessionsFromMaintenance,
   purgeFromPanel, restoreFromPanel, restoreFromUndo, unarchiveFromArchiveTab,
 } from '../../../src/client/write/write-seats.js'
 
@@ -113,6 +113,15 @@ beforeEach(() => {
 })
 
 describe('删除座位', () => {
+  it('维护卡批量移入：仍走 afterDelete → invalidate → refresh，但不发布撤销横幅', async () => {
+    const deps = applyDeps(async () => remoteOk([valueOf('delete', 's1', trashRow('e1', 's1'))]))
+    const outcome = await moveSessionsFromMaintenance(deps, ['s1'], () => { mocks.order.push('refresh') })
+    expect(outcome).toMatchObject({ ok: true })
+    expect(mocks.order).toEqual(['afterDelete:s1', 'invalidate', 'refresh'])
+    expect(mocks.publishUndoNotice).not.toHaveBeenCalled()
+    expect(mocks.publishUndoBatchNotice).not.toHaveBeenCalled()
+  })
+
   it('单删成功：失效 + 按落地条目发布撤销，失败为空', async () => {
     const g = gate()
     const deps = { applyOutcomes: vi.fn(async (): Promise<RemoteOutcome<ApplyOutcome[]>> => remoteOk([valueOf('delete', 's1', trashRow('e1', 's1'))])) }

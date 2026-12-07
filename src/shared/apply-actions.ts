@@ -7,7 +7,8 @@ import type { ApplyAction } from './wire.js'
 export interface ApplyActionFacts {
   /** 静态纯度：`pure` 不进到达序链（纯读），`chained` 进链（写）。 */
   readonly purity: 'pure' | 'chained'
-  /** 是否按慢请求档取超时（聚合写 / 清空按盘上全量数据线性变长）。 */
+  /** 是否按慢请求档取超时：动作本身是聚合写（清空 / 孤儿清理按盘上全量数据线性变长）。
+   *  单条批量动作的静态值是普通档；多 id 的升档由 {@link isSlowApplyRequest} 叠加。 */
   readonly slow: boolean
 }
 
@@ -30,3 +31,9 @@ export const APPLY_ACTION_INDEX = {
   'orphan-clean': { purity: 'chained', slow: true },
   unarchive: { purity: 'chained', slow: false },
 } as const satisfies Record<ApplyAction, ApplyActionFacts>
+
+/** 一趟 `/apply` 是否按慢请求档：动作本身是聚合写，或一批多个 id——批量请求的工作量随 id 数增长
+ *  （逐条搬目录、写清册或批量查询）。单条动作仍走普通档，失败要快（一条卡住不该让按钮等两分钟）。 */
+export function isSlowApplyRequest(action: ApplyAction, idCount: number): boolean {
+  return APPLY_ACTION_INDEX[action].slow || idCount > 1
+}

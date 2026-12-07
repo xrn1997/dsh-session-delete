@@ -159,6 +159,77 @@ describe('批量层 · 已被同批前一条带走 = 幂等成功', () => {
     expect(manifest.reads()).toBe(0)
   })
 
+  it('delete：单条不付批级快照且只问一次 subagentMembersOf；多条走一次批快照', async () => {
+    const single = world([])
+    const solo = await applyActions(single.deps, 'delete', ['session-parent'])
+    expect(solo[0]).toMatchObject({ ok: true })
+    expect(single.host.batchSessionSnapshot).not.toHaveBeenCalled()
+    expect(single.host.cachedSessionRows).not.toHaveBeenCalled()
+    // 批级 kids 对单条同样复用：旧实现会在这里问第二次。
+    expect(single.host.subagentMembersOf).toHaveBeenCalledTimes(1)
+
+    const batch = world([])
+    const outcomes = await applyActions(batch.deps, 'delete', ['session-parent', 'session-other'])
+    expect(outcomes.map((item) => item.ok)).toEqual([true, true])
+    // 快照缺席（假件缺省 cache-missing）⇒ 退回一次批级 subagentMembersOf，不逐条。
+    expect(batch.host.batchSessionSnapshot).toHaveBeenCalledTimes(1)
+    expect(batch.host.subagentMembersOf).toHaveBeenCalledTimes(1)
+  })
+
+  it('delete 单条也复用批级 kids：只问一次 subagentMembersOf，孩子一起搬走', async () => {
+    const kidMember = { sessionId: 'session-kid', projectDir: '--p--' }
+    const { deps, host, fs } = world([], { members: { 'session-parent': [kidMember] } })
+    const outcomes = await applyActions(deps, 'delete', ['session-parent'])
+    expect(outcomes[0]).toMatchObject({ ok: true, value: { sessionId: 'session-parent' } })
+    expect(host.subagentMembersOf).toHaveBeenCalledTimes(1)
+    const kidMoves = fs.rename.mock.calls.filter((call) => call.some((p) => p.includes('session-kid')))
+    expect(kidMoves).toHaveLength(1)
+  })
+
+  it('delete 多条：回收站根在同批里只建一次（并发条目共享同一次 ensureDir）', async () => {
+    const { deps, fs } = world([])
+    const outcomes = await applyActions(deps, 'delete', ['a', 'b', 'c'])
+    expect(outcomes.map((item) => item.ok)).toEqual([true, true, true])
+    expect(fs.ensureDir).toHaveBeenCalledTimes(1)
+  })
+
+  it('purge 一批 fresh 行只批首问一次 subagentMembersOf：逐组计划复用同一份候选', async () => {
+    const rowA = trashEntry(makeEntryId(NOW, 'session-a'), { sessionId: 'session-a', deletedAt: NOW })
+    const rowB = trashEntry(makeEntryId(NOW, 'session-b'), { sessionId: 'session-b', deletedAt: NOW })
+    const rowC = trashEntry(makeEntryId(NOW, 'session-c'), { sessionId: 'session-c', deletedAt: NOW })
+    const { deps, host } = world([rowA, rowB, rowC])
+    const outcomes = await applyActions(deps, 'purge', [rowA.id, rowB.id, rowC.id])
+    expect(outcomes.map((item) => item.ok)).toEqual([true, true, true])
+    expect(host.subagentMembersOf).toHaveBeenCalledTimes(1)
+    expect(host.subagentMembersOf).toHaveBeenCalledWith(['session-a', 'session-b', 'session-c'])
+  })
+
+  it('purge 批首候选里的盘上后代仍在跑 ⇒ 活体准入拒绝整组，零删除', async () => {
+    const row = trashEntry(makeEntryId(NOW, 'session-a'), { sessionId: 'session-a', deletedAt: NOW })
+    const liveKid = { sessionId: 'session-kid-live', projectDir: '--p--' }
+    const { deps, host, fs } = world([row], { members: { 'session-a': [liveKid] } })
+    host.isLive = vi.fn(async (id: string) => id === liveKid.sessionId)
+    const outcomes = await applyActions(deps, 'purge', [row.id])
+    expect(outcomes[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/live' } })
+    expect(fs.removeDir).not.toHaveBeenCalled()
+  })
+
+  it('purge 批级候选读失败 ⇒ 逐组计划自行重读，仍按实况删', async () => {
+    const row = trashEntry(makeEntryId(NOW, 'session-a'), { sessionId: 'session-a', deletedAt: NOW })
+    const made = world([row])
+    const original = made.host.subagentMembersOf.getMockImplementation()
+    if (original === undefined) throw new Error('假件没有 subagentMembersOf 实现')
+    let reads = 0
+    made.host.subagentMembersOf = vi.fn(async (ids: readonly string[]) => {
+      reads += 1
+      if (reads === 1) throw new Error('语料读炸')
+      return await original(ids)
+    })
+    const outcomes = await applyActions(made.deps, 'purge', [row.id])
+    expect(outcomes[0]).toMatchObject({ ok: true, value: { removed: 1 } })
+    expect(reads).toBe(2)
+  })
+
   it('幽灵 id 不是"被带走"：原始快照里本来就认不出 ⇒ 照样响亮失败', async () => {
     const { deps } = world([parent])
     const outcomes = await applyActions(deps, 'purge', ['ghost'])
@@ -622,9 +693,10 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
     made.host.subagentMembersOf = vi.fn(async (parentIds: readonly string[]) => {
       if (!parentIds.includes('session-kid')) return await originalMembers(parentIds)
       kidReads += 1
+      // 第 1 次是批首 fresh 读、第 2 次是挂起组的附件扫描读；第 3 次（第二波重规划）才长出残离子会话目录。
       return {
         available: true as const,
-        value: { 'session-kid': kidReads === 2 ? [stranded] : [] },
+        value: { 'session-kid': kidReads === 3 ? [stranded] : [] },
       }
     })
 
@@ -937,5 +1009,28 @@ describe('回归 · 同批异形同根与先子后父不误抹未删子', () => 
     expect(outcomes[0]).toMatchObject({ ok: false })
     expect(outcomes[1]).toMatchObject({ ok: true })
     expect(outcomes[1]?.ok ? outcomes[1].value : null).not.toBeNull()
+  })
+
+  it('多条批量 delete 走批级一次语料快照：闭包与预取同源，不再另发 subagentMembersOf / cachedSessionRows', async () => {
+    const made = world([], {
+      members: { a: [], b: [], c: [] },
+    })
+    made.host.cachedSessionRows.mockResolvedValue({
+      status: 'ready',
+      rows: [
+        { sessionId: 'a', projectDir: '--p--', subagent: false, title: '标题 A' },
+        { sessionId: 'b', projectDir: '--p--', subagent: false, title: '标题 B' },
+        { sessionId: 'c', projectDir: '--p--', subagent: false, title: '标题 C' },
+      ],
+    })
+    const outcomes = await applyActions(made.deps, 'delete', ['a', 'b', 'c'])
+    expect(outcomes.map((item) => item.ok)).toEqual([true, true, true])
+    expect(made.host.batchSessionSnapshot).toHaveBeenCalledTimes(1)
+    expect(made.host.subagentMembersOf).not.toHaveBeenCalled()
+    expect(made.host.projectDirOf).not.toHaveBeenCalled()
+    expect(made.host.titleOf).not.toHaveBeenCalled()
+    expect(outcomes.map((item) => (item.ok && item.action === 'delete' ? item.value?.title : null))).toEqual([
+      '标题 A', '标题 B', '标题 C',
+    ])
   })
 })

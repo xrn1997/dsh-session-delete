@@ -12,7 +12,7 @@
  * 输出与 `targets` **同序同长**：调用方按 index 或 `sessionId` 对齐都行，不另建一份身份表。
  */
 import type { CoreDeps } from '../deps.js'
-import type { CorpusRead } from '../ports/host-port.js'
+import type { CachedSessionRow, CorpusRead } from '../ports/host-port.js'
 
 /** 一行要读哪些格：`createdAt` 是「没有提问时间时回落什么」，`wantsLabel` 决定要不要读 label 那格。 */
 export interface RowTarget {
@@ -77,8 +77,8 @@ export async function projectRowFacts(
   return targets.map((target, index) => {
     const { sessionId } = target
     const promptAt = surfaces.activity.available ? surfaces.activity.value.get(sessionId) : undefined
-    // 提问时间优先；读不到才用调用方给的创建时间，两边都没有 ⇒ 这一格整格缺席。
-    const at = promptAt ?? target.createdAt
+    // 最后活动与单趟缓存同一口径（`activityOf`）：提问时间存在时与 createdAt 取大，缺席回退 createdAt。
+    const activity = activityOf(promptAt, target.createdAt)
     const sizeBytes = surfaces.sizes === null || !surfaces.sizes.available ? undefined : surfaces.sizes.value.get(sessionId)
     const cell = cells[index]
     const label = cell?.label ?? ''
@@ -86,13 +86,67 @@ export async function projectRowFacts(
       sessionId,
       title: cell?.title ?? '',
       ...(label === '' ? {} : { label }),
-      ...(at === undefined ? {} : { updatedAt: at, updatedAtSource: promptAt === undefined ? ('created' as const) : ('prompt' as const) }),
+      ...(activity.updatedAt === undefined ? {} : { updatedAt: activity.updatedAt }),
+      ...(activity.updatedAtSource === undefined ? {} : { updatedAtSource: activity.updatedAtSource }),
       ...(sizeBytes === undefined ? {} : { sizeBytes }),
     }
   })
 }
 
-/** 兼容包装：一次调用走「批量面 + 逐行面」（归档清单继续用它）。 */
+/** 最后活动时间的唯一收敛口径（两路读数与单趟缓存共用）：提问时间与 `createdAt` 取大；来源标出取大的那一格。
+ *  取大而不是“提问优先”，是为了让创建时间晚于最后提问的会话不被排序/显示成更早；缓存与回退两条路径同口径。 */
+export function activityOf(
+  lastPromptAt: number | undefined,
+  createdAt: number | undefined,
+): { readonly updatedAt?: number; readonly updatedAtSource?: 'prompt' | 'created' } {
+  const created = createdAt !== undefined && Number.isFinite(createdAt) && createdAt > 0 ? createdAt : undefined
+  if (lastPromptAt !== undefined && Number.isFinite(lastPromptAt) && lastPromptAt > 0) {
+    if (created !== undefined && created > lastPromptAt) {
+      return { updatedAt: created, updatedAtSource: 'created' }
+    }
+    return { updatedAt: lastPromptAt, updatedAtSource: 'prompt' }
+  }
+  if (created !== undefined) return { updatedAt: created, updatedAtSource: 'created' }
+  return {}
+}
+
+/** 行身份那几格：回退路径与冷标题补读共用（项目目录与子会话标记不从行事实里推）。 */
+export interface RowIdentity {
+  readonly sessionId: string
+  readonly projectDir: string
+  readonly subagent: boolean
+  readonly createdAt?: number
+}
+
+/** 身份 + 统一行事实 → 缓存行形：`prompt` 来源才落 `lastPromptAt`，其余格原样投影。
+ *  旧宿主回退面与冷标题补读都走这一份，不各自重拼 `CachedSessionRow`。 */
+export function cachedRowOf(identity: RowIdentity, fact: SessionRowFact): CachedSessionRow {
+  return {
+    sessionId: identity.sessionId,
+    projectDir: identity.projectDir,
+    subagent: identity.subagent,
+    ...(identity.createdAt === undefined ? {} : { createdAt: identity.createdAt }),
+    title: fact.title,
+    ...(fact.label === undefined ? {} : { label: fact.label }),
+    ...(fact.updatedAtSource !== 'prompt' || fact.updatedAt === undefined ? {} : { lastPromptAt: fact.updatedAt }),
+    ...(fact.sizeBytes === undefined ? {} : { sizeBytes: fact.sizeBytes }),
+  }
+}
+
+/** 单趟缓存行 → 统一行事实（缺席格不落键），供归档清单与归档详情子会话段共用。 */
+export function cachedRowToFact(row: CachedSessionRow): SessionRowFact {
+  const activity = activityOf(row.lastPromptAt, row.createdAt)
+  return {
+    sessionId: row.sessionId,
+    title: row.title,
+    ...(row.label === undefined ? {} : { label: row.label }),
+    ...(activity.updatedAt === undefined ? {} : { updatedAt: activity.updatedAt }),
+    ...(activity.updatedAtSource === undefined ? {} : { updatedAtSource: activity.updatedAtSource }),
+    ...(row.sizeBytes === undefined ? {} : { sizeBytes: row.sizeBytes }),
+  }
+}
+
+/** 兼容包装：一次调用走「批量面 + 逐行面」（无缓存宿主的回退路径继续用它）。 */
 export async function projectSessionRows(
   deps: CoreDeps,
   targets: readonly RowTarget[],
