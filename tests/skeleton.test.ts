@@ -33,8 +33,8 @@ const manifest = JSON.parse(
   xrn1997: { dshReleases: Record<string, string> }
 }
 
-/** 本插件真跑过的宿主代次（桌面版实测）。新增一代先在这里落账，再同步 dshReleases。 */
-const TESTED_HOST_GENERATIONS = ['0.2.0-rc.2', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5']
+/** 本插件真跑过的宿主代次（桌面真机，或隔离 home 的 Web 真机）。新增一代先在这里落账，再同步 dshReleases。 */
+const TESTED_HOST_GENERATIONS = ['0.2.0-rc.2', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.2.3-alpha.4']
 
 /** 完整功能的最低宿主代次（2026-10-19 **CLI 台架**实测：四个槽位齐全、激活零错误、ping 通）。
  *  它只决定 `engines.dsh` 的地板——**台架读数不进 `dshReleases`**（那份只收真机跑过的代次）。
@@ -188,14 +188,6 @@ describe('宿主要求声明与浏览器半声明', () => {
     for (const status of Object.values(releases)) expect(status).toBe('compatible')
   })
 
-  // 声明面不收 alpha：就算真机跑过 alpha 代次，也不进账本、不进 README 名单——提前适配只为
-  // 「用户装了 alpha，插件照样能用」（engines.dsh 照盖 alpha），正式声明等 rc 落账。
-  it('真机账本不声明 alpha 代次（实测过也不进名单）', () => {
-    for (const generation of Object.keys(manifest.xrn1997.dshReleases)) {
-      expect(generation, `${generation} 是 alpha 代次，不声明适配`).not.toContain('alpha')
-    }
-  })
-
   // **包形不变式**（官方 `reference/cookbook/adding-a-package` 逐字：`main: "lib/index.js"`、
   // `types: "lib/types/index.d.ts"`、`exports["."].types: "./lib/types/index.d.ts"`、
   // `exports["."].default: "./lib/index.js"`，并且**不发布** `src`、声明映射、JS map、陈旧的根声明文件）。
@@ -241,7 +233,8 @@ describe('宿主要求声明与浏览器半声明', () => {
   //
   // React 家族只在**区间包含**这一层放宽：宿主窗口跨 React 18 / 19 两代（0.2.3-alpha.2 起 Web 与桌面
   // 外壳换成 19），peer 声明的是"宿主平台表交来的那份 React 可以落在哪几代"，dev 只能装一代——最新
-  // 那代（19），18 那一支由真机名单背书（名单里 0.2.0-rc.2 … 0.2.2-rc.5 全是 React 18）。
+  // 那代（19），18 那一支由桌面真机名单背书（0.2.0-rc.2 … 0.2.2-rc.5），19 那一支由
+  // 0.2.3-alpha.4 的 Web 真机验背书。
   it('每条 peer 若在 devDependencies 里镜像，dev 区间必须是 peer 区间的子集', () => {
     for (const [dep, range] of Object.entries(manifest.peerDependencies)) {
       const dev = manifest.devDependencies[dep]
@@ -253,12 +246,11 @@ describe('宿主要求声明与浏览器半声明', () => {
     }
   })
 
-  // 这条钉的是"提前适配"本身：宿主的 Web / 桌面外壳已换 React 19（换代点的事实见
+  // 这条钉的是"两代都算支持面"本身：宿主外壳已换 React 19（换代点的事实见
   // docs/development.md 的「宿主换代复核」），而窗口里的老代次仍是 18——两代都算支持面，
   // 编译面（dev 运行时与 types）跟最新那代走。删了它，把 peer 收窄回单边不会红。
-  // 19 那半的宿主背书不在这里钉：窗口靠区间照盖 alpha（提前适配只为装了 alpha 的用户能用，
-  // 不是适配声明），正式声明等 rc——rc 实测进真机名单后由「窗口盖住全部真机代次」那条接管
-  //（ADR-0080 决定 4）。
+  // 19 那半的宿主背书不在这里钉：0.2.3-alpha.4 已作为真机代次落账，窗口是否还盖它由
+  //「窗口盖住全部真机代次」那条接管（ADR-0080 决定 4）。
   it('React 家族：peer 同时收 18 / 19 两代，编译面跟 19', () => {
     for (const dep of ['react', 'react-dom'] as const) {
       const range = manifest.peerDependencies[dep]

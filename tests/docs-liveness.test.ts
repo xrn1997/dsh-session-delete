@@ -610,7 +610,7 @@ describe('文档门 · 兼容性事实单源', () => {
   const projectionDrift = (readme: string): string[] => {
     const snippets = [
       `窗口是 **\`${window}\`**`,
-      `**DSH Desktop ${releases.join('、')}**`,
+      `**DSH ${releases.join('、')}**`,
       `${badge}-brightgreen`,
       badgeAlt,
     ]

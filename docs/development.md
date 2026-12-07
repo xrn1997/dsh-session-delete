@@ -56,7 +56,7 @@ GitHub Actions 在 push 到 `main` 与每个 PR 上跑 `pnpm gates`（`.github/w
 ### 宿主换代复核（升级前逐条看）
 
 - **通道**：`ConnectionFetchRoute`（本仓窄镜像 `ConnectionFetchRouteLike`）的形状与宿主 `/api` 的 owner / 鉴权行为；锚点 `src/api/connection-route.ts`、ADR-0033。
-- **React 家族**：宿主的 Web / 桌面外壳自 0.2.3-alpha.2 起只发 React 19（18 不再支持）。客户端半按 19 的类型编译（`@types/react` ~19.3），peer 同时收 `^18.3.1 || ^19.3.1`——窗口里的老代次仍是 18，那一支由真机名单背书；`tests/skeleton.test.ts` 钉这两条。`inert` 必须走 `src/client/ui/inert.ts` 的 `inertProps`：18 只把字符串原样写进 DOM，19 把空串当 false，直接写 `inert=""` 在 19 上静默失效。
+- **React 家族**：宿主的 Web / 桌面外壳自 0.2.3-alpha.2 起只发 React 19（18 不再支持）。客户端半按 19 的类型编译（`@types/react` ~19.3），peer 同时收 `^18.3.1 || ^19.3.1`——窗口里的老代次仍是 18，那一支由桌面真机名单背书，19 那一支由 `0.2.3-alpha.4` 的 Web 真机验背书；`tests/skeleton.test.ts` 钉这两条。`inert` 必须走 `src/client/ui/inert.ts` 的 `inertProps`：18 只把字符串原样写进 DOM，19 把空串当 false，直接写 `inert=""` 在 19 上静默失效。
 - **槽位**：贡献表点名的槽位仍是宿主已声明的官方槽位；名单与出处住 `src/client/index.tsx` 头注。
 - **主题**：用 `Theme.listTokens` 对照公开 token 面；新 token 的落法与已知差异见 `src/client/ui/ui.css` 头注，`tests/skeleton.test.ts` 钉别名层。
 - **行归属**：`data-row-key` 仍以 `session:` 前缀命名（点击守卫、范围勾选与拖放起拖都读它）；锚点 `src/client/batch/batch-pick.ts`、`src/client/panel/trash-entry.tsx`、ADR-0034 / ADR-0071。
@@ -69,7 +69,7 @@ GitHub Actions 在 push 到 `main` 与每个 PR 上跑 `pnpm gates`（`.github/w
 
 1. **改动 `src/client/` 后**，先在**有可见浏览器的隔离 home**（临时 `DSH_HOME`，镜像目标 profile 的插件组成）上验「页面加载 + 槽位注册 + 控制台零 error/warn」，再装进任何 live profile。台架走法：`DSH_HOME=<临时目录> dsh --profile <名> --from-default-profile web --no-open --port 0`，浏览器看控制台。指针驱动的交互在没有可视视口的环境里测不了，那部分交真机目视。0.2.2+ 的菜单数据动作还要目视确认「归档 → 多选 → 移入回收站」顺序、没有 legacy 重复行、运行中显示「移入回收站（运行中）」；≤0.2.1 的 legacy 路径（tooltip + order 850/900）由单测覆盖，有旧宿主时再补一次真机。归档档另目视：切档、宽/窄自动选中与下钻、已归档父会话的子会话只读打开、未归档孩子的状态行、解除归档后清单消失、移入回收站后撤销回归档；宿主归档旁路观察缺席时只留 `console.info`、不出现 error/warn。
 2. **改动 Node 半后**必须重启宿主。
-3. **`xrn1997.dshReleases` 只列桌面真机跑过的代次**（`tests/skeleton.test.ts` 双向钉）；CLI 台架读数只用于定 `engines.dsh` 地板，不进那份名单；**alpha 代次不进名单**：提前适配 alpha 只为「用户装了 alpha，插件照样能用」——`engines.dsh` 的「装得上」照盖 alpha，那不是适配声明；正式声明等 rc，rc 实测过后才落账（`tests/skeleton.test.ts` 钉）。
+3. **`xrn1997.dshReleases` 只列真机跑过的代次**（`tests/skeleton.test.ts` 双向钉）：真机指桌面版，或按上一条在隔离 home 起的 Web（页面加载、槽位挂载、通道 ping、控制台零 error/warn）；CLI 台架读数只用于定 `engines.dsh` 地板，不进那份名单。alpha / rc / 正式代次一视同仁——没真机验过不进名单，验过就落账；`0.2.3-alpha.4` 是 Web 侧第一笔。
 4. 真机验收清单随对应 issue/PR 或提交说明走——**代签不了**：构建绿与单测绿只证形状与逻辑，不证激活。
 5. **移入回收站 → 恢复后的对话门（2026-10-21 真机事故）**：把一个**打开过**的会话移入回收站 → 从回收站恢复 → 直接发一条消息。**已触发**的信号是消息出现在对话里、会话日志增长并得到回复；只有重启宿主后才恢复 = 旧 agent 没被完整摘掉（ADR-0008）。恢复后若仍停在「会话不可用」，那是宿主常驻 `Session` 的 `removed` 粘性状态——当前实现会在把当前视图的会话移入回收站时关掉它、撤销后重开（`src/client/state/main-view.ts`）。单测覆盖插件侧的收尾判据；宿主 `ctx.agents` 的生命周期与宿主客户端常驻 `Session` 的 `removed` 粘性仍只能真机走。
 6. **附件门**：造一条带图片（和普通文件）的会话 → 移入回收站 → 打开详情确认图片可见、可放大、文件可下载 → 恢复 → 再移入回收站 → 彻底删除 → 确认 `.dsh/attachments/v1/objects` 里该对象消失、源文件仍在；另一条会话共享同一张图时，彻底删除一条后另一条仍能看图。
