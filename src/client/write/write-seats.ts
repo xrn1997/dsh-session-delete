@@ -114,17 +114,19 @@ export async function deleteSessionsFromBatch(
 
 /** 维护卡「按条件移入回收站」的批量座位：与批量移入共用同一条写链与 settlement（`afterDelete` /
  *  清册失效 / 逐条失败表），但**不发布撤销横幅**——维护卡是跨块的收敛执行，结果由它自己的结果块收敛；
- *  也不接面板闸：维护卡用自己的在飞状态挡重入。 */
+ *  也不接面板闸：维护卡用自己的在飞状态挡重入。分块调用可传 `deferInvalidate: true`，把
+ *  `invalidateTrash()` 收口到整趟全部块结束后统一触发一次，避免块间插队触发 `GET /list`。 */
 export async function moveSessionsFromMaintenance(
   deps: OneShotDeps,
   ids: readonly string[],
   refresh?: (outcome: WriteOutcome<'delete'>) => void | Promise<void>,
+  options?: { readonly deferInvalidate?: boolean },
 ): Promise<WriteOutcome<'delete'>> {
   return await runWrite({
     deps,
     action: 'delete',
     ids,
-    presentation: { invalidate: invalidateTrash },
+    presentation: options?.deferInvalidate === true ? noPresentation('delete') : { invalidate: invalidateTrash },
     refresh,
   })
 }

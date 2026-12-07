@@ -746,6 +746,57 @@ describe('HostCorpusPort.batchSessionSnapshot（写路径的单趟语料快照�
     })
     expect(persistenceList).not.toHaveBeenCalled()
   })
+
+  it('sessions.list() 抛错时打 warn 并回退 sessionQuery.listSessions()，保留大小与活体', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const unmaterializedLive = { id: 'session-live-only', header: { id: 'session-live-only', cwd: 'C:/p', createdAt: 30 } }
+      const listSessions = vi.fn(async () => [
+        { header: { id: 'session-cold', cwd: 'C:/p', createdAt: 10 } },
+        { header: { id: 'session-live-only', cwd: 'C:/p', createdAt: 30 } },
+      ])
+      const port = createHostPort(makeCtx({
+        sessionQuery: { listSessions },
+        sessionPersistence: {
+          stat: async () => undefined,
+          list: async () => [{ header: { id: 'session-cold', cwd: 'C:/p', createdAt: 10 }, sizeBytes: 420 }],
+        },
+        sessionStore: {
+          get: (id: string) => (id === 'session-live-only' ? unmaterializedLive : undefined),
+          liveEntryFor: () => undefined,
+          list: () => { throw new Error('live list exploded') },
+        },
+        sessionProjections: {
+          snapshot: () => ({ values: { title: '活体实时标题' } }),
+        },
+        projectionCache: {
+          cachedSnapshot: (header: { id?: string }) => (
+            header.id === 'session-cold' ? { values: { title: '冷标题' } } : undefined
+          ),
+          cachedPredecessorTitle: () => undefined,
+        },
+      }))
+
+      const rowsRead = await port.cachedSessionRows(undefined, { sizeFailure: 'throw' })
+      expect(rowsRead).toEqual({
+        status: 'ready',
+        rows: [
+          { sessionId: 'session-live-only', projectDir: '--C-p--', subagent: false, createdAt: 30, title: '活体实时标题' },
+          { sessionId: 'session-cold', projectDir: '--C-p--', subagent: false, createdAt: 10, title: '冷标题', sizeBytes: 420 },
+        ],
+      })
+      const snapRead = await port.batchSessionSnapshot(['session-live-only', 'session-cold'])
+      expect(snapRead.status).toBe('ready')
+      if (snapRead.status === 'ready') {
+        expect(snapRead.snapshot.rows.get('session-live-only')?.title).toBe('活体实时标题')
+        expect(snapRead.snapshot.rows.get('session-cold')?.title).toBe('冷标题')
+      }
+      expect(warnSpy).toHaveBeenCalledTimes(2)
+      expect(listSessions).toHaveBeenCalledTimes(2)
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
 })
 
 /** `storageDomain` facility 的替身：只认 `session_projcache` 域与 `sessions` 表。 */

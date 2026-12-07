@@ -104,7 +104,7 @@ async function forEachId<A extends ApplyAction>(
 /** 波次 1 的批内有界并发（`batch.ts` 自己的旋钮，仿 `VISIBLE_MEASURE_CONCURRENCY` 的注释口径）：同一批里
  *  同时在跑的条目上限。**组内串行不动**：实况会碰同一处的一组条目串成一条组按输入序串行跑（双搬红线不许赌
  *  预测对），互不相交的组之间才放开并发。 */
-const BATCH_RUN_CONCURRENCY = 4
+const BATCH_RUN_CONCURRENCY = 16
 
 /**
  * 波次 1 的调度单元：`keysOf` 交出这条实况会碰的点（delete 是语料闭包的裸会话 id，purge / orphan-clean 是

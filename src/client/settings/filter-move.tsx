@@ -9,6 +9,7 @@ import type { Translate } from '../core/copy.js'
 import type { SessionDeleteRemote } from '../core/remote.js'
 import { createLatestWins } from '../core/value-store.js'
 import { invalidateArchive } from '../state/archive-store.js'
+import { invalidateTrash } from '../state/trash-store.js'
 import { Button } from '../ui/Button.js'
 import { Checkbox } from '../ui/Checkbox.js'
 import { fileSizeText } from '../ui/format.js'
@@ -21,8 +22,8 @@ import { moveSessionsFromMaintenance, useWriteProgress, WriteProgressLine } from
 import { MaintenanceFailure } from './maintenance-parts.js'
 
 /** 单次 `/apply` delete 请求最多捎带的会话数。批级预读已收成一次语料读，执行段随条数线性变长；
- *  块越小，全量预读的次数越多（100 条分块会让同一份语料被重扫五倍），500 条仍远在慢请求档以内。 */
-export const FILTER_DELETE_CHUNK_SIZE = 500
+ *  块越小，全量预读的次数越多（1000 条分块对万级会话只需 10 趟扫盘，单块仍远在 120s 慢请求档以内）。 */
+export const FILTER_DELETE_CHUNK_SIZE = 1000
 
 type FilterPreviewReady = Extract<FilterPreviewWire, { readonly available: true }>
 
@@ -121,12 +122,14 @@ export function FilterMoveSection({ deps, t }: FilterMoveSectionProps): ReactEle
     let failedCount = 0
     const failureReasons: string[] = []
     let aborted = false
+    let settledAny = false
 
     for (let offset = 0; offset < targetIds.length; offset += FILTER_DELETE_CHUNK_SIZE) {
       const chunk = targetIds.slice(offset, offset + FILTER_DELETE_CHUNK_SIZE)
       setMovingIds(chunk)
-      // 写链座位负责 apply → 回执 → settlement（afterDelete / 清册失效 / 逐条失败）；归档台另由 refresh 戳失效。
-      const outcome = await moveSessionsFromMaintenance(deps, chunk, () => { invalidateArchive() })
+      // 写链座位负责 apply → 回执 → settlement（afterDelete / 逐条失败）；失效通告收敛到整趟结束后统一戳一次，
+      // 避免每跑完一块就在块间插队触发全量 `/list` 或 `/archive-list`。
+      const outcome = await moveSessionsFromMaintenance(deps, chunk, undefined, { deferInvalidate: true })
       if (!outcome.ok) {
         aborted = true
         const remaining = targetIds.length - offset
@@ -137,12 +140,18 @@ export function FilterMoveSection({ deps, t }: FilterMoveSectionProps): ReactEle
         }))
         break
       }
+      settledAny = true
       totalMoved += outcome.summary.successIds.length
       failedCount += outcome.summary.failed.length
       for (const item of outcome.summary.failed) {
         if (!failureReasons.includes(item.error.message)) failureReasons.push(item.error.message)
       }
       setMoving({ done: Math.min(offset + chunk.length, targetIds.length), total: targetIds.length })
+    }
+
+    if (settledAny) {
+      invalidateTrash()
+      invalidateArchive()
     }
 
     if (!aborted) {

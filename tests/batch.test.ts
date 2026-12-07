@@ -407,7 +407,7 @@ describe('批量层 · carried 预裁决 + 第二波补跑 + 批内有界并发'
     expect(outcomes[1]).toMatchObject({ ok: true, value: { sessionId: 'session-b' } })
   })
 
-  it('波次 1 有界并发：6 条独立条目最多 4 条同时在跑（BATCH_RUN_CONCURRENCY = 4）', async () => {
+  it('波次 1 有界并发：20 条独立条目最多 16 条同时在跑（BATCH_RUN_CONCURRENCY = 16）', async () => {
     const { deps, host } = world([])
     let release: () => void = () => {}
     const barrier = new Promise<void>((resolve) => { release = resolve })
@@ -421,13 +421,14 @@ describe('批量层 · carried 预裁决 + 第二波补跑 + 批内有界并发'
       inFlight -= 1
       return await titleOf(id)
     })
-    const batch = applyActions(deps, 'delete', ['s1', 's2', 's3', 's4', 's5', 's6'])
+    const ids = Array.from({ length: 20 }, (_, i) => `s${i + 1}`)
+    const batch = applyActions(deps, 'delete', ids)
     // 并发确实发生了（串行驱动下永远只有 1 条在飞）
     await vi.waitFor(() => { expect(peak).toBeGreaterThanOrEqual(2) })
     release()
     await batch
     // 且有界：恰好封在旋钮值上
-    expect(peak).toBe(4)
+    expect(peak).toBe(16)
   })
 
   it('两条计划撞同一目录（共享盘上残离子会话）⇒ 并成一条链串行，不并发碰同一棵树', async () => {

@@ -152,6 +152,9 @@ describe('按条件移入回收站 · 预览剔除与分块执行', () => {
       .mockResolvedValueOnce(remoteOk(outcomes('delete', ids.slice(0, FILTER_DELETE_CHUNK_SIZE))))
       .mockResolvedValueOnce(remoteFail({ code: 'client/unknown', message: '连接断开' }))
 
+    const scene = getDefaultClientScene()
+    const trashBefore = scene.trashRevisions.read()
+    const archiveBefore = scene.archiveRevisions.read()
     renderSection({
       filterPreview: vi.fn(async () => remoteOk(sampleReport({
         sessionIds: ids,
@@ -181,6 +184,54 @@ describe('按条件移入回收站 · 预览剔除与分块执行', () => {
       expect(screen.getByText(`已移入 ${FILTER_DELETE_CHUNK_SIZE} 个，后续 5 个因通道失败未处理：连接断开`))
         .toBeInTheDocument()
     })
+    expect(scene.trashRevisions.read()).toBe(trashBefore + 1)
+    expect(scene.archiveRevisions.read()).toBe(archiveBefore + 1)
+  })
+
+  it('2 块全部成功时同样只在整趟结束后统一失效两台修订台一次', async () => {
+    const PREVIEW_SAMPLE_SIZE = 100
+    const total = FILTER_DELETE_CHUNK_SIZE + 5
+    const ids = Array.from({ length: total }, (_, i) => `mnemon-${i}`)
+    const preview = ids.slice(0, PREVIEW_SAMPLE_SIZE).map((sessionId) => ({
+      sessionId,
+      projectDir: '--p--',
+      title: sessionId,
+      sizeBytes: 10,
+      archived: true,
+      owned: false,
+      subagent: false,
+    }))
+    const applyOutcomes = vi.fn()
+      .mockResolvedValueOnce(remoteOk(outcomes('delete', ids.slice(0, FILTER_DELETE_CHUNK_SIZE))))
+      .mockResolvedValueOnce(remoteOk(outcomes('delete', ids.slice(FILTER_DELETE_CHUNK_SIZE))))
+
+    const scene = getDefaultClientScene()
+    const trashBefore = scene.trashRevisions.read()
+    const archiveBefore = scene.archiveRevisions.read()
+    renderSection({
+      filterPreview: vi.fn(async () => remoteOk(sampleReport({
+        sessionIds: ids,
+        totalSessions: total,
+        totalBytes: total * 10,
+        archivedCount: total,
+        unownedCount: total,
+        subagentCount: 0,
+        preview,
+      }))),
+      applyOutcomes,
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '筛选预览' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '预览并移入回收站…' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '预览并移入回收站…' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: `全部移入回收站（${total} 条）` }))
+
+    await waitFor(() => expect(applyOutcomes).toHaveBeenCalledTimes(2))
+    await waitFor(() => {
+      expect(screen.getByText(`已移入回收站 ${total} 个会话（可随时在回收站恢复）。`)).toBeInTheDocument()
+    })
+    expect(scene.trashRevisions.read()).toBe(trashBefore + 1)
+    expect(scene.archiveRevisions.read()).toBe(archiveBefore + 1)
   })
 
   it('单块内部分会话失败（如运行中）时汇报已移入与失败数', async () => {

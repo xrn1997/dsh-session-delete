@@ -640,7 +640,12 @@ async function collectSessionHeaders(
       const header = record.header
       const id = header?.id
       if (header === undefined || typeof id !== 'string' || id === '' || !wantId(id)) continue
-      const live = liveStore?.get(id)
+      let live: unknown
+      try {
+        live = liveStore?.get(id)
+      } catch {
+        // live 读面失败只丢活体实时引用，保留持久化 header（与 headerOf 口径一致）。
+      }
       collected.set(id, { header, ...(live === undefined || live === null ? {} : { live }) })
     }
   }
@@ -662,17 +667,34 @@ async function collectSessionHeaders(
       await collectFromQuery()
     }
     if (persistenceOk) {
-      for (const live of liveList()) {
-        const liveId = typeof live.id === 'string' && live.id !== '' ? live.id : live.header?.id
-        if (typeof liveId !== 'string' || liveId === '' || !wantId(liveId)) continue
-        const prev = collected.get(liveId)
-        const header = live.header ?? prev?.header
-        if (header === undefined) continue
-        collected.set(liveId, {
-          header,
-          live,
-          ...(prev?.sizeBytes === undefined ? {} : { sizeBytes: prev.sizeBytes }),
-        })
+      try {
+        for (const live of liveList()) {
+          const liveId = typeof live.id === 'string' && live.id !== '' ? live.id : live.header?.id
+          if (typeof liveId !== 'string' || liveId === '' || !wantId(liveId)) continue
+          const prev = collected.get(liveId)
+          const header = live.header ?? prev?.header
+          if (header === undefined) continue
+          collected.set(liveId, {
+            header,
+            live,
+            ...(prev?.sizeBytes === undefined ? {} : { sizeBytes: prev.sizeBytes }),
+          })
+        }
+      } catch (error) {
+        console.warn('[dsh-session-delete] corpus: sessions.list() failed, falling back to sessionQuery.listSessions():', error)
+        const sizesById = includeSizes
+          ? new Map(
+              [...collected].flatMap(([id, item]) => (item.sizeBytes === undefined ? [] : [[id, item.sizeBytes] as const])),
+            )
+          : undefined
+        collected.clear()
+        await collectFromQuery()
+        if (sizesById !== undefined) {
+          for (const [id, sizeBytes] of sizesById) {
+            const existing = collected.get(id)
+            if (existing !== undefined) existing.sizeBytes = sizeBytes
+          }
+        }
       }
     }
   } else {

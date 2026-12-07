@@ -122,6 +122,19 @@ describe('删除座位', () => {
     expect(mocks.publishUndoBatchNotice).not.toHaveBeenCalled()
   })
 
+  it('维护卡分块移入传 deferInvalidate: true 时走 afterDelete → refresh，不触发块间 invalidateTrash', async () => {
+    const deps = applyDeps(async () => remoteOk([valueOf('delete', 's1', trashRow('e1', 's1'))]))
+    const outcome = await moveSessionsFromMaintenance(
+      deps,
+      ['s1'],
+      () => { mocks.order.push('refresh') },
+      { deferInvalidate: true },
+    )
+    expect(outcome).toMatchObject({ ok: true })
+    expect(mocks.order).toEqual(['afterDelete:s1', 'refresh'])
+    expect(mocks.invalidateTrash).not.toHaveBeenCalled()
+  })
+
   it('单删成功：失效 + 按落地条目发布撤销，失败为空', async () => {
     const g = gate()
     const deps = { applyOutcomes: vi.fn(async (): Promise<RemoteOutcome<ApplyOutcome[]>> => remoteOk([valueOf('delete', 's1', trashRow('e1', 's1'))])) }
