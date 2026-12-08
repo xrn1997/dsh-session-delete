@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 包内换行判据（`scripts/verify-pack.mjs` 调用；判据只在这里写一遍）。
+ * 包内换行判据（`scripts/verify-pack.ts` 调用；判据只在这里写一遍）。
  *
  * 守的是「同一 tag 两条发布渠道能复现到字节」。npm 那条在本机跑 `npm publish`，GitHub 那条在 Linux
  * runner 上跑——两边读的都是**工作树**，而 `.gitattributes` 的 `* text=auto eol=lf` 只约束 git 检出：
@@ -19,7 +19,7 @@
 /** 随包二进制：CR 是数据，不参与换行判据。 */
 const BINARY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.bmp', '.woff', '.woff2', '.ttf', '.otf', '.zip', '.gz'])
 
-const extOf = (path) => {
+const extOf = (path: string): string => {
   const base = path.slice(path.lastIndexOf('/') + 1)
   const dot = base.lastIndexOf('.')
   return dot === -1 ? '' : base.slice(dot).toLowerCase()
@@ -27,13 +27,16 @@ const extOf = (path) => {
 
 /**
  * 逐条判包内文件的换行。`read` 由调用方给（盘上读 / 测试里的替身），返回 `undefined` 表示读不到——
- * 文件集合对不对是 `verify-pack.mjs` 的双向对账管的，这里不重复判。
- * @param {(path: string) => string | undefined} read
- * @param {readonly string[]} paths 包内相对路径，POSIX 写法
- * @returns {string[]} 不一致的说明；空数组即通过
+ * 文件集合对不对是 `verify-pack.ts` 的双向对账管的，这里不重复判。
+ * @param read 按包内相对路径读文本；读不到回 undefined
+ * @param paths 包内相对路径，POSIX 写法
+ * @returns 不一致的说明；空数组即通过
  */
-export function checkEndings(read, paths) {
-  const notices = []
+export function checkEndings(
+  read: (path: string) => string | undefined,
+  paths: readonly string[],
+): string[] {
+  const notices: string[] = []
   for (const path of paths) {
     if (BINARY_EXTENSIONS.has(extOf(path))) continue
     const text = read(path)

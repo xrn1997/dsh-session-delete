@@ -135,13 +135,13 @@ describe('回收站档 · 检索接线', () => {
     fireEvent.click(bodyRow)
     await screen.findByText('恢复这条会话')
 
-    const before = (deps.search as ReturnType<typeof vi.fn>).mock.calls.length
+    const before = deps.search.mock.calls.length
     fireEvent.click(screen.getByText('恢复这条会话'))
     await waitFor(() => { expect(deps.applyOutcomes).toHaveBeenCalled() })
     // 动作的 id 是**组根条目 id**（a），不是命中消息的 rowId
     expect(deps.applyOutcomes).toHaveBeenCalledWith('restore', ['a'])
     await waitFor(() => {
-      expect((deps.search as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(before)
+      expect(deps.search.mock.calls.length).toBeGreaterThan(before)
     })
   })
 

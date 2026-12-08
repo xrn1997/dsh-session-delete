@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const SCRIPT = join(ROOT, 'scripts', 'release-notes.mjs')
+const SCRIPT = join(ROOT, 'scripts', 'release-notes.ts')
 
 interface PackageFacts {
   name: string
@@ -117,6 +117,22 @@ describe('release-notes：Release 正文从 CHANGELOG 与 package.json 投影', 
     const { status, stderr } = generate(root)
     expect(status).not.toBe(0)
     expect(stderr).toContain('CHANGELOG.md')
+  })
+
+  it('engines.dsh / scripts.gates 是空串也按缺处理：正文里不许留下空窗口与空门链', () => {
+    const noWindow = generate(fixture({
+      'package.json': JSON.stringify({ ...PKG, engines: { dsh: '' } }),
+      'CHANGELOG.md': CHANGELOG,
+    }))
+    expect(noWindow.status).not.toBe(0)
+    expect(noWindow.stderr).toContain('engines.dsh')
+
+    const noGates = generate(fixture({
+      'package.json': JSON.stringify({ ...PKG, scripts: { gates: '' } }),
+      'CHANGELOG.md': CHANGELOG,
+    }))
+    expect(noGates.status).not.toBe(0)
+    expect(noGates.stderr).toContain('scripts.gates')
   })
 
   it('仓上干跑：真实 package.json 与 CHANGELOG 能出四段正文（版本读当前清单，不写死）', () => {

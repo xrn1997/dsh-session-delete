@@ -9,27 +9,42 @@
  * 为什么不是一行 `npm pack --dry-run`：它只证明"能产出 tarball"，不证明包里的树与 `files` 对得上，
  * 也不证明产物能加载。漏一件的后果是用户装到断入口的包（客户端条目激活失败会拖死宿主进程）。
  *
- * 换行判据在 `scripts/eol-check.mjs`：包里的文本与两支 bundle 不许带 CR。它守的是「同一 tag 两条
+ * 换行判据在 `scripts/eol-check.ts`：包里的文本与两支 bundle 不许带 CR。它守的是「同一 tag 两条
  * 发布渠道应当可复现到字节」——检出形态不在提交面上，只能从包门口头查。
  */
 import { execFileSync, execSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { checkEndings } from './eol-check.mjs'
+import { checkEndings } from './eol-check.ts'
+
+/** 本脚本读到的 `package.json` 面：`files` 与四条挂载面。 */
+interface PackageFacts {
+  files?: string[]
+  main?: string
+  types?: string
+  icon?: string
+  exports?: unknown
+  dsh?: { bundle?: { patch?: string } }
+}
+
+/** `npm pack --json` 单条清单元数据。 */
+interface PackResult {
+  files?: { path: string }[]
+}
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const posix = (path) => path.replaceAll('\\', '/')
+const posix = (path: string): string => path.replaceAll('\\', '/')
 /** 打包输入里永远不该被期望树展开的目录。 */
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist'])
 
-function fail(messages) {
+function fail(messages: readonly string[]): never {
   for (const message of messages) console.error(message)
   console.error(`\n打包门失败：${messages.length} 处不一致`)
   process.exit(1)
 }
 
-function walk(dir) {
+function walk(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     if (SKIP_DIRS.has(entry.name)) return []
     const path = join(dir, entry.name)
@@ -37,10 +52,11 @@ function walk(dir) {
   })
 }
 
-function globToRegExp(glob) {
+function globToRegExp(glob: string): RegExp {
   let source = ''
   for (let index = 0; index < glob.length; index++) {
     const char = glob[index]
+    if (char === undefined) break
     if (char === '*' && glob[index + 1] === '*') {
       if (glob[index + 2] === '/') {
         source += '(?:.*/)?'
@@ -57,7 +73,7 @@ function globToRegExp(glob) {
 }
 
 /** 期望的包内树：`files` 是唯一清单，挂载面按出口路径再叠一道。 */
-function expectedFiles(pkg) {
+function expectedFiles(pkg: PackageFacts): Set<string> {
   const expected = new Set(['package.json'])
   for (const raw of pkg.files ?? []) {
     const entry = raw.replace(/^\.\//, '')
@@ -66,7 +82,6 @@ function expectedFiles(pkg) {
     if (firstGlob === -1) {
       if (!existsSync(join(ROOT, entry))) {
         fail([`files 点名的路径不存在：${entry}`])
-        continue
       }
       if (statSync(join(ROOT, entry)).isDirectory()) for (const file of walk(join(ROOT, entry))) expected.add(file)
       else expected.add(entry)
@@ -77,12 +92,12 @@ function expectedFiles(pkg) {
     const pattern = globToRegExp(entry)
     for (const file of walk(join(ROOT, base))) if (pattern.test(file)) expected.add(file)
   }
-  const surface = []
-  const collect = (value) => {
+  const surface: string[] = []
+  const collect = (value: unknown): void => {
     if (typeof value === 'string') {
       if (!value.includes('*')) surface.push(value.replace(/^\.\//, ''))
-    } else if (value && typeof value === 'object') {
-      Object.values(value).forEach(collect)
+    } else if (value !== null && typeof value === 'object') {
+      for (const item of Object.values(value)) collect(item)
     }
   }
   for (const value of [pkg.main, pkg.types, pkg.icon, pkg.exports, pkg.dsh?.bundle?.patch]) collect(value)
@@ -91,26 +106,64 @@ function expectedFiles(pkg) {
 }
 
 /** 双向对账 + sourcemap 兜底。 */
-function compare(expected, actual) {
+function compare(expected: ReadonlySet<string>, actual: ReadonlySet<string>): void {
   const missing = [...expected].filter((path) => !actual.has(path)).sort()
   const undeclared = [...actual].filter((path) => !expected.has(path)).sort()
-  const notices = []
+  const notices: string[] = []
   for (const path of missing) notices.push(`包里缺：${path}（files 或构建产物没覆盖到）`)
   for (const path of undeclared) notices.push(`包里多：${path}（契约没有点名，不该进用户机器）`)
   for (const path of actual) if (path.endsWith('.map')) notices.push(`包里混进 sourcemap：${path}`)
   if (notices.length > 0) fail(notices)
 }
 
+/** npm ≤ 11 的 `--json` 回数组；npm 12 起回「包名 → 清单」的对象。两种形状都认，门不跟着 npm 版本红。 */
+function pickPackResult(parsed: unknown): PackResult {
+  if (Array.isArray(parsed)) return (parsed[0] as PackResult | undefined) ?? {}
+  if (parsed !== null && typeof parsed === 'object') {
+    const first = Object.values(parsed)[0]
+    if (first !== null && typeof first === 'object') return first as PackResult
+  }
+  return {}
+}
+
+function npmPackJson(): unknown {
+  try {
+    return JSON.parse(execSync('npm pack --dry-run --ignore-scripts --json --silent', { cwd: ROOT, encoding: 'utf8' }))
+  } catch (error) {
+    fail([`npm pack --dry-run 失败：${error instanceof Error ? error.message : String(error)}`])
+  }
+}
+
+/** 产物冒烟的前半：`import lib/index.js`，加载失败即红。 */
+async function loadPluginModule(path: string): Promise<Record<string, unknown>> {
+  try {
+    return (await import(pathToFileURL(path).href)) as Record<string, unknown>
+  } catch (error) {
+    fail([`${posix(relative(ROOT, path))} 加载失败：${error instanceof Error ? error.message : String(error)}`])
+  }
+}
+
+/**
+ * tarball 里的文件行（`tar -tzf`）。读不出来走本门统一的失败口径——发版工作流只调这一支，
+ * 让它吐一坨 `execFileSync` 的调用栈，现场看不出是"包没产出来"还是"tar 不认这个路径"。
+ */
+function tarballEntries(tarball: string): string[] {
+  try {
+    // `tar` 在 Windows 上按 CRLF 出行，Linux runner 是 LF；包内路径两者都不带 `\r`。
+    return execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' }).split(/\r?\n/)
+  } catch (error) {
+    fail([`读不出 tarball 清单：${tarball}（tar -tzf 失败：${error instanceof Error ? error.message : String(error)}）`])
+  }
+}
+
 const [mode, argument] = process.argv.slice(2)
-const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as PackageFacts
 const expected = expectedFiles(pkg)
 
 if (mode === '--tarball') {
   if (argument === undefined) fail(['--tarball 需要一个 tarball 路径'])
   const actual = new Set(
-    execFileSync('tar', ['-tzf', argument], { encoding: 'utf8' })
-      // `tar` 在 Windows 上按 CRLF 出行；Linux runner 是 LF。包内路径两者都不带 `\r`。
-      .split(/\r?\n/)
+    tarballEntries(argument)
       .filter((line) => line.startsWith('package/') && !line.endsWith('/'))
       .map((line) => line.slice('package/'.length)),
   )
@@ -127,15 +180,8 @@ if (mode === '--tarball') {
     }
   }
 
-  let packed
-  try {
-    packed = JSON.parse(execSync('npm pack --dry-run --ignore-scripts --json --silent', { cwd: ROOT, encoding: 'utf8' }))
-  } catch (error) {
-    fail([`npm pack --dry-run 失败：${error instanceof Error ? error.message : String(error)}`])
-  }
-  // npm ≤ 11 的 `--json` 回数组；npm 12 起回「包名 → 清单」的对象。两种形状都认，门不跟着 npm 版本红。
-  const result = Array.isArray(packed) ? packed[0] : (packed[Object.keys(packed)[0]] ?? packed)
-  const actual = new Set((result?.files ?? []).map((file) => posix(file.path)))
+  const result = pickPackResult(npmPackJson())
+  const actual = new Set((result.files ?? []).map((file) => posix(file.path)))
   compare(expected, actual)
 
   // 换行判据只走默认支：发版工作流是 gates（含这一格）→ pack → `--tarball`，同一份检出已经查过，
@@ -156,17 +202,15 @@ if (mode === '--tarball') {
       fail([`${path} 不能通过语法检查：${error instanceof Error ? error.message : String(error)}`])
     }
   }
-  let plugin
-  try {
-    plugin = await import(pathToFileURL(join(ROOT, 'lib/index.js')).href)
-  } catch (error) {
-    fail([`lib/index.js 加载失败：${error instanceof Error ? error.message : String(error)}`])
-  }
-  const moduleFace = [
-    ['name', typeof plugin.name === 'string' && plugin.name.length > 0],
-    ['apply', typeof plugin.apply === 'function'],
-    ['inject', Array.isArray(plugin.inject)],
-    ['Config', typeof plugin.Config === 'object' && plugin.Config !== null],
+  const plugin = await loadPluginModule(join(ROOT, 'lib/index.js'))
+  const name = plugin['name']
+  const inject = plugin['inject']
+  const config = plugin['Config']
+  const moduleFace: readonly (readonly [string, boolean])[] = [
+    ['name', typeof name === 'string' && name.length > 0],
+    ['apply', typeof plugin['apply'] === 'function'],
+    ['inject', Array.isArray(inject)],
+    ['Config', typeof config === 'object' && config !== null],
   ]
   const broken = moduleFace.filter(([, ok]) => !ok).map(([key]) => `lib/index.js 没有导出可用的 ${key}`)
   if (broken.length > 0) fail(broken)

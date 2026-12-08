@@ -28,13 +28,15 @@ dsh plugin --profile <profile> add "link:<本仓绝对路径>"
 
 ## 门（自动）
 
-门的唯一入口是 `pnpm gates`（typecheck / lint / test / build / pack dry-run，任一红即红；pack 不重复跑 build）；`pnpm typecheck` 与 `pnpm test` 仍必须同批跑。最后一格 `pack:dry` 的执行体是 `scripts/verify-pack.mjs`：期望树从 `files` 展开，并加上包必带的 `package.json` 与它声明的挂载面（main / types / icon / exports / dsh.bundle.patch），与 `npm pack --dry-run --json` 的实际文件集**双向对账**（缺一件红、多一件也红、混进 sourcemap 红），再把随包文本过一遍换行判据（`scripts/eol-check.mjs`：不许带 CR，二进制豁免；口径见「已知的环境坑」那条），然后把 `lib/` 构建树逐文件对回 `files`，最后做语法检查与 `import lib/index.js` 的模块面冒烟。发版 tarball 用同一支脚本的 `--tarball` 模式，判据只有一份。
+门的唯一入口是 `pnpm gates`（typecheck / lint / test / build / pack dry-run，任一红即红；pack 不重复跑 build）；`pnpm typecheck` 与 `pnpm test` 仍必须同批跑。最后一格 `pack:dry` 的执行体是 `scripts/verify-pack.ts`：期望树从 `files` 展开，并加上包必带的 `package.json` 与它声明的挂载面（main / types / icon / exports / dsh.bundle.patch），与 `npm pack --dry-run --json` 的实际文件集**双向对账**（缺一件红、多一件也红、混进 sourcemap 红），再把随包文本过一遍换行判据（`scripts/eol-check.ts`：不许带 CR，二进制豁免；口径见「已知的环境坑」那条），然后把 `lib/` 构建树逐文件对回 `files`，最后做语法检查与 `import lib/index.js` 的模块面冒烟。发版 tarball 用同一支脚本的 `--tarball` 模式，判据只有一份。
 
 ### 编译器档位与 lint 归属
 
 `tsconfig.json` 在 `strict` 之上开着 `noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`、`erasableSyntaxOnly`、`noFallthroughCasesInSwitch`、`noImplicitOverride`；取舍与弃选项住 `ADR-0030`。纪律：
 
-- `engines.node >= 24` 是不可擦除语法判据的前提，不是装饰。
+- `engines.node >= 24` 是不可擦除语法判据的前提，不是装饰；它同时是**用户侧**地板——开发工具链里有的包（`jsdom`、`tsdown`）把 24 的小版本下限写得更高，CI 的 `node-version: 24` 取的是最新 24.x。
+- 一次性脚本 `scripts/*.ts` 由 `node` 直接跑：Node 24 起原生剥离类型，`erasableSyntaxOnly` 就是这条运行前提的编译期判据。因此脚本之间的相对 import 必须写真实扩展名 `.ts`（运行时不改写 specifier），`allowImportingTsExtensions` 就是为它开的；反过来，`src/**` 里不许写 `.ts` specifier——声明文件会原样带出这个路径，而包只发 `.d.ts`（判据住 `tests/dependency-direction.test.ts` 的说明符门）。
+- `.ts` 配置入口（`tsdown` / `vitest` / ESLint 各一份，`tsconfig*.json` 仍是 JSON）与 `scripts` 一起在 tsc 的 program 内（`tsconfig.json` 的 `include`），但只跑 ESLint 的非类型规则；`.ts` 配置各由自己的加载器读（ESLint 那份靠 `jiti`）。理由与边界写在 `eslint.config.ts` 那一块注释里，不在这里复述。
 - 测试夹具取位走 `tests/support/fixture.ts` 的 `must` / `pick`，越界即抛；不许改成 `?.`。
 - `no-unnecessary-condition` 的「保留」命中（闭包写入、宿主窄镜像、`lib.dom` 撒谎）逐条带注释；确证误报的 `eslint-disable` 逐条带理由。
 - lint 与 tsc 的分工：`tsc` 管类型形状，**`any` 归 ESLint**。
@@ -50,7 +52,7 @@ GitHub Actions 在 push 到 `main` 与每个 PR 上跑 `pnpm gates`（`.github/w
 ### 复核门（改过那一层就要过）
 
 - **界面保真复核门**（改动 `src/client/ui/*` 之后）：与官方明文**逐属性比对零差异**（token 引用按 `--sd-*` 别名层还原成它引用的 `--dsw-*` 再比，见 `src/client/ui/ui.css` 文件头的别名层说明）；来源表与已知差异只住 `src/client/ui/ui.css` 文件头那一处，`tests/skeleton.test.ts` 钉那张表点名的自造差异与浮层层级。
-- **纯度门**（浏览器半的 import 面）：白名单是 `tsdown.config.ts` 的 `PLATFORM_MODULES`，只列真正在用的宿主冻结模块；非宿主的 npm 依赖落 `devDependencies`（构建期内联，生产依赖必须为空）、不进 `PLATFORM_MODULES`，可以 inline；带 `imports` 分流的依赖走同文件的 `resolveBrowserBranchImport`——只认那类 `#` 请求，且同级真有 `.browser.js` 才接，否则返回 `null` 让纯度门重新响。
+- **纯度门**（浏览器半的 import 面）：白名单是 `tsdown.config.ts` 的 `PLATFORM_MODULES`，只列真正在用的宿主冻结模块；非宿主的 npm 依赖落 `devDependencies`（构建期内联，生产依赖必须为空）、不进 `PLATFORM_MODULES`，可以 inline。`imports` 分流的传递依赖（`#min*` 那类）由解析条件自己落到浏览器支：浏览器半的 `platform` 在 `inputOptions` 里点名，`tests/skeleton.test.ts` 钉着那一格——摘掉它，同一个依赖就会换成 Node 实现，而纯度门只拦 `node:*` 内建，看不见这种替换。
 - **宿主换代**：先跑 storage domain 的真实 `open` 冒烟；记录 schema 只依赖 `valueSchema.parse` 的契约见 `src/trash/storage-manifest.ts` 头注与 `tests/assembly.test.ts` 的 storage 用例。
 
 ### 宿主换代复核（升级前逐条看）
@@ -83,7 +85,7 @@ GitHub Actions 在 push 到 `main` 与每个 PR 上跑 `pnpm gates`（`.github/w
 1. **门**：`pnpm gates`，退出码看过。
 2. **写发布记录**：在 `CHANGELOG.md` 追加这一版（新增 / 变更 / 修复 / 升级注意）；未发布改动不预写，历史版本不回溯改写，逐提交明细留 git。
 3. **版本前移**：`package.json` 的 `version` 提一笔 `chore: 发版 x.y.z`；提交并 push。
-4. **GitHub Release 资产（自动）**：给第 3 步的提交打 annotated tag `Vx.y.z` 并 push，触发 `.github/workflows/release.yml`——校验 tag = `V` + `package.json` 版本 → `pnpm gates` → `pnpm pack` → `node scripts/verify-pack.mjs --tarball` → 挂到 Release。**Release 正文**由 `scripts/release-notes.mjs` 从 `CHANGELOG.md` 该版条目与 `package.json` 事实投影（`--notes-file`，不用 `--generate-notes` 的 commit 列表；CHANGELOG 里没有该版条目就发不出来），`workflow_dispatch` 干跑也把正文随 artifact 传回预览。每个 Release 两份资产：版本名 `xrn1997-dsh-session-delete-<版本>.tgz` 与稳定别名 `dsh-session-delete.tgz`；tag 带 `-` 的按 prerelease 处理；Release 已存在时资产覆盖。**tag 排在 npm 之前**：GitHub 侧删了能重来，npm 同版本覆不回去。
+4. **GitHub Release 资产（自动）**：给第 3 步的提交打 annotated tag `Vx.y.z` 并 push，触发 `.github/workflows/release.yml`——校验 tag = `V` + `package.json` 版本 → `pnpm gates` → `pnpm pack` → `node scripts/verify-pack.ts --tarball` → 挂到 Release。**Release 正文**由 `scripts/release-notes.ts` 从 `CHANGELOG.md` 该版条目与 `package.json` 事实投影（`--notes-file`，不用 `--generate-notes` 的 commit 列表；CHANGELOG 里没有该版条目就发不出来），`workflow_dispatch` 干跑也把正文随 artifact 传回预览。每个 Release 两份资产：版本名 `xrn1997-dsh-session-delete-<版本>.tgz` 与稳定别名 `dsh-session-delete.tgz`；tag 带 `-` 的按 prerelease 处理；Release 已存在时资产覆盖。**tag 排在 npm 之前**：GitHub 侧删了能重来，npm 同版本覆不回去。
 5. **`npm publish`**：`prepack` 会跑 `build`；`files` 是**精确清单**——构建每新多出一个要发布的产物，就要同时加进 `files`。两半都不产 sourcemap，因此产物里不会留一个指向不进包文件的 `//# sourceMappingURL`。发完核对 npm 清单上的 `engines.dsh` 与 `xrn1997.dshReleases` 是否已落到产物上。`lib/types/**/*.d.ts` 对 `@deepseek-ai/cordis` 只有 type-only 引用：它在 `devDependencies` 里供本仓与声明文件解析，不是 peer、也不在运行期加载。
    - `locale/`（`locale/zh.json` + `locale/en.json`）是插件自己的**展示元信息**（`meta.title` / `meta.description` / `meta.detail`），与界面文案字典 `src/client/core/copy.ts` 是两样东西，改一边不必动另一边。`meta.detail` 点名插件详情页渲染的一行插图文档（`docs/DETAIL.zh.md`、`docs/DETAIL.md`，每语言一份）；不合规或文件缺失宿主按 `invalid` 报错、不回退 README（判据住 `tests/skeleton.test.ts`）。
    - 根目录 `screenshots.json` 列的是 README 那些真机图的清单；文档门钉住 README、清单与本地文件三方一致，换图时同批更新。详情短文档自带的插图（`docs/preview.zh.svg`、`docs/preview.svg`）与截图一样要进 `files`（判据住 `tests/skeleton.test.ts`）。
@@ -99,5 +101,5 @@ GitHub Actions 在 push 到 `main` 与每个 PR 上跑 `pnpm gates`（`.github/w
 - 回收站的运行时数据不在本仓：`$DSH_HOME/session-trash/`（本体）与 `$DSH_HOME/storages/`（内部索引，别手碰）；`DSH_HOME` 缺省是 `~/.dsh`。
 - 会话文件是**多帧** zstd，Node 自带 API 只给第一帧——读法与用例住 `src/log/zstd-frames.ts` 与 `tests/zstd-frames.test.ts`。
 - **冒烟启动宿主时日志里那行带 token 的 URL 是活的凭据**：别留在日志或会话输出里，测完删文件。
-- **入库文本的换行由 `.gitattributes` 固定为 LF**；工作树可能被本机工具写成 CRLF，git 按属性归一后再入库。测试与文档门按 `/\r?\n/` 处理，不依赖工作树形态。**但构建与打包读的都是工作树**：`eol=lf` 只约束 git 检出，检出后被工具原地改回 CRLF 的文件在提交面隐形（`git status` 照样干净），而同一 tag 的两条发布渠道分别在 Windows 本机与 Linux runner 上构建——审计实测过一次 npm 包与 Release 资产的 `lib/client.js` 差 482 字节。所以归一与判据各有其家：CSS 内联成字符串那一步在 `tsdown.config.ts` 归一成 LF，包门口径在 `scripts/eol-check.mjs`（随包文本不许带 CR，二进制豁免）。本机工作树若已漂，用 `git rm --cached -r .` + `git reset --hard` 重新检出；仓库本地 `core.autocrlf` 保持 `false`，归一交给属性而不是交给检出开关。
+- **入库文本的换行由 `.gitattributes` 固定为 LF**；工作树可能被本机工具写成 CRLF，git 按属性归一后再入库。测试与文档门按 `/\r?\n/` 处理，不依赖工作树形态。**但构建与打包读的都是工作树**：`eol=lf` 只约束 git 检出，检出后被工具原地改回 CRLF 的文件在提交面隐形（`git status` 照样干净），而同一 tag 的两条发布渠道分别在 Windows 本机与 Linux runner 上构建——审计实测过一次 npm 包与 Release 资产的 `lib/client.js` 差 482 字节。所以归一与判据各有其家：CSS 内联成字符串那一步在 `tsdown.config.ts` 归一成 LF，包门口径在 `scripts/eol-check.ts`（随包文本不许带 CR，二进制豁免）。本机工作树若已漂，用 `git rm --cached -r .` + `git reset --hard` 重新检出；仓库本地 `core.autocrlf` 保持 `false`，归一交给属性而不是交给检出开关。
 - **`.qoder/repowiki` 是生成的知识库快照，而且不入库**：它既不是事实源、也不随 clone 走；本机那份可能落后于代码，判断口径见 `docs/AGENTS.md`。

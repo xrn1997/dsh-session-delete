@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -70,7 +70,7 @@ const cssTextPlugin = {
 
 const NODE_BUILTINS = new Set([...builtinModules, ...builtinModules.map((id) => `node:${id}`)])
 
-/**
+/*
  * `vfile`（`unified` → `remark-parse` → `react-markdown` 的传递依赖）用 package.json 的 `imports`
  * 把三个内部请求分流成 Node/浏览器两套实现：
  *
@@ -78,23 +78,11 @@ const NODE_BUILTINS = new Set([...builtinModules, ...builtinModules.map((id) => 
  * "#minpath": { "node": "./lib/minpath.js", "default": "./lib/minpath.browser.js" }
  * ```
  *
- * **实测（2026-10-15）**：浏览器半是 CJS 输出，rolldown 解析这张图时按 Node 条件走，`node` 那一支赢了
- * ——于是 `lib/minpath.js` 里那句 `export {…} from 'node:path'` 撞上纯度门（门先响了，见
- * `gateClientImport`）。把 `'require'` 从 `conditionNames` 里摘掉试过，**不改变结果**：条件是解析器
- * 自己加的，我们这一层摘不掉。所以在这里把这三个请求接到浏览器那一支——那本来就是包作者给浏览器的
- * 实现（`minproc.browser.js` 就是 `cwd() → '/'`），不是我们替它编一个。
- *
- * 判据收得很窄：只认这三个 `#` 请求，且**必须**能在 importer 同级目录找到 `<名字>.browser.js`。
- * vfile 换代若改了键名或文件名，这里返回 `null` ⇒ 走默认解析 ⇒ 纯度门重新响，不会静默带出 Node 依赖。
+ * 这里**没有**再写一个把 `#min*` 接到 `.browser.js` 的插件：那套 workaround 是 cjs 被强制按 Node
+ * 解析的时期的产物（当时 `node` 那一支会赢，`lib/minpath.js` 里的 `node:path` 撞纯度门）。浏览器半的
+ * `platform` 在 `inputOptions` 里正名之后，条件表本身就会落到 `default`（实测去掉插件后产物逐字节
+ * 相同），所以落点只有一个家：解析器条件。纯度门仍是兜底——真落回 Node 实现就构建期红。
  */
-const BROWSER_SPLIT_IMPORTS = ['#minpath', '#minproc', '#minurl']
-
-export function resolveBrowserBranchImport(source: string, importer: string | undefined): string | null {
-  if (!BROWSER_SPLIT_IMPORTS.includes(source) || importer === undefined) return null
-  const path = importer.startsWith('file:') ? fileURLToPath(importer) : importer
-  const target = resolve(dirname(path), `${source.slice(1)}.browser.js`)
-  return existsSync(target) ? target : null
-}
 
 const NODE_ENV = process.env.NODE_ENV ?? 'production'
 
@@ -171,16 +159,19 @@ export default defineConfig([
       // browser CJS 无模块加载器——杜绝 stray 引用解析到 Node loader
       'import.meta.resolve': 'undefined',
     },
-    // CJS 输出会让部分传递依赖解析到它们的 Node 入口——浏览器条件导出必须权威
+    // CJS 输出会让部分传递依赖解析到它们的 Node 入口——浏览器条件导出必须权威。
+    //
+    // `platform` 在 inputOptions 里**再点名一次**是 tsdown ≥0.23 的要求：cjs 格式的输入选项被
+    // 强制按 `platform: 'node'` 解析（顶层 `platform: 'browser'` 对 cjs 不生效，只对 esm/iife 生效），
+    // 构建期会为此打一条 WARN。这一半的产物是跑在宿主外壳 Chromium 里的 CJS 工厂，必须按浏览器条件
+    // 解析（`mainFields` / `browser` 字段与 `vfile` 那类 `imports` 分流都受影响）；写在
+    // `inputOptions` 里是用户层，会覆盖 tsdown 给 cjs 的 node 兜底，也顺手消掉那条 WARN。
     inputOptions: {
+      platform: 'browser',
       resolve: { conditionNames: ['browser', 'import', 'require', 'default'] },
     },
     plugins: [
       cssTextPlugin,
-      {
-        name: 'dsh-session-delete-vfile-browser',
-        resolveId: resolveBrowserBranchImport,
-      },
       {
         name: 'dsh-session-delete-client-purity',
         resolveId: gateClientImport,

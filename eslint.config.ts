@@ -73,10 +73,12 @@ export default tseslint.config(
   },
 
   {
-    // 一次性脚本与配置入口不参与包发布，也不承载运行时不变量；类型感知规则对它们
-    // 的收益低于成本（tsdown / vitest 两份在 tsconfig 的 include 内，本文件与 `scripts/`
-    // 连 program 都不进；它们都不落进产物、也不被应用代码 import）。
-    files: ['tsdown.config.ts', 'vitest.config.ts', 'eslint.config.js', 'scripts/**/*.mjs'],
+    // 配置入口与一次性脚本不参与包发布，也不承载运行时不变量。它们**都在 tsc 的 program 内**
+    // （`pnpm typecheck` 管形状：argv 的 `string | undefined`、`JSON.parse` 出来的包清单都在那里收口），
+    // 但 ESLint 的类型感知层对它们收益低于成本：`no-unsafe-*` 要求给包清单、`npm pack --json` 的
+    // 未知形状再写一整套断言，而它们不被应用代码 import、也不落进产物。所以这一层只跑非类型规则。
+    // 与 `tests/**` 那条目录级例外的区别：那边是「测试替身的正确形态」，这里是「一次性脚本的收益成本比」。
+    files: ['tsdown.config.ts', 'vitest.config.ts', 'eslint.config.ts', 'scripts/**/*.ts'],
     ...tseslint.configs.disableTypeChecked,
     languageOptions: { globals: { ...globals.node } },
   },

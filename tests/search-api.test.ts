@@ -25,16 +25,16 @@ describe('searchBodyOf', () => {
   })
 
   it('空白查询串是 400', () => {
-    expect(() => searchBodyOf(fields({ query: '   ' }))).toThrowError(/检索词不能是空白/)
+    expect(() => searchBodyOf(fields({ query: '   ' }))).toThrow(/检索词不能是空白/)
   })
 
   it('超长查询串是 400（不静默截断后搜错东西）', () => {
     expect(() => searchBodyOf(fields({ query: '字'.repeat(SEARCH_QUERY_MAX + 1) })))
-      .toThrowError(/最多 100 个字符/)
+      .toThrow(/最多 100 个字符/)
   })
 
   it('畸形游标是 400', () => {
-    expect(() => searchBodyOf(fields({ cursor: '%%%' }))).toThrowError(/检索游标不认识/)
+    expect(() => searchBodyOf(fields({ cursor: '%%%' }))).toThrow(/检索游标不认识/)
   })
 })
 
@@ -45,6 +45,6 @@ describe('searchPreviewBodyOf', () => {
   })
 
   it('空白查询串仍是 400（字段类型/非空由通用解析手先过，这里只管语义）', () => {
-    expect(() => searchPreviewBodyOf(previewFields({ query: '  ' }))).toThrowError(/检索词不能是空白/)
+    expect(() => searchPreviewBodyOf(previewFields({ query: '  ' }))).toThrow(/检索词不能是空白/)
   })
 })

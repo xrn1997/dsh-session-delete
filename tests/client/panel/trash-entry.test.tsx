@@ -12,18 +12,21 @@ import { enterSelection, getPicks, togglePick } from '../../../src/client/state/
 import { clearUndoNotice } from '../../../src/client/state/undo-notices.js'
 import { zhTranslate } from '../../../src/client/core/copy.js'
 import { applyDeps, remoteFail, remoteOk } from '../support/fake-remote.js'
-import type { ApplyOutcome } from '../../../src/shared/wire.js'
+import type { RemoteOutcome } from '../../../src/client/core/remote.js'
+import type { ApplyAction, ApplyOutcome } from '../../../src/shared/wire.js'
 
 const okDelete = (ids: readonly string[]): Promise<ReturnType<typeof remoteOk<ApplyOutcome[]>>> =>
   Promise.resolve(remoteOk(ids.map(
     (id) => ({ id, action: 'delete', ok: true, value: { id: `entry-${id}` } }) as ApplyOutcome,
   )))
 
+/** 与 `applyDeps` 同一签名：`mount` 只让用例翻这一格。 */
+type ApplyOutcomes = (action: ApplyAction, ids: readonly string[]) => Promise<RemoteOutcome<ApplyOutcome[]>>
+
 /** 仿真宿主形状：普通会话行、运行中会话行、未登记行 + 面板行按钮（整块栏目，glyph 槽里是投放标记）。 */
-function mount(over: { applyOutcomes?: ReturnType<typeof vi.fn>; sessionId?: string } = {}) {
-  const applyOutcomes =
-    over.applyOutcomes ?? vi.fn(async (_action: string, ids: readonly string[]) => okDelete(ids))
-  const deps = applyDeps(applyOutcomes as never)
+function mount(over: { applyOutcomes?: ApplyOutcomes; sessionId?: string } = {}) {
+  const applyOutcomes = vi.fn<ApplyOutcomes>(over.applyOutcomes ?? (async (_action, ids) => okDelete(ids)))
+  const deps = applyDeps(applyOutcomes)
   const sessionId = over.sessionId ?? 'a'
   const view = render(
     <>
@@ -156,7 +159,7 @@ describe('拖到回收站入口 · 批量（回归）', () => {
       { id: 'a', action: 'delete', ok: true, value: { id: 'entry-a' } } as ApplyOutcome,
       { id: 'b', action: 'delete', ok: false, error: { code: 'live', message: '会话在跑' } },
     ]))
-    const m = mount({ applyOutcomes: applyOutcomes as never })
+    const m = mount({ applyOutcomes })
     fireEvent.dragStart(m.sessionRow, { dataTransfer: {} })
     fireEvent.dragOver(m.row, { dataTransfer: { dropEffect: '' } })
     drop(m.row, 'a')
@@ -187,7 +190,7 @@ describe('拖到回收站入口 · 批量（回归）', () => {
       { id: 'a', action: 'delete', ok: false, error: { code: 'live', message: '会话在跑' } },
       { id: 'b', action: 'delete', ok: false, error: { code: 'io', message: '目录被占用' } },
     ]))
-    const m = mount({ applyOutcomes: applyOutcomes as never })
+    const m = mount({ applyOutcomes })
     fireEvent.dragStart(m.sessionRow, { dataTransfer: {} })
     fireEvent.dragOver(m.row, { dataTransfer: { dropEffect: '' } })
     drop(m.row, 'a')
@@ -230,7 +233,7 @@ describe('拖到回收站入口 · 拒收动效（不是状态）', () => {
     vi.useFakeTimers()
     registerHostRowInfo('a', { title: 'A', live: false })
     const m = mount({
-      applyOutcomes: vi.fn(async () => remoteFail({ code: 'io', message: '组里有会话在跑' })) as never,
+      applyOutcomes: vi.fn<ApplyOutcomes>(async () => remoteFail({ code: 'io', message: '组里有会话在跑' })),
     })
     fireEvent.dragStart(m.sessionRow, { dataTransfer: {} })
     fireEvent.dragOver(m.row, { dataTransfer: { dropEffect: '' } })
@@ -324,7 +327,7 @@ describe('拖到回收站入口 · 误拖、边界与闸（回归）', () => {
     const onRowClick = vi.fn()
     const view = render(
       <div onClick={onRowClick}>
-        <TrashPanelIcon deps={applyDeps(vi.fn() as never)} t={zhTranslate} />
+        <TrashPanelIcon deps={applyDeps(vi.fn<ApplyOutcomes>(async () => okDelete([])))} t={zhTranslate} />
       </div>,
     )
     fireEvent.click(view.container.querySelector('[data-dsh-session-delete="trash-drop"]') as Element)
@@ -334,10 +337,10 @@ describe('拖到回收站入口 · 误拖、边界与闸（回归）', () => {
   it('在飞时重复 drop 被闸挡回：只发一趟写入', () => {
     registerHostRowInfo('a', { title: 'A', live: false })
     let release: (() => void) | undefined
-    const applyOutcomes = vi.fn(() => new Promise((resolve) => {
+    const applyOutcomes = vi.fn<ApplyOutcomes>(() => new Promise<RemoteOutcome<ApplyOutcome[]>>((resolve) => {
       release = () => { resolve(okDelete(['a'])) }
     }))
-    const m = mount({ applyOutcomes: applyOutcomes as never })
+    const m = mount({ applyOutcomes })
     fireEvent.dragStart(m.sessionRow, { dataTransfer: {} })
     fireEvent.dragOver(m.row, { dataTransfer: { dropEffect: '' } })
     drop(m.row, 'a')

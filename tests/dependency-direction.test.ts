@@ -80,6 +80,17 @@ function isTypeOnlyExport(node: ts.ExportDeclaration): boolean {
   return clause.elements.length > 0 && clause.elements.every((element) => element.isTypeOnly)
 }
 
+/**
+ * `src/` 的相对 import 不写 `.ts` / `.tsx` 扩展名。该路径会被声明文件**原样**带出（`tsconfig.json`
+ * 为脚本开的 `allowImportingTsExtensions` 让 tsc 不拦），而包只发 `lib/types` 下的 `.d.ts`。
+ * 正控直接喂合成输入，不必造文件。
+ */
+function specifierViolation(file: string, specifier: string): string | undefined {
+  return /\.tsx?$/.test(specifier)
+    ? `${file} → ${specifier}：相对 import 不写 .ts/.tsx 扩展名（交回去掉扩展名的写法）`
+    : undefined
+}
+
 function edgesOf(file: string): { readonly edges: readonly Edge[]; readonly broken: readonly string[] } {
   const text = readFileSync(join(ROOT, file), 'utf8')
   const source = ts.createSourceFile(
@@ -95,6 +106,11 @@ function edgesOf(file: string): { readonly edges: readonly Edge[]; readonly brok
   const add = (specifier: string, typeOnly: boolean): void => {
     // 仓外依赖（react / node:fs / 宿主窄镜像）不归本门：纯度门与 tests/skeleton.test.ts 各管一条。
     if (!specifier.startsWith('.') || specifier.endsWith('.css')) return
+    const violation = specifierViolation(file, specifier)
+    if (violation !== undefined) {
+      broken.push(violation)
+      return
+    }
     const target = resolveSpecifier(specifier, file)
     if (target === null) broken.push(`${file} → ${specifier}：相对 import 落不到仓内文件`)
     else if (SRC_SET.has(target)) edges.push({ from: file, to: target, typeOnly })
@@ -241,8 +257,16 @@ function cyclesOf(edges: readonly Edge[]): string[][] {
 }
 
 describe('依赖方向门 · 值依赖图无环', () => {
-  it('相对 import 全部落得到仓内文件（写错路径不许靠下一道门兜）', () => {
+  it('相对 import 全部落得到仓内文件、也不写 .ts 扩展名（写错路径不许靠下一道门兜）', () => {
     expect([...UNRESOLVED]).toEqual([])
+  })
+
+  it('正控：`.ts` / `.tsx` 说明符算缺陷，`.js` 与仓外依赖放行', () => {
+    // 合成输入用 `fixture/` 前缀：文档门会把 `src/…` 这类点名当成真路径去查，夹具不冒充仓内文件。
+    expect(specifierViolation('fixture/a.ts', './b.ts')).toContain('不写 .ts/.tsx 扩展名')
+    expect(specifierViolation('fixture/a.tsx', './ui/button.tsx')).toContain('不写 .ts/.tsx 扩展名')
+    expect(specifierViolation('fixture/a.ts', './b.js')).toBeUndefined()
+    expect(specifierViolation('fixture/a.ts', '../client/scene.js')).toBeUndefined()
   })
 
   it('值 import 的环只在 scene hub 上出现', () => {

@@ -18,8 +18,8 @@ Status: accepted
 
 ## 后果
 
-- 有若干 `eslint-disable` 落在确证误报上，其中一类属 `exhaustive-deps` 的规则可见性盲区（自定义 hook 回的恒稳 ref/setter），逐条带理由。生产代码不设目录级降级：`require-await` 在端口与 `/ping` 那几处同步实现体上逐条标（契约面要求它们返回 Promise，体内确实没有 await）；唯一的目录级例外是 `tests/**`——替身里 `async` 无 `await` 是正确形态，理由写在 `eslint.config.js` 的块注释里。
+- 有若干 `eslint-disable` 落在确证误报上，其中一类属 `exhaustive-deps` 的规则可见性盲区（自定义 hook 回的恒稳 ref/setter），逐条带理由。生产代码不设目录级降级：`require-await` 在端口与 `/ping` 那几处同步实现体上逐条标（契约面要求它们返回 Promise，体内确实没有 await）；唯一的目录级例外是 `tests/**`——替身里 `async` 无 `await` 是正确形态，理由写在 `eslint.config.ts` 的块注释里。
 - `no-unnecessary-condition` 的命中分两类并区别对待：TS 看不见闭包写入的判空、以及本地窄镜像与 `lib.dom` 撒谎的判空，一律**保留**并加注释；只有真死代码才删。宿主服务缺席仍表达为显式 `CorpusRead`，「看不见」不变成「没有」。
 - 发版前不再有检查门与发版门两套口径：`pnpm gates` 是唯一入口。
 
-锚点：`tsconfig.json`；`eslint.config.js`；`tests/support/fixture.ts` 的 `must` / `pick`；`src/client/panel/use-trash-panel-controller.ts`；`src/client/panel/trash-nav.ts`；`src/api/route-table.ts`；`package.json` 的 `gates`；`tests/client/panel/trash-panel.test.tsx`。
+锚点：`tsconfig.json`；`eslint.config.ts`；`tests/support/fixture.ts` 的 `must` / `pick`；`src/client/panel/use-trash-panel-controller.ts`；`src/client/panel/trash-nav.ts`；`src/api/route-table.ts`；`package.json` 的 `gates`；`tests/client/panel/trash-panel.test.tsx`。

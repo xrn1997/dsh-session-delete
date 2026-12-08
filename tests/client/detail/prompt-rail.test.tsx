@@ -41,7 +41,9 @@ describe('PromptRail', () => {
     const rail = container.querySelector<HTMLElement>('nav.sd-prompt-rail')
     // jsdom 的 CSS 解析会给 `max()` 里补空格/星号，断言按"含哪些片段"来，不逐字比序列化结果。
     expect(rail?.style.right).toContain('max(')
-    expect(rail?.style.right).toContain('calc(100% - 860px)')
+    // jsdom 31 起 `max()` 内层的 `calc()` 会被归一掉（`max(14px, calc(100% - 860px))` ⇒
+    // `max(14px, 100% - 860px)`）：判的是调用方那句表达式到了行内样式，不逐字比序列化结果。
+    expect(rail?.style.right).toContain('100% - 860px')
   })
 
   it('一句提问一格，标签带序号与预览', () => {

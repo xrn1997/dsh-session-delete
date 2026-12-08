@@ -12,13 +12,16 @@ import { must, pick } from './support/fixture.js'
  *
  * - **构建期归一**（`tsdown.config.ts` 的 CSS 文本模块）：CSS 是被当字符串抄进 bundle 的，
  *   工作树换行只能在这里被拦住。钉它的输入输出，不钉构建日志。
- * - **包门口径**（`scripts/eol-check.mjs`）：随包的文本不许带 CR，二进制豁免。判据本体是纯 JS 库，
- *   不在 `tsconfig` 的编译面里，所以按本仓脚本的既有走法：合成临时根 + 小驱动 import 真身，
+ * - **包门口径**（`scripts/eol-check.ts`）：随包的文本不许带 CR，二进制豁免。判据本体是独立脚本，
+ *   由 `node` 直接跑（原生剥离类型），所以按本仓脚本的既有走法：合成临时根 + 小驱动 import 真身，
  *   钉的是真判据，不是测试里另抄一遍规则。
+ *
+ * 驱动写 `.mts` 而不是 `.ts`：临时根没有 `package.json`，`.ts` 的制式得靠 ESM 语法探测，`.mts` 天生就是
+ * ESM——这条门不押在探测开关上（CI 的 Node 代次与本机未必相同）。
  */
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-const MODULE_URL = pathToFileURL(join(ROOT, 'scripts', 'eol-check.mjs')).href
+const MODULE_URL = pathToFileURL(join(ROOT, 'scripts', 'eol-check.ts')).href
 
 interface Case {
   name: string
@@ -41,9 +44,9 @@ process.stdout.write(JSON.stringify(out))
 /** 一次 spawn 跑完一批用例；返回按用例名索引的说明数组。缺用例名即夹具与断言脱节。 */
 function run(cases: Case[]): Record<string, string[]> {
   const dir = mkdtempSync(join(tmpdir(), 'eol-check-'))
-  writeFileSync(join(dir, 'driver.mjs'), DRIVER)
+  writeFileSync(join(dir, 'driver.mts'), DRIVER)
   writeFileSync(join(dir, 'spec.json'), JSON.stringify({ cases }))
-  const result = spawnSync(process.execPath, [join(dir, 'driver.mjs'), join(dir, 'spec.json')], { encoding: 'utf8' })
+  const result = spawnSync(process.execPath, [join(dir, 'driver.mts'), join(dir, 'spec.json')], { encoding: 'utf8' })
   expect(result.status, result.stderr).toBe(0)
   return JSON.parse(result.stdout) as Record<string, string[]>
 }

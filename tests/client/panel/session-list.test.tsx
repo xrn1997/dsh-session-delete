@@ -12,7 +12,7 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode, RefObject } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { SessionList, type SessionRowView } from '../../../src/client/panel/session-list.js'
 import type { ListSelection } from '../../../src/client/panel/use-list-selection.js'
 import {
@@ -57,10 +57,10 @@ function makeSelection(over: {
   collapsed?: readonly string[]
   groupLimits?: Readonly<Record<string, number>>
 } = {}): ListSelection<TestRow> & {
-  toggleCheck: ReturnType<typeof vi.fn>
-  toggleGroupCheck: ReturnType<typeof vi.fn>
-  rangeCheck: ReturnType<typeof vi.fn>
-  showMoreInGroup: ReturnType<typeof vi.fn>
+  toggleCheck: Mock<(id: string) => void>
+  toggleGroupCheck: Mock<(group: { rows: readonly TestRow[] }) => void>
+  rangeCheck: Mock<(id: string) => void>
+  showMoreInGroup: Mock<(projectDir: string) => void>
 } {
   const checked = new Set(over.checked ?? [])
   const collapsed = new Set(over.collapsed ?? [])

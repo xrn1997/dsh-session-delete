@@ -384,8 +384,10 @@ describe('回收站面板 · 详情分页与折叠状态', () => {
     const marks = [...container.querySelectorAll('.sd-prompt-mark')]
     expect(marks).toHaveLength(2)
     // 右缘是正文列宽的函数，由面板算好以行内 `right` 交给轨——样式表里不写死列宽。
+    // jsdom 31 会把 `max(14px, calc(100% - 860px))` 归一成 `max(14px, 100% - 860px)`：
+    // 判的是「右缘由列宽算出」，不钉内层 calc 的写法。
     const rail = container.querySelector<HTMLElement>('nav.sd-prompt-rail')
-    expect(rail?.style.right).toContain('calc(100% - ')
+    expect(rail?.style.right).toContain('100% - 860px')
 
     // 已加载的那句：不发请求，直接落位（只对齐、不画落地框）。
     fireEvent.click(marks[0] as Element)
@@ -618,8 +620,8 @@ describe('回收站面板 · 切换稳定性', () => {
 
 describe('回收站面板 · 键盘', () => {
   const two = [
-    { ...rows[0], id: 'a', projectDir: '--p--', title: '第一条', deletedAt: 300 },
-    { ...rows[0], id: 'b', projectDir: '--p--', title: '第二条', deletedAt: 100 },
+    { ...pick(rows, 0), id: 'a', projectDir: '--p--', title: '第一条', deletedAt: 300 },
+    { ...pick(rows, 0), id: 'b', projectDir: '--p--', title: '第二条', deletedAt: 100 },
   ]
 
   it('ArrowDown 第一次落到第一条、第二次走到下一条；Enter 在窄档进下钻', async () => {
@@ -677,7 +679,7 @@ describe('回收站面板 · 键盘', () => {
   })
 
   it('条目 id 带引号：交还焦点仍按属性值找行，不把 id 拼进选择器', async () => {
-    const awkward = [{ ...rows[0], id: 'a"b', projectDir: '--p--', title: '带引号的那条', deletedAt: 300 }]
+    const awkward = [{ ...pick(rows, 0), id: 'a"b', projectDir: '--p--', title: '带引号的那条', deletedAt: 300 }]
     const deps = makeDeps({ list: vi.fn(async () => remoteOk(awkward)) })
     renderNarrow(deps)
     fireEvent.click(await screen.findByRole('row', { name: /带引号的那条/ }))
@@ -1016,13 +1018,13 @@ describe('回收站面板 · 分组卡片（2026-10-01 视觉改版的结构，�
 
   it('时间走官方 relativeTime 的分桶，绝对时间留在 title 里', async () => {
     const at = Date.now() - (3 * 3600 + 60) * 1000
-    render(<TrashPanel deps={makeDeps({ list: vi.fn(async () => remoteOk([{ ...rows[0], deletedAt: at }])) })} />)
+    render(<TrashPanel deps={makeDeps({ list: vi.fn(async () => remoteOk([{ ...pick(rows, 0), deletedAt: at }])) })} />)
     const meta = await screen.findByTitle(new Date(at).toLocaleString())
     expect(meta.textContent).toBe(`3小时前移入回收站 · ${fileSizeText(pick(rows, 0).sizeBytes)}`)
   })
 
   it('now 桶说「刚刚移入回收站」，不写出「刚刚前移入回收站」', async () => {
-    render(<TrashPanel deps={makeDeps({ list: vi.fn(async () => remoteOk([{ ...rows[0], deletedAt: Date.now() }])) })} />)
+    render(<TrashPanel deps={makeDeps({ list: vi.fn(async () => remoteOk([{ ...pick(rows, 0), deletedAt: Date.now() }])) })} />)
     expect(await screen.findByText(/刚刚移入回收站 · 224KB/)).toBeInTheDocument()
     expect(screen.queryByText(/刚刚前移入回收站/)).not.toBeInTheDocument()
   })
@@ -1080,9 +1082,9 @@ describe('回收站面板 · 分组卡片（2026-10-01 视觉改版的结构，�
 
   it('组头摘掉 `--…--` 裹边并还原 `~XXXX` 转义；没有目录时不编一个名字出来', async () => {
     const odd = [
-      { ...rows[0], id: 'a', projectDir: '--D-develop-~4E2D~6587--', title: '中文目录' },
-      { ...rows[0], id: 'b', projectDir: '_no-cwd', title: '无 cwd' },
-      { ...rows[0], id: 'c', projectDir: '', title: '空串' },
+      { ...pick(rows, 0), id: 'a', projectDir: '--D-develop-~4E2D~6587--', title: '中文目录' },
+      { ...pick(rows, 0), id: 'b', projectDir: '_no-cwd', title: '无 cwd' },
+      { ...pick(rows, 0), id: 'c', projectDir: '', title: '空串' },
     ]
     render(<TrashPanel deps={makeDeps({ list: vi.fn(async () => remoteOk(odd)) })} />)
     expect(await screen.findByText('D-develop-中文')).toBeInTheDocument()
@@ -1159,9 +1161,9 @@ describe('回收站面板 · 分组卡片（2026-10-01 视觉改版的结构，�
 
 describe('回收站面板 · 折叠 / 收起 / 拖栏（2026-10-15 视图三件）', () => {
   const twoProjects = [
-    { ...rows[0], id: 'a', projectDir: '--P-one--', title: '甲组第一条', deletedAt: 300 },
-    { ...rows[0], id: 'b', projectDir: '--P-one--', title: '甲组第二条', deletedAt: 200 },
-    { ...rows[0], id: 'c', projectDir: '--P-two--', title: '乙组第一条', deletedAt: 100 },
+    { ...pick(rows, 0), id: 'a', projectDir: '--P-one--', title: '甲组第一条', deletedAt: 300 },
+    { ...pick(rows, 0), id: 'b', projectDir: '--P-one--', title: '甲组第二条', deletedAt: 200 },
+    { ...pick(rows, 0), id: 'c', projectDir: '--P-two--', title: '乙组第一条', deletedAt: 100 },
   ]
   const depsOf = (): FakeRemote => makeDeps({ list: vi.fn(async () => remoteOk(twoProjects)) })
   const heads = (container: HTMLElement) =>
@@ -1241,9 +1243,9 @@ describe('回收站面板 · 折叠 / 收起 / 拖栏（2026-10-15 视图三件�
   // 行序必须真的跨项目按时间走，不能只是把组头藏掉。
   it('排序开关：时间倒序 / 正序都不画组头、跨项目按删除时间走，折叠钮置灰；切回分组恢复原序', async () => {
     const interleaved = [
-      { ...rows[0], id: 'a', projectDir: '--P-one--', title: '甲组较早', deletedAt: 100 },
-      { ...rows[0], id: 'b', projectDir: '--P-two--', title: '乙组最新', deletedAt: 300 },
-      { ...rows[0], id: 'c', projectDir: '--P-one--', title: '甲组中间', deletedAt: 200 },
+      { ...pick(rows, 0), id: 'a', projectDir: '--P-one--', title: '甲组较早', deletedAt: 100 },
+      { ...pick(rows, 0), id: 'b', projectDir: '--P-two--', title: '乙组最新', deletedAt: 300 },
+      { ...pick(rows, 0), id: 'c', projectDir: '--P-one--', title: '甲组中间', deletedAt: 200 },
     ]
     const { container } = renderNarrow(makeDeps({ list: vi.fn(async () => remoteOk(interleaved)) }))
     await screen.findByText('甲组较早')
@@ -1332,16 +1334,12 @@ describe('回收站面板 · 折叠 / 收起 / 拖栏（2026-10-15 视图三件�
 
 describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17 补恢复）', () => {
   const three = [
-    { ...rows[0], id: 'a', projectDir: '--P-one--', title: '第一条', deletedAt: 300 },
-    { ...rows[0], id: 'b', projectDir: '--P-one--', title: '第二条', deletedAt: 200 },
-    { ...rows[0], id: 'c', projectDir: '--P-one--', title: '第三条', deletedAt: 100 },
+    { ...pick(rows, 0), id: 'a', projectDir: '--P-one--', title: '第一条', deletedAt: 300 },
+    { ...pick(rows, 0), id: 'b', projectDir: '--P-one--', title: '第二条', deletedAt: 200 },
+    { ...pick(rows, 0), id: 'c', projectDir: '--P-one--', title: '第三条', deletedAt: 100 },
   ]
   const depsOf = (
-    over: {
-      list?: ReturnType<typeof vi.fn>
-      restore?: ReturnType<typeof vi.fn>
-      applyOutcomes?: ReturnType<typeof vi.fn>
-    } = {},
+    over: { list?: FakeRemote['list']; applyOutcomes?: FakeRemote['applyOutcomes'] } = {},
   ): FakeRemote =>
     makeDeps({
       list: over.list ?? vi.fn(async () => remoteOk(three)),
@@ -1446,9 +1444,9 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
   // 组内按删除时间排；顺序若取扁平序，批量动作的"清单从上往下"就是假话。
   it('跨项目多选：批量顺序按屏幕上的分组顺序（组间最新一条、组内删除时间），不是扁平 deletedAt 序', async () => {
     const crossed = [
-      { ...rows[0], id: 'a', projectDir: '--P-one--', title: 'A1', deletedAt: 300 },
-      { ...rows[0], id: 'b', projectDir: '--P-two--', title: 'B1', deletedAt: 250 },
-      { ...rows[0], id: 'c', projectDir: '--P-one--', title: 'A2', deletedAt: 100 },
+      { ...pick(rows, 0), id: 'a', projectDir: '--P-one--', title: 'A1', deletedAt: 300 },
+      { ...pick(rows, 0), id: 'b', projectDir: '--P-two--', title: 'B1', deletedAt: 250 },
+      { ...pick(rows, 0), id: 'c', projectDir: '--P-one--', title: 'A2', deletedAt: 100 },
     ]
     const applyOutcomes = vi.fn(async (action: ApplyAction, ids: readonly string[]) => remoteOk(outcomesOf(action, ids)))
     const list = vi.fn().mockResolvedValueOnce(remoteOk(crossed)).mockResolvedValue(remoteOk([]))
@@ -1606,9 +1604,9 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
 
 describe('回收站面板 · 工具排常驻与组勾选（2026-10-15）', () => {
   const grouped = [
-    { ...rows[0], id: 'a', projectDir: '--P-one--', title: '第一条', deletedAt: 300 },
-    { ...rows[0], id: 'b', projectDir: '--P-one--', title: '第二条', deletedAt: 200 },
-    { ...rows[0], id: 'c', projectDir: '--P-two--', title: '第三条', deletedAt: 100 },
+    { ...pick(rows, 0), id: 'a', projectDir: '--P-one--', title: '第一条', deletedAt: 300 },
+    { ...pick(rows, 0), id: 'b', projectDir: '--P-one--', title: '第二条', deletedAt: 200 },
+    { ...pick(rows, 0), id: 'c', projectDir: '--P-two--', title: '第三条', deletedAt: 100 },
   ]
   const depsOf = (): FakeRemote => makeDeps({ list: vi.fn(async () => remoteOk(grouped)) })
   const heads = (container: HTMLElement) =>

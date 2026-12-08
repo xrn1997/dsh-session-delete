@@ -1,12 +1,17 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import semver from 'semver'
 import { describe, expect, it } from 'vitest'
-import { PLATFORM_MODULES, gateClientImport, resolveBrowserBranchImport } from '../tsdown.config.js'
+import config, { PLATFORM_MODULES, gateClientImport } from '../tsdown.config.js'
 import * as plugin from '../src/index.js'
 import { pick } from './support/fixture.js'
+
+/** tsdown 配置数组的窄镜像：本门只查浏览器半那一段的解析平台。 */
+const CONFIGS = config as unknown as readonly {
+  readonly entry?: unknown
+  readonly inputOptions?: { readonly platform?: string }
+}[]
 
 const manifest = JSON.parse(
   readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'),
@@ -580,34 +585,16 @@ describe('浏览器半纯度门', () => {
   })
 })
 
-describe('vfile 浏览器分流（react-markdown 那条依赖链）', () => {
-  // 构建期实测：CJS 输出下 rolldown 按 Node 条件解 vfile 的 `#min*` 内部请求，选中的是带
-  // `node:path`/`node:url`/`node:process` 的那一支 ⇒ 纯度门先响。这里把它接回包作者自备的
-  // `.browser.js`，并且**只在旁边真有那个文件时**才接。
-  const dir = mkdtempSync(join(tmpdir(), 'sd-vfile-'))
-  writeFileSync(join(dir, 'minpath.browser.js'), 'export const minpath = {}')
-  const importer = join(dir, 'index.js')
-
-  it('三个 # 请求接向同级的 .browser.js', () => {
-    expect(resolveBrowserBranchImport('#minpath', importer)).toBe(join(dir, 'minpath.browser.js'))
-    // 缺文件（换代改了名）⇒ null ⇒ 交回默认解析，让纯度门重新响，不静默放行
-    expect(resolveBrowserBranchImport('#minproc', importer)).toBeNull()
-    expect(resolveBrowserBranchImport('#minurl', importer)).toBeNull()
-  })
-
-  it('窄到只认这三个键：别的请求与非 vfile 的 importer 一律不接', () => {
-    expect(resolveBrowserBranchImport('#fs', importer)).toBeNull()
-    expect(resolveBrowserBranchImport('node:fs', importer)).toBeNull()
-    expect(resolveBrowserBranchImport('#minpath', undefined)).toBeNull()
-  })
-
-  it('真装的 vfile 旁边确实有那三个浏览器实现（不是我们编的）', () => {
-    const store = readdirSync(join(process.cwd(), 'node_modules', '.pnpm')).filter((n) => n.startsWith('vfile@'))
-    expect(store.length).toBeGreaterThan(0)
-    const lib = join(process.cwd(), 'node_modules', '.pnpm', pick(store, 0), 'node_modules', 'vfile', 'lib')
-    for (const name of ['minpath', 'minproc', 'minurl']) {
-      expect(resolveBrowserBranchImport(`#${name}`, join(lib, 'index.js'))).toBe(resolve(lib, `${name}.browser.js`))
-    }
+describe('浏览器半的解析平台', () => {
+  // 浏览器半的产物是 CJS：tsdown 对 cjs 兜底 `platform: 'node'`，顶层的 `platform: 'browser'` 对它不生效，
+  // 只有 `inputOptions.platform` 能改写这半的解析条件（`mainFields` 与 `browser` 字段、vfile 的 `#min*`
+  // 分流都跟着它走）。对照构建实测过一次：摘掉这一格，同一个传递依赖会从浏览器支换成 Node 支
+  // （往错误文案里塞 ANSI 转义），其余逐字节相同——纯度门只拦 `node:*` 内建，看不见这种
+  // 「换了实现但都合法」的差异，所以这条只能钉在配置上。
+  it('client 那一段点名了 inputOptions.platform，且是 browser', () => {
+    const client = CONFIGS.find((item) => JSON.stringify(item.entry).includes('src/client/index.tsx'))
+    expect(client, 'tsdown 配置里找不到浏览器半那一段').toBeDefined()
+    expect(client?.inputOptions?.platform).toBe('browser')
   })
 })
 

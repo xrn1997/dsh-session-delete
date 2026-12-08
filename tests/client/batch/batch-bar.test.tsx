@@ -4,9 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BatchPickButton } from '../../../src/client/batch/batch-select.js'
 import { BatchBar } from '../../../src/client/batch/batch-bar.js'
 import type { RemoteOutcome } from '../../../src/client/core/remote.js'
-import type { ApplyOutcome } from '../../../src/shared/wire.js'
+import type { ApplyAction, ApplyOutcome } from '../../../src/shared/wire.js'
 import { UndoToast } from '../../../src/client/write/undo-toast.js'
-import { createFakeRemote, remoteFail, remoteOk } from '../support/fake-remote.js'
+import { createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../support/fake-remote.js'
 import {
   enterSelection,
   getPicks,
@@ -23,8 +23,8 @@ afterEach(() => {
   for (const row of fakeRows.splice(0)) row.remove()
 })
 
-function countOnly(): { applyOutcomes: ReturnType<typeof vi.fn> } {
-  const applyOutcomes = vi.fn(async (action: string, ids: readonly string[]) =>
+function countOnly(): Pick<FakeRemote, 'applyOutcomes'> {
+  const applyOutcomes = vi.fn(async (action: ApplyAction, ids: readonly string[]) =>
     remoteOk(action === 'count' ? countOutcomes(ids) : []),
   )
   return { applyOutcomes }

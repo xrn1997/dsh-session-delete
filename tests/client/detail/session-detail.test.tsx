@@ -245,7 +245,7 @@ describe('通用详情壳 · 状态壳与标题排', () => {
       expect(row.style.overflow).toBe('hidden')
       expect(row.style.textOverflow).toBe('ellipsis')
       expect(row.style.whiteSpace).toBe('nowrap')
-      expect(row.style.minWidth).toBe('0')
+      expect(row.style.minWidth).toBe('0px') // jsdom 31 把长度归一成带单位：`0` ⇒ `0px`
     }
 
     const kid = at({ props: { wide: true, head: { displayName: '孩子会话', sizeText: null }, detailNav: { parentContext: { title: '父会话', onBack: vi.fn() } } } })
