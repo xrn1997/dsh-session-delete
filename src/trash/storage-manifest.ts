@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import {
   createStorageManifest as manifestOverDomain,
   type ManifestPort,
+  type ManifestRecord,
   type StorageDomainLike,
 } from './manifest.js'
 import type { TrashEntry } from './entry.js'
@@ -32,6 +33,7 @@ function domainTable<T>(schema: T): { valueSchema: T } {
 interface DomainSpecLike {
   name: string
   version: number
+  compatibleVersions?: readonly number[]
   layout?: 'single' | 'per-record'
   invalidRecords?: 'backup-and-skip'
   tables: Record<string, { valueSchema: { parse: (value: unknown) => unknown } }>
@@ -41,6 +43,11 @@ function defineDomain<T extends DomainSpecLike>(spec: T): T {
   if (!UNIT_NAME_RE.test(spec.name)) throw new Error(`domain name '${spec.name}' must match ${UNIT_NAME_RE}`)
   if (!Number.isInteger(spec.version) || spec.version < 0) {
     throw new Error(`domain '${spec.name}' version must be a non-negative integer, got ${spec.version}`)
+  }
+  for (const version of spec.compatibleVersions ?? []) {
+    if (!Number.isInteger(version) || version < 0 || version >= spec.version) {
+      throw new Error(`domain '${spec.name}' compatibleVersions must be non-negative integers below ${spec.version}, got ${version}`)
+    }
   }
   // spec 来自宿主/持久化面（过线值）：类型镜像写的是合法联合，运行时却可能带来别的名字；局部放宽成 string 再校验。
   const layout: string | undefined = spec.layout
@@ -65,17 +72,28 @@ function defineDomain<T extends DomainSpecLike>(spec: T): T {
  * 这是本插件唯一一处偏离官方配方的地方：换 zod 只需把这张对象换成 `z.object({...})`，`spec` 其余部分一字不动。
  * **本仓的契约面**只提供 `parse`；测试钉不住宿主换用 `safeParse` / `_def` 时仍成立——宿主换代先用真实 `storageDomain.open` 做一次冒烟。
  */
+/** 一条行记录的字段校验（旧装机的单条文档与 chunk 文档里的每一行共用这一份）。 */
+function parseTrashEntry(raw: unknown): TrashEntry {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new TypeError('session trash entry record must be a plain object')
+  }
+  for (const [field, kind] of Object.entries(REQUIRED_ENTRY_FIELDS)) {
+    if (typeof (raw as Record<string, unknown>)[field] !== kind) {
+      throw new TypeError(`session trash entry record field "${field}" must be a ${kind}`)
+    }
+  }
+  return raw as unknown as TrashEntry
+}
+
+/** 记录校验器同时认两种形状（ADR-0087）：chunk 文档 `{ entries }` 与单条行。
+ *  `compatibleVersions: [1]` 让旧装机的单条文档照常读出来；两种形状**没有迁移步骤**，读时按形状折进清单。 */
 const trashEntrySchema = {
-  parse(raw: unknown): TrashEntry {
-    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-      throw new TypeError('session trash entry record must be a plain object')
+  parse(raw: unknown): ManifestRecord {
+    if (typeof raw === 'object' && raw !== null && !Array.isArray(raw) && Array.isArray((raw as { entries?: unknown }).entries)) {
+      const entries = (raw as { entries: unknown[] }).entries.map(parseTrashEntry)
+      return { entries }
     }
-    for (const [field, kind] of Object.entries(REQUIRED_ENTRY_FIELDS)) {
-      if (typeof (raw as Record<string, unknown>)[field] !== kind) {
-        throw new TypeError(`session trash entry record field "${field}" must be a ${kind}`)
-      }
-    }
-    return raw as unknown as TrashEntry
+    return parseTrashEntry(raw)
   },
 }
 
@@ -85,7 +103,9 @@ const trashEntrySchema = {
  */
 const trashDomainSpec = defineDomain({
   name: TRASH_DOMAIN_NAME,
-  version: 1,
+  // v2 = 两种形状（chunk + 单条行）；v1 的单条行仍被上面的 `parse` 接受，读时直接折进清单。
+  version: 2,
+  compatibleVersions: [1],
   layout: 'per-record',
   invalidRecords: 'backup-and-skip',
   tables: { entries: domainTable(trashEntrySchema) },
@@ -94,9 +114,9 @@ const trashDomainSpec = defineDomain({
 /** 域句柄的最小面（asar `dsh-storage-domain/lib/index.js` 的 `DomainImpl` / `KvTableImpl`）：`domain.table(name)` → 同步内存读 + put/delete，`domain.close()`。打开语义：
  *  **一个 domain 名在一个 facility 里只能开一次**，句柄归调用方所有、由调用方 `close()`。 */
 interface DomainTableLike {
-  entries(): IterableIterator<[string, TrashEntry]>
-  put(key: string, value: TrashEntry): Promise<void>
-  delete(key: string): Promise<boolean>
+  entries(): IterableIterator<[string, ManifestRecord]>
+  put(key: string, value: ManifestRecord): Promise<void>
+  deleteMany(keys: readonly string[]): Promise<void>
 }
 interface DomainLike {
   table(name: string): DomainTableLike
@@ -134,9 +154,14 @@ export function createHostStorageManifest(ctx: Context): ManifestPort {
     return domain.table('entries')
   }
   const adapter: StorageDomainLike = {
-    readAll: async () => [...(await table()).entries()].map(([, record]) => record),
-    put: async (record) => { await (await table()).put(record.id, record) },
-    delete: async (key) => { await (await table()).delete(key) },
+    // 键要留出来：chunk 记录（`chunk-*`）与单条行（键=条目 id）靠键归属。
+    readAll: async () => [...(await table()).entries()].map(([key, value]) => ({ key, value })),
+    put: async (key, value) => { await (await table()).put(key, value) },
+    // 迁移完清旧键走宿主的一次写槽批量删（一次 fsync）；逐条 delete 会把迁移成本拖回 O(n) 次写。
+    deleteMany: async (keys) => {
+      if (keys.length === 0) return
+      await (await table()).deleteMany(keys)
+    },
   }
   return manifestOverDomain(adapter)
 }

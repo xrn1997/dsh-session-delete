@@ -453,7 +453,10 @@ export function createFakeDeps(over: FakeDepsOptions = {}): {
   const manifest: ManifestPort = {
     list: () => rows.list(),
     add: async (entry) => { await rows.add(entry) },
+    addMany: async (entries) => { await rows.addMany(entries) },
     remove: async (id) => { await rows.remove(id) },
+    removeMany: async (ids) => { await rows.removeMany(ids) },
+    beginBatch: () => rows.beginBatch(),
   }
   const home = over.home ?? '/h'
   const trashRoot = `${home}/${TRASH_DIR_NAME}`

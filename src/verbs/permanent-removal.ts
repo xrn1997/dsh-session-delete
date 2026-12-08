@@ -431,6 +431,12 @@ export async function executeRemoval(
     throw verbError('io', `${label}：${String(error)}`, error, details)
   }
 
+  /** 永久删除只摘活体、**不发** removed（ADR-0088）：这些会话在移入回收站时已经从客户端列表里消失
+   *  （可见的那些当时就通告过），再逐条发只会让宿主客户端为每条重建一次整表。 */
+  const evictGone = async (sessionId: string): Promise<void> => {
+    await presence.evictOnly(sessionId)
+  }
+
   /** 归档实况预读 / 退归档集 / 摘账本这一步的失败形状：purge 折成带标签的 `io`；orphan-clean 原样抛。 */
   const step = async (label: string, sessionId: string, run: () => Promise<void>): Promise<void> => {
     if (plan.kind === 'orphan') {
@@ -464,7 +470,6 @@ export async function executeRemoval(
   const deleted = new Set<string>()
   /** 走到过 `detach` 这一步的成员（含失败那一条）：失败时按它补回工作区归属。 */
   const detaching: { readonly sessionId: string; readonly dir: string; readonly workspaceId: string }[] = []
-
   try {
     // 归档集与账本在**任何删除之前**退掉：失败时目录还在，重试还能清；也不会留下"会话没了、归档集还挂着"的幽灵 id。
     for (const sessionId of plan.unarchive) {
@@ -511,7 +516,7 @@ export async function executeRemoval(
           fail('摘除回收站条目失败', error, row.entry.sessionId)
         }
         removed += 1
-        await presence.memberGone(row.entry.sessionId)
+        await evictGone(row.entry.sessionId)
         // 只有这一行的目录/清册行确实处理完，才删**这一条会话**的投影缓存：删到一半失败时已删的照清、
         // 没删成的不动；缓存删除失败只留 warning，不翻删除。
         writeProgress.step('finishing')
@@ -521,7 +526,6 @@ export async function executeRemoval(
         options?.onRowDone?.()
       }
     }
-
     // 盘上成员：标签按调用方区分（purge 说的是"盘上后代"，orphan-clean 说的是"会话目录"）。
     const memberLabel = plan.kind === 'trash' ? '删除盘上后代目录失败' : '删除会话目录失败'
     for (const member of plan.members) {
@@ -534,7 +538,7 @@ export async function executeRemoval(
       deleted.add(member.sessionId)
       removed += 1
       freedSoFar += member.bytes
-      await presence.memberGone(member.sessionId)
+      await evictGone(member.sessionId)
       // 同回收站行：这一条成员目录真的删掉了，才删这一条会话的缓存。
       writeProgress.step('finishing')
       await dropDeletedSessionCache(deps, member.sessionId)

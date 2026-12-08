@@ -995,7 +995,7 @@ describe('宿主服务层端口的接线', () => {
  * ------------------------------------------------------------------ */
 
 function makeStorageEnv(seed: TrashEntry[] = []) {
-  const rows = new Map(seed.map(e => [e.id, e]))
+  const rows = new Map<string, unknown>(seed.map(e => [e.id, e] as const))
   const calls: string[] = []
   let closed = 0
   const unit = {
@@ -1004,8 +1004,8 @@ function makeStorageEnv(seed: TrashEntry[] = []) {
   }
   const table = {
     entries: () => [...rows.entries()][Symbol.iterator](),
-    put: async (key: string, value: TrashEntry) => { rows.set(key, value) },
-    delete: async (key: string) => rows.delete(key),
+    put: async (key: string, value: unknown) => { rows.set(key, value) },
+    deleteMany: async (keys: readonly string[]) => { for (const key of keys) rows.delete(key) },
   }
   let spec: unknown
   let setup: (() => unknown) | undefined
@@ -1039,7 +1039,8 @@ describe('清单的 storage domain 绑定', () => {
     expect(env.calls).toContain('open()')
     expect(env.spec.name).toBe('xrn1997_session_delete_trash')
     expect(env.spec.name).toMatch(/^[a-z][a-z0-9_]*$/)
-    expect(env.spec.version).toBe(1)
+    expect(env.spec.version).toBe(2)
+    expect((env.spec as { compatibleVersions?: readonly number[] }).compatibleVersions).toEqual([1])
     expect(env.spec.layout).toBe('per-record')
     expect(env.spec.invalidRecords).toBe('backup-and-skip')
     expect(Object.keys(env.spec.tables)).toEqual(['entries'])
@@ -1069,7 +1070,19 @@ describe('清单的 storage domain 绑定', () => {
     expect(env.calls.filter(c => c === 'table(entries)').length).toBeGreaterThan(0)
     // adapter 不二次校验、不改字段：域里存的就是清册原对象
     await m.add(trashEntry('d', { deletedAt: 400 }))
-    expect(env.rows.get('d')).toMatchObject({ id: 'd', deletedAt: 400 })
+    expect(env.rows.get('d') as TrashEntry | undefined).toMatchObject({ id: 'd', deletedAt: 400 })
+  })
+
+  it('批量加入只写一条 chunk 记录（键 chunk-*），校验器认两种形状', async () => {
+    const env = makeStorageEnv([trashEntry('a', { deletedAt: 100 })])
+    const m = createHostStorageManifest(env.ctx as never)
+    await m.addMany([trashEntry('b', { deletedAt: 200 }), trashEntry('c', { deletedAt: 300 })])
+    const chunkKeys = [...env.rows.keys()].filter(key => key.startsWith('chunk-'))
+    expect(chunkKeys).toHaveLength(1)
+    expect(await m.list()).toHaveLength(3)
+    const { parse } = must(env.spec.tables.entries, 'spec.tables 里的 entries 域').valueSchema
+    expect(parse({ entries: [trashEntry('z')] })).toMatchObject({ entries: [{ id: 'z' }] })
+    expect(() => parse({ entries: [{ id: 'z' }] })).toThrow(/sessionId/)
   })
 
   it('域句柄在插件卸载时被关掉（ctx.effect 的清理），且只开一次域', async () => {

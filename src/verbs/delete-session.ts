@@ -10,6 +10,7 @@ import type { SubagentMember } from '../ports/host-port.js'
 import { moveDirectoryWithRetry } from './move-directory.js'
 import { moveGroup } from './move-group.js'
 import { writeProgress } from './write-progress.js'
+import type { ManifestBatch } from '../trash/manifest.js'
 
 export interface DeleteResult {
   readonly entry: TrashEntry
@@ -25,6 +26,10 @@ export interface DeleteSessionPrefetch {
   readonly title?: string
   /** 批内共享的回收站根建目录闸：第一次真建、之后空转；失败不缓存（下一条会再试）。 */
   readonly ensureTrashRoot?: () => Promise<void>
+  /** 批内共享的清册缓冲（ADR-0087）：批量搬移把每条一次原子写收成一段一次写；单条调用传缺席。 */
+  readonly manifestBatch?: ManifestBatch
+  /** 批内共享的「待通告离场」集合（ADR-0088）：给了就只摘活体、把 id 记进来，由批尾一次发 removed。 */
+  readonly deferredRemoved?: Set<string>
 }
 
 /** 组里的一个成员（父自己也是一个成员）。 */
@@ -96,7 +101,8 @@ export function deleteSession(deps: DeleteSessionDeps) {
         const recheckIds = rootResult === undefined ? groupIds : [member.sessionId]
         const prefetchedTitle = rootResult === undefined ? prefetched?.title : undefined
         const move = await memberMove(
-          deps, presence, member, deletedAt, parentEntryId, recheckIds, prefetchedTitle, prefetched?.ensureTrashRoot,
+          deps, presence, member, deletedAt, parentEntryId, recheckIds, prefetchedTitle,
+          prefetched?.ensureTrashRoot, prefetched?.manifestBatch, prefetched?.deferredRemoved,
         )
         return { journal: move.journal, result: move.entry }
       },
@@ -124,6 +130,8 @@ async function memberMove(
   recheckIds: readonly string[],
   prefetchedTitle?: string,
   ensureTrashRoot?: () => Promise<void>,
+  manifestBatch?: ManifestBatch,
+  deferredRemoved?: Set<string>,
 ): Promise<{ entry: TrashEntry; journal: Journal }> {
   const { sessionId, projectDir } = member
   const workspaceId = await deps.host.workspaceOf(sessionId)
@@ -184,7 +192,9 @@ async function memberMove(
         try {
           // 同一步里两格是两个动作点：搬完目录后写清册行前回到 ledger。
           writeProgress.step('ledger')
-          await deps.ledger.add(entry)
+          // 批内走缓冲：一次 `/apply` 的清册写收成一段一次原子写（ADR-0087）；单条仍走整条 add。
+          if (manifestBatch === undefined) await deps.ledger.add(entry)
+          else await manifestBatch.add(entry)
         } catch (error) {
           // 这一句的措辞承重（既有上屏原文），所以在这里就地给动词码，不走 journal 的默认折法
           throw verbError('io', `登记回收站条目失败：${String(error)}`, error)
@@ -195,7 +205,9 @@ async function memberMove(
         const directory = await stepUndo('目录搬回失败', () => moveDirectoryWithRetry(deps.fs.rename, trashDir, sessionDir))
         const failures: string[] = [...directory.failures]
         if (directory.restored) {
-          failures.push(...await attempt('清册行摘除失败', () => deps.ledger.remove(entry.id)))
+          // 缓冲里还没落盘的行丢掉就等于没写过；落过盘的（或单条）才是一次真实摘除。
+          failures.push(...await attempt('清册行摘除失败', () =>
+            manifestBatch === undefined ? deps.ledger.remove(entry.id) : manifestBatch.discard(entry.id)))
         }
         // 键是 `dir`：目录回来就算归位；清册行是附属写，失败只进 failures（客户端仍要收到 added）。
         return { restored: directory.restored, failures }
@@ -218,8 +230,12 @@ async function memberMove(
     journal: withPresenceTail(presence, observed, {
       sessionId,
       // 搬完之后才把「离开可见面」补上：摘活体与如实通告都不抛，且只在完全搬成之后有意义。
-      onDone: 'leave',
-      /** 组级回滚：先按相反顺序退步骤，再判目录与账本两件写是否都回去了。这一行已经收过 `api-session/removed`，
+      // 批量搬移把通告攒到批尾一次发（ADR-0088）：宿主客户端每收一条 removed 就整表重建一次。
+      onDone: deferredRemoved === undefined ? 'leave' : 'leave-deferred',
+      ...(deferredRemoved === undefined ? {} : { goneSink: deferredRemoved }),
+      // 只有「未归档 + 有工作区归属」的会话会出现在宿主客户端侧栏：其余不发 removed，省掉一次整表重建。
+      announceVisible: workspaceId !== undefined && !wasArchived,
+      /** 组级回滚：先按相反顺序退步骤，再判目录与账本两件写是否都回去了。这一行可能已经收过（或批尾会收到）`api-session/removed`，
        *  不发「回来了」它就会在客户端消失到重连为止；「退没退成」由 journal 的逐步结果交出来。 */
       onUndone: (undo) => ({
         kind: 'return',

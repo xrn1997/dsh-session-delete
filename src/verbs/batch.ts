@@ -11,7 +11,7 @@
 import { toRemoteFailure } from '../remote/map-error.js'
 import { bareSessionId } from '../domain/closure.js'
 import type { GroupClaim } from '../trash/groups.js'
-import { ATTACHMENT_SKIPPED_SEPARATOR, FAILURE_DETAILS_ATTACHMENTS_KEY, TRASH_DIR_NAME, isApplyOutcomeOf, type ApplyAction, type ApplyOutcome, type ApplyValueByAction, type AttachmentCleanupWire } from '../shared/wire.js'
+import { ATTACHMENT_SKIPPED_SEPARATOR, FAILURE_DETAILS_ATTACHMENTS_KEY, TRASH_DIR_NAME, isApplyOutcomeOf, verbCodeOf, type ApplyAction, type ApplyOutcome, type ApplyValueByAction, type AttachmentCleanupWire } from '../shared/wire.js'
 import type { CoreDeps, DeleteDeps, DeleteSessionDeps, RemovalDeps } from '../deps.js'
 import { preferredNameOf } from '../shared/display-name.js'
 import { parseEntryId, sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
@@ -290,6 +290,20 @@ async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[]): Pro
   } else {
     scan = await scanSessionGroups(deps, wanted)
   }
+  // 批内清册缓冲（ADR-0087）：多条时把逐条一次原子写收成一段一次写；单条仍走整条 add（一次写，无需缓冲）。
+  const manifestBatch = wanted.length > 1 ? deps.ledger.beginBatch() : undefined
+  // 批内离场通告（ADR-0088）：多条时只摘活体、把 id 攒起来，批尾一次发 removed。
+  // 宿主客户端每收一条 removed 都会重建整张会话表；7400 条逐条发实测把界面拖到 80s 并撞 React 更新深度上限。
+  const deferredRemoved = wanted.length > 1 ? new Set<string>() : undefined
+  // 跨块「已随父带走」：父在上一个 `/apply` 块里搬走时会把子会话一起带走，这一块的语料快照里已经没有它。
+  // 判据只能看清册（同批 carried 表只管本批）：确实在回收站里 ⇒ 幂等成功，不报 not-found（合成器的假失败）。
+  let trashBySessionId: Map<string, TrashEntry> | undefined
+  const alreadyInTrash = async (sessionId: string): Promise<boolean> => {
+    if (trashBySessionId === undefined) {
+      trashBySessionId = new Map((await deps.ledger.raw()).map((row) => [row.sessionId, row]))
+    }
+    return trashBySessionId.has(sessionId)
+  }
   // 预裁决（输入序）：carried 挂不挂先落表（预判只管调度），实况为准在动词与第二波。
   const table = preAdjudicateSession(wanted, scan.moved)
   // 同批父先被删时孩子跟着父一起搬走，后到的孩子 id 是一次幂等 no-op；名单由动词结果长出（这次真的搬走的整组），删完不再读清册。
@@ -325,11 +339,18 @@ async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[]): Pro
         ensureTrashRoot,
         ...(kids === undefined ? {} : { kids }),
         ...(cachedRow === undefined ? {} : { projectDir: cachedRow.projectDir, title: cachedRow.title }),
+        ...(manifestBatch === undefined ? {} : { manifestBatch }),
+        ...(deferredRemoved === undefined ? {} : { deferredRemoved }),
       }
       const { entry, movedSessionIds } = await run(id, prefetched)
       for (const movedId of movedSessionIds) carried.take(movedId)
       slots.set(index, { kind: 'done', entry, sessionIds: [] })
     } catch (error) {
+      // 父在上一个块里已经把它带走 ⇒ 这是幂等 no-op，不是失败（跨块的同批 carried）。
+      if (verbCodeOf(error) === 'not-found' && await alreadyInTrash(id)) {
+        slots.set(index, { kind: 'carried' })
+        return
+      }
       slots.set(index, { kind: 'failed', error })
     } finally {
       // 每完成一条（含失败条）tick 一次：done 与「已处理条数」同义。
@@ -338,14 +359,25 @@ async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[]): Pro
   }
   // 波次 1：预测 fresh 的条目有界并发跑；语料闭包撞车的条目同组串行（组内串行不动）。
   const wave1 = wanted.flatMap((id, index) => (table[index]?.verdict === 'fresh' ? [{ id, index }] : []))
-  await runWave(
-    chainsOf(wave1, ({ id }) => (scan.raw.get(id) ?? [id]).map(bareSessionId)),
-    (item) => settle(item.index, item.id),
-  )
-  // 第二波（实况为准）：预判 carried 的 id 输入序串行补跑——settle 里的 claim 判「载体真的带走了吗」。
-  for (const [index, id] of wanted.entries()) {
-    if (table[index]?.verdict === 'carried') await settle(index, id)
+  try {
+    await runWave(
+      chainsOf(wave1, ({ id }) => (scan.raw.get(id) ?? [id]).map(bareSessionId)),
+      (item) => settle(item.index, item.id),
+    )
+    // 第二波（实况为准）：预判 carried 的 id 输入序串行补跑——settle 里的 claim 判「载体真的带走了吗」。
+    for (const [index, id] of wanted.entries()) {
+      if (table[index]?.verdict === 'carried') await settle(index, id)
+    }
+  } catch (error) {
+    // 调度器异常也要把已搬成功的行落盘（否则那批目录要等对账重建降级元数据）。
+    await manifestBatch?.flush().catch(() => undefined)
+    await (deferredRemoved === undefined || deferredRemoved.size === 0
+      ? Promise.resolve()
+      : deps.presence.announceRemovedMany(deferredRemoved).catch(() => undefined))
+    throw error
   }
+  await manifestBatch?.flush()
+  if (deferredRemoved !== undefined && deferredRemoved.size > 0) await deps.presence.announceRemovedMany(deferredRemoved)
   return entryReceipts('delete', wanted, slots)
 }
 

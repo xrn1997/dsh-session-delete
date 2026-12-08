@@ -29,7 +29,7 @@ const imageLog = () => zlib.zstdCompressSync(Buffer.from(
 const NOTHING_CLEANED = { removed: 0, freedBytes: 0, failed: 0 } as const
 
 /** 内存里那第二个 adapter（`tests/support/fake-deps.ts`）：世界由参数描述，不再自己凑端口。
- *  日志只记 evictLive / announceRemoved 两件——彻底删除对宿主内存做的事就这两件。 */
+ *  日志只记 evictLive 一件——彻底删除只摘宿主内存，不发 removed（这些行在归入回收站时已从客户端消失，ADR-0088）。 */
 function deps(seed: TrashEntry[]) {
   const made = createLogWorld({
     seed,
@@ -101,15 +101,12 @@ describe('彻底删除', () => {
     expect(fs.removeDir).not.toHaveBeenCalled()
   })
 
-  // 彻底删除也必须把宿主内存里那一份请掉、并如实通告——否则文件与清单都没了，侧栏却还留着一行、还能点开
-  //（真机上就是这个形状）。摘内存是尽力而为；通告只在知道宿主列表已经干净时才发。
-  it('每条被彻底删除的会话都尽力从宿主内存里摘掉并通告移除', async () => {
+  // 彻底删除也必须把宿主内存里那一份请掉（否则文件与清单都没了，宿主还能 resume 它）。
+  // 但不发 removed：这些行在移入回收站时就从客户端列表消失了，逐条发只会让客户端整表重建（ADR-0088）。
+  it('每条被彻底删除的会话都尽力从宿主内存里摘掉（不再发 removed）', async () => {
     const { calls, purge } = deps([trashEntry('a'), trashEntry('b')])
     await purge()
-    expect(calls).toEqual([
-      'evictLive(a)', 'announceRemoved(a)',
-      'evictLive(b)', 'announceRemoved(b)',
-    ])
+    expect(calls).toEqual(['evictLive(a)', 'evictLive(b)'])
   })
 
   it('摘内存结果未知（unknown）时不发通告，彻底删除的结果不受影响', async () => {
@@ -172,10 +169,7 @@ describe('彻底删除', () => {
     expect(host.unarchive).toHaveBeenCalledWith('p')
     expect(host.unarchive).toHaveBeenCalledWith('session-kid')
     expect(fs.removeDir).toHaveBeenCalledWith(sessionDirOf('--p--', 'session-kid', HOME))
-    expect(calls).toEqual([
-      'evictLive(p)', 'announceRemoved(p)',
-      'evictLive(session-kid)', 'announceRemoved(session-kid)',
-    ])
+    expect(calls).toEqual(['evictLive(p)', 'evictLive(session-kid)'])
   })
 
   // 独占图片在会话目录删完之后才清；附件字节单独走 `attachments`，不改 `freedBytes`。

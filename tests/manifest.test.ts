@@ -1,43 +1,173 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createStorageManifest, type StorageDomainLike } from '../src/trash/manifest.js'
+import {
+  createStorageManifest,
+  isManifestChunk,
+  MANIFEST_BATCH_FLUSH_SIZE,
+  MANIFEST_CHUNK_KEY_PREFIX,
+  type ManifestRecord,
+  type StorageDomainLike,
+} from '../src/trash/manifest.js'
 import type { TrashEntry } from '../src/trash/entry.js'
 import { pick } from './support/fixture.js'
 import { trashEntry } from './support/world.js'
 
-/** 生产绑定只认 `StorageDomainLike`；用内存域钉住 `createStorageManifest` 的排序与整条覆盖语义。 */
-function memoryDomain(): StorageDomainLike {
-  const rows = new Map<string, TrashEntry>()
-  return {
-    async readAll() { return [...rows.values()] },
-    async put(record) { rows.set(record.id, record) },
-    async delete(key) { rows.delete(key) },
+/** 生产绑定只认 `StorageDomainLike`；用内存域钉住「单条=一条记录 / 批量=一条 chunk」的介质形状与写次数。 */
+function memoryDomain(seed: ReadonlyArray<{ key: string; value: ManifestRecord }> = []) {
+  const records = new Map<string, ManifestRecord>(seed.map((record) => [record.key, record.value]))
+  const puts: string[] = []
+  const deletes: string[][] = []
+  const domain: StorageDomainLike = {
+    async readAll() { return [...records.entries()].map(([key, value]) => ({ key, value })) },
+    async put(key, value) { puts.push(key); records.set(key, value) },
+    async deleteMany(keys) { deletes.push([...keys]); for (const key of keys) records.delete(key) },
   }
+  const entries = (): TrashEntry[] => [...records.values()].flatMap((value) => (isManifestChunk(value) ? value.entries : [value]))
+  return { domain, records, puts, deletes, entries }
 }
 
-describe('清单', () => {
+const entry = (id: string, over: Partial<TrashEntry> = {}): TrashEntry => trashEntry(id, over)
+
+describe('清单 · 按批分记录（ADR-0087）', () => {
+  let world: ReturnType<typeof memoryDomain>
   let m: ReturnType<typeof createStorageManifest>
-  beforeEach(() => { m = createStorageManifest(memoryDomain()) })
+  beforeEach(() => {
+    world = memoryDomain()
+    m = createStorageManifest(world.domain)
+  })
 
   it('加入后能列出，按删除时间倒序（最近的在前）', async () => {
-    await m.add(trashEntry('a', { deletedAt: 100 }))
-    await m.add(trashEntry('b', { deletedAt: 200 }))
+    await m.add(entry('a', { deletedAt: 100 }))
+    await m.add(entry('b', { deletedAt: 200 }))
     expect((await m.list()).map(e => e.id)).toEqual(['b', 'a'])
   })
 
   it('同一 id 重复加入是覆盖而不是两条', async () => {
-    await m.add(trashEntry('a', { wasArchived: false }))
-    await m.add(trashEntry('a', { wasArchived: true, title: '改过的标题', sizeBytes: 999 }))
+    await m.add(entry('a', { wasArchived: false }))
+    await m.add(entry('a', { wasArchived: true, title: '改过的标题', sizeBytes: 999 }))
     expect((await m.list()).length).toBe(1)
     expect(pick(await m.list(), 0).wasArchived).toBe(true)
-    // 清单存的是整条记录（面板直接读这两列），覆盖是整条替换、不是字段合并
     expect((await m.list())[0]).toMatchObject({ title: '改过的标题', sizeBytes: 999 })
   })
 
-  it('移除不存在的 id 不抛错（幂等）', async () => {
-    await expect(m.remove('nope')).resolves.toBeUndefined()
+  it('单条加入是一条以条目 id 为键的小记录（不重写整份清单）', async () => {
+    await m.add(entry('a'))
+    expect(world.puts).toEqual(['a'])
+    expect(world.records.get('a')).toMatchObject({ id: 'a' })
+  })
+
+  it('批量加入只写一条 chunk 记录：100 条一次写，不是每条一次', async () => {
+    const rows = Array.from({ length: 100 }, (_, i) => entry(`s${i}`))
+    await m.addMany(rows)
+    expect(world.puts).toHaveLength(1)
+    expect(world.puts[0]?.startsWith(MANIFEST_CHUNK_KEY_PREFIX)).toBe(true)
+    expect(await m.list()).toHaveLength(100)
+  })
+
+  it('从 chunk 里摘一行只重写那一条 chunk；摘空就删掉 chunk 键', async () => {
+    await m.addMany([entry('a'), entry('b')])
+    const chunkKey = world.puts[0] as string
+    const putsBefore = world.puts.length
+    await m.remove('a')
+    expect(world.puts.length).toBe(putsBefore + 1)
+    expect(world.puts.at(-1)).toBe(chunkKey)
+    expect((await m.list()).map(e => e.id)).toEqual(['b'])
+    await m.remove('b')
+    expect(world.deletes.at(-1)).toEqual([chunkKey])
+    expect(await m.list()).toEqual([])
+  })
+
+  it('移除单条记录走一次批删，不产生一次整份重写', async () => {
+    await m.add(entry('a'))
+    const putsBefore = world.puts.length
+    await m.remove('a')
+    expect(world.puts.length).toBe(putsBefore)
+    expect(world.deletes.at(-1)).toEqual(['a'])
+  })
+
+  it('removeMany 跨 chunk 与单条：chunk 各重写一次、单条键一次批删；不存在的 id 不抛', async () => {
+    await m.addMany([entry('a'), entry('b')])
+    await m.add(entry('c'))
+    const putsBefore = world.puts.length
+    await m.removeMany(['a', 'c', 'nope'])
+    // a 所在 chunk 重写一次；c 是单条键 → 一次批删；总数只多一次 put
+    expect(world.puts.length).toBe(putsBefore + 1)
+    expect(world.deletes.at(-1)).toEqual(['c'])
+    expect((await m.list()).map(e => e.id)).toEqual(['b'])
+  })
+
+  it('旧装机的单条记录零迁移地折进来（不写、不删），再次写也不动旧行', async () => {
+    const legacy = memoryDomain([
+      { key: 'a', value: entry('a', { deletedAt: 100, title: '旧标题' }) },
+      { key: 'b', value: entry('b', { deletedAt: 200 }) },
+    ])
+    const port = createStorageManifest(legacy.domain)
+    expect((await port.list()).map(e => e.id)).toEqual(['b', 'a'])
+    expect(legacy.puts).toEqual([])
+    expect(legacy.deletes).toEqual([])
+    await port.remove('a')
+    expect(legacy.deletes).toEqual([['a']])
+    expect((await port.list()).map(e => e.id)).toEqual(['b'])
+  })
+
+  it('重复 id 的再次批量加入先把旧那份摘掉（同一 id 只留一行，chunk 被重写）', async () => {
+    await m.addMany([entry('a', { title: '旧' }), entry('b')])
+    const firstKey = world.puts[0] as string
+    await m.addMany([entry('a', { title: '新' }), entry('c')])
+    const rows = await m.list()
+    expect(rows.map(e => e.id).sort()).toEqual(['a', 'b', 'c'])
+    expect(rows.find(e => e.id === 'a')?.title).toBe('新')
+    // 老 chunk 被重写成只剩 b，再写一条新 chunk
+    expect(world.puts.filter(key => key === firstKey)).toHaveLength(2)
+    expect(await m.list()).toHaveLength(3)
   })
 
   it('清单为空时 list() 返回空数组而不是 undefined', async () => {
     expect(await m.list()).toEqual([])
+  })
+})
+
+describe('清单 · 批内缓冲（beginBatch）', () => {
+  it('不到水位不写；flush 写一条 chunk；重复 flush 是 no-op', async () => {
+    const world = memoryDomain()
+    const m = createStorageManifest(world.domain)
+    const batch = m.beginBatch()
+    await batch.add(entry('a'))
+    await batch.add(entry('b'))
+    expect(world.puts).toEqual([])
+    await batch.flush()
+    expect(world.puts).toHaveLength(1)
+    await batch.flush()
+    expect(world.puts).toHaveLength(1)
+    expect((await m.list()).map(e => e.id).sort()).toEqual(['a', 'b'])
+  })
+
+  it('攒到水位就写成一条 chunk（崩溃窗口有上界），不是每条一次写', async () => {
+    const world = memoryDomain()
+    const m = createStorageManifest(world.domain)
+    const batch = m.beginBatch()
+    for (let i = 0; i < MANIFEST_BATCH_FLUSH_SIZE * 2 + 5; i++) await batch.add(entry(`s${i}`))
+    expect(world.puts).toHaveLength(2)
+    await batch.flush()
+    expect(world.puts).toHaveLength(3)
+    expect(await m.list()).toHaveLength(MANIFEST_BATCH_FLUSH_SIZE * 2 + 5)
+  })
+
+  it('discard：缓冲里丢掉等于没写过；已落盘的才真实摘一次', async () => {
+    const world = memoryDomain()
+    const m = createStorageManifest(world.domain)
+    const batch = m.beginBatch()
+    await batch.add(entry('a'))
+    await batch.discard('a')
+    await batch.flush()
+    expect(world.puts).toEqual([])
+    expect(await m.list()).toEqual([])
+
+    const second = m.beginBatch()
+    for (let i = 0; i < MANIFEST_BATCH_FLUSH_SIZE; i++) await second.add(entry(`t${i}`))
+    expect(world.puts).toHaveLength(1)
+    await second.discard('t0')
+    expect((await m.list()).map(e => e.id)).not.toContain('t0')
+    await second.flush()
+    expect((await m.list()).map(e => e.id)).not.toContain('t0')
   })
 })

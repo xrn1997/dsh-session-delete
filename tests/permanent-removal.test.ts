@@ -1196,13 +1196,13 @@ describe('executeRemoval：执行器', () => {
       'unarchive(session-p)', 'unarchive(session-k)', 'unarchive(session-x)', 'unarchive(session-y)',
       'detach(session-x,ws-1)',
       `removeDir(${shortPath(trashDirOf(root.id, HOME))})`,
-      'evictLive(session-p)', 'announceRemoved(session-p)',
+      'evictLive(session-p)',
       `removeDir(${shortPath(trashDirOf(kid.id, HOME))})`,
-      'evictLive(session-k)', 'announceRemoved(session-k)',
+      'evictLive(session-k)',
       `removeDir(${shortPath(sessionDirOf('--p--', 'session-x', HOME))})`,
-      'evictLive(session-x)', 'announceRemoved(session-x)',
+      'evictLive(session-x)',
       `removeDir(${shortPath(sessionDirOf('--p--', 'session-y', HOME))})`,
-      'evictLive(session-y)', 'announceRemoved(session-y)',
+      'evictLive(session-y)',
     ])
     expect(await manifest.list()).toEqual([])
     // 执行器只认计划：不再回头问盘上目录在不在（计划就是执行前的闸）。
@@ -1257,7 +1257,7 @@ describe('executeRemoval：执行器', () => {
 
   // `/empty` 的 k/N 按行（口径裁定）：每条**回收站行**的目录删除 + 清册摘除 + 通告完成后回调一次；
   // `plan.members` 的盘上成员循环不调（`/empty` 的 total 只数行）。
-  it('onRowDone 每条回收站行一次、紧跟该行通告之后；盘上成员不调', async () => {
+  it('onRowDone 每条回收站行一次；永久删除不发离场通告（ADR-0088），盘上成员不调', async () => {
     const root = entry('session-p')
     const kid = entry('session-k', { parentEntryId: root.id })
     const x = member('session-x')
@@ -1279,11 +1279,11 @@ describe('executeRemoval：执行器', () => {
     expect(calls).toEqual([
       'unarchive(session-p)', 'unarchive(session-k)', 'unarchive(session-x)',
       `removeDir(${shortPath(trashDirOf(root.id, HOME))})`,
-      'evictLive(session-p)', 'announceRemoved(session-p)', 'rowDone',
+      'evictLive(session-p)', 'rowDone',
       `removeDir(${shortPath(trashDirOf(kid.id, HOME))})`,
-      'evictLive(session-k)', 'announceRemoved(session-k)', 'rowDone',
+      'evictLive(session-k)', 'rowDone',
       `removeDir(${shortPath(sessionDirOf('--p--', 'session-x', HOME))})`,
-      'evictLive(session-x)', 'announceRemoved(session-x)',
+      'evictLive(session-x)',
     ])
   })
 

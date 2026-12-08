@@ -21,9 +21,10 @@ import { CARD, CARD_LIST, displayNameOf, projectLabel } from '../widgets/trash-v
 import { moveSessionsFromMaintenance, useWriteProgress, WriteProgressLine } from '../write/index.js'
 import { MaintenanceFailure } from './maintenance-parts.js'
 
-/** 单次 `/apply` delete 请求最多捎带的会话数。批级预读已收成一次语料读，执行段随条数线性变长；
- *  块越小，全量预读的次数越多（1000 条分块对万级会话只需 10 趟扫盘，单块仍远在 120s 慢请求档以内）。 */
-export const FILTER_DELETE_CHUNK_SIZE = 1000
+/** 单次 `/apply` delete 请求最多捎带的会话数。批级预读是一次语料读（每块固定 ~1.2s），执行段的清册写已按批聚合
+ *  （ADR-0087），每条的边际成本降到亚毫秒级；块因此放大到 3000：7400 条从 8 块降到 3 块，省掉 5 趟全量扫盘，
+ *  单块仍在 120s 慢请求档以内。再大就把「中途失败已移入多少」的粒度与进度行做得太粗。 */
+export const FILTER_DELETE_CHUNK_SIZE = 3000
 
 type FilterPreviewReady = Extract<FilterPreviewWire, { readonly available: true }>
 

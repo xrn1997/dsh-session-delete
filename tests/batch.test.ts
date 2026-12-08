@@ -29,15 +29,32 @@ const kid: TrashEntry = {
   ...parent, id: makeEntryId(NOW, 'session-kid'), sessionId: 'session-kid', title: '孩', parentEntryId: parent.id,
 }
 
-/** 清册读的次数要能被数：包一层计数，其余照旧委给内存清单。`raw()` 不算「一次真相读」，不计数。 */
-function counting(manifest: ManifestPort): TrashLedger & { reads(): number } {
+/** 清册读/写的次数要能被数：包一层计数，其余照旧委给内存清单。`raw()` 不算「一次真相读」，不计数。 */
+function counting(manifest: ManifestPort): TrashLedger & {
+  reads(): number
+  writes(): { readonly adds: number; readonly batchAdds: number; readonly flushes: number }
+} {
   let reads = 0
+  let adds = 0
+  let batchAdds = 0
+  let flushes = 0
   return {
     reads: () => reads,
+    writes: () => ({ adds, batchAdds, flushes }),
     list: async () => { reads += 1; return await manifest.list() },
     raw: () => manifest.list(),
-    add: (entry) => manifest.add(entry),
+    add: (entry) => { adds += 1; return manifest.add(entry) },
+    addMany: (entries) => manifest.addMany(entries),
     remove: (id) => manifest.remove(id),
+    removeMany: (ids) => manifest.removeMany(ids),
+    beginBatch: () => {
+      const batch = manifest.beginBatch()
+      return {
+        add: (entry) => { batchAdds += 1; return batch.add(entry) },
+        discard: (id) => batch.discard(id),
+        flush: () => { flushes += 1; return batch.flush() },
+      }
+    },
   }
 }
 
@@ -157,6 +174,45 @@ describe('批量层 · 已被同批前一条带走 = 幂等成功', () => {
     expect(outcomes.map((item) => item.ok)).toEqual([true, true])
     expect(outcomes[1]).toMatchObject({ ok: true, value: null })
     expect(manifest.reads()).toBe(0)
+  })
+
+  it('delete：跨块 carried——父在上一块带走孩子，下一块再删孩子是幂等成功，不报 not-found', async () => {
+    const { deps, host } = world([])
+    host.subagentMembersOf.mockImplementation(async (ids: readonly string[]) => ({
+      available: true as const,
+      value: Object.fromEntries(ids.map((id) => [id, id === 'session-parent'
+        ? [{ sessionId: 'session-kid', projectDir: '--p--' }]
+        : []])),
+    }))
+    const first = await applyActions(deps, 'delete', ['session-parent'])
+    expect(first[0]).toMatchObject({ ok: true })
+    const second = await applyActions(deps, 'delete', ['session-kid'])
+    expect(second[0]).toMatchObject({ ok: true, value: null })
+  })
+
+  it('delete：批量搬移的清册写走批内缓冲——N 条只 flush 一次，不逐条写清册', async () => {
+    const { deps, manifest } = world([])
+    const ids = Array.from({ length: 10 }, (_, index) => `session-batch-${index}`)
+    const outcomes = await applyActions(deps, 'delete', ids)
+    expect(outcomes.every((item) => item.ok)).toBe(true)
+    expect(manifest.writes()).toEqual({ adds: 0, batchAdds: 10, flushes: 1 })
+  })
+
+  it('delete：可见会话的批量离场通告攒到批尾一次发（ADR-0088）；单条仍立即通告', async () => {
+    // 只有「未归档 + 有工作区归属」的会话在宿主客户端侧栏里，才需要发 removed。
+    const batchWorld = world([], { workspaceOf: () => 'ws-1' })
+    const announceMany = vi.spyOn(batchWorld.deps.presence, 'announceRemovedMany')
+    const ids = Array.from({ length: 5 }, (_, index) => `session-gone-${index}`)
+    await applyActions(batchWorld.deps, 'delete', ids)
+    expect(announceMany).toHaveBeenCalledTimes(1)
+    expect([...(announceMany.mock.calls[0]?.[0] ?? [])].sort()).toEqual([...ids].sort())
+    expect(batchWorld.host.announceRemoved).toHaveBeenCalledTimes(5)
+
+    const singleWorld = world([], { workspaceOf: () => 'ws-1' })
+    const singleAnnounceMany = vi.spyOn(singleWorld.deps.presence, 'announceRemovedMany')
+    await applyActions(singleWorld.deps, 'delete', ['session-one'])
+    expect(singleAnnounceMany).not.toHaveBeenCalled()
+    expect(singleWorld.host.announceRemoved).toHaveBeenCalledTimes(1)
   })
 
   it('delete：单条不付批级快照且只问一次 subagentMembersOf；多条走一次批快照', async () => {

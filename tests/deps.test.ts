@@ -47,8 +47,8 @@ const coreHostHasNoPresence: CoreHostPresence extends never ? true : false = tru
 /** 能力面恰好三条字符串方法：少一条或多一条都编译失败。品牌键是 symbol（只用于盖章、不承载语义），
  *  不算一条能力、也不进 `Object.keys`——这条闸按字符串键数。 */
 type PresenceKeys = Extract<keyof PresenceCapability, string>
-type PresenceKeysExact = Exclude<PresenceKeys, 'memberGone' | 'memberBack' | 'announceRestored'> extends never
-  ? Exclude<'memberGone' | 'memberBack' | 'announceRestored', PresenceKeys> extends never
+type PresenceKeysExact = Exclude<PresenceKeys, 'memberGone' | 'evictOnly' | 'announceRemovedMany' | 'memberBack' | 'announceRestored'> extends never
+  ? Exclude<'memberGone' | 'evictOnly' | 'announceRemovedMany' | 'memberBack' | 'announceRestored', PresenceKeys> extends never
     ? true
     : false
   : false
@@ -110,7 +110,7 @@ it('deps 切片的收窄是运行期事实：core 没有删除能力与时钟', 
 
 it('装配出的 deps 带在场能力', () => {
   const { deps } = createFakeDeps()
-  expect(Object.keys(deps.presence).sort()).toEqual(['announceRestored', 'memberBack', 'memberGone'])
+  expect(Object.keys(deps.presence).sort()).toEqual(['announceRemovedMany', 'announceRestored', 'evictOnly', 'memberBack', 'memberGone'])
   expect(presenceKeysExact).toBe(true)
 })
 
@@ -122,14 +122,16 @@ it('在场能力只认 createMemberPresence 盖过章的实现（品牌门，不
   }
   const presence = createMemberPresence(host) satisfies PresenceCapability
   expect(onlyMemberPresence).toBe(true)
-  expect(Object.keys(presence).sort()).toEqual(['announceRestored', 'memberBack', 'memberGone'])
+  expect(Object.keys(presence).sort()).toEqual(['announceRemovedMany', 'announceRestored', 'evictOnly', 'memberBack', 'memberGone'])
   // 手拼的三件套形状再像也没有品牌键：这条赋值必须编译不过——`@ts-expect-error` 是闸，
   // 删了它 `pnpm typecheck` 就红。
   // @ts-expect-error 手拼的三件套没有品牌键：这条赋值必须编译不过
   const forged: PresenceCapability = {
     async memberGone() {},
+    async evictOnly() { return 'unknown' },
+    async announceRemovedMany() {},
     async memberBack() {},
     async announceRestored() {},
   }
-  expect(Object.keys(forged).sort()).toEqual(['announceRestored', 'memberBack', 'memberGone'])
+  expect(Object.keys(forged).sort()).toEqual(['announceRemovedMany', 'announceRestored', 'evictOnly', 'memberBack', 'memberGone'])
 })

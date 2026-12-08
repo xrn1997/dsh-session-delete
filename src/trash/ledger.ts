@@ -9,7 +9,7 @@ import type { TrashEntry } from './entry.js'
 import type { ManifestPort } from './manifest.js'
 import { reconcileTrash } from './reconcile.js'
 
-export interface TrashLedger extends Pick<ManifestPort, 'add' | 'remove'> {
+export interface TrashLedger extends Pick<ManifestPort, 'add' | 'addMany' | 'remove' | 'removeMany' | 'beginBatch'> {
   /** 真相读：先对账、再交行。`/list`、`/empty` 与写动词都认这一条。 */
   list(): Promise<TrashEntry[]>
   /** raw 索引快照：**不对账、不写行**。只给声明为 pure 的读面；要知道"此刻真有的一切"用 `list()`。 */
@@ -21,6 +21,9 @@ export function createTrashLedger(raw: ManifestPort, fs: FsPort, home: string): 
     list: () => reconcileTrash({ fs, manifest: raw, home }),
     raw: () => raw.list(),
     add: (entry) => raw.add(entry),
+    addMany: (entries) => raw.addMany(entries),
     remove: (id) => raw.remove(id),
+    removeMany: (ids) => raw.removeMany(ids),
+    beginBatch: () => raw.beginBatch(),
   }
 }

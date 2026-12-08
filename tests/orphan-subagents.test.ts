@@ -189,8 +189,8 @@ describe('扫描报告与清理', () => {
     expect(calls).toEqual([
       'unarchive(session-root)', 'unarchive(session-kid)',
       'detach(session-kid,ws-1)',
-      'evictLive(session-root)', 'announceRemoved(session-root)',
-      'evictLive(session-kid)', 'announceRemoved(session-kid)',
+      // 永久删除只摘活体、不发 removed（ADR-0088）：这些行在移入回收站时就已从客户端列表消失。
+      'evictLive(session-root)', 'evictLive(session-kid)',
     ])
     expect(fs.removeDir).toHaveBeenCalledTimes(2)
     expect(fs.removeDir).toHaveBeenNthCalledWith(1, sessionDirOf('--p--', 'session-root', HOME))

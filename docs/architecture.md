@@ -111,7 +111,7 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 项目目录编码 / 会话目录段编解码 | `src/shared/project-key.ts` · `src/shared/session-path.ts` |
 | 条目显示名次序（两半共用） | `src/shared/display-name.ts` 的 `preferredNameOf` |
 | ID 前缀筛选规则（解析与可用判据） | `src/shared/id-prefix.ts` 的 `parseIdPrefixes` / `hasUsableIdPrefix` |
-| 条目 id 与路径闸 / 清册读 / 与目录对账 / storage 域绑定 | `src/trash/entry.ts` · `src/trash/ledger.ts` · `src/trash/reconcile.ts` · `src/trash/storage-manifest.ts` |
+| 条目 id 与路径闸 / 清册读写介质（单条记录 + 批量 chunk 记录 + 批内缓冲） / 与目录对账 / storage 域绑定 | `src/trash/entry.ts` · `src/trash/manifest.ts` · `src/trash/ledger.ts` · `src/trash/reconcile.ts` · `src/trash/storage-manifest.ts` |
 | 组语义 / 收缩视图 / 会话闭包 | `src/trash/groups.ts` · `src/trash/shrinking-view.ts` · `src/domain/closure.ts` |
 | 一批的循环与逐条信封 / 批执行形态（预裁决 → 波次并发 → 第二波补跑） / 同批已带走集 | `src/verbs/batch.ts` · `src/verbs/batch-carried.ts` |
 | 清空回收站的批驱动（`/empty` 的驱动序与失败面） | `src/verbs/empty-batch.ts` |

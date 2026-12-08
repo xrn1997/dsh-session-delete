@@ -77,7 +77,16 @@ function world(opts: {
     manifest: {
       list: manifest.list,
       add: async (entry: TrashEntry) => { adds(entry); await manifest.add(entry) },
+      addMany: async (entries: readonly TrashEntry[]) => {
+        for (const entry of entries) adds(entry)
+        await manifest.addMany(entries)
+      },
       remove: async (id: string) => { removes(id); await manifest.remove(id) },
+      removeMany: async (ids: readonly string[]) => {
+        for (const id of ids) removes(id)
+        await manifest.removeMany(ids)
+      },
+      beginBatch: () => manifest.beginBatch(),
     },
     home: HOME,
   }

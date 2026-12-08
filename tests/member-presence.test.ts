@@ -165,4 +165,65 @@ describe('在场尾巴工厂', () => {
     expect(undo.failures).toEqual(['清册行摘除失败：boom'])
     expect(undo.restored('dir')).toBe(true)
   })
+
+  it('evictOnly：只摘活体、不发通告；三态原样交回（unknown 不许被折成"可以通告"）', async () => {
+    const unknown = makeHost({ evicted: 'unknown' })
+    await expect(createMemberPresence(unknown.host).evictOnly('s1')).resolves.toBe('unknown')
+    expect(unknown.log).toEqual(['evictLive(s1)'])
+    const evicted = makeHost({ evicted: 'evicted' })
+    await expect(createMemberPresence(evicted.host).evictOnly('s1')).resolves.toBe('evicted')
+    expect(evicted.log).toEqual(['evictLive(s1)'])
+    // backInTrash:false（恢复回滚里目录没退回回收站）什么都不做，交回 unknown 让调用方别记通告。
+    const none = makeHost({ evicted: 'evicted' })
+    await expect(createMemberPresence(none.host).evictOnly('s1', { backInTrash: false })).resolves.toBe('unknown')
+    expect(none.log).toEqual([])
+  })
+
+  it('announceRemovedMany：按传入顺序一次发完多条 removed', async () => {
+    const { host, log } = makeHost({ evicted: 'not-live' })
+    await createMemberPresence(host).announceRemovedMany(['a', 'b', 'c'])
+    expect(log).toEqual(['announceRemoved(a)', 'announceRemoved(b)', 'announceRemoved(c)'])
+  })
+
+  it('run · leave-deferred：只摘活体并把 id 记进批的 sink；undo 会把它从 sink 撤掉', async () => {
+    const { host, log } = makeHost({ evicted: 'evicted' })
+    const sink = new Set<string>()
+    const journal = createJournal([
+      { key: 'dir', label: '目录', run: async () => { log.push('step:dir') }, undo: async () => ({ restored: true, failures: [] }) },
+    ])
+    const tail = withPresenceTail(createMemberPresence(host), journal, {
+      sessionId: 's1',
+      onDone: 'leave-deferred',
+      goneSink: sink,
+      onUndone: () => ({ kind: 'leave', backInTrash: false }),
+    })
+    await tail.run()
+    expect(sink.has('s1')).toBe(true)
+    // 批尾之前一条 removed 都不许发
+    expect(log).toEqual(['step:dir', 'evictLive(s1)'])
+    await tail.undo()
+    expect(sink.has('s1')).toBe(false)
+  })
+
+  it('leave-deferred · 可见性：无归属冷会话不进 sink；工作区内或活体一律进', async () => {
+    const run = async (evicted: 'evicted' | 'not-live', announceUnattached: boolean): Promise<Set<string>> => {
+      const { host } = makeHost({ evicted })
+      const sink = new Set<string>()
+      const journal = createJournal([{ key: 'dir', label: '目录', run: async () => {} }])
+      await withPresenceTail(createMemberPresence(host), journal, {
+        sessionId: 's1',
+        onDone: 'leave-deferred',
+        goneSink: sink,
+        announceVisible: announceUnattached,
+        onUndone: () => ({ kind: 'leave', backInTrash: false }),
+      }).run()
+      return sink
+    }
+    // 客户端没有这一行：不发（逐条发只换一次整表重建）
+    expect((await run('not-live', false)).size).toBe(0)
+    // 工作区内：发
+    expect((await run('not-live', true)).has('s1')).toBe(true)
+    // 活体：无论归属都发（客户端可能以「运行中」显示它）
+    expect((await run('evicted', false)).has('s1')).toBe(true)
+  })
 })
