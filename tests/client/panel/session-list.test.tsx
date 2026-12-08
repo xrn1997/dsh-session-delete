@@ -15,7 +15,12 @@ import type { ReactNode, RefObject } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionList, type SessionRowView } from '../../../src/client/panel/session-list.js'
 import type { ListSelection } from '../../../src/client/panel/use-list-selection.js'
-import { groupByProject, type ProjectGroup } from '../../../src/client/widgets/trash-view.js'
+import {
+  FLAT_GROUP_KEY,
+  groupRows,
+  type ListSortMode,
+  type ProjectGroup,
+} from '../../../src/client/widgets/trash-view.js'
 import { zhTranslate } from '../../../src/client/core/copy.js'
 import type { TrashNav } from '../../../src/client/panel/trash-nav.js'
 import type { DelayedPrefetch } from '../../../src/client/core/use-prefetch.js'
@@ -73,7 +78,8 @@ function makeSelection(over: {
     checkedIds: [...checked],
     ordered: rows.filter((r) => !collapsed.has(r.projectDir)),
     allCollapsed: false,
-    isCollapsed: (projectDir) => collapsed.has(projectDir),
+    // 替身照 `ListSelection.isCollapsed` 的契约：平铺键永不作数（真身判据住 `use-list-selection.ts`）。
+    isCollapsed: (projectDir) => projectDir !== FLAT_GROUP_KEY && collapsed.has(projectDir),
     visibleRowsOf,
     showMoreInGroup: vi.fn(),
     revealRow: vi.fn(),
@@ -99,6 +105,7 @@ function renderList(over: {
   groupLimits?: Readonly<Record<string, number>>
   refreshing?: boolean
   navActiveId?: string | null
+  sortMode?: ListSortMode
 } = {}) {
   const listRef: RefObject<HTMLDivElement | null> = { current: null }
   const selection = makeSelection(over)
@@ -109,14 +116,19 @@ function renderList(over: {
   }
   const prefetch: DelayedPrefetch<TestRow> = { schedule: vi.fn(), cancel: vi.fn() }
   const list = over.rows ?? rows
-  render(
+  const view = render(
     <SessionList
       listRef={listRef}
       dom={{ kind: 'trash', idAttr: 'data-entry-id' }}
       gridLabel="回收站会话"
       refreshing={over.refreshing ?? false}
       notice={over.notice === undefined ? null : over.notice}
-      groups={groupByProject(list, zhTranslate, { timeOf: (r) => r.at, projectDirOf: (r) => r.projectDir })}
+      groups={groupRows(
+        list,
+        zhTranslate,
+        { timeOf: (r) => r.at, projectDirOf: (r) => r.projectDir },
+        over.sortMode,
+      )}
       selection={selection}
       nav={nav}
       prefetch={prefetch}
@@ -125,7 +137,7 @@ function renderList(over: {
       t={zhTranslate}
     />,
   )
-  return { listRef, selection }
+  return { listRef, selection, container: view.container }
 }
 
 beforeEach(() => { picked.length = 0 })
@@ -163,6 +175,37 @@ describe('分组列 · grid 的挂载判据', () => {
     const stops = screen.getAllByRole('row').filter((el) => el.tabIndex === 0)
     expect(stops).toHaveLength(1)
     expect(stops[0]).toHaveAttribute('data-entry-id', 'a2')
+  })
+})
+
+describe('分组列 · 平铺方式', () => {
+  it('平铺组不画组头，行仍按时间倒序直接是 grid 的 row；折叠集里的平铺键不生效', () => {
+    const { container } = renderList({ sortMode: 'time-desc', collapsed: [FLAT_GROUP_KEY] })
+    expect(container.querySelectorAll('[data-dsh-session-delete="trash-group-head"]')).toHaveLength(0)
+    expect(screen.getAllByRole('row').map((row) => row.getAttribute('data-entry-id')))
+      .toEqual(['a2', 'b1', 'a1'])
+  })
+
+  it('平铺 + 多选：行勾选框一人一枚、组头勾选框不适用，Shift+点照旧走范围勾选', () => {
+    const { selection, container } = renderList({ sortMode: 'time-desc', selectMode: true })
+    expect(container.querySelectorAll('[data-dsh-session-delete="trash-group-head"]')).toHaveLength(0)
+    expect(screen.getAllByRole('checkbox')).toHaveLength(3)
+    fireEvent.click(screen.getByRole('checkbox', { name: '勾选「b1」这条会话' }))
+    expect(selection.toggleCheck).toHaveBeenCalledWith('b1')
+    fireEvent.click(screen.getByRole('row', { name: /标题 a1/ }), { shiftKey: true })
+    expect(selection.rangeCheck).toHaveBeenCalledWith('a1')
+    expect(selection.toggleCheck).toHaveBeenCalledTimes(1)
+  })
+
+  it('平铺组的渐进渲染：「显示更多」按平铺键扩窗', () => {
+    const many = [row('a1', '--A--', 1), row('a2', '--A--', 2), row('a3', '--A--', 3), row('b1', '--B--', 4)]
+    const { selection, container } = renderList({ rows: many, sortMode: 'time-desc', groupLimits: { [FLAT_GROUP_KEY]: 2 } })
+    // 「显示更多」自己也是 grid 的一行（平铺组直接挂 grid），行数按 data 属性数。
+    expect([...container.querySelectorAll('[data-entry-id]')].map((el) => el.getAttribute('data-entry-id')))
+      .toEqual(['b1', 'a3'])
+    const moreBtn = screen.getByRole('button', { name: '显示更多（已显示 2 / 4，剩余 2 条）' })
+    fireEvent.click(moreBtn)
+    expect(selection.showMoreInGroup).toHaveBeenCalledWith(FLAT_GROUP_KEY)
   })
 })
 

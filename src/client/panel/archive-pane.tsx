@@ -8,7 +8,14 @@ import {
 } from 'react'
 import { absoluteText, agoText, type Translate } from '../core/copy.js'
 import type { ArchiveRowWire, SearchBodyHitWire, SearchPreviewWire } from '../../shared/wire.js'
-import { displayNameOf, groupByProject, type ProjectGroup } from '../widgets/trash-view.js'
+import {
+  displayNameOf,
+  groupRows,
+  groupsCollapsible,
+  type GroupKeys,
+  type ListSortMode,
+  type ProjectGroup,
+} from '../widgets/trash-view.js'
 import { ListEmpty, ListLoading, ListNotice, SessionList, type ListDom, type SessionRowView } from './session-list.js'
 import type { ArchiveDetailLike } from '../core/remote.js'
 import {
@@ -43,7 +50,7 @@ import {
   type ResultRow,
   type SearchInputRef,
 } from '../search/index.js'
-import { ViewSwitches } from './view-switches.js'
+import { SortSwitch, ViewSwitches } from './view-switches.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
 import { Tooltip } from '../ui/Tooltip.js'
 import { fileSizeText } from '../ui/format.js'
@@ -60,6 +67,14 @@ export const ARCHIVE_LIST_DOM: ListDom = { kind: 'archive', idAttr: 'data-sessio
 const TAB_SCOPE = 'archive' as const
 /** 行身份：模块级稳定引用（面板把导航接在这里）。 */
 export const archiveRowIdOf = (row: ArchiveRowWire): string => row.sessionId
+
+/** 归档档的分组键：组内最后活动倒序、组间工作区序位；归档没有「未分组」组。两种排序方式共用。 */
+const ARCHIVE_GROUP_KEYS: GroupKeys<ArchiveRowWire> = {
+  // 仅排序哨兵：显示口径住本文件（缺席说「时间未知」），不在这里念时间。
+  timeOf: (row) => row.updatedAt ?? 0,
+  projectDirOf: (row) => row.projectDir,
+  rankOf: (row) => row.projectRank,
+}
 
 /** 收尾异常只记录不上屏：写入成败已由座位按行 / 横幅落过；此处抛错多发生在 refresh 段，
  *  再发一条失败提示会把「已成功、只是重读失败」反报成失败。 */
@@ -182,6 +197,8 @@ export function ArchiveList({ query, selection, groups, controller, prefetch, li
 export interface ArchiveToolbarProps {
   selection: ListSelection<ArchiveRowWire>
   groups: readonly ProjectGroup<ArchiveRowWire>[]
+  sortMode: ListSortMode
+  onCycleSort: () => void
   searchQuery: string
   onSearchQuery: (next: string) => void
   searchInputRef: SearchInputRef
@@ -191,16 +208,21 @@ export interface ArchiveToolbarProps {
 /** 工具行的**内容**（三件），容器归 `PanelTabFrame`（`toolbarAttr="archive-toolbar"`）与回收站档同一份。
  *  不在这里再包一层：自宽 flex 包裹作为帧工具行的 flex item 会按内容宽收缩，检索框拿不到自己的
  *  240px basis、两颗开关被压窄并左移（2026-12-02 真机反馈的「走形」）。 */
-export function ArchiveToolbar({ selection, groups, searchQuery, onSearchQuery, searchInputRef, t }: ArchiveToolbarProps) {
+export function ArchiveToolbar({
+  selection, groups, sortMode, onCycleSort, searchQuery, onSearchQuery, searchInputRef, t,
+}: ArchiveToolbarProps) {
   return (
     <>
       {selection.selectMode
         ? null
         : <SearchBox query={searchQuery} onQuery={onSearchQuery} inputRef={searchInputRef} t={t} />}
+      {/* 排序方式：紧挨检索框右侧，与回收站档同一颗（状态按档各记一份）。 */}
+      {selection.selectMode ? null : <SortSwitch mode={sortMode} onCycle={onCycleSort} t={t} />}
       <ViewSwitches
         allCollapsed={selection.allCollapsed}
         selectMode={selection.selectMode}
-        collapseDisabled={groups.length === 0}
+        // 平铺方式没有组可折叠（与回收站档同一条判据，住 `groupsCollapsible`）。
+        collapseDisabled={groups.length === 0 || !groupsCollapsible(sortMode)}
         // 与回收站档同一颗判据：没东西可选时不进多选，但已经进来的要能自己退出去。
         selectDisabled={groups.length === 0 && !selection.selectMode}
         onToggleAll={() => { selection.toggleAllGroups() }}
@@ -315,12 +337,7 @@ export const ARCHIVE_TAB_ADAPTER: PanelTabAdapter<
   dom: ARCHIVE_LIST_DOM,
   idOf: archiveRowIdOf,
   viewOf: (query) => ({ rows: archiveRowsOf(query.list), refreshing: query.refreshing }),
-  groupsOf: (rows, t) => groupByProject(rows, t, {
-    // 仅排序哨兵：显示口径住本文件（缺席说「时间未知」），不在这里念时间。
-    timeOf: (row) => row.updatedAt ?? 0,
-    projectDirOf: (row) => row.projectDir,
-    rankOf: (row) => row.projectRank,
-  }),
+  groupsOf: (rows, t, mode) => groupRows(rows, t, ARCHIVE_GROUP_KEYS, mode),
   useQuery: useArchiveTabQuery,
   useController: useArchiveTabController,
   // 活动行：选中优先；窄档方向键只移光标时回落到光标（判据住控制器）。
@@ -627,6 +644,8 @@ export function ArchiveTabView({
         <ArchiveToolbar
           selection={selection}
           groups={groups}
+          sortMode={tab.sortMode}
+          onCycleSort={tab.cycleSortMode}
           searchQuery={searchQuery}
           onSearchQuery={onSearchQuery}
           searchInputRef={searchInputRef}

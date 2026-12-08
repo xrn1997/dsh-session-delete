@@ -1,7 +1,7 @@
 // 视图开关（`src/client/panel/view-switches.tsx`）：两档工具行唯一的实现——图标钮、tooltip、状态字形。
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { ViewSwitches } from '../../../src/client/panel/view-switches.js'
+import { SortSwitch, ViewSwitches } from '../../../src/client/panel/view-switches.js'
 import { zhTranslate as t } from '../../../src/client/core/copy.js'
 import { must } from '../../support/fixture.js'
 
@@ -84,5 +84,28 @@ describe('ViewSwitches', () => {
   it('空清单不可进多选：多选钮按 selectDisabled 禁用', () => {
     renderSwitches({ selectDisabled: true })
     expect(screen.getByRole('button', { name: '多选' })).toBeDisabled()
+  })
+})
+
+describe('SortSwitch', () => {
+  it('三态字形跟当前方式（文件夹 / 下箭头 / 上箭头），可及名与点击跟下一步动作', () => {
+    const onCycle = vi.fn()
+    const folder = render(<SortSwitch mode="folder" onCycle={onCycle} t={t} />)
+    const folderButton = screen.getByRole('button', { name: '按时间倒序' })
+    expect(folderButton.innerHTML).toContain('M2 4H10.5')
+    expect(folderButton.innerHTML).toContain('M9.5 6.3H11.3L12.2 5.4H14.5V11.5H9.5V6.3Z')
+    fireEvent.click(folderButton)
+    expect(onCycle).toHaveBeenCalledTimes(1)
+    folder.unmount()
+
+    const desc = render(<SortSwitch mode="time-desc" onCycle={onCycle} t={t} />)
+    const descButton = screen.getByRole('button', { name: '按时间正序' })
+    expect(descButton.innerHTML).toContain('M9.5 10L12 12.5L14.5 10')
+    desc.unmount()
+
+    const asc = render(<SortSwitch mode="time-asc" onCycle={onCycle} t={t} />)
+    const ascButton = screen.getByRole('button', { name: '按文件夹排序' })
+    expect(ascButton.innerHTML).toContain('M9.5 6L12 3.5L14.5 6')
+    asc.unmount()
   })
 })

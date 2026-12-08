@@ -794,27 +794,29 @@ describe('回收站面板 · 其余行为', () => {
 
   // 「刷新」图标 2026-10-16 按用户裁定删除（清单每次读都对账，它没有别人替代不了的活）；
   // 这里钉住"它确实没了"，免得哪天又被顺手加回来。
-  it('那一排只有「全部折叠」「多选」两颗钮（「刷新」已删）', async () => {
+  it('那一排只有「排序」「全部折叠」「多选」三颗钮（「刷新」已删）', async () => {
     const { container } = render(<TrashPanel deps={makeDeps()} />)
     await screen.findByText('/code-review')
     const toolbar = container.querySelector('[data-dsh-session-delete="trash-toolbar"]') as HTMLElement
-    expect(within(toolbar).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['全部折叠', '多选'])
+    expect(within(toolbar).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['按时间倒序', '全部折叠', '多选'])
     // 图标钮没有可见文字：文案只在 tooltip / 可及名里
-    expect(within(toolbar).getAllByRole('button').map((b) => b.textContent)).toEqual(['', ''])
+    expect(within(toolbar).getAllByRole('button').map((b) => b.textContent)).toEqual(['', '', ''])
     expect(screen.queryByRole('button', { name: '重新读一遍回收站' })).toBeNull()
   })
 
-  it('工具行：检索框在前、两颗图标开关钉行尾，多选态检索框退场但开关留行尾', async () => {
+  it('工具行：检索框在前、排序钮紧挨其右，两颗图标开关钉行尾；多选态检索框与排序钮一起退场，开关留行尾', async () => {
     const { container } = renderWide(makeDeps())
     await screen.findAllByText('/code-review')
     const toolbar = must(container.querySelector<HTMLElement>('[data-dsh-session-delete="trash-toolbar"]'), '回收站工具行应在场')
     expect(within(toolbar).getByRole('searchbox')).toBeInTheDocument()
     const buttons = within(toolbar).getAllByRole('button')
-    expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(['全部折叠', '多选'])
-    // 钉行尾：检索框在场时它吃满余量，auto margin 为 0；检索框退场（多选态）时它把两颗推到行尾。
-    expect(must(buttons[0], '折叠钮').style.marginLeft).toBe('auto')
+    expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(['按时间倒序', '全部折叠', '多选'])
+    // 排序钮紧挨检索框，不抢行尾；钉行尾的是折叠那颗（检索框不在场时它把其余推到行尾）。
+    expect(must(buttons[0], '排序钮').style.marginLeft).not.toBe('auto')
+    expect(must(buttons[1], '折叠钮').style.marginLeft).toBe('auto')
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
     expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: '按时间倒序' })).toBeNull()
     expect(screen.getByRole('button', { name: '退出多选' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: '全部折叠' })).toBeInTheDocument()
   })
@@ -1233,6 +1235,38 @@ describe('回收站面板 · 折叠 / 收起 / 拖栏（2026-10-15 视图三件�
     expect(visibleRows(container)).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: '全部展开' }))
     expect(visibleRows(container)).toEqual(['a', 'b', 'c'])
+  })
+
+  // 排序开关（检索框右侧）：文件夹 → 时间倒序 → 时间正序。平铺时没有组头、折叠不适用；
+  // 行序必须真的跨项目按时间走，不能只是把组头藏掉。
+  it('排序开关：时间倒序 / 正序都不画组头、跨项目按删除时间走，折叠钮置灰；切回分组恢复原序', async () => {
+    const interleaved = [
+      { ...rows[0], id: 'a', projectDir: '--P-one--', title: '甲组较早', deletedAt: 100 },
+      { ...rows[0], id: 'b', projectDir: '--P-two--', title: '乙组最新', deletedAt: 300 },
+      { ...rows[0], id: 'c', projectDir: '--P-one--', title: '甲组中间', deletedAt: 200 },
+    ]
+    const { container } = renderNarrow(makeDeps({ list: vi.fn(async () => remoteOk(interleaved)) }))
+    await screen.findByText('甲组较早')
+
+    expect(heads(container)).toHaveLength(2)
+    expect(visibleRows(container)).toEqual(['c', 'a', 'b'])
+    expect(screen.getByRole('button', { name: '全部折叠' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: '按时间倒序' }))
+    expect(heads(container)).toHaveLength(0)
+    expect(visibleRows(container)).toEqual(['b', 'c', 'a'])
+    expect(screen.getByRole('button', { name: '全部折叠' })).toBeDisabled()
+    // 清单仍是 grid（平铺组不包无名 rowgroup，但行本身没退场）。
+    expect(screen.getByRole('grid', { name: '回收站清单' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '按时间正序' }))
+    expect(heads(container)).toHaveLength(0)
+    expect(visibleRows(container)).toEqual(['a', 'c', 'b'])
+    expect(screen.getByRole('button', { name: '全部折叠' })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: '按文件夹排序' }))
+    expect(heads(container)).toHaveLength(2)
+    expect(visibleRows(container)).toEqual(['c', 'a', 'b'])
   })
 
   // 那一排住面板体顶端、不住清单列里：它原先在滚动容器内，长清单滚到底会把开关滚走。
@@ -1903,8 +1937,102 @@ describe('归档档（平级分段）', () => {
     expect(toolbar.style.width).toBe('100%')
     expect(toolbar.style.paddingBottom).toBe('8px')
     const buttons = within(toolbar).getAllByRole('button')
-    expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(['全部折叠', '多选'])
+    expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(['按时间倒序', '全部折叠', '多选'])
     for (const button of buttons) expect(button.parentElement).toBe(toolbar)
+    // 多选态：排序钮随检索框一起退场（与回收站档同一口径），两颗开关留行尾。
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    expect(screen.queryByRole('button', { name: '按时间倒序' })).toBeNull()
+    expect(screen.getByRole('button', { name: '退出多选' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '全部折叠' })).toBeInTheDocument()
+  })
+
+  // 排序方式按档各记一份：切档不把另一档的方式带走，切回来仍记得自己那一份。
+  it('排序开关两档各记一份：归档切到按时间平铺后不画组头，回收站仍分组，切回归档仍是平铺', async () => {
+    const deps = makeArchiveDeps({
+      archiveList: vi.fn(async (): Promise<RemoteOutcome<ArchiveListWire>> => remoteOk({
+        available: true,
+        rows: [
+          archiveRow('a', { projectDir: '--A--', title: '甲最早', updatedAt: 100 }),
+          archiveRow('b', { projectDir: '--B--', title: '乙最新', updatedAt: 300 }),
+          archiveRow('c', { projectDir: '--A--', title: '甲中间', updatedAt: 200 }),
+        ],
+        totalBytes: 0, missingSizeCount: 0,
+      })),
+    })
+    const { container } = renderWide(deps)
+    await waitFor(() => { expect(rowCount(container, 'trash-row')).toBe(1) })
+    fireEvent.click(archiveTab())
+    await waitFor(() => { expect(rowCount(container, 'archive-row')).toBe(3) })
+
+    const archiveHeads = () => container.querySelectorAll('[data-dsh-session-delete="archive-group-head"]')
+    const archiveIds = () => [...container.querySelectorAll('[data-dsh-session-delete="archive-row"]')]
+      .map((row) => row.getAttribute('data-session-id'))
+    expect(archiveHeads()).toHaveLength(2)
+    expect(archiveIds()).toEqual(['c', 'a', 'b'])
+    expect(screen.getByRole('button', { name: '全部折叠' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: '按时间倒序' }))
+    expect(archiveHeads()).toHaveLength(0)
+    expect(archiveIds()).toEqual(['b', 'c', 'a'])
+    expect(screen.getByRole('button', { name: '按时间正序' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '全部折叠' })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: '按时间正序' }))
+    expect(archiveHeads()).toHaveLength(0)
+    expect(archiveIds()).toEqual(['a', 'c', 'b'])
+    expect(screen.getByRole('button', { name: '按文件夹排序' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '全部折叠' })).toBeDisabled()
+
+    // 回收站档仍有自己的组头与默认的按文件夹方式。
+    fireEvent.click(screen.getByRole('button', { name: '回收站' }))
+    await waitFor(() => { expect(rowCount(container, 'trash-row')).toBe(1) })
+    expect(container.querySelectorAll('[data-dsh-session-delete="trash-group-head"]')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '按时间倒序' })).toBeInTheDocument()
+
+    // 切回归档：它自己的时间正序方式还在。
+    fireEvent.click(archiveTab())
+    await waitFor(() => { expect(rowCount(container, 'archive-row')).toBe(3) })
+    expect(archiveHeads()).toHaveLength(0)
+    expect(archiveIds()).toEqual(['a', 'c', 'b'])
+    expect(screen.getByRole('button', { name: '按文件夹排序' })).toBeInTheDocument()
+  })
+
+  // ui-spec §3：两档各记各的方式，但**不跨面板挂载持久化**——重开面板两档都回到按文件夹。
+  it('排序方式不跨面板挂载持久化：重开面板两档都回到按文件夹', async () => {
+    const deps = makeArchiveDeps({
+      archiveList: vi.fn(async (): Promise<RemoteOutcome<ArchiveListWire>> => remoteOk({
+        available: true,
+        rows: [
+          archiveRow('a', { projectDir: '--A--', title: '甲最早', updatedAt: 100 }),
+          archiveRow('b', { projectDir: '--B--', title: '乙最新', updatedAt: 300 }),
+        ],
+        totalBytes: 0, missingSizeCount: 0,
+      })),
+    })
+    const groupHeads = (container: HTMLElement, attr: string) =>
+      container.querySelectorAll(`[data-dsh-session-delete="${attr}"]`).length
+
+    // 第一趟：两档各切一个非默认方式（回收站→按时间倒序，归档→按时间正序）。
+    const first = renderWide(deps)
+    await waitFor(() => { expect(rowCount(first.container, 'trash-row')).toBe(1) })
+    fireEvent.click(screen.getByRole('button', { name: '按时间倒序' }))
+    expect(screen.getByRole('button', { name: '按时间正序' })).toBeInTheDocument()
+    fireEvent.click(archiveTab())
+    await waitFor(() => { expect(rowCount(first.container, 'archive-row')).toBe(2) })
+    fireEvent.click(screen.getByRole('button', { name: '按时间倒序' }))
+    fireEvent.click(screen.getByRole('button', { name: '按时间正序' }))
+    expect(screen.getByRole('button', { name: '按文件夹排序' })).toBeInTheDocument()
+    first.unmount()
+
+    // 重开面板：两档都回默认的按文件夹（字形与文案都回第一步动作），组头回来了。
+    const second = renderWide(deps)
+    await waitFor(() => { expect(rowCount(second.container, 'trash-row')).toBe(1) })
+    expect(screen.getByRole('button', { name: '按时间倒序' })).toBeInTheDocument()
+    expect(groupHeads(second.container, 'trash-group-head')).toBeGreaterThan(0)
+    fireEvent.click(archiveTab())
+    await waitFor(() => { expect(rowCount(second.container, 'archive-row')).toBe(2) })
+    expect(screen.getByRole('button', { name: '按时间倒序' })).toBeInTheDocument()
+    expect(groupHeads(second.container, 'archive-group-head')).toBeGreaterThan(0)
   })
 
   // 2026-12-03 真机：归档档首次加载时「正在读归档…」上方出现一条被检索框撑满面板的工具行。

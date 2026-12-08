@@ -1,5 +1,5 @@
 /**
- * 本插件 UI 层要用的图标。除**五枚自绘字形**（恢复箭头、开盖垃圾桶、检索放大镜、多选两态）外逐条抄自
+ * 本插件 UI 层要用的图标。除**八枚自绘字形**（恢复箭头、开盖垃圾桶、检索放大镜、多选两态、排序三态）外逐条抄自
  * `@deepseek-ai/dsh-client-ui-primitives` 的明文产物（出处与改写规则见 `ui.css` 头注）。
  *
  * 只留本插件用到的：垃圾桶（常规与开盖）、警示、文件夹（开盖填充 / 闭盒描边）、**实心三角**（分组头悬停时的
@@ -9,7 +9,7 @@
  * 官方每个字形自带自己的格子：多数 16×16，`unarchive-outline` 是 20×20（官方默认 `size` 也跟着格子走），
  * 所以共用外框 `IconFrame` 的 `viewBox` 可覆盖，默认仍是 16×16。
  *
- * **五枚自绘字形**：
+ * **八枚自绘字形**：
  * - `IconRestoreOutlineRegular`（回收站行的「恢复」）：官方 `unarchive-outline` 说的是
  *   "从归档里放出来"，对"把删掉的会话放回去"不表意、轮廓又与归档动作的"箱子"太近，`refresh-outline`
  *   （顺时针圆箭头）读起来是"刷新"。归档档的「解除归档」则正用官方 `unarchive-outline`——宿主工作区行的
@@ -20,6 +20,9 @@
  *   按同一 16×16 / 1px 描边重画（叠层勾选框：前框 + 勾 + 右下一条叠层线，比单框更达意）。
  * - `IconMultiSelectExit`（「退出多选」）：同一份用户样张的「框 + 叉」，多选态检索框已退场，这枚叉不与
  *   清除 ✕ 同排出现。
+ * - `IconSortDescOutlineRegular` / `IconSortAscOutlineRegular` / `IconSortFolderOutlineRegular`（排序三态）：
+ *   官方集里没有排序字形，按同一 16×16 / 1px 描边自绘。三枚共用「三横线递减」，右下分别换下箭头 /
+ *   上箭头 / 小文件夹；字形跟当前排序方式（文件夹 / 时间倒序 / 时间正序）。
  *
  * 两条与官方实现的差异（都是减法，不是改写）：
  * - 只暴露 `size`：调用处只传 `size`，不摊开官方整个图标 API。
@@ -301,6 +304,53 @@ export function IconMultiSelectExit({ size }: IconProps): ReactElement {
       <rect x="2.5" y="2.5" width="11" height="11" rx="3" stroke="currentColor" />
       <path d="M5.6 5.6 10.4 10.4" stroke="currentColor" strokeLinecap="round" />
       <path d="M10.4 5.6 5.6 10.4" stroke="currentColor" strokeLinecap="round" />
+    </IconFrame>
+  )
+}
+
+/** 排序三态共用的三横线（递减）。 */
+function SortLines(): ReactElement {
+  return (
+    <>
+      <path d="M2 4H10.5" stroke="currentColor" strokeLinecap="round" />
+      <path d="M2 8H7.5" stroke="currentColor" strokeLinecap="round" />
+      <path d="M2 12H4.5" stroke="currentColor" strokeLinecap="round" />
+    </>
+  )
+}
+
+/** 时间倒序：**本插件自绘**的「三横线 + 下箭头」（16×16 / 1px）。 */
+export function IconSortDescOutlineRegular({ size }: IconProps): ReactElement {
+  return (
+    <IconFrame size={size}>
+      <SortLines />
+      <path d="M12 3.5V12.5" stroke="currentColor" strokeLinecap="round" />
+      <path d="M9.5 10L12 12.5L14.5 10" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />
+    </IconFrame>
+  )
+}
+
+/** 时间正序：**本插件自绘**的「三横线 + 上箭头」（16×16 / 1px）。 */
+export function IconSortAscOutlineRegular({ size }: IconProps): ReactElement {
+  return (
+    <IconFrame size={size}>
+      <SortLines />
+      <path d="M12 12.5V3.5" stroke="currentColor" strokeLinecap="round" />
+      <path d="M9.5 6L12 3.5L14.5 6" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />
+    </IconFrame>
+  )
+}
+
+/** 按文件夹：**本插件自绘**的「三横线 + 小文件夹」（16×16 / 1px）。 */
+export function IconSortFolderOutlineRegular({ size }: IconProps): ReactElement {
+  return (
+    <IconFrame size={size}>
+      <SortLines />
+      <path
+        d="M9.5 6.3H11.3L12.2 5.4H14.5V11.5H9.5V6.3Z"
+        stroke="currentColor"
+        strokeLinejoin="round"
+      />
     </IconFrame>
   )
 }

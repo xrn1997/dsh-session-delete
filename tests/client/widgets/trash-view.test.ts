@@ -3,7 +3,14 @@
 // 归档档同用这一层、换一套时间键（按 `updatedAt` 倒序、没有「未分组」）。
 import { describe, expect, it } from 'vitest'
 import { zhTranslate } from '../../../src/client/core/copy.js'
-import { UNGROUPED_PROJECT_DIR, groupByProject } from '../../../src/client/widgets/trash-view.js'
+import {
+  FLAT_GROUP_KEY,
+  UNGROUPED_PROJECT_DIR,
+  groupByProject,
+  groupByTime,
+  groupRows,
+  nextListSortMode,
+} from '../../../src/client/widgets/trash-view.js'
 import type { ArchiveRowWire } from '../../../src/shared/wire.js'
 import type { TrashEntryLike } from '../../../src/client/core/remote.js'
 
@@ -126,5 +133,50 @@ describe('groupByProject', () => {
     expect(groups.map((group) => group.projectDir)).toEqual(['--B--', '--A--'])
     expect(groups.every((group) => !group.ungrouped)).toBe(true)
     expect(groups[1]?.rows.map((r) => r.sessionId)).toEqual(['session-a2', 'session-a1'])
+  })
+})
+
+describe('平铺排序（groupByTime / groupRows / nextListSortMode）', () => {
+  it('全部条目收进唯一一组：默认时间倒序、可切正序；空清单不伪造一个空组', () => {
+    const rows = [
+      row('a', '--A--', 100),
+      row('b', '--B--', 300),
+      row('c', '--A--', 200),
+    ]
+    const keys = { timeOf: (entry: TrashEntryLike) => entry.deletedAt }
+    const desc = groupByTime(rows, keys)
+    const asc = groupByTime(rows, keys, 'asc')
+
+    expect(desc).toHaveLength(1)
+    expect(desc[0]?.projectDir).toBe(FLAT_GROUP_KEY)
+    expect(desc[0]?.flat).toBe(true)
+    expect(desc[0]?.rows.map((entry) => entry.id)).toEqual(['b', 'c', 'a'])
+    expect(asc[0]?.rows.map((entry) => entry.id)).toEqual(['a', 'c', 'b'])
+    expect(groupByTime([], keys)).toEqual([])
+  })
+
+  it('groupRows 只是三种方式的派发：folder 仍按工作区分组，两个 time-* 跨项目平铺', () => {
+    const rows = [
+      row('a', '--A--', 100),
+      row('b', '--B--', 300),
+      row('c', '--A--', 200),
+    ]
+    const folder = groupRows(rows, zhTranslate, trashKeys)
+    expect(folder.map((group) => group.projectDir)).toEqual(['--A--', '--B--'])
+    expect(folder.flatMap((group) => group.rows.map((entry) => entry.id))).toEqual(['c', 'a', 'b'])
+
+    const desc = groupRows(rows, zhTranslate, trashKeys, 'time-desc')
+    expect(desc.map((group) => group.projectDir)).toEqual([FLAT_GROUP_KEY])
+    expect(desc[0]?.rows.map((entry) => entry.id)).toEqual(['b', 'c', 'a'])
+
+    const asc = groupRows(rows, zhTranslate, trashKeys, 'time-asc')
+    expect(asc.map((group) => group.projectDir)).toEqual([FLAT_GROUP_KEY])
+    expect(asc[0]?.rows.map((entry) => entry.id)).toEqual(['a', 'c', 'b'])
+  })
+
+  it('排序开关的循环序：文件夹 → 时间倒序 → 时间正序 → 文件夹', () => {
+    expect(nextListSortMode('folder')).toBe('time-desc')
+    expect(nextListSortMode('time-desc')).toBe('time-asc')
+    expect(nextListSortMode('time-asc')).toBe('folder')
   })
 })

@@ -63,6 +63,10 @@ const ZH = {
   'list.group.ungrouped': '未分组',
   'list.group.collapseAll': '全部折叠',
   'list.group.expandAll': '全部展开',
+  // 检索框右侧那颗排序开关：字形跟当前方式，文案跟动作（与视图开关同一口径）。
+  'list.sort.byTimeDesc': '按时间倒序',
+  'list.sort.byTimeAsc': '按时间正序',
+  'list.sort.byFolder': '按文件夹排序',
   'list.divider.label': '调整左右分栏宽度',
   'list.select.group': '勾选「{project}」这 {count} 条会话',
 
@@ -462,6 +466,9 @@ const EN: Record<CopyKey, string> = {
   'list.group.ungrouped': 'Ungrouped',
   'list.group.collapseAll': 'Collapse all',
   'list.group.expandAll': 'Expand all',
+  'list.sort.byTimeDesc': 'Sort newest first',
+  'list.sort.byTimeAsc': 'Sort oldest first',
+  'list.sort.byFolder': 'Group by folder',
   'list.divider.label': 'Adjust the width of the list column',
   'list.select.group': 'Select all {count} sessions under “{project}”',
 

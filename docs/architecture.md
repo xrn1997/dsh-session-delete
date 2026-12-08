@@ -141,9 +141,9 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 槽位贡献与注册（含会话菜单例外）/ 错误边界包装 | `src/client/index.tsx` · `src/client/host/context-menu-actions.tsx` · `src/client/host/guard.tsx` · `src/client/ui/ErrorBoundary.tsx` |
 | 场景与八个现场 | `src/client/scene.ts` |
 | 跨槽位现场脚手架（值 store / latest-wins / `useLatest`） | `src/client/core/value-store.ts` |
-| 面板骨架与两档互斥 / 档的装配线 / 四格版面 / 两档视图 / 视图开关（图标语义与行尾） | `src/client/panel/trash-panel.tsx` · `src/client/panel/use-panel-tab.ts` · `src/client/panel/panel-tab.tsx` · `src/client/panel/trash-tab.tsx` · `src/client/panel/archive-pane.tsx` · `src/client/panel/view-switches.tsx` |
+| 面板骨架与两档互斥 / 档的装配线 / 四格版面 / 两档视图 / 视图开关与排序开关（图标语义；行尾 / 检索框右侧） | `src/client/panel/trash-panel.tsx` · `src/client/panel/use-panel-tab.ts` · `src/client/panel/panel-tab.tsx` · `src/client/panel/trash-tab.tsx` · `src/client/panel/archive-pane.tsx` · `src/client/panel/view-switches.tsx` |
 | 清单读生命周期 / 失效节奏 | `src/client/panel/use-panel-list-read.ts` · `src/client/core/use-gated-refresh.ts` |
-| 清单分组与组间顺序 | `src/client/widgets/trash-view.ts` 的 `groupByProject` |
+| 清单分组、平铺与组间顺序 | `src/client/widgets/trash-view.ts` 的 `groupByProject` / `groupByTime` / `groupRows` / `nextListSortMode` |
 | 失效通告台（回收站 / 归档各自的修订号） | `src/client/state/trash-store.ts` · `src/client/state/archive-store.ts` |
 | 两档控制器 | `src/client/panel/use-trash-panel-controller.ts` · `src/client/panel/use-archive-panel-controller.ts` |
 | 检索态（状态机 / 选中与预览状态机 / 检索框 / 结果视图 / 命中预览 / 高亮切片） | `src/client/search/use-search.ts` · `src/client/search/use-search-view.ts` · `src/client/search/search-box.tsx` · `src/client/search/search-results.tsx` · `src/client/search/search-preview.tsx` · `src/client/search/search-text.tsx` |

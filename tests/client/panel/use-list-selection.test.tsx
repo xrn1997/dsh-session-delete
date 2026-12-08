@@ -9,7 +9,12 @@
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { useListSelection } from '../../../src/client/panel/use-list-selection.js'
-import { groupByProject } from '../../../src/client/widgets/trash-view.js'
+import {
+  FLAT_GROUP_KEY,
+  groupByProject,
+  groupRows,
+  type ProjectGroup,
+} from '../../../src/client/widgets/trash-view.js'
 import { zhTranslate } from '../../../src/client/core/copy.js'
 import type { TrashEntryLike } from '../../../src/client/core/remote.js'
 
@@ -30,8 +35,7 @@ const idOf = (e: TrashEntryLike) => e.id
  *  组内按删除时间倒序（a2 在 a1 前）。 */
 const rows: TrashEntryLike[] = [row('a1', '--A--', 1), row('a2', '--A--', 3), row('b1', '--B--', 2)]
 
-function mount() {
-  const groups = groupByProject(rows, zhTranslate, trashKeys)
+function mount(groups: readonly ProjectGroup<TrashEntryLike>[] = groupByProject(rows, zhTranslate, trashKeys)) {
   return renderHook(() => useListSelection({ rows, groups, idOf }))
 }
 
@@ -102,6 +106,43 @@ describe('选择面 · 折叠', () => {
     act(() => { result.current.toggleAllGroups() })
     expect(result.current.allCollapsed).toBe(false)
     expect(result.current.ordered).toHaveLength(3)
+  })
+})
+
+describe('选择面 · 平铺组不参与折叠', () => {
+  /** 平铺（按时间倒序）：一条时间序 a2(3), b1(2), a1(1)，不分组。 */
+  const flatGroups = (): ProjectGroup<TrashEntryLike>[] => groupRows(rows, zhTranslate, trashKeys, 'time-desc')
+
+  it('平铺键就算被程序性收进折叠集也不作数：ordered 仍走平铺时间序（渲染与键盘行集不分叉）', () => {
+    const { result } = mount(flatGroups())
+    act(() => { result.current.toggleGroup(FLAT_GROUP_KEY) })
+    expect(result.current.isCollapsed(FLAT_GROUP_KEY)).toBe(false)
+    expect(result.current.ordered.map((entry) => entry.id)).toEqual(['a2', 'b1', 'a1'])
+  })
+
+  it('「全部折叠」不把平铺键收进折叠集（平铺没有组可折）', () => {
+    const { result } = mount(flatGroups())
+    act(() => { result.current.toggleAllGroups() })
+    expect(result.current.allCollapsed).toBe(false)
+    expect(result.current.ordered.map((entry) => entry.id)).toEqual(['a2', 'b1', 'a1'])
+  })
+
+  it('平铺下的范围勾选按平铺时间序整段勾（跨项目一条时间线）', () => {
+    const { result } = mount(flatGroups())
+    act(() => { result.current.enterSelect() })
+    act(() => { result.current.toggleCheck('a2') })
+    act(() => { result.current.rangeCheck('a1') })
+    expect(result.current.checkedIds).toEqual(['a2', 'b1', 'a1'])
+  })
+
+  it('平铺下 revealRow 照常把渲染窗口扩到覆盖目标行', () => {
+    const groups = flatGroups()
+    const group = groups[0]
+    if (group === undefined) throw new Error('平铺组应在场')
+    const { result } = renderHook(() => useListSelection({ rows, groups, idOf, pageSize: 2 }))
+    expect(result.current.visibleRowsOf(group).map((entry) => entry.id)).toEqual(['a2', 'b1'])
+    act(() => { result.current.revealRow('a1') })
+    expect(result.current.visibleRowsOf(group).map((entry) => entry.id)).toEqual(['a2', 'b1', 'a1'])
   })
 })
 

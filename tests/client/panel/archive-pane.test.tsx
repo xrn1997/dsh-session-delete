@@ -186,7 +186,7 @@ describe('ARCHIVE_TAB_ADAPTER', () => {
       { sessionId: 'a1', projectDir: '--A--', title: 'a1', updatedAt: 900, updatedAtSource: 'prompt', subagent: false, projectRank: 1 },
       { sessionId: 'b1', projectDir: '--B--', title: 'b1', updatedAt: 100, updatedAtSource: 'prompt', subagent: false, projectRank: 0 },
     ]
-    expect(ARCHIVE_TAB_ADAPTER.groupsOf(rows, zhTranslate).map((group) => group.projectDir))
+    expect(ARCHIVE_TAB_ADAPTER.groupsOf(rows, zhTranslate, 'folder').map((group) => group.projectDir))
       .toEqual(['--B--', '--A--'])
   })
 })

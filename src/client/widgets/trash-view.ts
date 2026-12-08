@@ -62,6 +62,8 @@ export interface ProjectGroup<R> {
   title: string
   /** 「未分组」组：只有回收站档有（工作区已不在账本里的条目）；归档档不传 `ungroupedOf` ⇒ 恒 false。 */
   ungrouped: boolean
+  /** 平铺组（按时间排序）：唯一的组，不画组头，折叠与组勾选都不适用。 */
+  flat?: boolean
   rows: readonly R[]
 }
 
@@ -69,9 +71,26 @@ export interface ProjectGroup<R> {
  *  （空 cwd 念「未记录项目」，两者不能撞键）。 */
 export const UNGROUPED_PROJECT_DIR = '__dsh-session-delete__ungrouped'
 
+/** 平铺组的键：按时间排序时只有一个组，但不能复用「未分组」的键——否则文件夹方式下折起那一组的
+ *  状态会跨方式生效，切到平铺就把整列收没了。 */
+export const FLAT_GROUP_KEY = '__dsh-session-delete__flat'
+
+/** 清单排序方式：按文件夹分组（默认），或按时间平铺（倒序 / 正序）。两档各记一份，随档位常驻。 */
+export type ListSortMode = 'folder' | 'time-desc' | 'time-asc'
+
+/** 排序开关的循环序：文件夹 → 时间倒序 → 时间正序 → 文件夹。 */
+export function nextListSortMode(mode: ListSortMode): ListSortMode {
+  return mode === 'folder' ? 'time-desc' : mode === 'time-desc' ? 'time-asc' : 'folder'
+}
+
+/** 「全部折叠」的置灰判据：只有按文件夹才有组头与折叠；两个按时间的平铺方式没有组可折叠。 */
+export function groupsCollapsible(mode: ListSortMode): boolean {
+  return mode === 'folder'
+}
+
 /** 分组键：回收站传移入回收站时间 + workspaceMissing⇒未分组；归档传 `updatedAt`、不传 `ungroupedOf`。 */
 export interface GroupKeys<R> {
-  /** 组**内**的排序时间键（trash: `deletedAt`；archive: `updatedAt`），按它倒序。 */
+  /** 时间键（trash: `deletedAt`；archive: `updatedAt`）：文件夹方式组内按它倒序，时间方式的方向另外给。 */
   timeOf: (row: R) => number
   projectDirOf: (row: R) => string
   /** 组**间**第一判据：宿主工作区显示顺序里的位置（0 起）；缺席 = 项目当前不在账本里。 */
@@ -119,6 +138,36 @@ export function groupByProject<R>(rows: readonly R[], t: Translate, keys: GroupK
       if (rankA !== rankB) return rankA - rankB
       return a.projectDir < b.projectDir ? -1 : a.projectDir > b.projectDir ? 1 : 0
     })
+}
+
+/** 按时间平铺：全部条目一条时间序（`direction` 倒序 / 正序），不分组、不画组头。
+ *  空清单仍交空数组（不伪造一个空组）。 */
+export function groupByTime<R>(
+  rows: readonly R[],
+  keys: Pick<GroupKeys<R>, 'timeOf'>,
+  direction: 'desc' | 'asc' = 'desc',
+): ProjectGroup<R>[] {
+  if (rows.length === 0) return []
+  const sign = direction === 'desc' ? -1 : 1
+  return [{
+    projectDir: FLAT_GROUP_KEY,
+    label: '',
+    title: '',
+    ungrouped: false,
+    flat: true,
+    rows: [...rows].sort((a, b) => sign * (keys.timeOf(a) - keys.timeOf(b))),
+  }]
+}
+
+/** 清单的组投影：`folder` 走工作区分组，两个 `time-*` 走全量时间平铺。两档 adapter 只交各自的分组键。 */
+export function groupRows<R>(
+  rows: readonly R[],
+  t: Translate,
+  keys: GroupKeys<R>,
+  mode: ListSortMode = 'folder',
+): ProjectGroup<R>[] {
+  if (mode === 'folder') return groupByProject(rows, t, keys)
+  return groupByTime(rows, keys, mode === 'time-asc' ? 'asc' : 'desc')
 }
 
 /** 归档行显示名：都空回落「未命名 · <短 id>」；清单行、详情标题与撤销提示共用这一条。 */

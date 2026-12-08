@@ -3,7 +3,7 @@
  * 意图预取 → 详情帧。装配只写一份，两档差异全由 {@link PanelTabAdapter} 表达；状态仍各一份
  * （两个 `usePanelTab` 实例互不读写，ADR-0060 决定第 4 条）；布局事实由面板算好交进来。
  */
-import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   type BusyGate,
 } from '../write/index.js'
@@ -18,7 +18,7 @@ import {
 } from '../detail/index.js'
 import { useRowFocus, type ListDom } from './session-list.js'
 import { useTrashNav, type TrashNav } from './trash-nav.js'
-import type { ProjectGroup } from '../widgets/trash-view.js'
+import { nextListSortMode, type ListSortMode, type ProjectGroup } from '../widgets/trash-view.js'
 import { useDelayedPrefetch, type DelayedPrefetch } from '../core/use-prefetch.js'
 import { useListSelection, type ListSelection } from './use-list-selection.js'
 
@@ -84,8 +84,12 @@ export interface PanelTabAdapter<Q, R, S, D extends RailDetailLike, C extends Pa
   readonly dom: ListDom
   readonly idOf: (row: R) => string
   readonly viewOf: (query: Q) => PanelTabListView<R>
-  /** 本档的分组键（回收站带「未分组」、归档不带）。 */
-  readonly groupsOf: (rows: readonly R[], t: Translate) => readonly ProjectGroup<R>[]
+  /** 本档的分组键（回收站带「未分组」、归档不带）。`mode` 由排序状态显式交进来，不设缺省。 */
+  readonly groupsOf: (
+    rows: readonly R[],
+    t: Translate,
+    mode: ListSortMode,
+  ) => readonly ProjectGroup<R>[]
   readonly useQuery: (ctx: PanelTabContext) => Q
   readonly useController: (ctx: PanelTabControllerContext<Q, R>) => C
   /** 「详情正画着哪一条」的行 id：回收站 = 选中 id；归档 = 选中优先、窄档回退光标。 */
@@ -124,6 +128,9 @@ export interface PanelTab<Q, R, S, D extends RailDetailLike, C extends PanelTabC
   readonly detailMounted: boolean
   /** 清单的活动行（行底色 / `aria-activedescendant` / 键盘落点读它）。 */
   readonly activeId: string | null
+  /** 清单排序方式：按文件夹分组（默认）/ 按时间倒序 / 按时间正序。两档各一份，切档不丢。 */
+  readonly sortMode: ListSortMode
+  readonly cycleSortMode: () => void
 }
 
 export function usePanelTab<Q, R, S, D extends RailDetailLike, C extends PanelTabController<R, S, D>>(
@@ -133,7 +140,13 @@ export function usePanelTab<Q, R, S, D extends RailDetailLike, C extends PanelTa
   const query = adapter.useQuery(ctx)
   const view = adapter.viewOf(query)
   const rows = view.rows
-  const groups = useMemo(() => adapter.groupsOf(rows ?? [], ctx.t), [adapter, rows, ctx.t])
+  /** 排序方式是**视图偏好**，不是面板壳的跨档状态：两台装配线各持一份，切档往返仍记得自己那一份。 */
+  const [sortMode, setSortMode] = useState<ListSortMode>('folder')
+  const groups = useMemo(
+    () => adapter.groupsOf(rows ?? [], ctx.t, sortMode),
+    [adapter, rows, ctx.t, sortMode],
+  )
+  const cycleSortMode = useCallback((): void => { setSortMode(nextListSortMode) }, [])
 
   /** 选择面（多选/折叠/勾选）：两档各一台实例，读同一份实现。 */
   const selection = useListSelection({ rows, groups, idOf: adapter.idOf })
@@ -208,6 +221,8 @@ export function usePanelTab<Q, R, S, D extends RailDetailLike, C extends PanelTa
     split,
     detailMounted,
     activeId,
+    sortMode,
+    cycleSortMode,
   }
 }
 

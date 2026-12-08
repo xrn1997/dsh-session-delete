@@ -111,6 +111,11 @@ _Avoid_: 标签页 / tab（宿主 tab 是导航控件）。
 原工作区已从宿主账本删掉的条目归入的组；永远沉底。与空 cwd 的「未记录项目」不是同一件事。
 _唯一实现_: `src/client/widgets/trash-view.ts` 的 `UNGROUPED_PROJECT_DIR` / `groupByProject`。
 
+**清单排序（list sort）**:
+清单的三种呈现：按文件夹分组（默认；组间工作区顺序、组内时间倒序）与按时间平铺（倒序 / 正序，全部条目一条时间序，不画组头）。两档各记一份，不跨面板挂载持久化。
+_唯一实现_: `src/client/widgets/trash-view.ts` 的 `groupRows` / `groupByTime` / `nextListSortMode`；排序状态与切换住 `src/client/panel/use-panel-tab.ts` 的 `usePanelTab`。
+_Avoid_: 排序（太泛；本仓说的是清单的三种呈现方式）。
+
 **工作区顺序（workspace order）**:
 宿主 `workspaceRegistry` 里工作区的**持久显示顺序**（新工作区前插，重排只经显式动作）；回收站与归档清单把它当**组间**顺序，组内仍按事件时间。
 _唯一实现_: `src/ports/host-port.ts` 的 `projectOrder`；行上的序位由 `src/api/project-ranks.ts` 的 `projectRankTableOf` 派生，消费判据住 `src/client/widgets/trash-view.ts` 的 `groupByProject`。

@@ -18,7 +18,12 @@ import type { TrashDetailLike } from '../core/remote.js'
 import type { TrashEntryLike } from '../core/remote.js'
 import { rowsOf, useTrashQuery, type TrashQuery } from './use-trash-query.js'
 import { useTrashPanelController, type TrashPanelController } from './use-trash-panel-controller.js'
-import { BULK_DANGER, groupByProject } from '../widgets/trash-view.js'
+import {
+  BULK_DANGER,
+  groupRows,
+  groupsCollapsible,
+  type GroupKeys,
+} from '../widgets/trash-view.js'
 import { ListEmpty, ListLoading, ListNotice, SessionList, type ListDom, type SessionRowView } from './session-list.js'
 import {
   usePanelTab,
@@ -28,7 +33,7 @@ import {
   type PanelTabControllerContext,
 } from './use-panel-tab.js'
 import { PanelTabFrame, toolbarVisible, type PanelTabFrameLayout } from './panel-tab.js'
-import { ViewSwitches } from './view-switches.js'
+import { SortSwitch, ViewSwitches } from './view-switches.js'
 import {
   SearchBox,
   SearchPreview,
@@ -53,6 +58,15 @@ const TRASH_LIST_DOM: ListDom = { kind: 'trash', idAttr: 'data-entry-id' }
 const TAB_SCOPE = 'trash' as const
 
 const entryIdOf = (entry: TrashEntryWire): string => entry.id
+
+/** 回收站档的分组键：组内删除时间倒序、组间工作区序位、工作区已删的归「未分组」。两种排序方式共用。 */
+const TRASH_GROUP_KEYS: GroupKeys<TrashEntryLike> = {
+  timeOf: (entry) => entry.deletedAt,
+  projectDirOf: (entry) => entry.projectDir,
+  rankOf: (entry) => entry.projectRank,
+  // 原工作区已被删掉的条目直接归入「未分组」组（沉底）；行上不再挂一句提示。
+  ungroupedOf: (entry) => entry.workspaceMissing === true,
+}
 
 /** 行那句「3小时前移入回收站」：整句模板住字典（两种语言各钉语序），单位词走 `unitWord` / `relativeTime`；
  *  `now` 桶不套模板。 */
@@ -87,13 +101,7 @@ export const TRASH_TAB_ADAPTER: PanelTabAdapter<
   dom: TRASH_LIST_DOM,
   idOf: entryIdOf,
   viewOf: (query) => ({ rows: rowsOf(query.list), refreshing: query.refreshing }),
-  groupsOf: (rows, t) => groupByProject(rows, t, {
-    timeOf: (entry) => entry.deletedAt,
-    projectDirOf: (entry) => entry.projectDir,
-    rankOf: (entry) => entry.projectRank,
-    // 原工作区已被删掉的条目直接归入「未分组」组（沉底）；行上不再挂一句提示。
-    ungroupedOf: (entry) => entry.workspaceMissing === true,
-  }),
+  groupsOf: (rows, t, mode) => groupRows(rows, t, TRASH_GROUP_KEYS, mode),
   useQuery: useTrashTabQuery,
   useController: useTrashTabController,
   activeRowId: (controller) => controller.selectedId,
@@ -475,10 +483,15 @@ export function TrashTabView({
   const toolbar = (
     <>
       {searchBox}
+      {/* 排序方式：紧挨检索框右侧，两档共用一颗；多选态随检索框一起退场。 */}
+      {selection.selectMode
+        ? null
+        : <SortSwitch mode={tab.sortMode} onCycle={tab.cycleSortMode} t={t} />}
       <ViewSwitches
         allCollapsed={selection.allCollapsed}
         selectMode={selection.selectMode}
-        collapseDisabled={!hasEntries}
+        // 平铺方式没有组可折叠：那颗开关置灰（理由同例外帧的禁用态，不住 tooltip）。判据住 `groupsCollapsible`。
+        collapseDisabled={!hasEntries || !groupsCollapsible(tab.sortMode)}
         // 多选态永远留出口：清单被清空或读失败后 `hasEntries` 为假，退出按钮仍要能点。
         selectDisabled={!hasEntries && !selection.selectMode}
         onToggleAll={() => { selection.toggleAllGroups() }}

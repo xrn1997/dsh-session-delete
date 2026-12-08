@@ -1,10 +1,10 @@
 /**
- * 清单的分组列（回收站/归档共用，各交一份行视图）：grid 容器与 ARIA、组头、行壳与三格、非就绪的三张卡。
+ * 清单的分组 / 平铺列（回收站/归档共用，各交一份行视图）：grid 容器与 ARIA、组头、行壳与三格、非就绪的三张卡。
  *
  * 只有真有行才挂 grid 与它的 aria（ADR-0028）：失败/加载/空是一块普通内容；`aria-busy` 在容器上（刷新不是第四态，ADR-0048）。
  * 底色（详情正画这一条）与 `aria-selected`（勾选集）是两套判据，互不冒充；行 id 在这侧编码，原始身份留 `dom.idAttr`。
  */
-import { useCallback, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { Fragment, useCallback, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { CARD, ROW, ROW_SELECTED, type ProjectGroup } from '../widgets/trash-view.js'
 import type { ListSelection } from './use-list-selection.js'
 import type { TrashNav } from './trash-nav.js'
@@ -154,9 +154,118 @@ export function SessionList<R>({
       {notice}
       {gridActive
         ? groups.map((group) => {
+          // 平铺组没有组头，折叠与组勾选都不适用：行直接挂在 grid 下。
+          const flat = group.flat === true
+          // 「折没折」只问选择面（平铺组恒不折，判据住 `use-list-selection.ts`）：这里不再抄一遍 flat 判断。
           const collapsed = selection.isCollapsed(group.projectDir)
           const visibleRows = collapsed ? [] : selection.visibleRowsOf(group)
           const remaining = group.rows.length - visibleRows.length
+          const rowsNode = collapsed ? null : visibleRows.map((row) => {
+            const view = rowOf(row)
+            const checked = selection.checked.has(view.id)
+            const selected = view.id === activeId
+            // Shift 只在 click 上有、onChange 带不出来 ⇒ click 记一笔、change 分派。
+            // map 里不能用 hook，用每行一个闭包标志（与 BatchPickCheckbox 的 ref 同一判据）。
+            let rowShift = false
+            return (
+              <div
+                key={view.id}
+                id={domIdOf(view.id)}
+                role="row"
+                aria-selected={selection.selectMode ? checked : selected}
+                tabIndex={view.id === nav.tabStopId ? 0 : -1}
+                data-dsh-session-delete={`${dom.kind}-row`}
+                className="sd-session-row"
+                {...{ [dom.idAttr]: view.id }}
+                style={selected ? ROW_SELECTED : ROW}
+                {...intentPrefetchHandlers(prefetch, row)}
+                onMouseDown={(event) => {
+                  // 浏览器原生 Shift+点选字发生在 mousedown；多选态拦住它以免拉出大面积文字选中。
+                  if (selection.selectMode && event.shiftKey) event.preventDefault()
+                }}
+                onClick={(event) => {
+                  // 多选态下点行是「勾上/取消这一条」，不再切详情（`docs/ui-spec.md` §2 ④）。
+                  // Shift+点 = 范围勾选（锚点→本行整段）。
+                  if (selection.selectMode) {
+                    if (event.shiftKey) {
+                      selection.rangeCheck(view.id)
+                      return
+                    }
+                    selection.toggleCheck(view.id)
+                    return
+                  }
+                  view.onSelect()
+                }}
+              >
+                {selection.selectMode ? (
+                  <div role="gridcell" style={CHECK_CELL}>
+                    <Checkbox
+                      checked={checked}
+                      label={view.checkLabel}
+                      onClick={(event) => { rowShift = event.shiftKey }}
+                      onChange={() => {
+                        if (rowShift) {
+                          rowShift = false
+                          selection.rangeCheck(view.id)
+                          return
+                        }
+                        selection.toggleCheck(view.id)
+                      }}
+                    />
+                  </div>
+                ) : null}
+                <div role="gridcell" style={ROW_CELL}>
+                  <div style={ROW_TITLE} title={view.titleTip ?? undefined}>{view.title}</div>
+                  <div style={ROW_META} title={view.metaTip}>{view.meta}</div>
+                  {/* 动作与原因同一行（docs/ui-spec.md「失败落点」）：失败只坏这一行，不冻结清单。 */}
+                  {view.failure === null ? null : (
+                    <div role="status" style={ROW_FAILURE}>
+                      <span style={{ display: 'inline-flex', flex: 'none' }} aria-hidden="true">
+                        <IconWarningOutlineRegular size={13} />
+                      </span>
+                      <span>{view.failure}</span>
+                    </div>
+                  )}
+                </div>
+                {/* 动作住右侧自己的格子：常驻低强调，悬停/聚焦/选中提亮，窄档常亮；多选态整排退场。 */}
+                {selection.selectMode ? null : (
+                  <div role="gridcell" style={ACTION_CELL}>
+                    {view.actions}
+                  </div>
+                )}
+              </div>
+            )
+          })
+          const moreNode = !collapsed && remaining > 0 ? (
+            <div
+              role="row"
+              data-dsh-session-delete={`${dom.kind}-group-more`}
+              style={{ display: 'flex', alignItems: 'center', padding: '4px 8px 2px' }}
+            >
+              <div role="gridcell" aria-colspan={COLUMN_COUNT} style={{ display: 'flex', alignItems: 'center' }}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => { selection.showMoreInGroup(group.projectDir) }}
+                >
+                  {t('list.group.showMore', {
+                    shown: visibleRows.length,
+                    total: group.rows.length,
+                    remaining,
+                  })}
+                </Button>
+              </div>
+            </div>
+          ) : null
+          if (flat) {
+            // 不包无名 `rowgroup`：平铺组本来就不是一个工作区，行与「显示更多」直接是 grid 的 row。
+            return (
+              <Fragment key={group.projectDir}>
+                {rowsNode}
+                {moreNode}
+              </Fragment>
+            )
+          }
           return (
             <section
               key={group.projectDir}
@@ -208,104 +317,8 @@ export function SessionList<R>({
                   </button>
                 </div>
               </div>
-
-              {collapsed ? null : visibleRows.map((row) => {
-                const view = rowOf(row)
-                const checked = selection.checked.has(view.id)
-                const selected = view.id === activeId
-                // Shift 只在 click 上有、onChange 带不出来 ⇒ click 记一笔、change 分派。
-                // map 里不能用 hook，用每行一个闭包标志（与 BatchPickCheckbox 的 ref 同一判据）。
-                let rowShift = false
-                return (
-                  <div
-                    key={view.id}
-                    id={domIdOf(view.id)}
-                    role="row"
-                    aria-selected={selection.selectMode ? checked : selected}
-                    tabIndex={view.id === nav.tabStopId ? 0 : -1}
-                    data-dsh-session-delete={`${dom.kind}-row`}
-                    className="sd-session-row"
-                    {...{ [dom.idAttr]: view.id }}
-                    style={selected ? ROW_SELECTED : ROW}
-                    {...intentPrefetchHandlers(prefetch, row)}
-                    onMouseDown={(event) => {
-                      // 浏览器原生 Shift+点选字发生在 mousedown；多选态拦住它以免拉出大面积文字选中。
-                      if (selection.selectMode && event.shiftKey) event.preventDefault()
-                    }}
-                    onClick={(event) => {
-                      // 多选态下点行是「勾上/取消这一条」，不再切详情（`docs/ui-spec.md` §2 ④）。
-                      // Shift+点 = 范围勾选（锚点→本行整段）。
-                      if (selection.selectMode) {
-                        if (event.shiftKey) {
-                          selection.rangeCheck(view.id)
-                          return
-                        }
-                        selection.toggleCheck(view.id)
-                        return
-                      }
-                      view.onSelect()
-                    }}
-                  >
-                    {selection.selectMode ? (
-                      <div role="gridcell" style={CHECK_CELL}>
-                        <Checkbox
-                          checked={checked}
-                          label={view.checkLabel}
-                          onClick={(event) => { rowShift = event.shiftKey }}
-                          onChange={() => {
-                            if (rowShift) {
-                              rowShift = false
-                              selection.rangeCheck(view.id)
-                              return
-                            }
-                            selection.toggleCheck(view.id)
-                          }}
-                        />
-                      </div>
-                    ) : null}
-                    <div role="gridcell" style={ROW_CELL}>
-                      <div style={ROW_TITLE} title={view.titleTip ?? undefined}>{view.title}</div>
-                      <div style={ROW_META} title={view.metaTip}>{view.meta}</div>
-                      {/* 动作与原因同一行（docs/ui-spec.md「失败落点」）：失败只坏这一行，不冻结清单。 */}
-                      {view.failure === null ? null : (
-                        <div role="status" style={ROW_FAILURE}>
-                          <span style={{ display: 'inline-flex', flex: 'none' }} aria-hidden="true">
-                            <IconWarningOutlineRegular size={13} />
-                          </span>
-                          <span>{view.failure}</span>
-                        </div>
-                      )}
-                    </div>
-                    {/* 动作住右侧自己的格子：常驻低强调，悬停/聚焦/选中提亮，窄档常亮；多选态整排退场。 */}
-                    {selection.selectMode ? null : (
-                      <div role="gridcell" style={ACTION_CELL}>
-                        {view.actions}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-              {!collapsed && remaining > 0 ? (
-                <div
-                  role="row"
-                  data-dsh-session-delete={`${dom.kind}-group-more`}
-                  style={{ display: 'flex', alignItems: 'center', padding: '4px 8px 2px' }}
-                >
-                  <div role="gridcell" aria-colspan={COLUMN_COUNT} style={{ display: 'flex', alignItems: 'center' }}>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => { selection.showMoreInGroup(group.projectDir) }}
-                    >
-                      {t('list.group.showMore', {
-                        shown: visibleRows.length,
-                        total: group.rows.length,
-                        remaining,
-                      })}
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
+              {rowsNode}
+              {moreNode}
             </section>
           )
         })

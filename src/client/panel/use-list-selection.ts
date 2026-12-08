@@ -10,6 +10,10 @@ import type { ProjectGroup } from '../widgets/trash-view.js'
 /** 单个项目组默认每批渲染的条数：避免上千行归档会话一次性挂入 DOM 拖慢界面。 */
 export const GROUP_PAGE_SIZE = 100
 
+/** 平铺组没有组头 ⇒ 没有可折叠的东西：折叠、组勾选与「全部折叠」都不适用它（`flat` 的定义住
+ *  `widgets/trash-view.ts` 的 `ProjectGroup`）。 */
+const collapsibleGroup = <R,>(group: ProjectGroup<R>): boolean => group.flat !== true
+
 export interface ListSelection<R> {
   /** 多选模式：入口在工具排（「多选」/「退出多选」），模式内点行说的是"勾/取消"。 */
   readonly selectMode: boolean
@@ -23,6 +27,7 @@ export interface ListSelection<R> {
   readonly allCollapsed: boolean
   /** 方法一律写成**属性声明**：面板会把它们摘下来传给导航/行组件，实现体也都不读 `this`——方法简写会被
    *  `unbound-method` 误报。 */
+  /** 这个组折没折（平铺组恒 false：折叠集里就算混进平铺键也不作数）。 */
   isCollapsed: (projectDir: string) => boolean
   /** 返回该组当前可见窗口内应渲染的行切片；分组未折叠但超出窗口时按每批页宽增量展开。 */
   visibleRowsOf: (group: ProjectGroup<R>) => readonly R[]
@@ -89,8 +94,14 @@ export function useListSelection<R>({
   )
   const checkedIds = useMemo(() => checkedRows.map(keyOf), [checkedRows, keyOf])
 
-  const isCollapsed = (projectDir: string): boolean => collapsedGroups.has(projectDir)
-  const allCollapsed = groups.length > 0 && groups.every((group) => isCollapsed(group.projectDir))
+  /** 「折没折」的唯一判据：渲染、键盘行集与「全部折叠」读同一份，别在调用侧再抄一遍 `flat` 判断。 */
+  const collapsedOf = useCallback(
+    (group: ProjectGroup<R>): boolean => collapsibleGroup(group) && collapsedGroups.has(group.projectDir),
+    [collapsedGroups],
+  )
+  const isCollapsed = (projectDir: string): boolean =>
+    groups.some((group) => group.projectDir === projectDir && collapsedOf(group))
+  const allCollapsed = groups.length > 0 && groups.every((group) => collapsedOf(group))
 
   const visibleRowsOf = useCallback((group: ProjectGroup<R>): readonly R[] => {
     const limit = groupLimits.get(group.projectDir) ?? pageSize
@@ -130,8 +141,8 @@ export function useListSelection<R>({
   }, [groups, keyOf, pageSize])
 
   const ordered = useMemo(
-    () => groups.filter((group) => !collapsedGroups.has(group.projectDir)).flatMap((group) => visibleRowsOf(group)),
-    [groups, collapsedGroups, visibleRowsOf],
+    () => groups.filter((group) => !collapsedOf(group)).flatMap((group) => visibleRowsOf(group)),
+    [groups, collapsedOf, visibleRowsOf],
   )
 
   const groupFullyChecked = (group: { rows: readonly R[] }): boolean =>
@@ -177,7 +188,7 @@ export function useListSelection<R>({
       })
     },
     toggleAllGroups: () => {
-      setCollapsedGroups(allCollapsed ? new Set() : new Set(groups.map((group) => group.projectDir)))
+      setCollapsedGroups(allCollapsed ? new Set() : new Set(groups.filter(collapsibleGroup).map((group) => group.projectDir)))
     },
     toggleCheck: (id) => {
       flipCheck(id)
