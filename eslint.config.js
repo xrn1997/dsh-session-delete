@@ -29,6 +29,7 @@ export default tseslint.config(
     // 规则加载阶段直接崩，`pnpm gates` 红；.worktrees/ 则会把整棵第二工作树当源码扫。
     '.superpowers/**',
     '.task-scratch/**',
+    '.seed-scratch/**',
     '.worktrees/**',
     '.dsh-vision-toolkit/**',
   ] },
