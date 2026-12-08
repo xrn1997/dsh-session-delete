@@ -1,6 +1,9 @@
 /**
  * 按条件筛选预览（`POST /filter-preview`）：支持 ID 前缀、标题关键字与来源范围（未归属工作区 / 已归档），
- * 优先走单趟内存缓存（`cachedSessionRows(undefined)`），无缓存旧宿主按候选集回退，只读不写任何字节。
+ * 优先走单趟内存缓存（`cachedSessionRows(undefined)`），无缓存旧宿主按候选集回退。
+ *
+ * 写面只有一处、且是宿主派生数据：标题筛选对冷行先补暖（`coldSnapshot` 折一次并**尽力**回写宿主投影缓存，
+ * ADR-0086），本插件不写清册、不写会话本体；前缀 / 来源维度完全不碰这条路。
  */
 import type { CoreDeps } from '../deps.js'
 import { sessionIdShapes } from '../domain/closure.js'
@@ -13,8 +16,16 @@ import type {
   FilterPreviewItemWire,
   FilterPreviewWire,
 } from '../shared/wire.js'
-import { activityOf, cachedRowOf, projectSessionRows } from '../trash/session-rows.js'
+import {
+  activityOf,
+  cachedRowOf,
+  coldFillProjectionRows,
+  projectSessionRows,
+  type RowTarget,
+  type SessionRowFact,
+} from '../trash/session-rows.js'
 import { parseIdPrefixes } from '../shared/id-prefix.js'
+import { isColdRow } from '../shared/wire.js'
 
 /** 确认框内最多回传的预览样本条数；统计与 `sessionIds` 仍覆盖全量命中。 */
 export const FILTER_PREVIEW_LIMIT = 100
@@ -60,6 +71,73 @@ function matchesScopeAndPrefix(
   return true
 }
 
+/** 旧宿主回退路的行合并：逐行面折出的标题覆盖行上的值，但**空标题不抹掉行上已有的**——冷行可以带
+ *  predecessor 标题（`cachedPredecessorTitle` 的回退值），把它抹成「未命名」是信息损失。 */
+function mergeFacts(rows: readonly CachedSessionRow[], facts: readonly SessionRowFact[]): readonly CachedSessionRow[] {
+  const byId = new Map(facts.map((fact) => [fact.sessionId, fact]))
+  return rows.map((row) => {
+    const fact = byId.get(row.sessionId)
+    return fact === undefined
+      ? row
+      : {
+        ...row,
+        title: fact.title === '' ? row.title : fact.title,
+        ...(fact.label === undefined ? {} : { label: fact.label }),
+      }
+  })
+}
+
+/** 冷行的逐行读目标：`createdAt` 是「读不到提问时间时回落什么」，`wantsLabel` 决定要不要读 label。 */
+function coldTargetsOf(rows: readonly CachedSessionRow[]): readonly RowTarget[] {
+  return rows.map((row) => ({
+    sessionId: row.sessionId,
+    ...(row.createdAt === undefined ? {} : { createdAt: row.createdAt }),
+    wantsLabel: row.subagent,
+  }))
+}
+
+/** 三段落面：补暖面在场 ⇒ 合并折出的标题 / label；整批缺席（旧宿主）⇒ 今日的逐行面；单行失败 ⇒
+ *  **只对失败那批**走一次 `projectSessionRows` 批面回退（标题一次批读、只为子会话补 label），不逐行调宿主、
+ *  不失败整档。折出空标题时不抹掉行上已有的标题（predecessor 标题也是信息）。 */
+async function warmColdRows(
+  deps: CoreDeps,
+  rows: readonly CachedSessionRow[],
+  cold: readonly CachedSessionRow[],
+): Promise<readonly CachedSessionRow[]> {
+  const batch = await coldFillProjectionRows(deps, cold.map((row) => row.sessionId))
+  if (batch.unavailable) {
+    return mergeFacts(rows, await projectSessionRows(deps, coldTargetsOf(cold), { sizeFailure: 'absent' }))
+  }
+  // 失败行仍要 label：子会话的显示名是 label 优先，只回标题会让按 label 关键字的筛选漏掉它们。
+  const failedIds = new Set(batch.failedIds)
+  const failed = cold.filter((row) => failedIds.has(row.sessionId))
+  const byFallback = new Map<string, SessionRowFact>(
+    failed.length === 0
+      ? []
+      : (await projectSessionRows(deps, coldTargetsOf(failed), { sizeFailure: 'absent' }))
+        .map((fact): [string, SessionRowFact] => [fact.sessionId, fact]),
+  )
+  const coldIds = new Set(cold.map((row) => row.sessionId))
+  return rows.map((row) => {
+    if (!coldIds.has(row.sessionId)) return row
+    const filled = batch.values.get(row.sessionId)
+    if (filled !== undefined) {
+      return {
+        ...row,
+        title: filled.title === '' ? row.title : filled.title,
+        ...(filled.label === undefined ? {} : { label: filled.label }),
+      }
+    }
+    const fact = byFallback.get(row.sessionId)
+    if (fact === undefined) return row
+    return {
+      ...row,
+      title: fact.title === '' ? row.title : fact.title,
+      ...(fact.label === undefined ? {} : { label: fact.label }),
+    }
+  })
+}
+
 /** 执行一次纯读筛选预览，返回完整待处理 id 列表、聚合读数与前 `FILTER_PREVIEW_LIMIT` 条预览样本。 */
 export async function runFilterPreview(
   deps: CoreDeps,
@@ -78,23 +156,12 @@ export async function runFilterPreview(
   let sourceRows: readonly CachedSessionRow[]
   if (cached.status === 'ready') {
     sourceRows = cached.rows
-    // 冷缓存行的标题是空串；标题筛选不能把「没缓存标题」当成「没有这个标题」。只对这一批补读标题，不动前缀/范围快路径。
+    // 冷判据只认服务端派生的 `cold` 格（`isColdRow`），不按「空标题」猜——暖而空标题的行会被每次重读；
+    // 旧宿主整支走 `cache-missing` 回退。标题筛选不能把「没缓存标题」当成「没有这个标题」。
+    // 暖行一次都不付钱；前缀 / 来源维度完全不走这里。
     if (request.titleQuery !== undefined) {
-      const cold = sourceRows.filter((row) => row.title === '')
-      if (cold.length > 0) {
-        const facts = await projectSessionRows(deps, cold.map((row) => ({
-          sessionId: row.sessionId,
-          ...(row.createdAt === undefined ? {} : { createdAt: row.createdAt }),
-          wantsLabel: row.subagent,
-        })), { sizeFailure: 'absent' })
-        const byId = new Map(facts.map((fact) => [fact.sessionId, fact]))
-        sourceRows = sourceRows.map((row) => {
-          const fact = byId.get(row.sessionId)
-          return fact === undefined
-            ? row
-            : { ...row, title: fact.title, ...(fact.label === undefined ? {} : { label: fact.label }) }
-        })
-      }
+      const cold = sourceRows.filter(isColdRow)
+      if (cold.length > 0) sourceRows = await warmColdRows(deps, sourceRows, cold)
     }
   } else {
     const corpus = await deps.host.listSessions()

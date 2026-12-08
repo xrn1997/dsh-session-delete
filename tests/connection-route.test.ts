@@ -48,7 +48,6 @@ describe('connection exact Fetch 路由 · 注册', () => {
     const { deps } = createFakeDeps()
     const harness = makeService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(deps))
-    expect(harness.routes.size).toBe(20)
     const expected: Array<[string, 'GET' | 'POST']> = [
       ['/list', 'GET'],
       ['/ping', 'GET'],
@@ -70,7 +69,11 @@ describe('connection exact Fetch 路由 · 注册', () => {
       ['/search-preview', 'POST'],
       ['/archive-search-preview', 'POST'],
       ['/filter-preview', 'POST'],
+      ['/row-titles', 'POST'],
+      ['/projection-warm', 'POST'],
     ]
+    // 计数拿手写清单当独立事实（注册循环本身就从 `ROUTES` 派生，拿它比等于自证）。
+    expect(harness.routes.size).toBe(expected.length)
     for (const [segment, method] of expected) {
       const route = routeAt(harness, segment)
       expect(route.methods).toEqual([method])

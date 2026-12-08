@@ -24,7 +24,8 @@ import {
   type DetailJump,
 } from '../detail/index.js'
 import type { ArchiveQuery } from './use-archive-query.js'
-import { archiveRowsOf, useArchiveQuery } from './use-archive-query.js'
+import { useArchiveQuery } from './use-archive-query.js'
+import { useArchiveFill } from './use-archive-fill.js'
 import type { ListSelection } from './use-list-selection.js'
 import { useArchivePanelController, type ArchivePanelController } from './use-archive-panel-controller.js'
 import type { TrashNav } from './trash-nav.js'
@@ -336,7 +337,8 @@ export const ARCHIVE_TAB_ADAPTER: PanelTabAdapter<
 > = {
   dom: ARCHIVE_LIST_DOM,
   idOf: archiveRowIdOf,
-  viewOf: (query) => ({ rows: archiveRowsOf(query.list), refreshing: query.refreshing }),
+  // 行派生只住 `useArchiveQuery`（补丁在那里合一次）：视图与控制器读同一份，别在这里重算第二遍。
+  viewOf: (query) => ({ rows: query.rows, refreshing: query.refreshing }),
   groupsOf: (rows, t, mode) => groupRows(rows, t, ARCHIVE_GROUP_KEYS, mode),
   useQuery: useArchiveTabQuery,
   useController: useArchiveTabController,
@@ -382,7 +384,9 @@ export function ArchiveTabView({
 }: ArchiveTabViewProps) {
   const { query, selection, controller, groups } = tab
   const listRows = query.list.status === 'ready' ? query.list.rows : null
-  const archiveRows = useMemo(() => listRows ?? [], [listRows])
+  // 行索引吃合并过补丁的那一份（检索结果标题 / 撤销提示都要看到补读回来的名字）；但 `listVersion` 与
+  // `listReady` 仍认 `listRows`——补丁每次落地都换 `query.rows` 的身份，拿它当「清单换版」会重跑检索。
+  const archiveRows = useMemo(() => tab.rows ?? [], [tab.rows])
   const search = useSearch({
     search: deps.search,
     scope: TAB_SCOPE,
@@ -661,5 +665,15 @@ export function ArchiveTabView({
 }
 
 export function useArchiveTab(ctx: PanelTabContext): ArchivePanelTab {
-  return usePanelTab(ARCHIVE_TAB_ADAPTER, ctx)
+  const tab = usePanelTab(ARCHIVE_TAB_ADAPTER, ctx)
+  // 窗口补读挂在档装配之后：它要用 `selection.ordered`（真正渲染出来的那批行），又要把补丁写回查询，
+  // 让下一次分组拿到的就是带新标题的行对象。
+  useArchiveFill({
+    deps: ctx.deps,
+    active: ctx.active,
+    rows: tab.selection.ordered,
+    titles: tab.query.titles,
+    mergeTitles: tab.query.setTitles,
+  })
+  return tab
 }

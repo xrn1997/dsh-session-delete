@@ -88,6 +88,7 @@
 | `0083` | 批量写路径的语料读为什么收成批级一次：delete 的 `batchSessionSnapshot` 同趟产出闭包与预取、purge 批首一次 `subagentMembersOf` 后按组切候选、单条复用 kids（被否：删预取回退逐条、一次发完全部 id、第二波复用批首候选、只调并发掩盖逐组扫） |
 | `0084` | 归档清单为什么组内渐进渲染而不是虚拟滚动：`GROUP_PAGE_SIZE` 窗口、`revealRow` 自动展开、保留 grid 键盘契约（被否：一次性全挂载、虚拟列表库、固定行高虚拟滚动） |
 | `0085` | 筛选确认后的批量移入为什么分块执行、走慢请求档：`FILTER_DELETE_CHUNK_SIZE` 串行、中途失败即停、多 id `/apply` 与 `/list` 走 120s、写链座位统一收尾（被否：单次发完全部 id、客户端分条发、只做归档档） |
+| `0086` | 冷标题补暖为什么走宿主 `sessionProjectionCache.coldSnapshot`：冷判据由 `cachedSessionRows` 派生、单条面取快照即终值、复数引擎独立并发预算、warm 进链但单请求有 10s 预算与游标（被否：自建持久标题缓存、memo、按空标题猜冷、塞进 `/archive-list`、调大重放并发） |
 
 ## 文档与真相
 

@@ -12,7 +12,7 @@ export async function assembleArchiveRows(deps: CoreDeps): Promise<ArchiveListWi
   const cached = await deps.host.cachedSessionRows(archived, { sizeFailure: 'throw' })
   if (cached.status === 'corpus-missing') return { available: false }
 
-  let identities: readonly { readonly sessionId: string; readonly projectDir: string; readonly subagent: boolean }[]
+  let identities: readonly { readonly sessionId: string; readonly projectDir: string; readonly subagent: boolean; readonly cold?: true }[]
   let facts: readonly SessionRowFact[]
   if (cached.status === 'ready') {
     identities = cached.rows
@@ -50,6 +50,7 @@ export async function assembleArchiveRows(deps: CoreDeps): Promise<ArchiveListWi
       ...(fact.updatedAtSource === undefined ? {} : { updatedAtSource: fact.updatedAtSource }),
       ...(fact.sizeBytes === undefined ? {} : { sizeBytes: fact.sizeBytes }),
       ...(projectRank === undefined ? {} : { projectRank }),
+      ...(identity.cold === undefined ? {} : { cold: true }),
       subagent: identity.subagent,
     }]
   })

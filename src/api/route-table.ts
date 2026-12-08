@@ -16,6 +16,8 @@ import { readTrashDetail } from '../trash/detail.js'
 import { readArchiveDetail } from '../trash/archive-detail.js'
 import { runArchivePreview, runArchiveSearch, runSearch, runSearchPreview } from '../verbs/search.js'
 import { filterBodyOf, runFilterPreview } from '../verbs/filter-preview.js'
+import { readRowTitles, rowTitlesBodyOf } from './row-titles.js'
+import { runProjectionWarm } from '../verbs/projection-warm.js'
 import { searchBodyOf, searchPreviewBodyOf } from './search.js'
 import { cleanOrphanImageAttachments } from '../trash/attachments.js'
 import { cleanProjectionCacheOrphans, reportProjectionCacheOrphans } from '../trash/projection-cache.js'
@@ -38,6 +40,8 @@ const BODY_KIND = {
   search: 'json',
   searchPreview: 'json',
   filterPreview: 'json',
+  rowTitles: 'json',
+  projectionWarm: 'json',
 } as const satisfies Record<RouteBody, BodyKind>
 
 /** 读的是 wire 那一格（`ROUTES.x.body`）：无字段与查询串段不读，带 JSON 字段的段读一次。 */
@@ -465,12 +469,30 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
       return readArchiveDetail(deps)(fields.sessionId, fields.before, fields.rootSessionId)
     },
   }),
+  projectionWarm: defineRoute('projectionWarm', {
+    slice: 'core',
+    purity: 'chained',
+    read: 'none',
+    response: 'json',
+    // 写动作：补暖会刷新宿主的派生缓存记录，且是长跑扫；进到达序链，单请求自带工作预算压住链占用。
+    run: async (deps, body) =>
+      runProjectionWarm(deps, parseBody(body, BODY_GROUPS.projectionWarm).cursor, Date.now),
+  }),
+  rowTitles: defineRoute('rowTitles', {
+    slice: 'core',
+    purity: 'pure',
+    read: 'none',
+    response: 'json',
+    // 纯读：只为窗口里点名的那几行开日志补暖；写回是宿主 fail-soft、进不了到达序链。不扫语料、不改清册。
+    run: async (deps, body) => readRowTitles(deps, rowTitlesBodyOf(parseBody(body, BODY_GROUPS.rowTitles))),
+  }),
   filterPreview: defineRoute('filterPreview', {
     slice: 'core',
     purity: 'pure',
     read: 'none',
     response: 'json',
-    // 纯读：按前缀 / 标题 / 来源范围筛选待移入回收站的会话，零写入、只消费单趟缓存或候选集。
+    // 纯读：按前缀 / 标题 / 来源范围筛选待移入回收站的会话，不写清册与插件状态，只消费单趟缓存或候选集；
+    // 标题筛选会经宿主 `coldSnapshot` 尽力回填派生缓存（ADR-0086），那是宿主的 fail-soft、不进到达序链。
     run: async (deps, body) => runFilterPreview(deps, filterBodyOf(parseBody(body, BODY_GROUPS.filterPreview))),
   }),
 })

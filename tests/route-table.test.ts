@@ -92,6 +92,7 @@ describe('路由表 · 段名表逐行', () => {
         || segment === ROUTES.search.path || segment === ROUTES.archiveSearch.path
         || segment === ROUTES.searchPreview.path || segment === ROUTES.archiveSearchPreview.path
         || segment === ROUTES.filterPreview.path
+        || segment === ROUTES.rowTitles.path || segment === ROUTES.projectionWarm.path
       expect(`${segment}:${routeOf(segment)?.body}`).toBe(`${segment}:${expectsBody ? 'json' : 'none'}`)
     }
   })
@@ -125,6 +126,20 @@ describe('路由表 · 段名表逐行', () => {
 
   it('纯度：`progress` 是纯读——写在飞时它仍要立刻回，不进到达序链', () => {
     expect(routeOf(ROUTES.progress.path)?.purity).toBe('pure')
+  })
+
+  it('全量补暖段：projectionWarm（POST / json / chained / read none）——长跑写动作必须进链', () => {
+    const warm = routeOf(ROUTES.projectionWarm.path)
+    expect(`${warm?.method}:${warm?.body}:${String(warm?.purity)}:${warm?.read}`)
+      .toBe('POST:json:chained:none')
+    expect(ROUTES.projectionWarm.body).toBe('projectionWarm')
+  })
+
+  it('窗口补读段：rowTitles（POST / json / pure / read none）——只补调用方点名的行，不进链', () => {
+    const rowTitles = routeOf(ROUTES.rowTitles.path)
+    expect(`${rowTitles?.method}:${rowTitles?.body}:${String(rowTitles?.purity)}:${rowTitles?.read}`)
+      .toBe('POST:json:pure:none')
+    expect(ROUTES.rowTitles.body).toBe('rowTitles')
   })
 
   it('纯度：`apply` 里只有 count 是纯读，其余五个动作都进链', () => {

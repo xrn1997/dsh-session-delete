@@ -16,10 +16,12 @@ function maintenanceOnly(deps: FakeRemote): MaintenanceDeps {
   const {
     scanOrphans, applyOutcomes, scanAttachmentOrphans, cleanAttachmentOrphans,
     scanProjectionCacheOrphans, cleanProjectionCacheOrphans, filterPreview, progress,
+    warmProjectionCache,
   } = deps
   return {
     scanOrphans, applyOutcomes, scanAttachmentOrphans, cleanAttachmentOrphans,
     scanProjectionCacheOrphans, cleanProjectionCacheOrphans, filterPreview, progress,
+    warmProjectionCache,
   }
 }
 

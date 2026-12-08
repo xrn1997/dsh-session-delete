@@ -21,8 +21,10 @@ import {
   type OrphanReportWire,
   type ProjectionCacheCleanupWire,
   type ProjectionCacheOrphanReportWire,
+  type ProjectionWarmWire,
   type PurgeStatsWire,
   type RemoteFailure,
+  type RowTitlesWire,
   type SearchPageWire,
   type SearchPreviewWire,
   type SearchScopeWire,
@@ -90,6 +92,10 @@ export interface SessionDeleteRemote {
   archiveDetail(sessionId: string, before?: number, rootSessionId?: string): Promise<RemoteOutcome<ArchiveDetailLike>>
   /** 纯读：按 ID 前缀 / 标题关键字 / 来源范围筛选预览待移入回收站的会话。 */
   filterPreview(input: FilterPreviewInput): Promise<RemoteOutcome<FilterPreviewWire>>
+  /** 纯读：按 id 补读窗口里冷行的标题 / label（服务端只为这些行开日志；`available:false` = 旧宿主没这一面）。 */
+  rowTitles(ids: readonly string[]): Promise<RemoteOutcome<RowTitlesWire>>
+  /** 写动作：维护卡的全量补暖，一块一趟；`nextCursor` 缺席即扫完。走慢请求档。 */
+  warmProjectionCache(cursor?: string): Promise<RemoteOutcome<ProjectionWarmWire>>
   /** 纯读：按查询串扫一档语料（`scope` 只用来选段名，见实现处的投影）；`cursor` 缺省是首页，`null` 即扫完。 */
   search(input: {
     readonly scope: SearchScopeWire
@@ -320,6 +326,11 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
     }, WIRE_VALUE_GUARDS.detail, timeoutMs),
     // 归档清单工作量随盘上全量会话数线性变长，归入慢请求档避免冷读撞 30s 超时。
     archiveList: () => requestOutcome<ArchiveListLike>(ROUTES.archiveList, {}, WIRE_VALUE_GUARDS.archiveList, slowTimeoutMs),
+    // 窗口补读是一块日志读，量级与单条详情同档；不用慢档，慢档留给全量扫描。
+    rowTitles: (ids) => requestOutcome<RowTitlesWire>(ROUTES.rowTitles, { [PARAMS.ids]: [...ids] }, WIRE_VALUE_GUARDS.rowTitles, timeoutMs),
+    warmProjectionCache: (cursor) => requestOutcome<ProjectionWarmWire>(ROUTES.projectionWarm, {
+      ...(cursor === undefined ? {} : { [PARAMS.cursor]: cursor }),
+    }, WIRE_VALUE_GUARDS.projectionWarm, slowTimeoutMs),
     archiveDetail: (sessionId, before, rootSessionId) => requestOutcome<ArchiveDetailLike>(ROUTES.archiveDetail, {
       [PARAMS.sessionId]: sessionId,
       ...(before === undefined ? {} : { [PARAMS.before]: before }),

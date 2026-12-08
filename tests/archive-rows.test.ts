@@ -26,6 +26,25 @@ describe('归档清单装配（assembleArchiveRows）', () => {
     expect(wire.rows.map((row) => row.sessionId)).toEqual(['session-a'])
   })
 
+  it('cold 标记原样过线：归档行带上服务端派生的冷判据（客户端只对它们补读）', async () => {
+    const made = createFakeDeps({
+      archivedIds: ['session-a', 'session-b'],
+      cachedRows: {
+        status: 'ready',
+        rows: [
+          { sessionId: 'session-a', projectDir: '--p--', subagent: false, title: '', cold: true },
+          { sessionId: 'session-b', projectDir: '--p--', subagent: false, title: '暖行' },
+        ],
+      },
+    })
+    const wire = await assembleArchiveRows(made.deps)
+    if (!wire.available) throw new Error('语料在场时不该缺席')
+    const a = wire.rows.find((row) => row.sessionId === 'session-a')
+    const b = wire.rows.find((row) => row.sessionId === 'session-b')
+    expect(a?.cold).toBe(true)
+    expect(Object.hasOwn(b ?? {}, 'cold')).toBe(false)
+  })
+
   it('cachedSessionRows 语料缺席 ⇒ 整档缺席（不拿空表冒充）', async () => {
     const made = createFakeDeps({ archivedIds: ['session-a'], cachedRows: { status: 'corpus-missing' } })
     await expect(assembleArchiveRows(made.deps)).resolves.toEqual({ available: false })

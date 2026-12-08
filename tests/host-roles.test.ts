@@ -10,18 +10,19 @@ import type {
   HostProjectionPort,
   HostProjectionReadPort,
   HostProjectionWritePort,
+  HostColdFillPort,
   HostRemovalPort,
   SessionIdentity,
 } from '../src/ports/host-port.js'
 
 /**
- * 角色接口的**形状用例**：`HostPort` 拆成 identity / presence / corpus / projection 四个角色，
- * 复合别名是四者的交集；`HostCorePort` 只拿投影缓存读面，`HostRemovalPort` 才拿删除面。
+ * 角色接口的**形状用例**：`HostPort` 拆成 identity / presence / corpus / projection / coldFill 五个角色，
+ * 复合别名是五者的交集；`HostCorePort` 只拿投影缓存读面与单条补暖面，`HostRemovalPort` 才拿删除面。
  *
  * 三条要求都是**编译期 + 运行期各钉一半**：
  *  - `createHostPort` 的返回对象可赋给每个角色（类型检查由 `pnpm typecheck` 跑，运行期是同一颗对象）；
  *  - 每个角色接口的键集合**恰好**是下面那几张表（`ExactKeys` 让"多一个/少一个"都编译不过）；
- *  - adapter 的 28 个方法 == 四张角色表的并集；核心/删除面是角色表上的再收窄。
+ *  - adapter 的 29 个方法 == 五张角色表的并集；核心/删除面是角色表上的再收窄。
  *
  * 另有一组**行为**用例：`subagentMembersOf` 的缺席 / 在场 / 空入参（`CorpusRead` 的判别）、
  * 投影缓存键集与删除面的缺席/部分失败。两个语料读面的完整行为仍逐条钉在 `tests/assembly.test.ts`。
@@ -50,6 +51,7 @@ const CORPUS_KEYS = [
   'listSessions', 'cachedSessionRows', 'batchSessionSnapshot', 'subagentMembersOf', 'titleSnapshots', 'sessionActivity',
   'persistedSizes', 'persistenceMounted', 'readSession',
 ] as const
+const COLD_FILL_KEYS = ['coldFillProjectionRow'] as const
 const PROJECTION_READ_KEYS = ['projectionCacheIds'] as const
 const PROJECTION_WRITE_KEYS = ['dropProjectionCache'] as const
 const PROJECTION_KEYS = [...PROJECTION_READ_KEYS, ...PROJECTION_WRITE_KEYS] as const
@@ -79,13 +81,17 @@ const ROLE_KEYS = {
     keys: PROJECTION_WRITE_KEYS,
     exact: true satisfies ExactKeys<HostProjectionWritePort, (typeof PROJECTION_WRITE_KEYS)[number]>,
   },
+  coldFill: {
+    keys: COLD_FILL_KEYS,
+    exact: true satisfies ExactKeys<HostColdFillPort, (typeof COLD_FILL_KEYS)[number]>,
+  },
 } as const
 
-const COMPOSITE_KEYS = [...IDENTITY_KEYS, ...PRESENCE_KEYS, ...CORPUS_KEYS, ...PROJECTION_KEYS] as const
+const COMPOSITE_KEYS = [...IDENTITY_KEYS, ...PRESENCE_KEYS, ...CORPUS_KEYS, ...PROJECTION_KEYS, ...COLD_FILL_KEYS] as const
 const COMPOSITE_EXACT = true satisfies ExactKeys<HostPort, (typeof COMPOSITE_KEYS)[number]>
 
 /** 核心面 = 身份 + 语料 + 投影缓存**读**面；删除面只在 `HostRemovalPort`。 */
-const CORE_KEYS = [...IDENTITY_KEYS, ...CORPUS_KEYS, ...PROJECTION_READ_KEYS] as const
+const CORE_KEYS = [...IDENTITY_KEYS, ...CORPUS_KEYS, ...PROJECTION_READ_KEYS, ...COLD_FILL_KEYS] as const
 const CORE_EXACT = true satisfies ExactKeys<HostCorePort, (typeof CORE_KEYS)[number]>
 const REMOVAL_KEYS = [...CORE_KEYS, ...PROJECTION_WRITE_KEYS] as const
 const REMOVAL_EXACT = true satisfies ExactKeys<HostRemovalPort, (typeof REMOVAL_KEYS)[number]>
@@ -167,7 +173,7 @@ function closingQuery(
 }
 
 describe('宿主端口的角色接口', () => {
-  it('createHostPort 的返回对象可赋给每个角色与复合别名，且四个角色拼回来仍是一个 HostPort', () => {
+  it('createHostPort 的返回对象可赋给每个角色与复合别名，且五个角色拼回来仍是一个 HostPort', () => {
     const port = createHostPort(makeCtx())
     const identity: HostIdentityPort = port
     const presence: HostPresencePort = port
@@ -177,37 +183,39 @@ describe('宿主端口的角色接口', () => {
     const projectionWrite: HostProjectionWritePort = port
     const core: HostCorePort = port
     const removal: HostRemovalPort = port
+    const coldFill: HostColdFillPort = port
     const composite: HostPort = port
-    // 反向：四个角色的并集能拼回 HostPort（复合别名若多出一个成员，这行编译不过）。
-    const rebuilt: HostPort = { ...identity, ...presence, ...corpus, ...projection }
+    // 反向：五个角色的并集能拼回 HostPort（复合别名若多出一个成员，这行编译不过）。
+    const rebuilt: HostPort = { ...identity, ...presence, ...corpus, ...projection, ...coldFill }
 
-    for (const view of [identity, presence, corpus, projection, projectionRead, projectionWrite, core, removal, composite]) {
+    for (const view of [identity, presence, corpus, projection, projectionRead, projectionWrite, coldFill, core, removal, composite]) {
       expect(view).toBe(port)
     }
     expect(rebuilt).toEqual(port)
   })
 
-  it('四个角色拼起来恰好是 adapter 的 28 个方法', () => {
+  it('五个角色拼起来恰好是 adapter 的 29 个方法', () => {
     const actual = Object.keys(createHostPort(makeCtx())).sort()
-    expect(actual).toHaveLength(28)
+    expect(actual).toHaveLength(29)
     expect(actual).toEqual([...COMPOSITE_KEYS].sort())
   })
 
-  it('角色边界是 14 / 3 / 9 / 2，且核心面只拿投影缓存读面', () => {
+  it('角色边界是 14 / 3 / 9 / 2 / 1，且核心面只拿投影缓存读面与补暖面', () => {
     expect(ROLE_KEYS.identity.keys).toHaveLength(14)
     expect(ROLE_KEYS.presence.keys).toHaveLength(3)
     expect(ROLE_KEYS.corpus.keys).toHaveLength(9)
     expect(ROLE_KEYS.projection.keys).toHaveLength(2)
     expect(ROLE_KEYS.projectionRead.keys).toHaveLength(1)
     expect(ROLE_KEYS.projectionWrite.keys).toHaveLength(1)
+    expect(ROLE_KEYS.coldFill.keys).toHaveLength(1)
     const declared = [...COMPOSITE_KEYS]
-    expect(new Set(declared).size).toBe(declared.length) // 四张表互不重叠
+    expect(new Set(declared).size).toBe(declared.length) // 五张表互不重叠
     for (const role of Object.values(ROLE_KEYS)) expect(role.exact).toBe(true)
     expect(COMPOSITE_EXACT).toBe(true)
     expect(CORE_EXACT).toBe(true)
     expect(REMOVAL_EXACT).toBe(true)
-    expect(CORE_KEYS).toHaveLength(24)
-    expect(REMOVAL_KEYS).toHaveLength(25)
+    expect(CORE_KEYS).toHaveLength(25)
+    expect(REMOVAL_KEYS).toHaveLength(26)
   })
 
   it('projectOrder：registry 的顺序原样成项目目录名（不排序、不去重）', async () => {
@@ -558,7 +566,7 @@ describe('HostCorpusPort.cachedSessionRows（单趟缓存投影读）', () => {
       rows: [
         { sessionId: 'session-fresh', projectDir: '--C-p--', subagent: false, createdAt: 40, title: '新活体' },
         { sessionId: 'session-live', projectDir: '--C-p--', subagent: false, createdAt: 30, title: '活体实时标题', lastPromptAt: 77, sizeBytes: 300 },
-        { sessionId: 'session-old', projectDir: '--C-p--', subagent: false, createdAt: 20, title: '前代标题', sizeBytes: 80 },
+        { sessionId: 'session-old', projectDir: '--C-p--', subagent: false, createdAt: 20, title: '前代标题', sizeBytes: 80, cold: true },
         { sessionId: 'session-cold', projectDir: '--C-p--', subagent: true, createdAt: 10, title: '冷会话标题', label: '子任务名', lastPromptAt: 55, sizeBytes: 120 },
       ],
     })
@@ -570,6 +578,49 @@ describe('HostCorpusPort.cachedSessionRows（单趟缓存投影读）', () => {
         'session-ignored', 'session-fresh', 'session-live', 'session-old', 'session-cold',
       ])
     }
+  })
+
+  it('冷判据：读成功却无记录 ⇒ cold；读抛错不是冷（缺席与读错误是两件事）', async () => {
+    const cachedSnapshot = vi.fn((header: { id?: string }) => {
+      if (header.id === 'session-throws') throw new Error('domain closed')
+      return undefined
+    })
+    const port = createHostPort(makeCtx({
+      sessionQuery: { listSessions: async () => [] },
+      sessionPersistence: {
+        stat: async () => undefined,
+        list: async () => [{ header: { id: 'session-miss' } }, { header: { id: 'session-throws' } }],
+      },
+      sessionStore: { get: () => undefined, liveEntryFor: () => undefined, list: () => [] },
+      projectionCache: { cachedSnapshot, cachedPredecessorTitle: () => undefined },
+    }))
+    const result = await port.cachedSessionRows(['session-miss', 'session-throws'], { sizeFailure: 'throw' })
+    if (result.status !== 'ready') throw new Error('应当就绪')
+    const byId = new Map(result.rows.map((row) => [row.sessionId, row]))
+    expect(byId.get('session-miss')?.cold).toBe(true)
+    expect(Object.hasOwn(byId.get('session-throws') ?? {}, 'cold')).toBe(false)
+  })
+
+  it('活体行不标冷：`sessionProjections`（可选服务）缺席、缓存探针回 undefined 也不补读', async () => {
+    const liveEntry = { id: 'session-live', header: { id: 'session-live', cwd: 'C:/p' } }
+    const port = createHostPort(makeCtx({
+      sessionQuery: { listSessions: async () => [] },
+      sessionPersistence: {
+        stat: async () => undefined,
+        list: async () => [{ header: { id: 'session-live', cwd: 'C:/p' } }],
+      },
+      sessionStore: {
+        get: (id: string) => (id === 'session-live' ? liveEntry : undefined),
+        liveEntryFor: () => undefined,
+        list: () => [liveEntry],
+      },
+      // 不接 `sessionProjections`：活体行会落到缓存探针这条路上。
+      projectionCache: { cachedSnapshot: () => undefined, cachedPredecessorTitle: () => undefined },
+    }))
+    const result = await port.cachedSessionRows(['session-live'], { sizeFailure: 'throw' })
+    if (result.status !== 'ready') throw new Error('应当就绪')
+    expect(result.rows).toHaveLength(1)
+    expect(Object.hasOwn(result.rows[0] ?? {}, 'cold')).toBe(false)
   })
 
   it('可选投影键 sessionListMetadata 读炸只丢提问时间，不连累标题与 label', async () => {
@@ -876,5 +927,81 @@ describe('HostProjectionPort（session_projcache 的键集与删除面）', () =
     const port = createHostPort(makeCtx())
     await expect(port.dropProjectionCache([])).resolves.toEqual({ removed: 0, failed: 0 })
     await expect(port.dropProjectionCache(['a'])).rejects.toThrow(/session_projcache/)
+  })
+})
+
+describe('HostColdFillPort.coldFillProjectionRow（单条补暖面）', () => {
+  /** 一份只读句柄的窄替身：头 + 继承切点 + 一次完整事件流 + close。 */
+  const handleOf = (id: string, events: readonly unknown[] = [{ type: 'session/title', seq: 0, time: 1, data: {} }]) => {
+    const close = vi.fn(async () => {})
+    const read = vi.fn(async () => ({ events }))
+    return { header: { id, cwd: 'C:/p', createdAt: 10 }, inheritedEventCount: 0, read, close }
+  }
+
+  it('open → read → coldSnapshot 拿到 header / cut / 事件流，交回快照里的 title 与 subagent label，finally 关句柄', async () => {
+    const handle = handleOf('session-a')
+    const open = vi.fn(async () => handle)
+    const coldSnapshot = vi.fn(() => ({ values: { title: '日志标题', subagent: { label: '子任务名' } } }))
+    const port = createHostPort(makeCtx({
+      sessionPersistence: { stat: async () => undefined, open },
+      projectionCache: { cachedSnapshot: () => undefined, cachedPredecessorTitle: () => undefined, coldSnapshot },
+    }))
+    await expect(port.coldFillProjectionRow('session-a')).resolves.toEqual({
+      status: 'filled', title: '日志标题', label: '子任务名',
+    })
+    expect(open).toHaveBeenCalledWith('session-a', 'read')
+    expect(coldSnapshot).toHaveBeenCalledWith(handle.header, 0, [{ type: 'session/title', seq: 0, time: 1, data: {} }])
+    expect(handle.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('冷会话没有标题也照样算 filled：补的是「有记录」，不是「有标题」', async () => {
+    const handle = handleOf('session-empty')
+    const port = createHostPort(makeCtx({
+      sessionPersistence: { stat: async () => undefined, open: async () => handle },
+      projectionCache: { cachedSnapshot: () => undefined, cachedPredecessorTitle: () => undefined, coldSnapshot: () => ({ values: {} }) },
+    }))
+    await expect(port.coldFillProjectionRow('session-empty')).resolves.toEqual({ status: 'filled', title: '' })
+  })
+
+  it('旧宿主没有 coldSnapshot ⇒ unavailable，且一次 open 都不发', async () => {
+    const open = vi.fn(async () => handleOf('session-a'))
+    const port = createHostPort(makeCtx({
+      sessionPersistence: { stat: async () => undefined, open },
+      projectionCache: { cachedSnapshot: () => undefined, cachedPredecessorTitle: () => undefined },
+    }))
+    await expect(port.coldFillProjectionRow('session-a')).resolves.toEqual({ status: 'unavailable' })
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('open 抛错 ⇒ failed（这一行降级），不假装折出了空标题', async () => {
+    const port = createHostPort(makeCtx({
+      sessionPersistence: { stat: async () => undefined, open: async () => { throw new Error('missing') } },
+      projectionCache: { cachedSnapshot: () => undefined, cachedPredecessorTitle: () => undefined, coldSnapshot: () => ({ values: {} }) },
+    }))
+    await expect(port.coldFillProjectionRow('session-gone')).resolves.toEqual({ status: 'failed' })
+  })
+
+  it('句柄没有 close 方法（形状不符）⇒ 仍交出 filled，不让 finally 的同步抛错盖掉结果', async () => {
+    const handle = { header: { id: 'session-a' }, inheritedEventCount: 0, read: async () => ({ events: [] }) }
+    const port = createHostPort(makeCtx({
+      sessionPersistence: { stat: async () => undefined, open: async () => handle },
+      projectionCache: { cachedSnapshot: () => undefined, cachedPredecessorTitle: () => undefined, coldSnapshot: () => ({ values: { title: '甲' } }) },
+    }))
+    await expect(port.coldFillProjectionRow('session-a')).resolves.toEqual({ status: 'filled', title: '甲' })
+  })
+
+  it('coldSnapshot 抛错 ⇒ failed 且 close 仍被调用；close 自己的 rejection 不改结果', async () => {
+    const handle = handleOf('session-a')
+    handle.close.mockRejectedValue(new Error('already closed'))
+    const port = createHostPort(makeCtx({
+      sessionPersistence: { stat: async () => undefined, open: async () => handle },
+      projectionCache: {
+        cachedSnapshot: () => undefined,
+        cachedPredecessorTitle: () => undefined,
+        coldSnapshot: () => { throw new Error('corrupt log') },
+      },
+    }))
+    await expect(port.coldFillProjectionRow('session-a')).resolves.toEqual({ status: 'failed' })
+    expect(handle.close).toHaveBeenCalledTimes(1)
   })
 })

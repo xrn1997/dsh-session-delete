@@ -22,7 +22,7 @@ import {
   useArchiveDetailReader,
   type ArchiveDetailSubject,
 } from '../detail/index.js'
-import { archiveRowsOf, type ArchiveQuery } from './use-archive-query.js'
+import type { ArchiveQuery } from './use-archive-query.js'
 import { usePanelSelection } from './use-panel-selection.js'
 import { useGuardedLoadOlder, type PanelTabController } from './use-panel-tab.js'
 import { usePanelChildView } from './use-panel-child-view.js'
@@ -67,7 +67,8 @@ export function useArchivePanelController(input: {
   const { deps, gate, query, ordered, active, split, t } = input
   const { reload } = query
   const canAutoSelect = active && split
-  const rows = archiveRowsOf(query.list)
+  // 走 query 的那一份派生（已合并窗口补读补丁）：另算一份 `archiveRowsOf(list)` 会让选中行 / 父标题绕过补丁。
+  const rows = query.rows
   const [childView, setChildView] = useState<ArchiveChildView | null>(null)
 
   /**

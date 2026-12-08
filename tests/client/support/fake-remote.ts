@@ -95,6 +95,9 @@ const DEFAULTS: SessionDeleteRemote = {
   archiveList: async () => remoteOk({ available: true, rows: [], totalBytes: 0, missingSizeCount: 0 }),
   archiveDetail: async () => remoteOk(ARCHIVE_DETAIL_FIXTURE),
   filterPreview: async () => remoteOk(FILTER_PREVIEW_FIXTURE),
+  // 缺省按旧宿主：没有补暖面 / 窗口补读不生效；用例自己覆盖成 available:true。
+  rowTitles: async () => remoteOk({ available: false }),
+  warmProjectionCache: async () => remoteOk({ available: false, reason: 'unsupported' }),
   applyOutcomes: async (action, ids) => remoteOk(outcomes(action, ids)),
   search: async () => remoteOk(SEARCH_PAGE_FIXTURE),
   searchPreview: async (input) => remoteOk({
@@ -132,6 +135,8 @@ export function createFakeRemote(over: Partial<FakeRemote> = {}): FakeRemote {
     archiveDetail: vi.fn(async (sessionId: string, before?: number, rootSessionId?: string) =>
       DEFAULTS.archiveDetail(sessionId, before, rootSessionId)),
     filterPreview: vi.fn(async (input: FilterPreviewInput) => DEFAULTS.filterPreview(input)),
+    rowTitles: vi.fn(async (ids: readonly string[]) => DEFAULTS.rowTitles(ids)),
+    warmProjectionCache: vi.fn(async (cursor?: string) => DEFAULTS.warmProjectionCache(cursor)),
     applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) =>
       DEFAULTS.applyOutcomes(action, ids)),
     search: vi.fn(async (input: Parameters<SessionDeleteRemote['search']>[0]) => DEFAULTS.search(input)),

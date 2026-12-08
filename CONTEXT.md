@@ -55,6 +55,11 @@ _Avoid_: 无主附件（父会话不在的是「无主子会话」）。
 宿主 `session_projcache` 域里既没有对应会话、也没有清册行或 `session-trash/` 目录的记录；只由维护卡手动清；任何一环读不出都整体失败，不折成 0 条。
 _唯一实现_: `src/trash/projection-cache.ts` 的 `orphanProjectionCacheIds` / `cleanProjectionCacheOrphans` / `dropDeletedSessionCache`。
 
+**补暖投影缓存（projection warm）**:
+维护卡里的一颗手动按钮：把冷行（见「冷行」）按宿主游标分趟交给单条补暖面——读一遍日志、折出投影、**尽力**回写宿主派生缓存；不保证已落盘，真正的证据是下一次 `cachedSnapshot` 命中。不挂定时器、不建插件自有标题缓存。
+_唯一实现_: `src/verbs/projection-warm.ts` 的 `runProjectionWarm` / `decodeWarmCursor`；单条面 `src/ports/host-port.ts` 的 `coldFillProjectionRow`；呈现 `src/client/settings/use-projection-warm.ts` 的 `useProjectionWarm`；段名 `src/shared/wire.ts` 的 `ROUTES.projectionWarm`。
+_Avoid_: 预折缓存 / 标题索引（那是第二份事实）；定时补暖。
+
 **附件清理（attachment cleanup）**:
 永久删除或孤儿附件清理时按计划删掉 `.dsh` 内独占 / 无引用的图片副本；不碰源文件、普通文件与共享引用。
 _唯一实现_: `src/trash/attachments.ts` 的 `executeImageAttachmentRemoval` / `cleanOrphanImageAttachments`。
@@ -196,6 +201,11 @@ _唯一实现_: `src/verbs/member-presence.ts` 的 `createMemberPresence`；动�
 宿主「从分组面藏掉」那一档，只反映用户自己的归档状态；**回收站不使用它**（移入回收站不调 `archiveSession`，ADR-0008）。恢复时迁移式取消归档的旧条目判据：`wasArchived:false` 且当前仍归档；`wasArchived` 只记移入回收站前的事实。
 _无单点实现_: 宿主的归档位；本插件只读 + 旁路观察。
 
+**冷行（cold row）**:
+该行在宿主投影缓存里没有**当前代**记录：非活体会话、`cachedSnapshot` 探针这一趟**读成功却回 undefined**。是派生标记、不是持久事实；`cold` 缺席 = 暖行（或探针读错），**不是「旧宿主」**。与「冷会话」（没有活体）不是同一判据：暖行也可以没有活体。客户端只对 `cold` 行补读，不按「标题为空」猜冷。
+_唯一实现_: `src/ports/host-port.ts` 的 `cachedSessionRows` 派生 `cold` 格；判据谓词 `src/shared/wire.ts` 的 `isColdRow`；补读引擎 `src/trash/session-rows.ts` 的 `coldFillProjectionRows`。
+_Avoid_: 拿「空标题」当冷判据（暖而空标题的行会被每次重读）；把 `cold` 当持久事实写进清册。
+
 **通告（announce）**:
 让客户端当场删掉 / 加回一行的两条宿主事件；冷会话没有活体可摘，通告照发。
 _无单点实现_: 事件面归宿主；本仓决定何时成对触发（`src/verbs/member-presence.ts`）。
@@ -280,6 +290,6 @@ _唯一实现_: `src/verbs/search.ts` 的 `buildPreview`（两个 preview 段共
 _Avoid_: 摘要（那是列表里的一行摘录）、详情（那是整本投影）。
 
 **按条件筛选预览（filter preview）**:
-维护卡里先按会话 ID 前缀、标题关键字与来源范围（未归属工作区 / 已归档）算出命中清单与聚合读数，只读不写；用户确认后才分块移入回收站。不是检索，也不会自动跑。
+维护卡里先按会话 ID 前缀、标题关键字与来源范围（未归属工作区 / 已归档）算出命中清单与聚合读数，不写清册、不写会话本体；标题筛选会把冷行交给宿主折一次日志并尽力回填派生缓存（写回是宿主 fail-soft，ADR-0086）。用户确认后才分块移入回收站。不是检索，也不会自动跑。
 _唯一实现_: `src/verbs/filter-preview.ts` 的 `runFilterPreview` / `filterBodyOf`；ID 前缀规则住 `src/shared/id-prefix.ts` 的 `parseIdPrefixes` / `hasUsableIdPrefix`；浏览器半呈现 `src/client/settings/filter-move.tsx` 的 `FilterMoveSection` / `FILTER_DELETE_CHUNK_SIZE`；段名住 `src/shared/wire.ts` 的 `ROUTES.filterPreview`。
 _Avoid_: 检索（要读日志找正文）；自动清理（维护动作一律手动触发）。

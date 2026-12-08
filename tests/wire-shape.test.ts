@@ -24,6 +24,9 @@ import {
   isDSHRemoteError,
   isRemoteResult,
   isWriteProgressWire,
+  ROW_TITLES_MAX_IDS,
+  isProjectionWarmValue,
+  isRowTitlesValue,
   type TrashRowWire,
 } from '../src/shared/wire.js'
 import type { PurgeResultLike, TrashDetailLike, TrashEntryLike } from '../src/client/core/remote.js'
@@ -356,6 +359,8 @@ describe('线上值的轻量判形（WIRE_VALUE_GUARDS）', () => {
       previousHitMessageIndex: null, nextHitMessageIndex: null, messages: [],
     },
     filterPreview: { available: false },
+    rowTitles: { available: false },
+    projectionWarm: { available: true, filled: 0, failed: 0 },
   }
 
   const guardsOf = (): Record<string, (value: unknown) => boolean> => WIRE_VALUE_GUARDS
@@ -385,6 +390,8 @@ describe('线上值的轻量判形（WIRE_VALUE_GUARDS）', () => {
       archiveList: { available: true, rows: [{}] },
       archiveDetail: { ...DETAIL_VALUE, sessionId: 'session-a' },
       filterPreview: { available: true, sessionIds: [1] },
+      rowTitles: { available: true, rows: [{ sessionId: 's' }] },
+      projectionWarm: { available: true, filled: 1 },
       progress: { status: 'running' },
     }
     for (const [name, value] of Object.entries(invalid)) {
@@ -519,5 +526,46 @@ describe('失败码与回收站目录名', () => {
   it('回收站目录名的两版同源（Node 半拼路径、浏览器半念文案用的是同一处）', () => {
     expect(TRASH_DIR_LABEL).toBe(`${TRASH_DIR_NAME}/`)
     expect(TRASH_DIR_NAME).toBe('session-trash')
+  })
+})
+
+describe('冷标题补暖的两段回包', () => {
+  it('ROW_TITLES_MAX_IDS 是服务端上限，也是客户端分块大小', () => {
+    expect(ROW_TITLES_MAX_IDS).toBe(200)
+  })
+
+  it('row-titles 只有两形：available:false 或 rows[{sessionId,title,label?}]；少 title / 类型不对都拒绝', () => {
+    expect(isRowTitlesValue({ available: false })).toBe(true)
+    expect(isRowTitlesValue({ available: true, rows: [] })).toBe(true)
+    expect(isRowTitlesValue({ available: true, rows: [{ sessionId: 's', title: 't' }] })).toBe(true)
+    expect(isRowTitlesValue({ available: true, rows: [{ sessionId: 's', title: 't', label: 'l' }] })).toBe(true)
+    expect(isRowTitlesValue({ available: true, rows: [{ sessionId: 's' }] })).toBe(false)
+    expect(isRowTitlesValue({ available: true, rows: [{ sessionId: 1, title: 't' }] })).toBe(false)
+    expect(isRowTitlesValue({ available: true, rows: [{ sessionId: 's', title: 't', label: 2 }] })).toBe(false)
+    expect(isRowTitlesValue({ available: false, rows: [] })).toBe(false)
+    expect(isRowTitlesValue(null)).toBe(false)
+  })
+
+  it('projection-warm：available:true 必带 filled/failed，nextCursor 可缺席；available:false 必带原因、不许带计数', () => {
+    expect(isProjectionWarmValue({ available: false, reason: 'unsupported' })).toBe(true)
+    expect(isProjectionWarmValue({ available: false, reason: 'unreadable' })).toBe(true)
+    expect(isProjectionWarmValue({ available: true, filled: 1, failed: 0 })).toBe(true)
+    expect(isProjectionWarmValue({ available: true, filled: 1, failed: 0, nextCursor: '10:300' })).toBe(true)
+    expect(isProjectionWarmValue({ available: true, filled: 1 })).toBe(false)
+    expect(isProjectionWarmValue({ available: true, filled: -1, failed: 0 })).toBe(false)
+    expect(isProjectionWarmValue({ available: true, filled: 1, failed: 0, nextCursor: 3 })).toBe(false)
+    expect(isProjectionWarmValue({ available: false })).toBe(false)
+    expect(isProjectionWarmValue({ available: false, reason: 'gone' })).toBe(false)
+    expect(isProjectionWarmValue({ available: false, reason: 'unsupported', filled: 1, failed: 0 })).toBe(false)
+  })
+
+  it('归档行的 cold 是可选出格，只许 true（false 不是「暖」的第二种写法）', () => {
+    const base = { sessionId: 's', projectDir: '--p--', title: '', subagent: false }
+    const listOf = (row: Record<string, unknown>): unknown => ({
+      available: true, rows: [row], totalBytes: 0, missingSizeCount: 0,
+    })
+    expect(WIRE_VALUE_GUARDS.archiveList(listOf(base))).toBe(true)
+    expect(WIRE_VALUE_GUARDS.archiveList(listOf({ ...base, cold: true }))).toBe(true)
+    expect(WIRE_VALUE_GUARDS.archiveList(listOf({ ...base, cold: false }))).toBe(false)
   })
 })

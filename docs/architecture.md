@@ -19,7 +19,7 @@
 ```
 
 - **通道只有一条**：宿主 `connection` 的 exact Fetch 路由，全部段名注册在 `/api/dsh-session-delete-api/*`；Host / Origin / 浏览器认证归宿主 `/api` bridge（ADR-0033）。没有自建前缀与 fallback；支持面是 web UI 与桌面端。
-- **段名只有一张表**（`src/shared/wire.ts` 的 `ROUTES`，每段 `{ path, method, body }`）。二十段：`/ping`、`/list`、`/detail`、`/empty`、`/orphans`、`/attachment`、`/attachment-orphans`、`/attachment-clean`、`/projection-orphans`、`/projection-clean`、`/archive-list`、`/archive-detail`、`/config`、`/apply`、`/progress`、`/search`、`/archive-search`、`/search-preview`、`/archive-search-preview`、`/filter-preview`。检索按语料分行、读面静态声明（回收站两段 `raw`、归档两段 `none`）。
+- **段名只有一张表**（`src/shared/wire.ts` 的 `ROUTES`，每段 `{ path, method, body }`）。二十二段：`/ping`、`/list`、`/detail`、`/empty`、`/orphans`、`/attachment`、`/attachment-orphans`、`/attachment-clean`、`/projection-orphans`、`/projection-clean`、`/archive-list`、`/archive-detail`、`/config`、`/apply`、`/progress`、`/search`、`/archive-search`、`/search-preview`、`/archive-search-preview`、`/filter-preview`、`/row-titles`、`/projection-warm`。检索按语料分行、读面静态声明（回收站两段 `raw`、归档两段 `none`）。
 - `/apply` **六个动作**：`delete` / `restore` / `purge` / `count` / `orphan-clean` / `unarchive`；`count` 是纯读，其余五个是写动作。
 - **一组 id 进、逐条结果出**：单条就是长度为 1 的批量。
 - **状态语义**：请求体不对 → 400 + 信封；路径/方法不在路由声明内 → 宿主在 handler 之前回 404；401/403 是宿主鉴权；操作失败回 200 + 信封（浏览器半先解信封再看状态）。信封形状 `{ok:true,value}` / `{ok:false,error:{code,message,details?}}`。
@@ -31,7 +31,7 @@
 ```
 domain/   零依赖纯部件（会话闭包、bare 归一）
   ▲
-ports/    端口与宿主窄镜像（HostPort 四角色 / FsPort / Presence / Attachments / agent-handles）
+ports/    端口与宿主窄镜像（HostPort 五角色 / FsPort / Presence / Attachments / agent-handles）
   ▲
 trash/ · log/   领域部件（条目、清册与对账、组、附件、投影缓存、日志走帧）
   ▲
@@ -44,7 +44,7 @@ index.ts  组合根：装配 + exact Fetch 注册
 
 - **依赖面只有组合根装一次**：`src/deps.ts` 的 `CoreDeps` 是 fs / host / ledger / home / presence / config 六项；各动词只拿自己用得到的切片，路由行声明切片（ADR-0032）。
 - **`verbs` 不 import `api`**；`domain` 不 import 仓内模块；`ports` 不反向 import `trash`。**这张图是判据不是约定**：方向与「值 import 才成边」的无环由 `tests/dependency-direction.test.ts` 钉住（判据与例外见本文 §5）。
-- **宿主端口按角色切四片**（身份与归属 / 在场通告 / 会话语料 / 投影缓存），适配只由 `createHostPort` 提供；动词只拿 `HostCorePort`，在场能力由 `CoreDeps.presence` 给。
+- **宿主端口按角色切五片**（身份与归属 / 在场通告 / 会话语料 / 投影缓存 / 单条补暖），适配只由 `createHostPort` 提供；动词只拿 `HostCorePort`（含补暖面），在场能力由 `CoreDeps.presence` 给。
 - **语料缺席是显式的**：可缺席读面交 `CorpusRead<T> = {available:true,value} | {available:false}`；缺席之后怎么办归调用方。
 - **失败措辞是横切词汇**，家在 `src/errors.ts`；码住 `src/shared/wire.ts`。
 - **配置只有一个家**：`src/config.ts` 的默认值、归一与本地 Standard Schema；`apply` 归一后作为 `CoreDeps.config` 注入。
@@ -106,7 +106,7 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 语义 | 唯一主人 |
 | --- | --- |
 | 依赖面（`CoreDeps` 六项与各动词切片） | `src/deps.ts` |
-| 宿主身份与归属 / 在场通告 / 会话语料 / 投影缓存四角色 | `src/ports/host-port.ts` |
+| 宿主身份与归属 / 在场通告 / 会话语料 / 投影缓存与单条补暖五角色 | `src/ports/host-port.ts` |
 | agent handle 捕获 / 附件读取窄镜像 / 盘与路径适配 / 数据根 | `src/ports/agent-handles.ts` · `src/ports/attachments-port.ts` · `src/ports/fs-port.ts` · `src/ports/home.ts` |
 | 项目目录编码 / 会话目录段编解码 | `src/shared/project-key.ts` · `src/shared/session-path.ts` |
 | 条目显示名次序（两半共用） | `src/shared/display-name.ts` 的 `preferredNameOf` |
@@ -130,7 +130,8 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 正文文字抽取（用户 / 系统 / 压缩块 / 工具结果与检索语料共用一份；助手块按段建块另有切法） | `src/trash/content-text.ts` 的 `contentText` |
 | 检索四段的读面分行（回收站 `raw` / 归档 `none`）与请求面（查询串 / 游标 / 寻址键的语义校验） | `src/api/route-table.ts` 的四个检索行 · `src/api/search.ts` 的 `searchBodyOf` / `searchPreviewBodyOf` |
 | 归档单条详情读路 / 归档列表投影 / 清册行投影 / 工作区组序投影 | `src/trash/archive-detail.ts` · `src/api/archive-rows.ts` · `src/api/trash-rows.ts` · `src/api/project-ranks.ts` |
-| 行读数装配、单趟缓存折行与有界并发 | `src/trash/session-rows.ts` |
+| 行读数装配、单趟缓存折行、冷行补暖引擎与有界并发（`coldFillProjectionRows` / `COLD_FILL_CONCURRENCY`） | `src/trash/session-rows.ts` |
+| 窗口补读与全量补暖两段的请求面 / 游标 / 单请求预算 / 路由行 | `src/api/row-titles.ts` · `src/verbs/projection-warm.ts` · `src/api/route-table.ts` 的 `rowTitles` / `projectionWarm` |
 | 附件二进制读取与下载头 | `src/api/attachment.ts` |
 | 可调项默认值 / 归一 / Schema / 读写段 | `src/config.ts` · `src/verbs/config.ts` |
 
@@ -167,7 +168,8 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 进度轮询 / 写身份认领 / 进度行 | `src/client/write/use-write-progress.ts` · `src/client/write/write-progress.tsx` |
 | 撤销现场与呈现 | `src/client/state/undo-notices.ts` · `src/client/write/undo-toast.tsx` |
 | 主视图收尾 / 重开等待 | `src/client/state/main-view.ts` · `src/client/state/pending-open.ts` |
-| 维护状态机 / 远程 glue / 呈现 / 按条件筛选批量移入 | `src/client/settings/use-maintenance-section.ts` · `src/client/settings/use-maintenance.ts` · `src/client/settings/maintenance-settings.tsx` · `src/client/settings/orphan-maintenance.tsx` · `src/client/settings/orphan-confirm.tsx` · `src/client/settings/filter-move.tsx` |
+| 维护状态机 / 远程 glue / 呈现 / 按条件筛选批量移入 / 补暖投影缓存 | `src/client/settings/use-maintenance-section.ts` · `src/client/settings/use-maintenance.ts` · `src/client/settings/maintenance-settings.tsx` · `src/client/settings/orphan-maintenance.tsx` · `src/client/settings/orphan-confirm.tsx` · `src/client/settings/filter-move.tsx` · `src/client/settings/use-projection-warm.ts` |
+| 归档窗口补读（补丁表只填空格 / 一块在飞 / 同 id 只问一次） | `src/client/panel/archive-titles.ts` · `src/client/panel/use-archive-fill.ts` |
 | 可调项表单 | `src/client/settings/config-settings.tsx` |
 | 客户端文案 / 抄来的控件与来源表 | `src/client/core/copy.ts` · `src/client/ui/ui.css` |
 

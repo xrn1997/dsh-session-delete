@@ -16,6 +16,7 @@ import { settingsCardShell } from './settings-view.js'
 import { fileSizeText } from '../ui/format.js'
 import { Button } from '../ui/Button.js'
 import { useMaintenance, type MaintenanceDeps } from './use-maintenance.js'
+import { useProjectionWarm, type ProjectionWarmView } from './use-projection-warm.js'
 import type { MaintenanceSectionView, MaintenancePhase } from './use-maintenance-section.js'
 
 /** 卡片外壳：与「可调项」卡同款，只差本卡的内容节奏。 */
@@ -282,6 +283,60 @@ function ProjectionConfirm({
   )
 }
 
+/** 补暖投影缓存段：一个按钮、忙碌禁用、结果行计数；不是「检查 → 确认 → 清理」那台机器（它没有报告与确认）。 */
+export function ProjectionWarmSection({ warm, t }: { warm: ProjectionWarmView; t: Translate }): ReactElement {
+  return (
+    <section
+      data-dsh-session-delete="maintenance-warm"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        minWidth: 0,
+        borderTop: '0.5px solid var(--dsw-alias-border-l2)',
+        paddingTop: 12,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 auto', minWidth: 0 }}>
+          <div style={{ fontSize: 13.5, lineHeight: '19px', fontWeight: 500 }}>{t('maintenance.warm.title')}</div>
+          <div style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>
+            {t('maintenance.warm.hint')}
+          </div>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          style={{ flex: 'none' }}
+          disabled={warm.busy}
+          onClick={() => { void warm.run() }}
+        >
+          {warm.busy ? t('maintenance.warm.running') : t('maintenance.warm.run')}
+        </Button>
+      </div>
+      {warm.failure === null ? null : (
+        <MaintenanceFailure
+          slot="maintenance-warm-failure"
+          message={warm.failure}
+          busy={warm.busy}
+          t={t}
+          onRetry={() => { void warm.run() }}
+        />
+      )}
+      {warm.result === null ? null : (
+        <div data-dsh-session-delete="maintenance-warm-result" style={{ fontSize: 13, lineHeight: '19px' }}>
+          {t('maintenance.warm.result', { filled: warm.result.filled })}
+          {warm.result.failed > 0 ? ` · ${t('maintenance.warm.failed', { failed: warm.result.failed })}` : ''}
+        </div>
+      )}
+      {warm.notice === null ? null : <Notice message={warm.notice} />}
+      <div style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>
+        {t('maintenance.warm.note')}
+      </div>
+    </section>
+  )
+}
+
 export interface MaintenanceSettingsProps {
   /** 维护依赖（孤儿三段读数与动作 + 按条件筛选预览与批量移入 + 进度认领那一读）；可调项两件由占用者另发给「可调项」卡。 */
   deps: MaintenanceDeps
@@ -290,8 +345,9 @@ export interface MaintenanceSettingsProps {
 }
 
 export function MaintenanceSettings({ deps, t = zhTranslate }: MaintenanceSettingsProps): ReactElement {
-  // 三个段各自一台状态机；这个 hook 不自动扫描。
+  // 三个段各自一台状态机；这个 hook 不自动扫描。补暖是第四段（没有报告与确认，另起一台小机器）。
   const maintenance = useMaintenance({ deps, t })
+  const warm = useProjectionWarm({ deps, t })
   return (
     <div data-dsh-session-delete="maintenance-card" style={CARD_SHELL}>
       <div style={{ fontSize: 16, fontWeight: 600, lineHeight: '24px' }}>{t('maintenance.title')}</div>
@@ -336,6 +392,8 @@ export function MaintenanceSettings({ deps, t = zhTranslate }: MaintenanceSettin
       >
         <ProjectionMaintenance section={maintenance.projection} t={t} />
       </MaintenanceSection>
+
+      <ProjectionWarmSection warm={warm} t={t} />
 
       <FilterMoveSection deps={deps} t={t} />
     </div>

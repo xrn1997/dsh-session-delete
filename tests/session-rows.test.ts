@@ -8,9 +8,11 @@
  * - 大小：服务缺席 ⇒ 逐行缺；抛错按 `sizeFailure` 分两档（清单整档 `io` / 详情逐行缺）。
  * - label：只为 `wantsLabel` 那几行读一次；空串不落键。
  */
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
+  COLD_FILL_CONCURRENCY,
   cachedRowToFact,
+  coldFillProjectionRows,
   projectRowFacts,
   projectSessionRows,
   readRowSurfaces,
@@ -184,4 +186,65 @@ it('逐行面：首个失败原样抛出，不吞成空行、不静默跳过', a
   const surfaces = await readRowSurfaces(made.deps, ['a'], { sizeFailure: 'throw' })
   await expect(projectRowFacts(made.deps, surfaces, [{ sessionId: 'a', wantsLabel: true }]))
     .rejects.toThrow('label 读炸')
+})
+
+describe('coldFillProjectionRows（复数补暖引擎）', () => {
+  it('三种落面各归各位：filled 进 values、failed 进 failedIds、unavailable 抬一个旗', async () => {
+    const made = createFakeDeps({
+      coldFill: (id) => id === 'a'
+        ? { status: 'filled', title: '甲' }
+        : id === 'b' ? { status: 'failed' } : { status: 'unavailable' },
+    })
+    const batch = await coldFillProjectionRows(made.deps, ['a', 'b', 'c'])
+    expect([...batch.values]).toEqual([['a', { title: '甲' }]])
+    expect(batch.failedIds).toEqual(['b'])
+    expect(batch.unavailable).toBe(true)
+  })
+
+  it('单行 failed / 抛错都不传染：其余行照常被调用，也不掐断后面的行', async () => {
+    const seen: string[] = []
+    const made = createFakeDeps({
+      coldFill: (id) => {
+        seen.push(id)
+        if (id === 'b') throw new Error('open 炸了')
+        return { status: 'filled', title: `标-${id}` }
+      },
+    })
+    const batch = await coldFillProjectionRows(made.deps, ['a', 'b', 'c', 'd'])
+    expect(batch.values.size).toBe(3)
+    expect(batch.failedIds).toEqual(['b'])
+    expect(batch.unavailable).toBe(false)
+    expect(seen.sort()).toEqual(['a', 'b', 'c', 'd'])
+  })
+
+  it('空 ids：零宿主调用、unavailable=false', async () => {
+    const made = createFakeDeps({ coldFill: () => ({ status: 'filled', title: 'x' }) })
+    const batch = await coldFillProjectionRows(made.deps, [])
+    expect(batch).toEqual({ values: new Map(), failedIds: [], unavailable: false })
+    expect(made.host.coldFillProjectionRow).not.toHaveBeenCalled()
+  })
+
+  it('重复 id 只调一次，按首次出现顺序', async () => {
+    const made = createFakeDeps({ coldFill: (id) => ({ status: 'filled', title: id }) })
+    const batch = await coldFillProjectionRows(made.deps, ['b', 'a', 'b'])
+    expect(made.host.coldFillProjectionRow.mock.calls.map(([id]) => id)).toEqual(['b', 'a'])
+    expect([...batch.values.keys()]).toEqual(['b', 'a'])
+  })
+
+  it('预算：同时挂起的补暖不超过 COLD_FILL_CONCURRENCY，也不是串行', async () => {
+    const made = createFakeDeps()
+    let inFlight = 0
+    let max = 0
+    made.host.coldFillProjectionRow.mockImplementation(async (id: string) => {
+      inFlight += 1
+      max = Math.max(max, inFlight)
+      await new Promise((resolve) => { setTimeout(resolve, 0) })
+      inFlight -= 1
+      return { status: 'filled', title: id }
+    })
+    await coldFillProjectionRows(made.deps, Array.from({ length: 24 }, (_, i) => `s${i}`))
+    expect(max).toBeLessThanOrEqual(COLD_FILL_CONCURRENCY)
+    expect(max).toBeGreaterThan(1)
+    expect(COLD_FILL_CONCURRENCY).toBe(8)
+  })
 })

@@ -73,7 +73,7 @@ describe('runFilterPreview', () => {
       cachedRows: {
         status: 'ready',
         rows: [
-          { sessionId: 'mnemon-1', projectDir: '--A--', subagent: false, title: '' },
+          { sessionId: 'mnemon-1', projectDir: '--A--', subagent: false, title: '', cold: true },
           { sessionId: 'mnemon-2', projectDir: '--A--', subagent: false, title: '无关会话' },
         ],
       },
@@ -89,6 +89,115 @@ describe('runFilterPreview', () => {
     expect(preview.sessionIds).toEqual(['mnemon-1'])
     expect(made.host.titleSnapshots).toHaveBeenCalledTimes(1)
     expect(made.host.titleSnapshots).toHaveBeenCalledWith(['mnemon-1'])
+  })
+
+  it('补暖面在场：冷行先补暖再匹配，不整表回退（暖行一次都不付钱）', async () => {
+    const made = createFakeDeps({
+      cachedRows: {
+        status: 'ready',
+        rows: [
+          { sessionId: 'mnemon-1', projectDir: '--A--', subagent: false, title: '', cold: true },
+          { sessionId: 'mnemon-2', projectDir: '--A--', subagent: false, title: '无关会话' },
+        ],
+      },
+      coldFill: () => ({ status: 'filled', title: '记忆任务' }),
+    })
+    const preview = await runFilterPreview(made.deps, {
+      prefixes: [], titleQuery: '记忆', unownedOnly: false, archivedOnly: false,
+    })
+    if (!preview.available) throw new Error('语料应当可见')
+    expect(preview.sessionIds).toEqual(['mnemon-1'])
+    expect(made.host.coldFillProjectionRow.mock.calls.map(([id]) => id)).toEqual(['mnemon-1'])
+    expect(made.host.titleSnapshots).not.toHaveBeenCalled()
+  })
+
+  it('补暖失败的行走一次批量 titleSnapshots，不逐行调宿主', async () => {
+    const made = createFakeDeps({
+      cachedRows: {
+        status: 'ready',
+        rows: [
+          { sessionId: 'mnemon-1', projectDir: '--A--', subagent: false, title: '', cold: true },
+          { sessionId: 'mnemon-2', projectDir: '--A--', subagent: false, title: '', cold: true },
+        ],
+      },
+      coldFill: () => ({ status: 'failed' }),
+      titles: { 'mnemon-1': '记忆任务', 'mnemon-2': '另一条记忆' },
+    })
+    const preview = await runFilterPreview(made.deps, {
+      prefixes: [], titleQuery: '记忆', unownedOnly: false, archivedOnly: false,
+    })
+    if (!preview.available) throw new Error('语料应当可见')
+    expect(preview.sessionIds).toEqual(['mnemon-1', 'mnemon-2'])
+    // 先走补暖、失败后才回退：两条冷行各被补暖一次（旧实现在这一步是 0 次）。
+    expect(made.host.coldFillProjectionRow.mock.calls.map(([id]) => id)).toEqual(['mnemon-1', 'mnemon-2'])
+    expect(made.host.titleSnapshots).toHaveBeenCalledTimes(1)
+    expect(made.host.titleSnapshots).toHaveBeenCalledWith(['mnemon-1', 'mnemon-2'])
+  })
+
+  it('补暖失败的子会话行仍按批面回退补 label：显示名是 label 优先，不能把 label 丢掉', async () => {
+    const made = createFakeDeps({
+      cachedRows: {
+        status: 'ready',
+        rows: [{ sessionId: 'kid-1', projectDir: '--A--', subagent: true, title: '', cold: true }],
+      },
+      coldFill: () => ({ status: 'failed' }),
+      label: '记忆子任务',
+    })
+    const preview = await runFilterPreview(made.deps, {
+      prefixes: [], titleQuery: '记忆', unownedOnly: false, archivedOnly: false,
+    })
+    if (!preview.available) throw new Error('语料应当可见')
+    expect(preview.sessionIds).toEqual(['kid-1'])
+    expect(preview.preview[0]?.label).toBe('记忆子任务')
+  })
+
+  it('补暖失败且回退标题为空时，不把 predecessor 标题抹成未命名', async () => {
+    const made = createFakeDeps({
+      cachedRows: {
+        status: 'ready',
+        rows: [{ sessionId: 'mnemon-1', projectDir: '--A--', subagent: false, title: '前代标题', cold: true }],
+      },
+      coldFill: () => ({ status: 'failed' }),
+      titles: {},
+    })
+    const preview = await runFilterPreview(made.deps, {
+      prefixes: [], titleQuery: '前代', unownedOnly: false, archivedOnly: false,
+    })
+    if (!preview.available) throw new Error('语料应当可见')
+    expect(preview.sessionIds).toEqual(['mnemon-1'])
+  })
+
+  it('旧宿主没有补暖面 ⇒ 整批回退今日的 projectSessionRows（标题与 label 都补）', async () => {
+    const made = createFakeDeps({
+      cachedRows: {
+        status: 'ready',
+        rows: [{ sessionId: 'mnemon-1', projectDir: '--A--', subagent: true, title: '', cold: true }],
+      },
+      coldFill: () => ({ status: 'unavailable' }),
+      label: 'Mnemon 记忆任务',
+    })
+    const preview = await runFilterPreview(made.deps, {
+      prefixes: [], titleQuery: '记忆', unownedOnly: false, archivedOnly: false,
+    })
+    if (!preview.available) throw new Error('语料应当可见')
+    expect(preview.sessionIds).toEqual(['mnemon-1'])
+    expect(made.host.coldFillProjectionRow).toHaveBeenCalledTimes(1)
+  })
+
+  it('predecessor 回退出标题的冷行仍补暖：有标题不等于有记录', async () => {
+    const made = createFakeDeps({
+      cachedRows: {
+        status: 'ready',
+        rows: [{ sessionId: 'mnemon-1', projectDir: '--A--', subagent: false, title: '前代标题', cold: true }],
+      },
+      coldFill: () => ({ status: 'filled', title: '记忆任务' }),
+    })
+    const preview = await runFilterPreview(made.deps, {
+      prefixes: [], titleQuery: '记忆', unownedOnly: false, archivedOnly: false,
+    })
+    if (!preview.available) throw new Error('语料应当可见')
+    expect(preview.sessionIds).toEqual(['mnemon-1'])
+    expect(made.host.coldFillProjectionRow.mock.calls.map(([id]) => id)).toEqual(['mnemon-1'])
   })
 
   it('单趟缓存快路径：按前缀 / 标题（含子代理 label）/ 来源范围过滤并汇总分布', async () => {

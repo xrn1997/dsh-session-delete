@@ -25,7 +25,14 @@ import {
   type ConnectionFetchServiceLike,
 } from '../src/api/connection-route.js'
 import { DEFAULT_CONFIG, type SessionDeleteConfig } from '../src/config.js'
-import { OFFICIAL_SESSION_DELETE_API_PREFIX, PARAMS, ROUTES, WIRE_VALUE_GUARDS, type ApplyOutcome } from '../src/shared/wire.js'
+import {
+  OFFICIAL_SESSION_DELETE_API_PREFIX,
+  PARAMS,
+  ROUTES,
+  ROW_TITLES_MAX_IDS,
+  WIRE_VALUE_GUARDS,
+  type ApplyOutcome,
+} from '../src/shared/wire.js'
 import { makeEntryId, sessionDirOf, trashDirOf, type TrashEntry } from '../src/trash/entry.js'
 import { attachmentPathOf } from '../src/trash/attachments.js'
 import type { DeleteDeps } from '../src/deps.js'
@@ -2488,5 +2495,64 @@ describe('路由层 · 成功信封的值形状过浏览器半判形（wire 单�
       totalSessions: 1,
       totalBytes: 42,
     })
+  })
+})
+
+describe('路由层 · 冷标题补暖（POST /row-titles、POST /projection-warm）', () => {
+  it('/row-titles：空集与超上限回 400；点名冷行只回非空标题 / 有 label 的行', async () => {
+    const { deps, host } = makeDeps()
+    host.coldFillProjectionRow.mockImplementation(async (sessionId: string) => (
+      sessionId === 'cold-empty'
+        ? { status: 'filled' as const, title: '' }
+        : { status: 'filled' as const, title: `标-${sessionId}` }
+    ))
+    const base = await start(deps)
+
+    const empty = await failureOf(base, ROUTES.rowTitles.path, { method: 'POST', body: { [PARAMS.ids]: [] } })
+    expect(empty.status).toBe(400)
+    const tooMany = await failureOf(base, ROUTES.rowTitles.path, {
+      method: 'POST',
+      body: { [PARAMS.ids]: Array.from({ length: ROW_TITLES_MAX_IDS + 1 }, (_, index) => `s${index}`) },
+    })
+    expect(tooMany.status).toBe(400)
+
+    const { status, body } = await call(base, ROUTES.rowTitles.path, {
+      method: 'POST',
+      body: { [PARAMS.ids]: ['cold-a', 'cold-empty'] },
+    })
+    expect(status).toBe(200)
+    expect(body.ok).toBe(true)
+    expect(WIRE_VALUE_GUARDS.rowTitles(body.value)).toBe(true)
+    expect(body.value).toEqual({ available: true, rows: [{ sessionId: 'cold-a', title: '标-cold-a' }] })
+  })
+
+  it('/projection-warm：坏游标当从头、只喂冷行并回计数；语料缺席回 available:false + reason', async () => {
+    const { deps, host } = makeDeps()
+    host.cachedSessionRows.mockResolvedValue({
+      status: 'ready',
+      rows: [
+        { sessionId: 'cold-a', projectDir: '--p--', subagent: false, title: '', cold: true },
+        { sessionId: 'warm-b', projectDir: '--p--', subagent: false, title: '暖行' },
+      ],
+    })
+    host.coldFillProjectionRow.mockResolvedValue({ status: 'filled', title: '甲' })
+    const base = await start(deps)
+
+    const { status, body } = await call(base, ROUTES.projectionWarm.path, {
+      method: 'POST',
+      body: { [PARAMS.cursor]: 'not-a-cursor' },
+    })
+    expect(status).toBe(200)
+    expect(body.ok).toBe(true)
+    expect(WIRE_VALUE_GUARDS.projectionWarm(body.value)).toBe(true)
+    expect(body.value).toEqual({ available: true, filled: 1, failed: 0 })
+    expect(host.coldFillProjectionRow.mock.calls.map(([id]) => id)).toEqual(['cold-a'])
+
+    const missing = makeDeps()
+    missing.host.cachedSessionRows.mockResolvedValue({ status: 'corpus-missing' })
+    const missingBase = await start(missing.deps)
+    const second = await call(missingBase, ROUTES.projectionWarm.path, { method: 'POST', body: {} })
+    expect(second.status).toBe(200)
+    expect(second.body).toEqual({ ok: true, value: { available: false, reason: 'unreadable' } })
   })
 })

@@ -135,9 +135,12 @@ describe('ArchiveList', () => {
     const rows = [target]
     const query: ArchiveQuery = {
       list: { status: 'ready', rows, totalBytes: 0, missingSizeCount: 0 },
+      rows,
       refreshing: false,
       count: 1,
       reload: vi.fn(async () => {}),
+      titles: new Map(),
+      setTitles: () => {},
     }
     const groups = groupByProject(rows, zhTranslate, {
       timeOf: (r) => r.updatedAt ?? 0,

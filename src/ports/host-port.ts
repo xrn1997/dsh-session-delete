@@ -70,6 +70,8 @@ export interface CachedSessionRow {
   readonly label?: string
   readonly lastPromptAt?: number
   readonly sizeBytes?: number
+  /** 这一行在宿主投影缓存里没有当前代记录（非活体、探针读成功却回 undefined）；只由 `cachedSessionRows` 派生。 */
+  readonly cold?: true
 }
 
 /** 单趟缓存投影读的三态：语料缺席 / 投影缓存服务缺席（交调用方回退旧路径） / 就绪。 */
@@ -173,12 +175,24 @@ export interface HostProjectionWritePort {
 
 export interface HostProjectionPort extends HostProjectionReadPort, HostProjectionWritePort {}
 
-/** 复合别名：adapter（`createHostPort`）与调用方把四个角色的方法当一个端口用；角色是它的切面。 */
-export type HostPort = HostIdentityPort & HostPresencePort & HostCorpusPort & HostProjectionPort
+/** 角色五：**单条补暖面**——读一本冷日志、交给宿主 fold 面折并写回，只交回这一行的投影值。
+ *  写回是宿主自己的 fail-soft 动作（派生数据），所以不算本插件的写动作；三个读入口（筛选 / 窗口补读 / 维护卡）都要它，故并进核心面。 */
+export interface HostColdFillPort {
+  coldFillProjectionRow(sessionId: string): Promise<ColdFillResult>
+}
 
-/** 动词的宿主面：身份、语料与投影缓存**读面**三片；不含在场三件，也不含投影缓存删除面。摘活体与通告只经 `CoreDeps.presence`，
+/** 单条补暖的三种落面：`unavailable` = 旧宿主没有这一面；`failed` = 这一本打不开 / 折不出的逐行降级。 */
+export type ColdFillResult =
+  | { readonly status: 'filled'; readonly title: string; readonly label?: string }
+  | { readonly status: 'unavailable' }
+  | { readonly status: 'failed' }
+
+/** 复合别名：adapter（`createHostPort`）与调用方把五个角色的方法当一个端口用；角色是它的切面。 */
+export type HostPort = HostIdentityPort & HostPresencePort & HostCorpusPort & HostProjectionPort & HostColdFillPort
+
+/** 动词的宿主面：身份、语料、投影缓存**读面**与单条补暖面；不含在场三件，也不含投影缓存删除面。摘活体与通告只经 `CoreDeps.presence`，
  *  删缓存只经 {@link HostRemovalPort}。用交集而不是 `Omit` 黑名单：`HostPresencePort` 将来长出新方法时不会自动漏进每个动词的 `host`。 */
-export type HostCorePort = HostIdentityPort & HostCorpusPort & HostProjectionReadPort
+export type HostCorePort = HostIdentityPort & HostCorpusPort & HostProjectionReadPort & HostColdFillPort
 
 /** 永久删除的宿主面：核心面 + 投影缓存删除面。只给 `RemovalDeps`（执行器与维护卡清理段）。 */
 export type HostRemovalPort = HostCorePort & HostProjectionWritePort
@@ -276,6 +290,16 @@ async function disposeAgentBestEffort(handles: AgentHandleStore, sessionId: stri
 interface SessionPersistenceLike {
   stat(id: string, options?: unknown): Promise<{ readonly header?: { readonly cwd?: string } } | undefined>
   list?(): Promise<readonly { readonly header?: SessionHeaderLike; readonly sizeBytes?: unknown }[]>
+  /** 只读打开一本日志（补暖面用）；旧宿主或别的 composition 可能没有这一面。 */
+  open?(id: string, access: 'read'): Promise<SessionHandleLike>
+}
+
+/** 只读句柄的窄面：补暖只要不可变的头、继承切点与一次完整事件流；关句柄是调用方的 finally。 */
+interface SessionHandleLike {
+  readonly header: unknown
+  readonly inheritedEventCount: number
+  read(): Promise<{ readonly events?: unknown }>
+  close(): Promise<void>
 }
 
 /**
@@ -305,6 +329,8 @@ async function headerOf(host: HostCtxLike, sessionId: string): Promise<{ readonl
 interface ProjectionCacheLike {
   cachedSnapshot(header: unknown, keys?: readonly string[]): { readonly values: Record<string, unknown> } | undefined
   cachedPredecessorTitle(header: unknown): { readonly values: Record<string, unknown> } | undefined
+  /** 冷读 + 回写面：折完整本日志并刷新记录（写回由宿主自己 fail-soft）。旧宿主没有这一面。 */
+  coldSnapshot?(meta: unknown, inheritedEventCount: number, events: readonly unknown[]): { readonly values: Record<string, unknown> }
 }
 
 /** 活体会话内存投影读面；可选服务，按 `ctx.get` 读，不进 inject。 */
@@ -736,10 +762,16 @@ function projectCollectedRows(
     let title = ''
     let label = ''
     let lastPromptAt: number | undefined
+    /** 只有当「非活体 + 缓存探针这一趟**成功**却回 undefined」才算冷：读抛错是读错误，不是缺席（ADR-0039 同一口径）。 */
+    let cold = false
     try {
-      const snapshot = live !== undefined && projections !== undefined
+      const fromLive = live !== undefined && projections !== undefined
+      const snapshot = fromLive
         ? projections.snapshot(live, PROJECTION_ROW_KEYS)
         : cache.cachedSnapshot(header, PROJECTION_ROW_KEYS)
+      // 活体行一律不标冷：`sessionProjections` 是可选服务，它缺席时 `fromLive` 也是 false，但活体
+      // 本来就不在读缓存的路上——拿「没读到缓存」标冷会让补读为一本活日志白折一次（ADR-0086 决定 1）。
+      if (live === undefined && snapshot === undefined) cold = true
       title = cachedTitleOf(cache, header, snapshot, live !== undefined && projections !== undefined)
       if (subagent) label = subagentLabelOf(snapshot?.values.subagent)
     } catch {
@@ -762,6 +794,7 @@ function projectCollectedRows(
       ...(label === '' ? {} : { label }),
       ...(lastPromptAt === undefined ? {} : { lastPromptAt }),
       ...(sizeBytes === undefined ? {} : { sizeBytes }),
+      ...(cold ? { cold: true as const } : {}),
     })
   }
   return rows
@@ -1202,6 +1235,40 @@ export function createHostPort(ctx: unknown): HostPort {
           ...(typeof head.parentSession === 'string' ? { parentSession: head.parentSession } : {}),
         },
         events,
+      }
+    },
+
+    /** 单条补暖：打开读句柄 → 一次读完整事件流 → 宿主 `coldSnapshot` 折并写回（fail-soft、fire-and-forget）。
+     *  **快照返回值即终值**：`put` 是 durability 之后才改内存，事后 `cachedSnapshot` 复查读不到这一行。
+     *  句柄在 finally 里关，`close` 自己的 rejection 吞掉、不改已经折出的结果。 */
+    async coldFillProjectionRow(sessionId) {
+      const persistence = host.get('sessionPersistence') as SessionPersistenceLike | null | undefined
+      const cache = projectionCacheOf(host)
+      if (cache === undefined || typeof cache.coldSnapshot !== 'function') return { status: 'unavailable' as const }
+      if (persistence === undefined || persistence === null || typeof persistence.open !== 'function') {
+        return { status: 'unavailable' as const }
+      }
+      let handle: SessionHandleLike | undefined
+      try {
+        handle = await persistence.open(sessionId, 'read')
+        const { events } = await handle.read()
+        if (!Array.isArray(events)) return { status: 'failed' as const }
+        const snapshot = cache.coldSnapshot(handle.header, handle.inheritedEventCount, events)
+        const title = typeof snapshot.values.title === 'string' ? snapshot.values.title : ''
+        const label = subagentLabelOf(snapshot.values.subagent)
+        return { status: 'filled' as const, title, ...(label === '' ? {} : { label }) }
+      } catch {
+        return { status: 'failed' as const }
+      } finally {
+        // 形状判据：句柄少 `close` 时它的同步 TypeError 会盖掉上面的 return——那不是这一行折不出，
+        // 是宿主形状不符（本端口一律降级不响亮失败）。
+        if (handle !== undefined && typeof handle.close === 'function') {
+          try {
+            await handle.close()
+          } catch {
+            // close 的失败只多留一个句柄，不改已经折出的结果。
+          }
+        }
       }
     },
   }

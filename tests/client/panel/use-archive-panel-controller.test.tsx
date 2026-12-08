@@ -14,7 +14,7 @@ import { useListSelection } from '../../../src/client/panel/use-list-selection.j
 import { groupByProject } from '../../../src/client/widgets/trash-view.js'
 import { zhTranslate } from '../../../src/client/core/copy.js'
 import type { BusyGate } from '../../../src/client/write/busy-gate.js'
-import { archiveRowsOf, useArchiveQuery, type ArchiveQuery } from '../../../src/client/panel/use-archive-query.js'
+import { useArchiveQuery, type ArchiveQuery } from '../../../src/client/panel/use-archive-query.js'
 import type { ApplyAction, ApplyOutcome, WriteProgressWire } from '../../../src/shared/wire.js'
 import type { ArchiveDetailLike, RemoteOutcome, SessionDeleteRemote } from '../../../src/client/core/remote.js'
 import type { ArchiveRowWire } from '../../../src/shared/wire.js'
@@ -91,9 +91,12 @@ function mountController(
     const selection = useListSelection({ rows, groups, idOf: (r) => r.sessionId })
     const query: ArchiveQuery = {
       list: { status: 'ready', rows, totalBytes: 0, missingSizeCount: 0 },
+      rows,
       refreshing: false,
       count: rows.length,
       reload: over.reload ?? (async () => {}),
+      titles: new Map(),
+      setTitles: () => {},
     }
     return useArchivePanelController({
       deps,
@@ -560,7 +563,7 @@ describe('归档档控制器 · 接线与保持守卫', () => {
     const view = renderHook(() => {
       const gateState = useBusyGate()
       const query = useArchiveQuery({ deps, active: true })
-      const rows = archiveRowsOf(query.list) ?? []
+      const rows = query.rows ?? []
       const groups = groupByProject(rows, zhTranslate, {
         timeOf: (r) => r.updatedAt ?? 0,
         projectDirOf: (r) => r.projectDir,

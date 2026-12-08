@@ -25,6 +25,7 @@ export type MaintenanceDeps = Pick<
   | 'scanProjectionCacheOrphans' | 'cleanProjectionCacheOrphans'
   | 'filterPreview'
   | 'progress'
+  | 'warmProjectionCache'
 >
 
 export interface Maintenance {

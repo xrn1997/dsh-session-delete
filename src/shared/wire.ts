@@ -16,7 +16,7 @@ export const OFFICIAL_SESSION_DELETE_API_PREFIX = `/api${SESSION_DELETE_API_PREF
 
 /** 请求体线上形状：`none` 无字段、`query` 查询串，其余是 JSON 字段组（字段清单见 {@link BODY_GROUPS}）。
  *  Node 半按它决定是否预读 JSON；浏览器半只投影「有 JSON 字段即 POST」的配对事实。 */
-export type RouteBody = 'none' | 'query' | 'config' | 'entry' | 'apply' | 'sessionId' | 'search' | 'searchPreview' | 'filterPreview'
+export type RouteBody = 'none' | 'query' | 'config' | 'entry' | 'apply' | 'sessionId' | 'search' | 'searchPreview' | 'filterPreview' | 'rowTitles' | 'projectionWarm'
 
 /** 段名表（相对前缀）。每项 `{ path, method, body }`：方法与请求体也是线上形状（ADR-0003），
  *  路由记录与浏览器半都从这里派生，不写第二份字面量。写动作统一走一段 `/apply`；
@@ -63,6 +63,10 @@ export const ROUTES = {
   archiveSearchPreview: { path: '/archive-search-preview', method: 'POST', body: 'searchPreview' },
   /** 纯读：按会话 ID 前缀 / 标题关键字 / 来源范围筛选预览待移入回收站的会话清单。 */
   filterPreview: { path: '/filter-preview', method: 'POST', body: 'filterPreview' },
+  /** 纯读：归档窗口里那几行冷行的标题补读（只为点名的 id 开日志；写回是宿主的 fail-soft，不进到达序链）。 */
+  rowTitles: { path: '/row-titles', method: 'POST', body: 'rowTitles' },
+  /** 写动作（主数据是宿主派生缓存）：按块补暖冷行，单请求自带工作预算、带游标续跑，必须进到达序链。 */
+  projectionWarm: { path: '/projection-warm', method: 'POST', body: 'projectionWarm' },
 } as const
 
 /** 段名 → 那一段的路径；类型闸与运行期键集比对都跟着这张表走。 */
@@ -275,6 +279,9 @@ export interface ArchiveRowWire {
   subagent: boolean
   /** 该行项目在**宿主工作区显示顺序**里的位置（0 起）；缺席 = 这个项目当前不在账本里（不拿 0 冒充）。 */
   projectRank?: number
+  /** 这一行在宿主投影缓存里**没有当前代记录**（非活体、`cachedSnapshot` 读成功却回 undefined）；
+   *  只由 `cachedSessionRows` 派生，不是持久事实。客户端只对 `cold` 行发窗口补读，不按空标题推断。 */
+  cold?: true
 }
 
 /** 归档清单：`sessionQuery` 缺席时显式 `{available:false}`（语料不可见），不是空列表也不是 `io`；
@@ -282,6 +289,29 @@ export interface ArchiveRowWire {
 export type ArchiveListWire =
   | { available: true; rows: ArchiveRowWire[]; totalBytes: number; missingSizeCount: number }
   | { available: false }
+
+/** 窗口补读（`POST /row-titles`）的一行：只要标题与 label 两格；空标题不落行。 */
+export interface RowTitleWire {
+  sessionId: string
+  title: string
+  /** 子会话的宿主 `subagent` label；缺席 = 没有（显示名回落 title）。 */
+  label?: string
+}
+
+/** 窗口补读的回包：宿主没有 `coldSnapshot` 这一面时 `{available:false}`（旧宿主降级），不是空表。 */
+export type RowTitlesWire =
+  | { available: true; rows: RowTitleWire[] }
+  | { available: false }
+
+/** 补暖不可用的两种原因，**不并成一个布尔**：`unsupported` = 宿主没有补暖面（没有投影缓存服务或没有
+ *  `coldSnapshot`，升级才有）；`unreadable` = 语料读面当前不可用（重试才有）。两者给用户的动作不同。 */
+export type ProjectionWarmUnavailableReason = 'unsupported' | 'unreadable'
+
+/** 维护卡补暖一趟的结果：`filled` = 折出并把写回交给宿主（fail-soft，不保证已落盘）；
+ *  `failed` = 这一趟打不开或折不出的条数；`nextCursor` 缺席 = 扫完了。`available:false` 必带 `reason`。 */
+export type ProjectionWarmWire =
+  | { available: false; reason: ProjectionWarmUnavailableReason }
+  | { available: true; filled: number; failed: number; nextCursor?: string }
 
 /** 归档详情里的一个子会话（宿主闭包 + 只读投影），不是清册行。 */
 export interface ArchiveSubagentWire {
@@ -321,6 +351,9 @@ export const SEARCH_SCOPES = ['trash', 'archive'] as const
 
 /** 检索词上限（按**码点**）：请求面与检索框共用这一格，粘贴长文在输入框就收住，不把服务端 400 当提示。 */
 export const SEARCH_QUERY_MAX = 100
+
+/** 一段 `/row-titles` 最多问多少行：服务端上限，也是客户端一块的大小（超限回 400，不静默截断）。 */
+export const ROW_TITLES_MAX_IDS = 200
 
 /** 检索范围：两档的语料与读面各不相同（回收站读清册目录日志、归档读宿主 `readSession`）。 */
 export type SearchScopeWire = (typeof SEARCH_SCOPES)[number]
@@ -576,6 +609,10 @@ export const BODY_GROUPS = {
     [PARAMS.unownedOnly]: 'optionalBoolean',
     [PARAMS.archivedOnly]: 'optionalBoolean',
   },
+  /** 窗口补读：调用方点名要补的行；上限与去重住 `src/api/row-titles.ts`。 */
+  rowTitles: { [PARAMS.ids]: 'idArray' },
+  /** 全量补暖：游标缺席 = 从头；形状解码住 `src/verbs/projection-warm.ts`。 */
+  projectionWarm: { [PARAMS.cursor]: 'optionalString' },
 } as const satisfies Record<RouteBody, BodyGroup>
 
 /** 描述 → 解析后的字段类型：描述与本型同源 ⇒ 解析手交回的字段，用法在类型层就对得上。 */
@@ -888,6 +925,7 @@ function isArchiveRowFields(value: Record<string, unknown>): boolean {
     && isOptionalNumberValue(value.sizeBytes)
     && isBooleanValue(value.subagent)
     && isOptionalNumberValue(value.projectRank)
+    && (value.cold === undefined || value.cold === true)
 }
 
 /** 归档详情里的只读子会话行（`ArchiveSubagentWire`）。 */
@@ -1041,6 +1079,39 @@ export function isWriteProgressWire(value: unknown): value is WriteProgressWire 
     && isSafeNonNegativeInteger(value.startedAt)
 }
 
+/** 冷行判据的唯一一处（两半共用）：`cold` 只由 `cachedSessionRows` 派生；缺席 = 暖行（或探针读错），
+ *  **不是「旧宿主」**。`ArchiveRowWire` 与宿主行的 `cold` 都走这一枚，调用侧别再写第二份判据。 */
+export function isColdRow(row: { readonly cold?: true }): boolean {
+  return row.cold === true
+}
+
+/** `/row-titles` 回包判形：`available:false` 不带行集；就绪态只要那两格（label 可选）。 */
+export function isRowTitlesValue(value: unknown): value is RowTitlesWire {
+  if (!isRecordValue(value)) return false
+  if (value.available === false) return value.rows === undefined
+  if (value.available !== true) return false
+  return Array.isArray(value.rows)
+    && value.rows.every((row) => isRecordValue(row)
+      && isStringValue(row.sessionId)
+      && isStringValue(row.title)
+      && isOptionalStringValue(row.label))
+}
+
+/** `/projection-warm` 回包判形：两个计数都是安全非负整数；游标可缺席；缺席面必带在册原因、不许带计数。 */
+export function isProjectionWarmValue(value: unknown): value is ProjectionWarmWire {
+  if (!isRecordValue(value)) return false
+  if (value.available === false) {
+    return (value.reason === 'unsupported' || value.reason === 'unreadable')
+      && value.filled === undefined
+      && value.failed === undefined
+      && value.nextCursor === undefined
+  }
+  if (value.available !== true) return false
+  return isSafeNonNegativeInteger(value.filled)
+    && isSafeNonNegativeInteger(value.failed)
+    && (value.nextCursor === undefined || typeof value.nextCursor === 'string')
+}
+
 /** 段名表逐段的 JSON 值判形（`src/client/core/remote.ts` 的成功支只在这里问一次）。 */
 export const WIRE_VALUE_GUARDS: Record<JsonRouteName, WireValueGuard> = {
   list: (value) => Array.isArray(value) && value.every((row) => isRecordValue(row) && isTrashRowFields(row)),
@@ -1077,4 +1148,6 @@ export const WIRE_VALUE_GUARDS: Record<JsonRouteName, WireValueGuard> = {
   searchPreview: isSearchPreviewValue,
   archiveSearchPreview: isSearchPreviewValue,
   filterPreview: isFilterPreviewValue,
+  rowTitles: isRowTitlesValue,
+  projectionWarm: isProjectionWarmValue,
 }

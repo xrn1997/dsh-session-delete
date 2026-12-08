@@ -12,7 +12,7 @@
  * 输出与 `targets` **同序同长**：调用方按 index 或 `sessionId` 对齐都行，不另建一份身份表。
  */
 import type { CoreDeps } from '../deps.js'
-import type { CachedSessionRow, CorpusRead } from '../ports/host-port.js'
+import type { CachedSessionRow, ColdFillResult, CorpusRead } from '../ports/host-port.js'
 
 /** 一行要读哪些格：`createdAt` 是「没有提问时间时回落什么」，`wantsLabel` 决定要不要读 label 那格。 */
 export interface RowTarget {
@@ -38,6 +38,10 @@ export interface RowReadPolicy {
 
 /** 逐行读的并发预算：label 与旧宿主标题回退共用这一份——「逐行读」是一个概念，不是一种读法一扇窗。 */
 export const ROW_READ_CONCURRENCY = 8
+
+/** 补暖一批冷行的并发预算，**与 {@link ROW_READ_CONCURRENCY} 同族但独立取值**：轻读的预算是按 label / 旧宿主标题
+ *  定的，补暖每条要整本日志读出 + 折，量级差一个数量级；调共享常数会顺带改现有轻读的并发，违「纯正向」。 */
+export const COLD_FILL_CONCURRENCY = 8
 
 /** 批量面的一次预读快照（{@link readRowSurfaces} 的结果）：逐行面只消费它，不再发批量读。 */
 export interface RowSurfaces {
@@ -91,6 +95,48 @@ export async function projectRowFacts(
       ...(sizeBytes === undefined ? {} : { sizeBytes }),
     }
   })
+}
+
+/** 一批补暖的落面：`values` 只装折成功的行（标题可为空串——补的是「有记录」）；`failedIds` 交回调用方
+ *  走一次批面回退；`unavailable` = 旧宿主没有 `coldSnapshot` 这一面（整批走今日路径，不响亮失败）。
+ *  `values` 与 `failedIds` 都按**输入 id 序**落面，不受各条完成先后影响（回包顺序才可钉）。 */
+export interface ColdFillBatch {
+  readonly values: ReadonlyMap<string, { readonly title: string; readonly label?: string }>
+  readonly failedIds: readonly string[]
+  readonly unavailable: boolean
+}
+
+/** 复数补暖：与 {@link projectRowFacts} 同构的逐行读——同一个 `mapLimit`、同序、有界预算；**每条在回调体内自兜错误**，
+ *  所以 `mapLimit` 看不到抛错、不会首错掐断其余行。引擎不做冷判据也不 probe：调用方只喂 `cold` 行。 */
+export async function coldFillProjectionRows(deps: CoreDeps, ids: readonly string[]): Promise<ColdFillBatch> {
+  const unique = [...new Set(ids)]
+  /** 中间表按 id 收结果：`mapLimit` 的完成序不是输入序，先按 id 存、最后按 `unique` 重排。 */
+  const outcomes = new Map<string, { readonly title: string; readonly label?: string } | 'failed'>()
+  let unavailable = false
+  await mapLimit(unique, COLD_FILL_CONCURRENCY, async (id) => {
+    let result: ColdFillResult
+    try {
+      result = await deps.host.coldFillProjectionRow(id)
+    } catch {
+      outcomes.set(id, 'failed')
+      return
+    }
+    if (result.status === 'filled') {
+      outcomes.set(id, { title: result.title, ...(result.label === undefined ? {} : { label: result.label }) })
+      return
+    }
+    if (result.status === 'unavailable') unavailable = true
+    else outcomes.set(id, 'failed')
+  })
+  const values = new Map<string, { readonly title: string; readonly label?: string }>()
+  const failedIds: string[] = []
+  for (const id of unique) {
+    const outcome = outcomes.get(id)
+    if (outcome === undefined) continue
+    if (outcome === 'failed') failedIds.push(id)
+    else values.set(id, outcome)
+  }
+  return { values, failedIds, unavailable }
 }
 
 /** 最后活动时间的唯一收敛口径（两路读数与单趟缓存共用）：提问时间与 `createdAt` 取大；来源标出取大的那一格。

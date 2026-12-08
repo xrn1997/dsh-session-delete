@@ -580,6 +580,45 @@ describe('createHttpRemote · 归档两趟（`GET /archive-list` / `POST /archiv
   })
 })
 
+describe('createHttpRemote · 冷标题补暖两趟（`POST /row-titles` / `POST /projection-warm`）', () => {
+  const envelope = (value: unknown) =>
+    new Response(JSON.stringify({ ok: true, value }), { headers: { 'content-type': 'application/json' } })
+
+  it('rowTitles 趟：POST /row-titles，体只带 ids；旧宿主 available:false 原样过线', async () => {
+    const calls: Array<{ path: string; init?: RequestInit }> = []
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      calls.push({ path, init })
+      return envelope({ available: true, rows: [{ sessionId: 's1', title: '甲' }] })
+    })
+    await expect(createHttpRemote().rowTitles(['s1', 's2'])).resolves.toMatchObject({ ok: true })
+    expect(pick(calls, 0).path).toBe(`${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.rowTitles.path}`)
+    expect(pick(calls, 0).init?.method).toBe('POST')
+    const body = pick(calls, 0).init?.body
+    if (typeof body !== 'string') throw new Error(`期望请求体是字符串，实得 ${typeof body}`)
+    expect(JSON.parse(body)).toEqual({ [PARAMS.ids]: ['s1', 's2'] })
+    vi.unstubAllGlobals()
+  })
+
+  it('projectionWarm 趟：cursor 缺席不带字段，续跑带 cursor', async () => {
+    const calls: Array<{ path: string; init?: RequestInit }> = []
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      calls.push({ path, init })
+      return envelope({ available: true, filled: 1, failed: 0 })
+    })
+    await expect(createHttpRemote().warmProjectionCache()).resolves.toMatchObject({ ok: true })
+    await expect(createHttpRemote().warmProjectionCache('200:900')).resolves.toMatchObject({ ok: true })
+    expect(pick(calls, 0).path).toBe(`${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.projectionWarm.path}`)
+    expect(pick(calls, 0).init?.method).toBe('POST')
+    const firstBody = pick(calls, 0).init?.body
+    if (typeof firstBody !== 'string') throw new Error(`期望请求体是字符串，实得 ${typeof firstBody}`)
+    expect(JSON.parse(firstBody)).toEqual({})
+    const secondBody = pick(calls, 1).init?.body
+    if (typeof secondBody !== 'string') throw new Error(`期望请求体是字符串，实得 ${typeof secondBody}`)
+    expect(JSON.parse(secondBody)).toEqual({ [PARAMS.cursor]: '200:900' })
+    vi.unstubAllGlobals()
+  })
+})
+
 // 2026-11 修复：单次往返必须有上限——半开连接 / 卡住的宿主不把 `activate` 与每个动作永远吊着。
 // 缺省上限 30s；测试用 `createHttpRemote({ timeoutMs })` 把这一支跑到墙上时间之外。
 describe('取数通道 · 单次往返超时', () => {
@@ -598,7 +637,7 @@ describe('取数通道 · 单次往返超时', () => {
     expect(SLOW_REQUEST_TIMEOUT_MS).toBeGreaterThan(REQUEST_TIMEOUT_MS)
   })
 
-  it('archiveList / list / filterPreview 均走慢请求档（120s 上限），不撞 30s 超时', async () => {
+  it('archiveList / list / filterPreview / projectionWarm 均走慢请求档（120s 上限），不撞 30s 超时', async () => {
     vi.useFakeTimers()
     try {
       neverSettles()
@@ -606,6 +645,7 @@ describe('取数通道 · 单次往返超时', () => {
         () => createHttpRemote().archiveList(),
         () => createHttpRemote().list(),
         () => createHttpRemote().filterPreview({ idPrefix: 'mnemon-' }),
+        () => createHttpRemote().warmProjectionCache(),
       ]) {
         const settled = vi.fn()
         const promise = invoke().then((outcome) => {
@@ -621,6 +661,26 @@ describe('取数通道 · 单次往返超时', () => {
         })
         await promise
       }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rowTitles 走普通 30s 档（一块日志读，不是全量扫描）', async () => {
+    vi.useFakeTimers()
+    try {
+      neverSettles()
+      const settled = vi.fn()
+      const promise = createHttpRemote().rowTitles(['a']).then((outcome) => {
+        settled(outcome)
+        return outcome
+      })
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1_000)
+      expect(settled).toHaveBeenCalledWith({
+        ok: false,
+        failure: { code: 'client/unknown', message: REQUEST_TIMEOUT_MESSAGE },
+      })
+      await promise
     } finally {
       vi.useRealTimers()
     }
