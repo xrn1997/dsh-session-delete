@@ -133,7 +133,8 @@ if (mode === '--tarball') {
   } catch (error) {
     fail([`npm pack --dry-run 失败：${error instanceof Error ? error.message : String(error)}`])
   }
-  const result = Array.isArray(packed) ? packed[0] : packed
+  // npm ≤ 11 的 `--json` 回数组；npm 12 起回「包名 → 清单」的对象。两种形状都认，门不跟着 npm 版本红。
+  const result = Array.isArray(packed) ? packed[0] : (packed[Object.keys(packed)[0]] ?? packed)
   const actual = new Set((result?.files ?? []).map((file) => posix(file.path)))
   compare(expected, actual)
 
