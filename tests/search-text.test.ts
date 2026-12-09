@@ -144,7 +144,7 @@ describe('hashQuery', () => {
 })
 
 describe('游标', () => {
-  const cursor = { v: 1 as const, scope: 'trash' as const, queryHash: hashQuery('附件'), rowId: 'r1', messageIndex: 3 }
+  const cursor = { v: 1 as const, scope: 'trash' as const, queryHash: hashQuery('附件'), rowId: 'r1', messageIndex: 3, total: 2 }
 
   it('往返一致', () => {
     expect(decodeCursor(encodeCursor(cursor))).toEqual(cursor)
@@ -162,5 +162,7 @@ describe('游标', () => {
     expect(decodeCursor(Buffer.from(JSON.stringify({ ...cursor, scope: 'other' })).toString('base64url'))).toBe(undefined)
     expect(decodeCursor(Buffer.from(JSON.stringify({ ...cursor, messageIndex: -2 })).toString('base64url'))).toBe(undefined)
     expect(decodeCursor(Buffer.from(JSON.stringify({ ...cursor, messageIndex: 1.5 })).toString('base64url'))).toBe(undefined)
+    expect(decodeCursor(Buffer.from(JSON.stringify({ ...cursor, total: -1 })).toString('base64url'))).toBe(undefined)
+    expect(decodeCursor(Buffer.from(JSON.stringify({ ...cursor, total: 1.5 })).toString('base64url'))).toBe(undefined)
   })
 })

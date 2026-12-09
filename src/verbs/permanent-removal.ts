@@ -468,6 +468,41 @@ export async function executeRemoval(
   ])
   /** 目录已经真删掉的 id：没有归档态可放回去，跳过——否则会在 registry 里留下幽灵 id。 */
   const deleted = new Set<string>()
+  /**
+   * 清册摘除按批（ADR-0089）：一份计划里的多行只读一次域、每个 chunk 只重写一次。单行走原路径——
+   * 一条计划一条行时批没有收益，逐行写失败的当场语义也不变。批只在计划范围内存在（跨计划共享会让失败计划的行
+   * 与下一份抢同一段缓冲）。
+   */
+  const ledgerBatch = plan.trash.length > 1 ? deps.ledger.beginBatch() : undefined
+  /** 批内已删完目录、只等清册落盘的行：落盘成功后才离场通告与清投影缓存（「摘行先于通告」在批里同样成立）。 */
+  const settledRows = new Map<string, PlannedTrashRow>()
+  /**
+   * 批内**已落盘**的那一段：`remove` 到水位会自己落盘，提交点不只在循环末尾。批只回报哪些 id 真的落了盘，
+   * 这里逐段取走并补通告——水位先成功、之后一段失败时，前一段的通告不会丢（ADR-0089 决定 3）。
+   */
+  const finalizeCommitted = async (): Promise<void> => {
+    if (ledgerBatch === undefined) return
+    for (const id of ledgerBatch.takeCommittedRemoves()) {
+      const row = settledRows.get(id)
+      if (row === undefined) continue
+      settledRows.delete(id)
+      removed += 1
+      await evictGone(row.entry.sessionId)
+      writeProgress.step('finishing')
+      await dropDeletedSessionCache(deps, row.entry.sessionId)
+    }
+  }
+  /** 批尾的提交点：落盘 + 补这一段的通告（失败面是整份计划，措辞沿用逐行那一句）。 */
+  const commitBatch = async (): Promise<void> => {
+    if (ledgerBatch === undefined) return
+    try {
+      await ledgerBatch.flush()
+    } catch (error) {
+      if (isSessionDeleteCodeError(error)) throw error
+      throw verbError('io', `摘除回收站条目失败：${String(error)}`, error)
+    }
+    await finalizeCommitted()
+  }
   /** 走到过 `detach` 这一步的成员（含失败那一条）：失败时按它补回工作区归属。 */
   const detaching: { readonly sessionId: string; readonly dir: string; readonly workspaceId: string }[] = []
   try {
@@ -509,23 +544,37 @@ export async function executeRemoval(
           deleted.add(row.entry.sessionId)
           freedSoFar += row.bytes
         }
-        try {
-          writeProgress.step('ledger')
-          await deps.ledger.remove(row.entry.id)
-        } catch (error) {
-          fail('摘除回收站条目失败', error, row.entry.sessionId)
+        writeProgress.step('ledger')
+        if (ledgerBatch === undefined) {
+          try {
+            await deps.ledger.remove(row.entry.id)
+          } catch (error) {
+            fail('摘除回收站条目失败', error, row.entry.sessionId)
+          }
+          removed += 1
+          await evictGone(row.entry.sessionId)
+          // 只有这一行的目录/清册行确实处理完，才删**这一条会话**的投影缓存：删到一半失败时已删的照清、
+          // 没删成的不动；缓存删除失败只留 warning，不翻删除。
+          writeProgress.step('finishing')
+          await dropDeletedSessionCache(deps, row.entry.sessionId)
+        } else {
+          // 只进缓冲：水位或批尾落盘。落盘成功的那一段立刻补通告，失败面是整份计划（与逐行路径同义）。
+          try {
+            await ledgerBatch.remove(row.entry.id)
+          } catch (error) {
+            if (isSessionDeleteCodeError(error)) throw error
+            throw verbError('io', `摘除回收站条目失败：${String(error)}`, error)
+          }
+          settledRows.set(row.entry.id, row)
+          await finalizeCommitted()
         }
-        removed += 1
-        await evictGone(row.entry.sessionId)
-        // 只有这一行的目录/清册行确实处理完，才删**这一条会话**的投影缓存：删到一半失败时已删的照清、
-        // 没删成的不动；缓存删除失败只留 warning，不翻删除。
-        writeProgress.step('finishing')
-        await dropDeletedSessionCache(deps, row.entry.sessionId)
       } finally {
         // 成功与失败都算这条已处理；`/empty` 的 done 不是成功条数。
         options?.onRowDone?.()
       }
     }
+    // 批内摘除一次落盘：读一遍域、每个命中的 chunk 只重写一次。
+    await commitBatch()
     // 盘上成员：标签按调用方区分（purge 说的是"盘上后代"，orphan-clean 说的是"会话目录"）。
     const memberLabel = plan.kind === 'trash' ? '删除盘上后代目录失败' : '删除会话目录失败'
     for (const member of plan.members) {
@@ -547,6 +596,12 @@ export async function executeRemoval(
     // 附件对象归批级尾（`executeAttachmentTail`）：全部组执行完之后统一复核 + 删除，尾只带走真删掉的目录的独占副本。
     return { removed, freedBytes: plan.bytes }
   } catch (error) {
+    // 失败出口把**还没落盘**的批内摘除尽力落盘；已落盘的那一段在循环里已经补过通告。
+    // 落盘 / 收尾失败都不覆盖原始错误——留下的行由下一次对账按「目录不在」收掉。
+    if (ledgerBatch !== undefined) {
+      try { await ledgerBatch.flush() } catch { /* 这一段的清册行留在域里，下一次 /list 对账收。 */ }
+      try { await finalizeCommitted() } catch { /* 通告 / 缓存收尾失败不覆盖原始错误。 */ }
+    }
     // 目录不回滚（删了就是删了）；归档态不是——条目还在回收站、目录也还在的那些，用户随后恢复时
     // 恢复路径不会替他补归档（它只按 `wasArchived` 迁移旧条目），所以这里必须放回去（ADR-0040）。
     const rollbackFailures: string[] = []

@@ -107,12 +107,15 @@ export function createDispatcher(deps: DeleteDeps): Dispatch {
 
   return async function dispatch(input: ApiInput): Promise<ApiResult> {
     const spec = resolveRoute(input.method, input.rest)
+    // 字段闸在边界只过一次（ADR-0003 的字段组）：`run` 拿到的就是这一段的 typed 字段，忘解析不可能发生。
+    // 请求本身不对在这里就是 400，早于纯度判定与到达序链（零字段段原样透传）。
+    const body = spec.parse === undefined ? input.body : spec.parse(input.body)
     // body 由适配器读好再进来：`apply` 的纯读判断与处理共用这一份（流不能被消费两遍）。
     const rowDeps = depsFor(spec, slices)
     const task = (): Promise<unknown> => {
       if (spec.response === 'binary') return spec.run(rowDeps, input.search)
       // 只有读面交得出去的行才建这一面；`none` 行的 run 签名里没有它。
-      if (spec.read === 'none') return spec.run(rowDeps, input.body)
+      if (spec.read === 'none') return spec.run(rowDeps, body)
       let rowsPromise: ReturnType<RouteRead['rows']> | undefined
       const read: RouteRead = {
         rows() {
@@ -120,9 +123,9 @@ export function createDispatcher(deps: DeleteDeps): Dispatch {
           return rowsPromise
         },
       }
-      return spec.run(rowDeps, input.body, read)
+      return spec.run(rowDeps, body, read)
     }
-    const result = await (isPure(spec.purity, input.body) ? task() : throughChain(task))
+    const result = await (isPure(spec.purity, body) ? task() : throughChain(task))
     if (spec.response === 'binary') return { kind: 'binary', body: result as BinaryResponse }
     return { kind: 'json', status: 200, body: { ok: true, value: result } }
   }

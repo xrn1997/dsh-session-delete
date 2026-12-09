@@ -26,6 +26,7 @@ import {
 } from '../src/api/connection-route.js'
 import { DEFAULT_CONFIG, type SessionDeleteConfig } from '../src/config.js'
 import {
+  BODY_GROUPS,
   OFFICIAL_SESSION_DELETE_API_PREFIX,
   PARAMS,
   ROUTES,
@@ -771,6 +772,29 @@ describe('路由层 · 到达序串行（对账与写动词不交错）', () => 
     await vi.waitFor(() => { expect(fs.listDirs).toHaveBeenCalled() })
     const count = await call(base, ROUTES.apply.path, { method: 'POST', body: { [PARAMS.action]: 'count', [PARAMS.ids]: ['session-parent'] } })
     expect(count.body).toEqual({ ok: true, value: [{ id: 'session-parent', action: 'count', ok: true, value: 2 }] }) // 没有等在对账后面
+    release()
+    await listPromise
+  })
+
+  it('坏 body 在派发边界就 400，不排在到达序链后面（ADR-0090 决定 2）', async () => {
+    const { deps, fs } = makeDeps()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let first = true
+    fs.listDirs.mockImplementation(async () => {
+      if (first) {
+        first = false
+        await gate
+      }
+      return []
+    })
+    const base = await start(deps)
+    const listPromise = call(base, ROUTES.list.path)
+    await vi.waitFor(() => { expect(fs.listDirs).toHaveBeenCalled() })
+    // 链被 /list 占住：字段闸在边界，坏请求当场回 400，不等前一个跑完。
+    const bad = await call(base, ROUTES.apply.path, { method: 'POST', body: { [PARAMS.action]: 'nope', [PARAMS.ids]: ['session-abc'] } })
+    expect(bad.status).toBe(400)
+    expect(bad.body).toMatchObject({ ok: false })
     release()
     await listPromise
   })
@@ -2554,5 +2578,29 @@ describe('路由层 · 冷标题补暖（POST /row-titles、POST /projection-war
     const second = await call(missingBase, ROUTES.projectionWarm.path, { method: 'POST', body: {} })
     expect(second.status).toBe(200)
     expect(second.body).toEqual({ ok: true, value: { available: false, reason: 'unreadable' } })
+  })
+})
+
+describe('请求体字段闸 · 边界一次（表驱动）', () => {
+  // 必填种类与 `BODY_GROUPS` 的 DSL 同域：新增一种必填读法时，这张表要跟着长。
+  const REQUIRED = new Set(['requiredString', 'requiredNumber', 'action', 'idArray'])
+
+  it('每个带必填字段的 JSON 段：空体在分发边界回 400；名单本身是闸', async () => {
+    const base = await start(makeDeps().deps)
+    const covered: string[] = []
+    for (const [name, seg] of Object.entries(ROUTES)) {
+      if (seg.method !== 'POST') continue
+      const required = Object.values(BODY_GROUPS[seg.body]).some((kind) => REQUIRED.has(kind))
+      if (!required) continue
+      const { status, body } = await call(base, seg.path, { method: 'POST', body: {} })
+      expect(status, `${name} 的空体应回 400`).toBe(400)
+      expect(body).toMatchObject({ ok: false })
+      covered.push(name)
+    }
+    // 新增必填 JSON 段而没进这张表 ⇒ 这里红（不是等真机上字段裸奔进动词）。
+    expect(covered.sort()).toEqual([
+      'apply', 'archiveDetail', 'archiveSearch', 'archiveSearchPreview',
+      'detail', 'rowTitles', 'search', 'searchPreview',
+    ])
   })
 })

@@ -19,6 +19,7 @@ import type { ManifestPort } from '../src/trash/manifest.js'
 import { makeEntryId, sessionDirForId, trashDirOf, type TrashEntry } from '../src/trash/entry.js'
 import { createFakeDeps } from './support/fake-deps.js'
 import { holdCalls, trashEntry } from './support/world.js'
+import { failBatchRemove } from './support/memory-manifest.js'
 
 const NOW = Date.UTC(2026, 8, 30, 13, 5, 0)
 
@@ -51,8 +52,10 @@ function counting(manifest: ManifestPort): TrashLedger & {
       const batch = manifest.beginBatch()
       return {
         add: (entry) => { batchAdds += 1; return batch.add(entry) },
+        remove: (id) => batch.remove(id),
         discard: (id) => batch.discard(id),
         flush: () => { flushes += 1; return batch.flush() },
+        takeCommittedRemoves: () => batch.takeCommittedRemoves(),
       }
     },
   }
@@ -409,9 +412,8 @@ describe('批量层 · carried 预裁决 + 第二波补跑 + 批内有界并发'
 
   it('② purge：载体（父）执行失败 ⇒ 子不再回 carried-0，走第二波补跑回自己的成功信封', async () => {
     const { deps, manifest } = world([parent, kid])
-    manifest.remove = vi.fn(async (id: string) => {
-      if (id === parent.id) throw new Error('boom')
-    })
+    // 多行计划走批内清册缓冲：失败落在那一次落盘上（不是某一行）。
+    failBatchRemove(manifest, (id) => id === parent.id)
     const outcomes = await applyActions(deps, 'purge', [parent.id, kid.id])
     expect(outcomes[0]).toMatchObject({ ok: false })
     // runGroup 失败视图不动 ⇒ 同组后来者第二波重新认领、自己跑，回自己的读数（ADR-0070）。
@@ -421,6 +423,7 @@ describe('批量层 · carried 预裁决 + 第二波补跑 + 批内有界并发'
 
   it('② restore：载体（父）摘清册行失败 ⇒ 子第二波补跑回自己的成功信封，通告名单只带补跑回来的子', async () => {
     const { deps, host, fs, manifest } = world([parent, kid])
+    // 恢复仍走逐行清册写（journal 的每一步都要能单独失败）：失败点按那一行注入。
     manifest.remove = vi.fn(async (id: string) => {
       if (id === parent.id) throw new Error('boom')
     })
@@ -524,9 +527,8 @@ describe('批量层 · carried 预裁决 + 第二波补跑 + 批内有界并发'
 
   it('第二波补跑的条目只 tick 一次：载体失败时两条各 advance 一次（done 与已处理条数同义）', async () => {
     const { deps, manifest } = world([parent, kid])
-    manifest.remove = vi.fn(async (id: string) => {
-      if (id === parent.id) throw new Error('boom')
-    })
+    // 多行计划走批内清册缓冲：失败落在那一次落盘上（不是某一行）。
+    failBatchRemove(manifest, (id) => id === parent.id)
     resetWriteProgress()
     const advance = vi.spyOn(writeProgress, 'advance')
     try {
@@ -661,7 +663,7 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
       [imagePath(IMAGE_A)]: 7, [imagePath(IMAGE_B)]: 8,
     })
     // 载体删完自己的目录、摘自己的清册行时失败 ⇒ 执行视图不动；孩子自己的目录还没动过，第二波补跑会删它。
-    made.manifest.remove = vi.fn(async (id: string) => { if (id === parent.id) throw new Error('boom') })
+    failBatchRemove(made.manifest, (id) => id === parent.id)
     const outcomes = await applyActions(made.deps, 'purge', [parent.id, kid.id])
     // 两个目录都真删掉了、独占图随尾清掉、读数不能丢：对象单归属是组级（载体那组的计划覆盖整组行目录），
     // 读数挂回失败载体的 details；补跑条自己那组没有独占图，回执带零读数——相加照旧等于尾 run 的合计。
@@ -743,7 +745,7 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
       { [dirP]: IMAGE_A, [dirK]: IMAGE_B, [dirS]: IMAGE_C },
       { [imagePath(IMAGE_A)]: 7, [imagePath(IMAGE_B)]: 8, [imagePath(IMAGE_C)]: 9 },
     )
-    made.manifest.remove = vi.fn(async (id: string) => { if (id === parent.id) throw new Error('boom') })
+    failBatchRemove(made.manifest, (id) => id === parent.id)
     const originalMembers = made.host.subagentMembersOf.getMockImplementation()
     if (originalMembers === undefined) throw new Error('假件没有 subagentMembersOf 实现')
     let kidReads = 0
@@ -778,10 +780,11 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
     let kidPresent = false
     made.fs.exists.mockImplementation(async (p: string) => p === dirK ? kidPresent : await originalExists(p))
     // 载体删完自己的目录后失败，同时孩子目录在扫描面之后出现。
-    made.manifest.remove = vi.fn(async (id: string) => {
-      if (id !== parent.id) return
+    // 多行计划走批内清册缓冲：失败落在那一次落盘上。
+    failBatchRemove(made.manifest, (id) => {
+      if (id !== parent.id) return false
       kidPresent = true
-      throw new Error('boom')
+      return true
     })
 
     const outcomes = await applyActions(made.deps, 'purge', [parent.id, kid.id])

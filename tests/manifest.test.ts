@@ -16,13 +16,14 @@ function memoryDomain(seed: ReadonlyArray<{ key: string; value: ManifestRecord }
   const records = new Map<string, ManifestRecord>(seed.map((record) => [record.key, record.value]))
   const puts: string[] = []
   const deletes: string[][] = []
+  let readAlls = 0
   const domain: StorageDomainLike = {
-    async readAll() { return [...records.entries()].map(([key, value]) => ({ key, value })) },
+    async readAll() { readAlls += 1; return [...records.entries()].map(([key, value]) => ({ key, value })) },
     async put(key, value) { puts.push(key); records.set(key, value) },
     async deleteMany(keys) { deletes.push([...keys]); for (const key of keys) records.delete(key) },
   }
   const entries = (): TrashEntry[] => [...records.values()].flatMap((value) => (isManifestChunk(value) ? value.entries : [value]))
-  return { domain, records, puts, deletes, entries }
+  return { domain, records, puts, deletes, entries, readAlls: () => readAlls }
 }
 
 const entry = (id: string, over: Partial<TrashEntry> = {}): TrashEntry => trashEntry(id, over)
@@ -169,5 +170,71 @@ describe('清单 · 批内缓冲（beginBatch）', () => {
     expect((await m.list()).map(e => e.id)).not.toContain('t0')
     await second.flush()
     expect((await m.list()).map(e => e.id)).not.toContain('t0')
+  })
+
+  it('批内摘除：N 行只读一次域、命中的 chunk 只重写一次', async () => {
+    const seed = Array.from({ length: MANIFEST_BATCH_FLUSH_SIZE }, (_, i) => entry(`k${i}`))
+    const world = memoryDomain([{ key: 'chunk-seed', value: { entries: seed } }])
+    const m = createStorageManifest(world.domain)
+    const before = { puts: world.puts.length, deletes: world.deletes.length, reads: world.readAlls() }
+    const batch = m.beginBatch()
+    for (const row of seed) await batch.remove(row.id)
+    // 缓冲到水位只会落一次盘：一次读 + 那条 chunk 的一次重写（空 chunk 走 deleteMany）。
+    expect(world.readAlls() - before.reads).toBe(1)
+    await batch.flush()
+    expect(world.puts.length - before.puts).toBe(0)
+    expect(world.deletes.length - before.deletes).toBe(1)
+    expect(await m.list()).toEqual([])
+  })
+
+  it('已落盘的批删 id 交回给调用方（取走即清）：水位先成功、之后失败的那一段也拿得到回执', async () => {
+    const world = memoryDomain()
+    const m = createStorageManifest(world.domain)
+    const batch = m.beginBatch()
+    await batch.add(entry('a'))
+    await batch.flush()
+    // 加不产生「批删」回执。
+    expect(batch.takeCommittedRemoves()).toEqual([])
+
+    await batch.remove('a')
+    await batch.flush()
+    expect(batch.takeCommittedRemoves()).toEqual(['a'])
+    // 取走即清：再取是空数组，不会把同一次提交补两遍。
+    expect(batch.takeCommittedRemoves()).toEqual([])
+  })
+
+  it('批内先加后删：加了还没落盘的那条直接抵掉，域一次都不读', async () => {
+    const world = memoryDomain()
+    const m = createStorageManifest(world.domain)
+    const batch = m.beginBatch()
+    await batch.add(entry('a'))
+    await batch.remove('a')
+    const reads = world.readAlls()
+    await batch.flush()
+    expect(world.readAlls()).toBe(reads)
+    expect(world.puts).toEqual([])
+    expect(await m.list()).toEqual([])
+  })
+
+  it('批内先删后加：最后意图是「在」，行留在域里', async () => {
+    const world = memoryDomain([{ key: 'a', value: entry('a') }])
+    const m = createStorageManifest(world.domain)
+    const batch = m.beginBatch()
+    await batch.remove('a')
+    await batch.add(entry('a', { title: '改过的标题' }))
+    await batch.flush()
+    expect((await m.list())[0]).toMatchObject({ id: 'a', title: '改过的标题' })
+  })
+
+  it('discard 撤销批内摘除：行本来就没动过，一次都不写', async () => {
+    const world = memoryDomain([{ key: 'a', value: entry('a') }])
+    const m = createStorageManifest(world.domain)
+    const batch = m.beginBatch()
+    await batch.remove('a')
+    await batch.discard('a')
+    await batch.flush()
+    expect(world.puts).toEqual([])
+    expect(world.deletes).toEqual([])
+    expect((await m.list()).map(e => e.id)).toEqual(['a'])
   })
 })

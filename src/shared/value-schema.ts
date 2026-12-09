@@ -68,6 +68,11 @@ export function boolean(): ValueSchema<boolean> {
   return { check: (value): value is boolean => typeof value === 'boolean' }
 }
 
+/** 数组：逐项按同一枚 schema 判；空数组合法。 */
+export function arrayOf<const T>(item: ValueSchema<T>): ValueSchema<T[]> {
+  return { check: (value): value is T[] => Array.isArray(value) && value.every((entry) => item.check(entry)) }
+}
+
 export function optional<const T>(item: ValueSchema<T>): OptionalSchema<T> {
   return {
     optional: true,

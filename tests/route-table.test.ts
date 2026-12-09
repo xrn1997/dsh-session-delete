@@ -19,10 +19,14 @@ const SEGMENTS = Object.values(ROUTES).map((seg) => seg.path)
  */
 async function runApply(body: Record<string, unknown>): Promise<unknown> {
   try {
-    await (routeOf(ROUTES.apply.path) as NoReadJsonRouteSpec<'full'> | undefined)?.run(
+    const spec = routeOf(ROUTES.apply.path) as NoReadJsonRouteSpec<'full'> | undefined
+    // 字段闸在分发边界（`spec.parse`）：先过闸，再把 typed 字段交给 run——
+    // 这正是生产路径的顺序（dispatch 解析一次，run 不重解析）。
+    const parsed = spec?.parse === undefined ? body : spec.parse(body)
+    await spec?.run(
       // @ts-expect-error  空替身：这条用例只验动作栅栏，deps 不会被消费
       {},
-      body,
+      parsed,
     )
     return undefined
   } catch (error) {
@@ -151,7 +155,8 @@ describe('路由表 · 段名表逐行', () => {
     for (const action of ROUTE_APPLY_ACTIONS.filter((item) => item !== 'count')) {
       expect(`${action}:${of({ action })}`).toBe(`${action}:chained`)
     }
-    // 没有动作（或动作不认识）也进链：认不得的动作由处理那一步响亮拒掉，绝不"什么都不做"地插队
+    // 没有动作（或动作不认识）也判 chained：这是直接调纯度函数的防御支；线上在派发边界就 400
+    //（ADR-0090），不会进链，也绝不"什么都不做"地插队
     expect(of(null)).toBe('chained')
     expect(of({ action: 'nope' })).toBe('chained')
   })
@@ -224,18 +229,19 @@ describe('路由表 · `/apply` 的动作表由类型派生', () => {
     const of = purity as (body: Record<string, unknown> | null) => string
     // 拒否原文从同一份名单（ROUTE_APPLY_ACTIONS）长出：测试不另抄一份动作名单，抄了就是第二份判据。
     const reject = `批量动作不认识：需是 ${ROUTE_APPLY_ACTIONS.join(' / ')} 之一`
-    // 逐动作两侧对齐：纯度说 count 是纯读、其余进链；run 那一侧认得同一个动作——
-    // 它拒的不是「动作不认识」那句（下一格 ids 栅栏接住了它，说明动作已经过了识别器）。
+    // 逐动作两侧对齐：纯度说 count 是纯读、其余进链；边界字段闸认得同一个动作——
+    // `runApply` 先过闸再调 run（与分发器同序）：它拒的不是「动作不认识」那句
+    //（下一格 ids 栅栏接住了它，说明动作已经过了识别器）。
     // 这个推断有前提：通用解析手按字段组描述的**声明序**逐格读（`apply` 组 `action` 在 `ids` 之前）；
     // 顺序反过来，ids 栅栏会先抛、本用例照样绿却不再证明「已过识别器」——改描述或读序时先回来核这句。
     for (const action of ROUTE_APPLY_ACTIONS) {
       expect(`${action}:${of({ action })}`).toBe(`${action}:${action === 'count' ? 'pure' : 'chained'}`)
       const error = await runApply({ action })
-      expect(error, `${action} 应被 run 的识别器认下`).toBeInstanceOf(Error)
+      expect(error, `${action} 应被边界闸认下（错误来自 ids 栅栏）`).toBeInstanceOf(Error)
       expect((error as Error).message).not.toBe(reject)
     }
-    // 不认识的动作（含没有动作）：纯度判 chained（不许插队先跑），run 响亮拒掉——
-    // 两侧必须是同一句话，不然「纯度认得、拒否不认得」（或反过来）就会在真机上以奇怪的形态冒出来。
+    // 不认识的动作（含没有动作）：线上边界就 400（ADR-0090）；直接调纯度函数这条防御支同样判
+    // chained，绝不把坏请求当成纯读插队。两侧的拒否原文必须是同一句（同一份名单）。
     expect(of(null)).toBe('chained')
     expect(of({ action: 'nope' })).toBe('chained')
     const error = (await runApply({ action: 'nope', ids: ['s-1'] })) as Error & { httpStatus?: number }

@@ -15,7 +15,7 @@ const previewFields = (over: Partial<SearchPreviewBodyFields> = {}): SearchPrevi
 
 describe('searchBodyOf', () => {
   it('归一查询串（trim + 小写）并带回游标', () => {
-    const cursor = encodeCursor({ v: 1, scope: 'trash', queryHash: hashQuery('附件'), rowId: 'r1', messageIndex: 2 })
+    const cursor = encodeCursor({ v: 1, scope: 'trash', queryHash: hashQuery('附件'), rowId: 'r1', messageIndex: 2, total: 1 })
     expect(searchBodyOf(fields({ query: '  附件 ', cursor })))
       .toEqual({ query: '附件', cursor })
   })

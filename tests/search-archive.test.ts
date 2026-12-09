@@ -1,7 +1,8 @@
 // 归档档检索（`src/verbs/search.ts` 的 `runArchiveSearch` / `runArchivePreview`）。
 //
-// 判据：语料是「归档集 ∩ 语料」且**平铺**（不折孩子、groupId 就是 sessionId）——闭包里未归档的孩子不进归档检索
-// （ADR-0061 的寻址边界）；预览每次重校验归档集，未归档的 id 一律 not-found；读不出 / 超限进 skipped。
+// 判据：语料是归档集成员且**平铺**（不折孩子、groupId 就是 sessionId）——ghost（归档集有、语料已无）也占
+// 一格、扫描时按读不出记 skipped（归档清单的「ghost 少显示」是列表投影的口径，ADR-0060）；闭包里未归档的
+// 孩子不进归档检索（ADR-0061 的寻址边界）；预览每次重校验归档集，未归档的 id 一律 not-found；读不出 / 超限进 skipped。
 import { describe, expect, it } from 'vitest'
 import { createFakeDeps } from './support/fake-deps.js'
 import { runArchivePreview, runArchiveSearch, SEARCH_ARCHIVE_PAGE_SESSIONS, SEARCH_MAX_TEXT_CHARS } from '../src/verbs/search.js'
@@ -57,7 +58,7 @@ const previewRequest = (over: Partial<SearchPreviewRequest> = {}): SearchPreview
 })
 
 describe('runSearch · 归档档', () => {
-  it('语料是归档集 ∩ 语料：未归档的会话不参与', async () => {
+  it('语料是归档集成员：未归档的会话不参与', async () => {
     const { deps } = worldOf({
       archived: ['s1'],
       corpus: [identity('s1'), identity('s2')],
@@ -137,9 +138,31 @@ describe('runSearch · 归档档', () => {
     expect(page.skipped).toEqual([{ rowId: 's1', groupId: 's1', reason: 'too-large' }])
   })
 
+  it('续页只验语料身份，不重建标题语料：cachedSessionRows / listSessions 只在首页问', async () => {
+    const ids = Array.from({ length: SEARCH_ARCHIVE_PAGE_SESSIONS + 2 }, (_, i) => `s${i}`)
+    const { deps, host } = worldOf({
+      archived: ids,
+      corpus: ids.map((id) => identity(id)),
+      titles: Object.fromEntries(ids.map((id) => [id, `标题${id}`])),
+      logs: Object.fromEntries(ids.map((id) => [id, logOf([])])),
+    })
+    const first = await runArchiveSearch(deps, request())
+    expect(first.cursor).not.toBeNull()
+    const cacheReads = host.cachedSessionRows.mock.calls.length
+    const corpusReads = host.listSessions.mock.calls.length
+
+    const second = await runArchiveSearch(deps, request({ cursor: first.cursor ?? undefined }))
+    // `scanned` 是这一场检索的累计数（游标点之前那段算进来）。
+    expect(second.scanned).toBe(10)
+    // 续页只问归档集成员（便宜面）做身份校验；标题语料（会话头）不再重建。
+    expect(host.cachedSessionRows.mock.calls.length).toBe(cacheReads)
+    expect(host.listSessions.mock.calls.length).toBe(corpusReads)
+    expect(host.archivedSessionIds.mock.calls.length).toBe(2)
+  })
+
   it('游标点名的归档会话已不在语料：当作这一页扫完（cursor null、scanned 0），不从头重来', async () => {
     const { deps } = worldOf({ archived: ['s1'], corpus: [identity('s1')], titles: {}, logs: { s1: logOf([]) } })
-    const cursor = encodeCursor({ v: 1, scope: 'archive', queryHash: hashQuery('附件'), rowId: 'gone', messageIndex: 0 })
+    const cursor = encodeCursor({ v: 1, scope: 'archive', queryHash: hashQuery('附件'), rowId: 'gone', messageIndex: 0, total: 1 })
     const page = await runArchiveSearch(deps, request({ cursor }))
     expect(page.cursor).toBe(null)
     expect(page.scanned).toBe(0)
@@ -217,6 +240,89 @@ describe('runSearch · 归档档', () => {
     expect(host.listSessions).not.toHaveBeenCalled()
     expect(host.titleSnapshots).not.toHaveBeenCalled()
     expect(host.labelOf).not.toHaveBeenCalled()
+  })
+
+  it('单趟缓存快路径：标题按归档集顺序 join，不跟缓存读的顺序', async () => {
+    const { deps } = createFakeDeps({
+      archivedIds: ['b', 'a'],
+      cachedRows: {
+        status: 'ready',
+        rows: [
+          { sessionId: 'a', projectDir: '--p--', subagent: false, title: '缓存序在前：附件 A' },
+          { sessionId: 'b', projectDir: '--p--', subagent: false, title: '归档序在前：附件 B' },
+        ],
+      },
+      logs: { a: logOf([]), b: logOf([]) },
+    })
+    const page = await runArchiveSearch(deps, request())
+    expect(page.titleHits.map((hit) => hit.groupId)).toEqual(['b', 'a'])
+  })
+
+  it('单趟缓存快路径：缓存缺的归档 id（ghost）也占一格，续页规模不被它折断', async () => {
+    const ids = Array.from({ length: SEARCH_ARCHIVE_PAGE_SESSIONS + 1 }, (_, index) => `s${String(index)}`)
+    const logs: Record<string, CorpusLogRead> = {}
+    for (const id of ids) logs[id] = logOf([])
+    const { deps } = createFakeDeps({
+      archivedIds: [...ids, 'ghost'],
+      cachedRows: {
+        status: 'ready',
+        rows: ids.map((id) => ({ sessionId: id, projectDir: '--p--', subagent: false, title: '' })),
+      },
+      logs,
+    })
+    const first = await runArchiveSearch(deps, request())
+    expect(first.total).toBe(ids.length + 1)
+    expect(first.cursor).not.toBe(null)
+    // 续页身份仍认归档集规模：ghost 在第二页按读不出记 skipped，翻页不当场折断。
+    const second = await runArchiveSearch(deps, request({ cursor: first.cursor ?? undefined }))
+    expect(second.incomplete).toBeUndefined()
+    expect(second.total).toBe(ids.length + 1)
+    expect(second.skipped).toEqual([{ rowId: 'ghost', groupId: 'ghost', reason: 'unreadable' }])
+  })
+
+  it('ghost（归档集有、语料已无）仍算语料一员：total 认归档集规模，续页不被规模差折断', async () => {
+    const ids = Array.from({ length: SEARCH_ARCHIVE_PAGE_SESSIONS + 1 }, (_, index) => `s${String(index)}`)
+    const logs: Record<string, CorpusLogRead> = {}
+    for (const id of ids) logs[id] = logOf([])
+    const { deps } = worldOf({
+      archived: [...ids, 'ghost'],
+      corpus: ids.map((id) => identity(id)),
+      titles: {},
+      logs,
+    })
+    const first = await runArchiveSearch(deps, request())
+    expect(first.total).toBe(ids.length + 1)
+    expect(first.cursor).not.toBe(null)
+    // 第二页的语料身份（归档集规模）与首页一致：翻页继续，ghost 按读不出记 skipped。
+    const second = await runArchiveSearch(deps, request({ cursor: first.cursor ?? undefined }))
+    expect(second.incomplete).toBeUndefined()
+    expect(second.total).toBe(ids.length + 1)
+    expect(second.skipped).toEqual([{ rowId: 'ghost', groupId: 'ghost', reason: 'unreadable' }])
+    expect(second.cursor).toBe(null)
+  })
+
+  it('续页归档集规模变了：回 cursor null + incomplete，不重建标题语料', async () => {
+    const ids = Array.from({ length: SEARCH_ARCHIVE_PAGE_SESSIONS + 1 }, (_, index) => `s${String(index)}`)
+    const logs: Record<string, CorpusLogRead> = {}
+    const titles: Record<string, string> = {}
+    for (const id of ids) {
+      logs[id] = logOf([])
+      titles[id] = id
+    }
+    const { deps, host } = worldOf({ archived: ids, corpus: ids.map((id) => identity(id)), titles, logs })
+    const first = await runArchiveSearch(deps, request())
+    expect(first.cursor).not.toBe(null)
+    const cacheReads = host.cachedSessionRows.mock.calls.length
+    const corpusReads = host.listSessions.mock.calls.length
+    host.archivedSessionIds.mockResolvedValueOnce(ids.slice(1))
+    const second = await runArchiveSearch(deps, request({ cursor: first.cursor ?? undefined }))
+    expect(second.cursor).toBe(null)
+    expect(second.scanned).toBe(0)
+    expect(second.incomplete).toBe(true)
+    expect(second.total).toBe(ids.length)
+    // 只验规模：续页不白付一次会话头读。
+    expect(host.cachedSessionRows.mock.calls.length).toBe(cacheReads)
+    expect(host.listSessions.mock.calls.length).toBe(corpusReads)
   })
 })
 

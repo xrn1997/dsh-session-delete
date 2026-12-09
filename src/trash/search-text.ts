@@ -162,6 +162,8 @@ export interface SearchCursor {
   readonly rowId: string
   /** 该行内已经扫到的消息下标；下一页从它的下一条继续。-1 = 从这条会话的第一条消息开始。 */
   readonly messageIndex: number
+  /** 出这一页时语料有几条会话：续页拿它验语料身份（规模变了就判 `incomplete`，不重建标题语料）。 */
+  readonly total: number
 }
 
 /** 查询串的稳定短哈希（FNV-1a 32 位）：游标只认同一次查询，防跨查询串页。 */
@@ -197,11 +199,14 @@ export function decodeCursor(raw: string): SearchCursor | undefined {
   if (typeof candidate.rowId !== 'string' || candidate.rowId === '') return undefined
   const messageIndex = candidate.messageIndex
   if (typeof messageIndex !== 'number' || !Number.isInteger(messageIndex) || messageIndex < -1) return undefined
+  const total = candidate.total
+  if (typeof total !== 'number' || !Number.isInteger(total) || total < 0) return undefined
   return {
     v: 1,
     scope,
     queryHash: candidate.queryHash,
     rowId: candidate.rowId,
     messageIndex,
+    total,
   }
 }

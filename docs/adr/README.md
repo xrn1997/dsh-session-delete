@@ -91,6 +91,9 @@
 | `0086` | 冷标题补暖为什么走宿主 `sessionProjectionCache.coldSnapshot`：冷判据由 `cachedSessionRows` 派生、单条面取快照即终值、复数引擎独立并发预算、warm 进链但单请求有 10s 预算与游标（被否：自建持久标题缓存、memo、按空标题猜冷、塞进 `/archive-list`、调大重放并发） |
 | `0087` | 回收站清册为什么按批分记录写：单条仍一条小记录、批量写一条 chunk 记录、批内缓冲按水位落盘、摘除定位到记录、对账改批加批删、零迁移（被否：只调大分块、单文档聚合、清册分片域、WAL） |
 | `0088` | 批量搬移的离场通告为什么攒批、只发可见会话：`evictOnly` 逐条摘活体、批尾 `announceRemovedMany`、未归档且有工作区归属或活体才通告、永久删除不发 removed（被否：逐条发、按千条分片发、完全不发靠重连） |
+| `0089` | 清册摘除为什么按批落一次盘：`ManifestBatch` 双向（add / remove 共用一段缓冲，flush 先整批摘再整批加）、多行计划走批单行仍逐行、通告在批提交之后、恢复不批（被否：逐行摘、连恢复一起批、flush 绕过端口、跨计划共享批） |
+| `0090` | 请求体字段闸为什么在分发边界：`defineRoute` 从段名表派生 `parse`、`dispatch` 在纯度判定前解析一次、`run` 拿 typed 字段、`config` 仍归 Standard Schema（被否：run 内解析、签名按路由推导、config 也走字段组、语义校验提到边界） |
+| `0091` | 归档检索续页为什么只验语料身份：`SearchSource` 拆 `open`（首页贵）/ `resume`（续页便宜）、游标带 `total`、扫描按 id 寻址、归档顺序只认 `archivedSessionIds`（被否：每页重建语料、客户端缓存、keyset 分页、id 哈希、时间戳） |
 
 ## 文档与真相
 

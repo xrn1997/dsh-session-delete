@@ -29,6 +29,7 @@ import {
 } from '../src/verbs/permanent-removal.js'
 import { readWriteProgress, resetWriteProgress, writeProgress } from '../src/verbs/write-progress.js'
 import { createLogWorld, expectSteps, failureOf, holdCalls, stepProbe, trashEntry } from './support/world.js'
+import { failBatchRemove } from './support/memory-manifest.js'
 
 const HOME = '/h'
 
@@ -1195,9 +1196,10 @@ describe('executeRemoval：执行器', () => {
     expect(calls).toEqual([
       'unarchive(session-p)', 'unarchive(session-k)', 'unarchive(session-x)', 'unarchive(session-y)',
       'detach(session-x,ws-1)',
+      // 两行同属一份计划 ⇒ 清册一次落盘，离场通告在落盘之后逐行补（「摘行先于通告」不变）。
       `removeDir(${shortPath(trashDirOf(root.id, HOME))})`,
-      'evictLive(session-p)',
       `removeDir(${shortPath(trashDirOf(kid.id, HOME))})`,
+      'evictLive(session-p)',
       'evictLive(session-k)',
       `removeDir(${shortPath(sessionDirOf('--p--', 'session-x', HOME))})`,
       'evictLive(session-x)',
@@ -1278,10 +1280,10 @@ describe('executeRemoval：执行器', () => {
     expect(rows).toBe(2)
     expect(calls).toEqual([
       'unarchive(session-p)', 'unarchive(session-k)', 'unarchive(session-x)',
-      `removeDir(${shortPath(trashDirOf(root.id, HOME))})`,
-      'evictLive(session-p)', 'rowDone',
-      `removeDir(${shortPath(trashDirOf(kid.id, HOME))})`,
-      'evictLive(session-k)', 'rowDone',
+      // 批：每行删完目录 tick 一次；清册落盘之后才逐行离场通告。
+      `removeDir(${shortPath(trashDirOf(root.id, HOME))})`, 'rowDone',
+      `removeDir(${shortPath(trashDirOf(kid.id, HOME))})`, 'rowDone',
+      'evictLive(session-p)', 'evictLive(session-k)',
       `removeDir(${shortPath(sessionDirOf('--p--', 'session-x', HOME))})`,
       'evictLive(session-x)',
     ])
@@ -1598,18 +1600,15 @@ describe('executeRemoval：执行器', () => {
     expect(deps.host.evictLive).not.toHaveBeenCalledWith('session-k')
   })
 
-  it('manifest.remove 失败：那一行不摘活体、不通告，清册行还在（摘行先于通告）', async () => {
+  it('批内清册落盘失败：整份计划失败、清册行都还在、零离场通告（摘行先于通告）', async () => {
     const root = entry('session-p')
     const kid = entry('session-k', { parentEntryId: root.id })
     const rootDir = trashDirOf(root.id, HOME)
     const kidDir = trashDirOf(kid.id, HOME)
     const { deps, manifest } = execWorld({ rows: [root, kid], sizes: { [rootDir]: 100, [kidDir]: 40 } })
     const plan = await planTrashRemoval(deps, [root, kid], [root, kid])
-    const remove = manifest.remove.bind(manifest)
-    manifest.remove = async (id: string) => {
-      if (id === kid.id) throw new Error('manifest boom')
-      await remove(id)
-    }
+    // 多行计划走批内清册缓冲：失败落在一次落盘上，不是某一行。
+    failBatchRemove(manifest, (id) => id === root.id, 'manifest boom')
 
     const error = await failureOf(executeRemoval(deps, plan))
 
@@ -1619,12 +1618,87 @@ describe('executeRemoval：执行器', () => {
       message: '摘除回收站条目失败：Error: manifest boom',
     })
     expect(error.details).toBeUndefined()
-    // 那一行没摘走：清册里还剩它。
+    // 落盘失败：这一批一行都没摘走，下一次对账再按目录不在收。
+    expect((await manifest.list()).map((row) => row.id).sort()).toEqual([kid.id, root.id].sort())
+    // 通告只在清册落盘成功之后：这一批一条都没发。
+    expect(deps.host.evictLive).not.toHaveBeenCalledWith('session-p')
+    expect(deps.host.evictLive).not.toHaveBeenCalledWith('session-k')
+    expect(deps.host.announceRemoved).not.toHaveBeenCalled()
+  })
+
+  it('批内 remove 当场抛（防御支）：已处理行的摘除在失败出口照常落盘并发通告', async () => {
+    const root = entry('session-p')
+    const kid = entry('session-k', { parentEntryId: root.id })
+    const rootDir = trashDirOf(root.id, HOME)
+    const kidDir = trashDirOf(kid.id, HOME)
+    const { deps, manifest } = execWorld({ rows: [root, kid], sizes: { [rootDir]: 100, [kidDir]: 40 } })
+    const plan = await planTrashRemoval(deps, [root, kid], [root, kid])
+    // 生产里 `remove` 只会因落盘失败而抛；这里直接让第二条抛，钉失败出口的「尽力落盘已处理行」。
+    const begin = manifest.beginBatch.bind(manifest)
+    manifest.beginBatch = () => {
+      const batch = begin()
+      return {
+        ...batch,
+        async remove(id: string) {
+          if (id === kid.id) throw new Error('manifest boom')
+          await batch.remove(id)
+        },
+      }
+    }
+
+    const error = await failureOf(executeRemoval(deps, plan))
+
+    expect(error).toMatchObject({
+      code: 'sessiondelete/io',
+      message: '摘除回收站条目失败：Error: manifest boom',
+    })
+    // root 的目录已删、摘除还在缓冲里：失败出口把它落盘并补通告；失败这一条留在清册，由对账按目录不在收。
     expect((await manifest.list()).map((row) => row.id)).toEqual([kid.id])
-    // 通告只在行真摘掉之后：父行走过，失败这一条一步都没走。
     expect(deps.host.evictLive).toHaveBeenCalledWith('session-p')
     expect(deps.host.evictLive).not.toHaveBeenCalledWith('session-k')
-    expect(deps.host.announceRemoved).not.toHaveBeenCalledWith('session-k')
+    expect(deps.host.announceRemoved).not.toHaveBeenCalled()
+  })
+
+  it('水位先成功后整批失败：已落盘那一段照旧补通告，后续失败不回滚它', async () => {
+    const rows = [entry('session-a'), entry('session-b'), entry('session-c')]
+    const sizes = Object.fromEntries(rows.map((row) => [trashDirOf(row.id, HOME), 10]))
+    const { deps, manifest } = execWorld({ rows, sizes })
+    const plan = await planTrashRemoval(deps, rows, rows)
+    // 每两条落一次盘（模拟水位）；第三条的 remove 模拟落盘失败。顺序按计划，不假设输入序。
+    const order = plan.trash.map((row) => row.entry.sessionId)
+    const ids = plan.trash.map((row) => row.entry.id)
+    const begin = manifest.beginBatch.bind(manifest)
+    manifest.beginBatch = () => {
+      const batch = begin()
+      let pending = 0
+      let removes = 0
+      return {
+        ...batch,
+        async remove(id: string) {
+          removes += 1
+          if (removes === 3) throw new Error('manifest boom')
+          await batch.remove(id)
+          pending += 1
+          if (pending === 2) {
+            pending = 0
+            await batch.flush()
+          }
+        },
+      }
+    }
+
+    const error = await failureOf(executeRemoval(deps, plan))
+
+    expect(error).toMatchObject({
+      code: 'sessiondelete/io',
+      message: '摘除回收站条目失败：Error: manifest boom',
+    })
+    // 第一段真的落了盘：通告与缓存收尾已经补过，不因后一段失败而丢。
+    expect(deps.host.evictLive).toHaveBeenCalledWith(order[0])
+    expect(deps.host.evictLive).toHaveBeenCalledWith(order[1])
+    expect(deps.host.evictLive).not.toHaveBeenCalledWith(order[2])
+    // 失败那条留在清册里，下一次对账按「目录不在」收。
+    expect((await manifest.list()).map((row) => row.id)).toEqual([ids[2]])
   })
 
   it('盘上成员删失败（trash 计划）：删除盘上后代目录失败、无 details', async () => {

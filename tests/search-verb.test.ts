@@ -240,7 +240,7 @@ describe('runSearch · 请求与范围', () => {
 
   it('游标点名的会话已不在快照：当作这一页扫完（cursor null、scanned 0），不从头重来', async () => {
     const { deps, rows } = worldOf([{ id: 'r1', title: '附件' }])
-    const cursor = encodeCursor({ v: 1, scope: 'trash', queryHash: hashQuery('附件'), rowId: 'gone', messageIndex: 0 })
+    const cursor = encodeCursor({ v: 1, scope: 'trash', queryHash: hashQuery('附件'), rowId: 'gone', messageIndex: 0, total: 1 })
     const page = await runSearch(deps, body({ cursor }), rows)
     expect(page.cursor).toBe(null)
     expect(page.scanned).toBe(0)
@@ -249,19 +249,35 @@ describe('runSearch · 请求与范围', () => {
     expect(page.incomplete).toBe(true)
   })
 
+  it('续页语料规模变了：不冒充扫完（cursor null + incomplete，保留已得结果）', async () => {
+    const entries = Array.from({ length: SEARCH_PAGE_SESSIONS + 1 }, (_, index) => ({ id: `r${String(index)}`, title: '基线' }))
+    const { deps, rows } = worldOf(entries)
+    const first = await runSearch(deps, body(), rows)
+    expect(first.total).toBe(SEARCH_PAGE_SESSIONS + 1)
+    expect(first.cursor).not.toBe(null)
+    // 两页之间语料少了一条（不是游标那一条）：旧游标的规模对不上，尾部一条都不扫。
+    const shrunk = rows.filter((row) => row.id !== 'r0')
+    const second = await runSearch(deps, body({ cursor: first.cursor ?? undefined }), shrunk)
+    expect(second.cursor).toBe(null)
+    expect(second.scanned).toBe(0)
+    expect(second.incomplete).toBe(true)
+    // 规模仍是出页时那一份：不把没扫过的尾部冒充「没有」。
+    expect(second.total).toBe(SEARCH_PAGE_SESSIONS + 1)
+  })
+
   it('游标不属于这一次查询时回 400', async () => {
     const { deps, rows } = worldOf([{ id: 'r1', title: '附件' }])
-    const foreign = encodeCursor({ v: 1, scope: 'trash', queryHash: hashQuery('别的词'), rowId: 'r1', messageIndex: 0 })
+    const foreign = encodeCursor({ v: 1, scope: 'trash', queryHash: hashQuery('别的词'), rowId: 'r1', messageIndex: 0, total: 1 })
     const failure = await failureOf(runSearch(deps, body({ query: '附件', cursor: foreign }), rows))
     expect(failure.code).toBe('sessiondelete/bad-request')
   })
 
   it('游标来自另一档时回 400（跨档游标不带进别的段）', async () => {
     const { deps, rows } = worldOf([{ id: 'r1', title: '附件' }])
-    const foreign = encodeCursor({ v: 1, scope: 'archive', queryHash: hashQuery('附件'), rowId: 'r1', messageIndex: 0 })
+    const foreign = encodeCursor({ v: 1, scope: 'archive', queryHash: hashQuery('附件'), rowId: 'r1', messageIndex: 0, total: 1 })
     const failure = await failureOf(runSearch(deps, body({ query: '附件', cursor: foreign }), rows))
     expect(failure.code).toBe('sessiondelete/bad-request')
-    const backForeign = encodeCursor({ v: 1, scope: 'trash', queryHash: hashQuery('附件'), rowId: 'r1', messageIndex: 0 })
+    const backForeign = encodeCursor({ v: 1, scope: 'trash', queryHash: hashQuery('附件'), rowId: 'r1', messageIndex: 0, total: 1 })
     const archiveFailure = await failureOf(runArchiveSearch(deps, body({ query: '附件', cursor: backForeign })))
     expect(archiveFailure.code).toBe('sessiondelete/bad-request')
   })

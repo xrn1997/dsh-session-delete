@@ -16,7 +16,7 @@ Status: accepted
 
 5. **扫描序 = 可见组序**（组根按清册原序，根接住的孩子紧跟其根），服务端不复刻界面的项目分组排序。视图排序是浏览器半的语义，搬进 Node 就是第二份会漂移的主人。
 
-6. **归档档的语料是「归档集 ∩ 语料」，读面是宿主 `readSession` 的整本事件流**：它没有字节读数、也没有流式，所以单页条数压到 8 条（回收站是 40 条）；归档档**平铺**——一行一条会话、`groupId` 就是 `sessionId`，闭包里未归档的孩子不进归档检索（ADR-0061 的寻址边界，否则等于开出一条能读任意归档根闭包正文的新通道）。归档预览每次**重校验 `isArchived`**，不在归档集里就 `not-found`。两档共用同一份抽取器（`createMessageExtractor`）与同一个窗口构造（`buildPreview`）。**两档各自成段**（`/search`、`/archive-search` 与两个 preview 段）：语料不同 ⇒ 读面不同，而读面是段一级的静态声明（回收站 `raw`、归档 `none`），不把「读哪个面」做成请求里的运行期分支——这与 `archive-list` / `archive-detail` 的分段同构。
+6. **归档档的语料是归档集成员（ghost 占一格、读不出记 `skipped`；成员与顺序见 ADR-0091），读面是宿主 `readSession` 的整本事件流**：它没有字节读数、也没有流式，所以单页条数压到 8 条（回收站是 40 条）；归档档**平铺**——一行一条会话、`groupId` 就是 `sessionId`，闭包里未归档的孩子不进归档检索（ADR-0061 的寻址边界，否则等于开出一条能读任意归档根闭包正文的新通道）。归档预览每次**重校验 `isArchived`**，不在归档集里就 `not-found`。两档共用同一份抽取器（`createMessageExtractor`）与同一个窗口构造（`buildPreview`）。**两档各自成段**（`/search`、`/archive-search` 与两个 preview 段）：语料不同 ⇒ 读面不同，而读面是段一级的静态声明（回收站 `raw`、归档 `none`），不把「读哪个面」做成请求里的运行期分支——这与 `archive-list` / `archive-detail` 的分段同构。
 
 ## 被否方案
 

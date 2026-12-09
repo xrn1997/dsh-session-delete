@@ -167,41 +167,46 @@ interface ArchiveCell {
   readonly title: string
 }
 
-/** 归档语料：归档集成员按语料原序。归档服务缺席 ⇒ `io`（不拿「搜到零条」冒充「没有」）。
+/** 归档语料：归档集成员按 `archivedSessionIds()` 的原序（ghost 占一格，扫描按读不出记 skipped）。
+ *  归档服务缺席 ⇒ `io`（不拿「搜到零条」冒充「没有」）。
  *  标题批量读只在首页需要（续页 `titleHits` 恒空）；续页不白付一次全量标题读。
  *
  *  标题口径与归档清单行**同一份显示名**（`src/trash/session-rows.ts` 的 `projectRowFacts`）：批量标题缺席
  *  ⇒ 逐条回退 `titleOf`（旧宿主不是「这一条读不出」）；子代理行 label 优先于日志标题。不拿空标题冒充
  *  「没有这条命中」——归档检索的标题区与正文区一样，读不出就是读不出。 */
-async function archiveCellsOf(deps: CoreDeps, withTitles: boolean): Promise<ArchiveCell[]> {
+async function archiveCellsOf(deps: CoreDeps): Promise<ArchiveCell[]> {
   const archived = await deps.host.archivedSessionIds()
   const cached = await deps.host.cachedSessionRows(archived, { sizeFailure: 'absent' })
   if (cached.status === 'corpus-missing') throw verbError('io', '归档语料不可见，检索无法进行')
+  // 顺序只认 `archivedSessionIds()`：续页拿同一面做身份校验，两处顺序必须同源，否则翻页会跳行。
   if (cached.status === 'ready') {
-    return cached.rows.map((row) => ({
-      sessionId: row.sessionId,
-      title: !withTitles ? '' : preferredNameOf(row),
-    }))
+    const titleById = new Map(cached.rows.map((row) => [row.sessionId, preferredNameOf(row)]))
+    return archived.map((sessionId) => ({ sessionId, title: titleById.get(sessionId) ?? '' }))
   }
   const corpus = await deps.host.listSessions()
   if (!corpus.available) throw verbError('io', '归档语料不可见，检索无法进行')
-  const archivedSet = new Set(archived)
-  const identities = corpus.value.filter((identity) => archivedSet.has(identity.sessionId))
-  if (!withTitles) return identities.map((identity) => ({ sessionId: identity.sessionId, title: '' }))
-  const titles = await deps.host.titleSnapshots(identities.map((identity) => identity.sessionId))
-  if (!titles.available) {
-    return await mapLimit(identities, ROW_READ_CONCURRENCY, async (identity) => ({
-      sessionId: identity.sessionId,
-      title: await deps.host.titleOf(identity.sessionId),
-    }))
-  }
-  return await mapLimit(identities, ROW_READ_CONCURRENCY, async (identity) => {
-    const logTitle = titles.value.get(identity.sessionId) ?? ''
-    if (!identity.subagent) return { sessionId: identity.sessionId, title: logTitle }
-    // 子代理的显示名是 label；空 label 才回落日志标题（与 Node 半的显示名同序，ADR-0058）。
-    const label = await deps.host.labelOf(identity.sessionId)
-    return { sessionId: identity.sessionId, title: preferredNameOf({ label, title: logTitle }) }
+  const byId = new Map(corpus.value.map((identity) => [identity.sessionId, identity]))
+  /** 语料里没有的归档 id（ghost）不参与标题读，但**仍占一格**：续页拿 `archivedSessionIds` 的规模验身份，
+   *  首页的成员集必须与它同源——「归档集有、语料已无」的一条会把翻页在第二页折断（ADR-0091）。 */
+  const identities = archived.flatMap((sessionId) => {
+    const identity = byId.get(sessionId)
+    return identity === undefined ? [] : [identity]
   })
+  const titles = await deps.host.titleSnapshots(identities.map((identity) => identity.sessionId))
+  const cells = titles.available
+    ? await mapLimit(identities, ROW_READ_CONCURRENCY, async (identity) => {
+        const logTitle = titles.value.get(identity.sessionId) ?? ''
+        if (!identity.subagent) return { sessionId: identity.sessionId, title: logTitle }
+        // 子代理的显示名是 label；空 label 才回落日志标题（与 Node 半的显示名同序，ADR-0058）。
+        const label = await deps.host.labelOf(identity.sessionId)
+        return { sessionId: identity.sessionId, title: preferredNameOf({ label, title: logTitle }) }
+      })
+    : await mapLimit(identities, ROW_READ_CONCURRENCY, async (identity) => ({
+        sessionId: identity.sessionId,
+        title: await deps.host.titleOf(identity.sessionId),
+      }))
+  const titleById = new Map(cells.map((cell) => [cell.sessionId, cell.title]))
+  return archived.map((sessionId) => ({ sessionId, title: titleById.get(sessionId) ?? '' }))
 }
 
 /** 一条归档会话的扫描：整本事件流喂同一个抽取器（回收站读日志文件、这里读宿主事件流，语料口径同一份）。 */
@@ -271,19 +276,23 @@ function openSearch(request: SearchRequest, scope: SearchScopeWire): OpenedSearc
 }
 
 /**
- * 一档语料的适配器：分页驱动只认这七格。档差异（读路 / 是否平铺 / 单页会话数）全部注入，
- * 驱动本身不再出现「回收站分支 / 归档分支」的第二份循环。
+ * 一档语料的适配器：分页驱动只认七格。**首页贵、续页便宜**写进接口：
+ * `open` 读出标题语料（归档档是整套会话头，贵），`resume` 只验语料身份并交回有序 id（便宜）。
  */
 interface SearchSource<Cell> {
   readonly scope: SearchScopeWire
   /** 一页最多扫多少条会话。 */
   readonly pageSessions: number
-  /** 语料按原序；`withTitles` 只在首页为真（续页不需要标题语料）。 */
-  cells(withTitles: boolean): Promise<readonly Cell[]>
-  titleHits(cells: readonly Cell[], query: string): readonly SearchTitleHitWire[]
-  scan(cell: Cell, afterMessageIndex: number, limit: number): Promise<ScanOutcome>
+  /** 首页：语料与标题命中一次读出。 */
+  open(query: string): Promise<{
+    readonly cells: readonly Cell[]
+    readonly titleHits: readonly SearchTitleHitWire[]
+  }>
+  /** 续页：语料规模对得上就交回有序 id；对不上回 `null`（这一页判 `incomplete`，不重建语料）。 */
+  resume(total: number): Promise<readonly string[] | null>
+  scan(id: string, afterMessageIndex: number, limit: number): Promise<ScanOutcome>
   idOf(cell: Cell): string
-  groupIdOf(cell: Cell): string
+  groupIdOf(id: string): string
 }
 
 /** 一页检索：标题命中首页给全，正文命中按实体游标续扫；`cursor === null` 表示扫完。 */
@@ -292,32 +301,45 @@ async function runPagedSearch<Cell>(
   opened: OpenedSearch,
 ): Promise<SearchPageWire> {
   const { query, queryHash, cursor } = opened
-  const cells = await source.cells(cursor === undefined)
-  const titleHits = cursor === undefined ? source.titleHits(cells, query) : []
   const bodyHits: SearchBodyHitWire[] = []
   const skipped: SearchSkippedWire[] = []
+  let titleHits: readonly SearchTitleHitWire[] = []
+  let ids: readonly string[]
+  if (cursor === undefined) {
+    const page = await source.open(query)
+    titleHits = page.titleHits
+    ids = page.cells.map((cell) => source.idOf(cell))
+  } else {
+    const resumed = await source.resume(cursor.total)
+    // 语料规模变了（归档 / 恢复 / 删除）：游标不再可信。`cursor:null` 在客户端等于「搜完了」，
+    // 所以必须带 `incomplete`：保留已得结果、给「重新检索」，不把没扫过的尾部冒充没有。
+    if (resumed === null) {
+      return { titleHits, bodyHits, cursor: null, scanned: 0, total: cursor.total, skipped, incomplete: true }
+    }
+    ids = resumed
+  }
+  const total = ids.length
   const startedAt = Date.now()
-  const startIndex = cursor === undefined ? 0 : cells.findIndex((cell) => source.idOf(cell) === cursor.rowId)
+  const startIndex = cursor === undefined ? 0 : ids.findIndex((id) => id === cursor.rowId)
   let index = startIndex
   let after = cursor === undefined ? -1 : cursor.messageIndex
   let scanned = 0
   let nextCursor: string | null = null
 
-  // 游标指向的会话已经不在这份快照里（被恢复 / 删除）：尾部会话一条都没扫。`cursor:null` 在客户端
-  // 等于「搜完了」，所以必须带 `incomplete`：保留已得结果、给「重新检索」，不把没扫过的尾部冒充没有。
+  // 游标指向的会话已经不在这份快照里（被恢复 / 删除）：尾部会话一条都没扫。
   if (cursor !== undefined && index < 0) {
-    return { titleHits, bodyHits, cursor: null, scanned: 0, total: cells.length, skipped, incomplete: true }
+    return { titleHits, bodyHits, cursor: null, scanned: 0, total, skipped, incomplete: true }
   }
-  while (index < cells.length) {
-    const cell = cells[index]
-    if (cell === undefined) break
+  while (index < ids.length) {
+    const id = ids[index]
+    if (id === undefined) break
     if (scanned >= source.pageSessions || Date.now() - startedAt >= SEARCH_PAGE_MS) {
-      nextCursor = encodeCursor({ v: 1, scope: source.scope, queryHash, rowId: source.idOf(cell), messageIndex: after })
+      nextCursor = encodeCursor({ v: 1, scope: source.scope, queryHash, rowId: id, messageIndex: after, total })
       break
     }
-    const outcome = await source.scan(cell, after, SEARCH_PAGE_HITS - bodyHits.length)
+    const outcome = await source.scan(id, after, SEARCH_PAGE_HITS - bodyHits.length)
     if (outcome.ok) bodyHits.push(...outcome.hits)
-    else skipped.push({ rowId: source.idOf(cell), groupId: source.groupIdOf(cell), reason: outcome.reason })
+    else skipped.push({ rowId: id, groupId: source.groupIdOf(id), reason: outcome.reason })
     scanned += 1
     // 命中数到上限：这一条会话可能还有没扫完的消息，游标停在同一行、停在最后一条已发命中上。
     if (outcome.ok && bodyHits.length >= SEARCH_PAGE_HITS) {
@@ -325,8 +347,9 @@ async function runPagedSearch<Cell>(
         v: 1,
         scope: source.scope,
         queryHash,
-        rowId: source.idOf(cell),
+        rowId: id,
         messageIndex: outcome.lastHitIndex,
+        total,
       })
       break
     }
@@ -334,7 +357,7 @@ async function runPagedSearch<Cell>(
     after = -1
   }
   // `scanned` 是**这一场检索**已扫过的会话（游标点之前那段按 `startIndex` 补上），界面据此显示 k / N。
-  return { titleHits, bodyHits, cursor: nextCursor, scanned: startIndex + scanned, total: cells.length, skipped }
+  return { titleHits, bodyHits, cursor: nextCursor, scanned: startIndex + scanned, total, skipped }
 }
 
 /** 回收站档的一页检索（段名 `/search`）：标题命中首页给全，正文命中按实体游标续扫。 */
@@ -344,25 +367,34 @@ export async function runSearch(
   rows: readonly TrashEntry[],
 ): Promise<SearchPageWire> {
   const opened = openSearch(request, 'trash')
+  // 清册快照已在手：首页与续页的语料都从这一份派生（续页不重读盘）。
   const cells = scanCellsOf(rows)
-  return await runPagedSearch<ScanCell>({
-    scope: 'trash',
-    pageSessions: SEARCH_PAGE_SESSIONS,
-    // 清册快照已在手：语料不需要异步读。
-    cells: () => Promise.resolve(cells),
-    // 标题命中的语料是**组根**那一行的标题（孩子并到父行，不单独产生标题命中）。
-    titleHits: (sourceCells, query) => sourceCells.flatMap((cell) => {
+  const byId = new Map(cells.map((cell) => [cell.row.id, cell]))
+  const titleHitsOf = (sourceCells: readonly ScanCell[], query: string): SearchTitleHitWire[] =>
+    sourceCells.flatMap((cell) => {
+      // 标题命中的语料是**组根**那一行的标题（孩子并到父行，不单独产生标题命中）。
       if (cell.row.id !== cell.groupId) return []
       const hit = titleHitOf(cell.row.id, cell.groupId, cell.row.title, query)
       return hit === null ? [] : [hit]
-    }),
-    scan: async (cell, after, limit) => await scanOne(deps, cell, opened.query, after, limit),
+    })
+  return await runPagedSearch<ScanCell>({
+    scope: 'trash',
+    pageSessions: SEARCH_PAGE_SESSIONS,
+    open: (query) => Promise.resolve({ cells, titleHits: titleHitsOf(cells, query) }),
+    // 清册快照就是这一场的语料：规模对得上即续扫（同一份内存数组，零 I/O）。
+    resume: (total) => Promise.resolve(cells.length === total ? cells.map((cell) => cell.row.id) : null),
+    scan: async (id, after, limit) => {
+      const cell = byId.get(id)
+      // 语料身份已由 resume 验过；同一拍里被写走的行按读不出记，不静默丢。
+      if (cell === undefined) return { ok: false, reason: 'unreadable' }
+      return await scanOne(deps, cell, opened.query, after, limit)
+    },
     idOf: (cell) => cell.row.id,
-    groupIdOf: (cell) => cell.groupId,
+    groupIdOf: (id) => byId.get(id)?.groupId ?? id,
   }, opened)
 }
 
-/** 归档档的一页检索（段名 `/archive-search`）：与回收站同一条分页协议，语料换成「归档集 ∩ 语料」。 */
+/** 归档档的一页检索（段名 `/archive-search`）：与回收站同一条分页协议，语料换成归档集成员（ghost 占一格）。 */
 export async function runArchiveSearch(
   deps: CoreDeps,
   request: SearchRequest,
@@ -371,14 +403,22 @@ export async function runArchiveSearch(
   return await runPagedSearch<ArchiveCell>({
     scope: 'archive',
     pageSessions: SEARCH_ARCHIVE_PAGE_SESSIONS,
-    cells: async (withTitles) => await archiveCellsOf(deps, withTitles),
-    titleHits: (sourceCells, query) => sourceCells.flatMap((cell) => {
-      const hit = titleHitOf(cell.sessionId, cell.sessionId, cell.title, query)
-      return hit === null ? [] : [hit]
-    }),
-    scan: async (cell, after, limit) => await scanArchiveOne(deps, cell, opened.query, after, limit),
+    open: async (query) => {
+      const cells = await archiveCellsOf(deps)
+      const titleHits = cells.flatMap((cell) => {
+        const hit = titleHitOf(cell.sessionId, cell.sessionId, cell.title, query)
+        return hit === null ? [] : [hit]
+      })
+      return { cells, titleHits }
+    },
+    // 续页只要归档集的**成员与规模**：`archivedSessionIds` 是便宜面，不碰会话头（ADR-0091）。
+    resume: async (total) => {
+      const ids = await deps.host.archivedSessionIds()
+      return ids.length === total ? ids : null
+    },
+    scan: async (id, after, limit) => await scanArchiveOne(deps, { sessionId: id, title: '' }, opened.query, after, limit),
     idOf: (cell) => cell.sessionId,
-    groupIdOf: (cell) => cell.sessionId,
+    groupIdOf: (id) => id,
   }, opened)
 }
 

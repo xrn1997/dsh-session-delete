@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { toWire } from '../src/api/trash-rows.js'
 import { bodyOf } from '../src/api/route-table.js'
 import { REQUIRED_ENTRY_FIELDS, type TrashEntry } from '../src/trash/entry.js'
+import { TRASH_ROW_VALUE } from '../src/shared/wire-values.js'
 import {
   BODY_GROUPS,
   PARAMS,
@@ -78,6 +79,18 @@ describe('清册的落地形状与线上形状', () => {
     expect(Object.keys(wire)).not.toContain('subagentCount')
     expect(Object.keys(wire)).not.toContain('strandedBytes')
     expect(wire).not.toHaveProperty('parentEntryId')
+  })
+
+  it('键集断言直接对着 schema：线上行只发 schema 声明过的格，必填格缺一即判形失败', () => {
+    const wire = toWire(ENTRY, { releaseBytes: 4096 })
+    // 字段表的唯一声明是 schema：投影里的每一格都能在 `TRASH_ROW_VALUE.shape` 找到。
+    expect(Object.keys(wire).every((key) => key in TRASH_ROW_VALUE.shape)).toBe(true)
+    expect(TRASH_ROW_VALUE.check(wire)).toBe(true)
+    // 必填读数列缺席：schema 的 check 当场判假，`WIRE_VALUE_GUARDS.list` 与它同源。
+    const missing = { ...wire } as Record<string, unknown>
+    delete missing.releaseBytes
+    expect(TRASH_ROW_VALUE.check(missing)).toBe(false)
+    expect(WIRE_VALUE_GUARDS.list([missing])).toBe(false)
   })
 
   it('`releaseBytes` 是必填读数列、原样带走：toWire 不再自己算式（口径只住计划）', () => {

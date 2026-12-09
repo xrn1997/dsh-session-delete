@@ -6,6 +6,13 @@ import {
   PURGE_STATS_SCHEMA,
   TRASH_ENTRY_SCHEMA,
 } from './apply-values.js'
+import {
+  ARCHIVE_CHILD_VALUE,
+  ARCHIVE_LIST_VALUE,
+  ARCHIVE_ROW_VALUE,
+  TRASH_ROW_VALUE,
+  TRASH_ROWS_VALUE,
+} from './wire-values.js'
 import type { Infer } from './value-schema.js'
 
 /** 插件专属前缀（段名相对它命名）。必须带插件名：宿主 exact Fetch 路由重名直接抛错，撞了整棵插件树 boot 失败。 */
@@ -55,7 +62,8 @@ export const ROUTES = {
   progress: { path: '/progress', method: 'GET', body: 'none' },
   /** 纯读：**回收站档**按查询串扫一页（标题命中首页给全 + 正文命中一页 + 续扫游标）。不建索引、不缓存、零写入。 */
   search: { path: '/search', method: 'POST', body: 'search' },
-  /** 纯读：**归档档**按查询串扫一页；语料是「归档集 ∩ 会话」，读面是宿主 `readSession`，**不碰回收站清册**。 */
+  /** 纯读：**归档档**按查询串扫一页；语料是归档集成员（ghost 占一格、读不出记 skipped），读面是宿主
+   *  `readSession`，**不碰回收站清册**。 */
   archiveSearch: { path: '/archive-search', method: 'POST', body: 'search' },
   /** 纯读：回收站档一条正文命中的窗口（前邻 / 命中 / 后邻）与本会话命中序号 / 相邻命中下标。 */
   searchPreview: { path: '/search-preview', method: 'POST', body: 'searchPreview' },
@@ -133,28 +141,9 @@ export type WriteProgressWire =
 /** 清册那一行的线上形状：字段清单住 `TRASH_ENTRY_SCHEMA`（判形与类型同源）。 */
 export type TrashEntryWire = Infer<typeof TRASH_ENTRY_SCHEMA>
 
-/**
- * `GET /list` 真正发出去的那一行：清册行 + 现算现给的只读数（ADR-0003）。
- *
- * 只读数不落清册：它们随盘上状态随时变。「缺席」与「是 0」是两件事——界面不许拿 0 冒充「没有」。
- */
-export type TrashRowWire = TrashEntryWire & {
-  /** 这一行「彻底删除」会释放的字节：盘上实测，与 purge 的 `freedBytes` 同一口径（算式住 `planVisibleTrash`）。
-   *  头部合计与单条确认框共用这一个数，不许各算一遍。 */
-  releaseBytes: number
-  /** 跟着这条父会话**一起进了回收站**的孩子数（清册里 `parentEntryId` 指向它的行）。 */
-  subagentCount?: number
-  /** 那些孩子回收站目录的实测字节合计（`planVisibleTrash` 现量）；已折进 `releaseBytes`，别再单独相加。 */
-  subagentBytes?: number
-  /** **还留在盘上、没被带走**的孩子数（宿主 `sessionQuery`）。与 `subagentCount` 各说各的。 */
-  strandedSubagents?: number
-  /** 那些盘上后代的实际字节合计；彻底删除/清空会一起释放。 */
-  strandedBytes?: number
-  /** 移入回收站时记下的工作区**已经不在账本里**（宿主的「删除工作区」只删注册、保留日志）。 */
-  workspaceMissing?: boolean
-  /** 该行项目在**宿主工作区显示顺序**里的位置（0 起）；缺席 = 这个项目当前不在账本里（不拿 0 冒充）。 */
-  projectRank?: number
-}
+/** `GET /list` 真正发出去的那一行：清册身份 + 现算现给的只读数（字段表住 `TRASH_ROW_VALUE`，
+ *  判形与类型同源；只读数不落清册，「缺席」与「是 0」是两件事）。 */
+export type TrashRowWire = Infer<typeof TRASH_ROW_VALUE>
 
 /** 单条详情里的一条附件读数；`attachmentId` 是附件库 sha256 键，也是附件段的寻址依据。 */
 export interface TrashDetailAttachmentWire {
@@ -261,34 +250,11 @@ export interface TrashDetailWire extends SessionDetailWire {
   subagentsSizeBytes?: number
 }
 
-/** 归档清单的一行；大小与时间口径和回收站行不是一个数（ADR-0060 决定第 3 条）。 */
-export interface ArchiveRowWire {
-  sessionId: string
-  projectDir: string
-  /** 日志标题（`session/title`；缺席 = 空串）。旧宿主没有批量读面时回退 `titleOf` 投影，属降级口径。 */
-  title: string
-  /** 子会话的宿主 `subagent` 投影 label；空串/缺席 = 没有。显示名按 label 非空优先，否则 title。 */
-  label?: string
-  /** 最后活动；缺席 = 宿主既没给提问时间、身份记录也没有创建时间（时间未知，不拿 0 冒充 1970）。 */
-  updatedAt?: number
-  /** `updatedAt` 的口径；与 `updatedAt` 同进同退。 */
-  updatedAtSource?: 'prompt' | 'created'
-  /** 宿主持久化日志工件字节；缺席 = 这一行没有可信读数（不是 0）。 */
-  sizeBytes?: number
-  /** `origin:'subagent'`；行上要带「子代理」标签。 */
-  subagent: boolean
-  /** 该行项目在**宿主工作区显示顺序**里的位置（0 起）；缺席 = 这个项目当前不在账本里（不拿 0 冒充）。 */
-  projectRank?: number
-  /** 这一行在宿主投影缓存里**没有当前代记录**（非活体、`cachedSnapshot` 读成功却回 undefined）；
-   *  只由 `cachedSessionRows` 派生，不是持久事实。客户端只对 `cold` 行发窗口补读，不按空标题推断。 */
-  cold?: true
-}
+/** 归档清单的一行：字段表住 `ARCHIVE_ROW_VALUE`（大小与时间口径和回收站行不是一个数，ADR-0060 决定第 3 条）。 */
+export type ArchiveRowWire = Infer<typeof ARCHIVE_ROW_VALUE>
 
-/** 归档清单：`sessionQuery` 缺席时显式 `{available:false}`（语料不可见），不是空列表也不是 `io`；
- *  `totalBytes` 只加已知大小，`missingSizeCount > 0` 时副标题要说 N 条大小缺席。 */
-export type ArchiveListWire =
-  | { available: true; rows: ArchiveRowWire[]; totalBytes: number; missingSizeCount: number }
-  | { available: false }
+/** 归档清单：语料不可见是显式成功值（字段表住 `ARCHIVE_LIST_VALUE`）。 */
+export type ArchiveListWire = Infer<typeof ARCHIVE_LIST_VALUE>
 
 /** 窗口补读（`POST /row-titles`）的一行：只要标题与 label 两格；空标题不落行。 */
 export interface RowTitleWire {
@@ -313,22 +279,8 @@ export type ProjectionWarmWire =
   | { available: false; reason: ProjectionWarmUnavailableReason }
   | { available: true; filled: number; failed: number; nextCursor?: string }
 
-/** 归档详情里的一个子会话（宿主闭包 + 只读投影），不是清册行。 */
-export interface ArchiveSubagentWire {
-  sessionId: string
-  /** 这个孩子自己的归档态（宿主归档集精确判据）；不拿「清单在不在场」冒充归档态。 */
-  archived: boolean
-  projectDir: string
-  title: string
-  /** 宿主 `subagent` 投影 label；空串/缺席 = 没有，显示名回落 title。 */
-  label?: string
-  /** 最后活动；缺席 = 宿主列表没给（不拿 0 冒充）。 */
-  updatedAt?: number
-  /** `updatedAt` 的口径：真有提问时间才标 `prompt`。 */
-  updatedAtSource?: 'prompt' | 'created'
-  /** 宿主持久化日志工件字节；缺席 = 没有可信读数（不是 0）。 */
-  sizeBytes?: number
-}
+/** 归档详情里的一个只读子会话（宿主闭包 + 投影）：字段表住 `ARCHIVE_CHILD_VALUE`。 */
+export type ArchiveSubagentWire = Infer<typeof ARCHIVE_CHILD_VALUE>
 
 /** 归档单条详情：基座 + 会话 id + 只读子会话段。目标自己已归档，或是 `rootSessionId` 的闭包成员
  *  ⇒ 可读；仅凭根放行（主体自己未归档）时不装配子会话段。 */
@@ -750,10 +702,6 @@ function isOptionalNumberValue(value: unknown): boolean {
   return value === undefined || isFiniteNumberValue(value)
 }
 
-function isOptionalBooleanValue(value: unknown): boolean {
-  return value === undefined || typeof value === 'boolean'
-}
-
 function isStringArrayValue(value: unknown): boolean {
   return Array.isArray(value) && value.every(isStringValue)
 }
@@ -900,54 +848,6 @@ function isDetailBaseFields(value: Record<string, unknown>): boolean {
 /** 清册行：判形读 `TRASH_ENTRY_SCHEMA`，字段清单不在这里抄第二遍。 */
 function isTrashEntryValue(value: unknown): boolean {
   return TRASH_ENTRY_SCHEMA.check(value)
-}
-
-/** `GET /list` 的一行：清册身份 + 现算的 `releaseBytes`（必填读数列）。 */
-function isTrashRowFields(value: Record<string, unknown>): boolean {
-  return isTrashEntryValue(value)
-    && isFiniteNumberValue(value.releaseBytes)
-    && isOptionalNumberValue(value.subagentCount)
-    && isOptionalNumberValue(value.subagentBytes)
-    && isOptionalNumberValue(value.strandedSubagents)
-    && isOptionalNumberValue(value.strandedBytes)
-    && isOptionalBooleanValue(value.workspaceMissing)
-    && isOptionalNumberValue(value.projectRank)
-}
-
-/** 归档清单的一行（`ArchiveRowWire`）：大小 / 时间可缺席，挑剔的只是必填那几格。 */
-function isArchiveRowFields(value: Record<string, unknown>): boolean {
-  return isStringValue(value.sessionId)
-    && isStringValue(value.projectDir)
-    && isStringValue(value.title)
-    && isOptionalStringValue(value.label)
-    && isOptionalNumberValue(value.updatedAt)
-    && (value.updatedAtSource === undefined || value.updatedAtSource === 'prompt' || value.updatedAtSource === 'created')
-    && isOptionalNumberValue(value.sizeBytes)
-    && isBooleanValue(value.subagent)
-    && isOptionalNumberValue(value.projectRank)
-    && (value.cold === undefined || value.cold === true)
-}
-
-/** 归档详情里的只读子会话行（`ArchiveSubagentWire`）。 */
-function isArchiveChildFields(value: Record<string, unknown>): boolean {
-  return isStringValue(value.sessionId)
-    && isBooleanValue(value.archived)
-    && isStringValue(value.projectDir)
-    && isStringValue(value.title)
-    && isOptionalStringValue(value.label)
-    && isOptionalNumberValue(value.updatedAt)
-    && (value.updatedAtSource === undefined || value.updatedAtSource === 'prompt' || value.updatedAtSource === 'created')
-    && isOptionalNumberValue(value.sizeBytes)
-}
-
-function isArchiveListValue(value: unknown): boolean {
-  if (!isRecordValue(value)) return false
-  if (value.available === false) return true
-  if (value.available !== true) return false
-  return Array.isArray(value.rows)
-    && value.rows.every((row) => isRecordValue(row) && isArchiveRowFields(row))
-    && isFiniteNumberValue(value.totalBytes)
-    && isFiniteNumberValue(value.missingSizeCount)
 }
 
 function isFilterPreviewItemFields(value: Record<string, unknown>): boolean {
@@ -1114,7 +1014,7 @@ export function isProjectionWarmValue(value: unknown): value is ProjectionWarmWi
 
 /** 段名表逐段的 JSON 值判形（`src/client/core/remote.ts` 的成功支只在这里问一次）。 */
 export const WIRE_VALUE_GUARDS: Record<JsonRouteName, WireValueGuard> = {
-  list: (value) => Array.isArray(value) && value.every((row) => isRecordValue(row) && isTrashRowFields(row)),
+  list: (value) => TRASH_ROWS_VALUE.check(value),
   ping: isStringValue,
   config: (value) => isRecordValue(value) && isConfigFields(value),
   detail: (value) => isRecordValue(value)
@@ -1133,13 +1033,13 @@ export const WIRE_VALUE_GUARDS: Record<JsonRouteName, WireValueGuard> = {
   projectionClean: (value) => isRecordValue(value)
     && isFiniteNumberValue(value.removed)
     && isFiniteNumberValue(value.failed),
-  archiveList: isArchiveListValue,
+  archiveList: (value) => ARCHIVE_LIST_VALUE.check(value),
   archiveDetail: (value) => isRecordValue(value)
     && isDetailBaseFields(value)
     && isStringValue(value.sessionId)
     && isBooleanValue(value.archived)
     && (value.subagents === undefined
-      || (Array.isArray(value.subagents) && value.subagents.every((child) => isRecordValue(child) && isArchiveChildFields(child))))
+      || (Array.isArray(value.subagents) && value.subagents.every((child) => ARCHIVE_CHILD_VALUE.check(child))))
     && isOptionalNumberValue(value.subagentsTotal)
     && isOptionalNumberValue(value.subagentsSizeBytes),
   progress: isWriteProgressWire,

@@ -88,6 +88,9 @@ interface BaseRouteSpec<S extends RouteSlice> {
   readonly purity: Purity
   /** 同源取数闸（ADR-0033）：只有能被别的页面渲染消费的段需要，判据住 `connection-route.ts`。 */
   readonly fetchGate?: 'same-origin'
+  /** 请求体字段闸（ADR-0003 的字段组）：**由分发器在边界调一次**，返回这一段的 typed 字段。
+   *  零字段的段（`none` / `query` / `config`）不设它——`config` 由 Standard Schema 自己校验，不在这里拦。 */
+  readonly parse?: (body: JsonBody) => JsonBody
 }
 
 /** `read:'none'` 的 JSON 段：处理函数只拿请求体，签名里不摆 `RouteRead`。 */
@@ -172,6 +175,10 @@ export function defineRoute(
     | BinaryDecision<RouteSlice, (deps: SliceDeps[RouteSlice], query: URLSearchParams) => Promise<BinaryResponse>>,
 ): RouteEntry<RouteKey> {
   const seg = ROUTES[name]
+  // 字段闸跟着段名表走，不跟着调用方走：加一段忘在 run 里解析是不可能的——边界已经解析过。
+  // 零字段组不设（`none` / `query`，以及由 Standard Schema 自校验的 `config`）。
+  const group = BODY_GROUPS[seg.body]
+  const parse = Object.keys(group).length === 0 ? undefined : (body: JsonBody): JsonBody => parseBody(body, group)
   return {
     name,
     spec: {
@@ -179,6 +186,7 @@ export function defineRoute(
       response: decision.response ?? 'json',
       method: seg.method,
       body: bodyOf(seg),
+      ...(parse === undefined ? {} : { parse }),
     } as NoReadJsonRouteSpec | ReadJsonRouteSpec | BinaryRouteSpec,
   }
 }
@@ -224,6 +232,12 @@ function parseBody<G extends BodyGroup>(body: JsonBody, group: G): ParsedBody<G>
   }
   // 描述兑现成类型：键与种类已被 `BodyGroup` 收窄，用法对不上是编译错，运行期不必再验。
   return fields as ParsedBody<G>
+}
+
+/** `run` 拿到的请求体**已经过边界解析**（`ROUTES[].body` 那一组）：这里只做类型落地——
+ *  字段形状仍由同一份 {@link BODY_GROUPS} 声明，不另写校验。忘了取 typed 视就会在字段访问处编译错。 */
+export function fieldsOf<G extends BodyGroup>(body: JsonBody, _group: G): ParsedBody<G> {
+  return body as ParsedBody<G>
 }
 
 /** 描述里的一个字段读成它的值：每种种类各一句 400 原文，原文只住这一处。 */
@@ -363,7 +377,8 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
   apply: defineRoute('apply', {
     slice: 'full',
     purity: (body) => {
-      // 与字段闸同一个识别器：认不得的动作判 chained，交给 run 响亮拒掉。
+      // 边界已由字段闸拒掉不认识的动作（ADR-0090）：线上到不了这一支。留着是纵深防御——直接调
+      // `run` / 纯度函数的路径也绝不把认不得的动作当成纯读插队。
       const action = actionOf(body)
       return action === undefined ? 'chained' : APPLY_ACTION_TABLE[action]
     },
@@ -372,7 +387,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // `count` 不碰清册也不动文件，和详情一样走豁免；其余五个是写动作，必须排在链上。
     // 写动词的读面归动词自己（谁写谁读），路由只在读动作上选面。
     run: async (deps, body) => {
-      const fields = parseBody(body, BODY_GROUPS.apply)
+      const fields = fieldsOf(body, BODY_GROUPS.apply)
       return applyActions(deps, fields.action, fields.ids)
     },
   }),
@@ -394,15 +409,15 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'raw',
     response: 'json',
-    run: async (deps, body, read) => runSearch(deps, searchBodyOf(parseBody(body, BODY_GROUPS.search)), await read.rows()),
+    run: async (deps, body, read) => runSearch(deps, searchBodyOf(fieldsOf(body, BODY_GROUPS.search)), await read.rows()),
   }),
   archiveSearch: defineRoute('archiveSearch', {
     slice: 'core',
-    // 纯读：语料是「归档集 ∩ 会话」、读面是宿主 `readSession`，**不需要**回收站清册（`read:'none'`）。
+    // 纯读：语料是归档集成员（ghost 占一格）、读面是宿主 `readSession`，**不需要**回收站清册（`read:'none'`）。
     purity: 'pure',
     read: 'none',
     response: 'json',
-    run: async (deps, body) => runArchiveSearch(deps, searchBodyOf(parseBody(body, BODY_GROUPS.search))),
+    run: async (deps, body) => runArchiveSearch(deps, searchBodyOf(fieldsOf(body, BODY_GROUPS.search))),
   }),
   searchPreview: defineRoute('searchPreview', {
     slice: 'core',
@@ -412,7 +427,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     response: 'json',
     run: async (deps, body, read) => runSearchPreview(
       deps,
-      searchPreviewBodyOf(parseBody(body, BODY_GROUPS.searchPreview)),
+      searchPreviewBodyOf(fieldsOf(body, BODY_GROUPS.searchPreview)),
       await read.rows(),
     ),
   }),
@@ -422,7 +437,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'none',
     response: 'json',
-    run: async (deps, body) => runArchivePreview(deps, searchPreviewBodyOf(parseBody(body, BODY_GROUPS.searchPreview))),
+    run: async (deps, body) => runArchivePreview(deps, searchPreviewBodyOf(fieldsOf(body, BODY_GROUPS.searchPreview))),
   }),
   progress: defineRoute('progress', {
     slice: 'core',
@@ -442,7 +457,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // 读单条详情走 POST：字段栅栏、请求栅栏与错误映射都挂同一张路由表（ADR-0004）。
     // 读清册 raw 索引、不对账：pure 不进链，行在 raw 里而目录不在时详情自己判 io。
     run: async (deps, body, read) => {
-      const fields = parseBody(body, BODY_GROUPS.entry)
+      const fields = fieldsOf(body, BODY_GROUPS.entry)
       return readTrashDetail({ fs: deps.fs, rows: () => read.rows(), home: deps.home })(
         fields.entryId,
         fields.before,
@@ -465,7 +480,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // 寻址只认 `sessionId`；目标自己已归档，或是 `rootSessionId` 那条已归档会话的闭包成员。
     // 栅栏与 `/detail` 同一套，字段组多一格可选 `rootSessionId`。
     run: async (deps, body) => {
-      const fields = parseBody(body, BODY_GROUPS.sessionId)
+      const fields = fieldsOf(body, BODY_GROUPS.sessionId)
       return readArchiveDetail(deps)(fields.sessionId, fields.before, fields.rootSessionId)
     },
   }),
@@ -476,7 +491,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     response: 'json',
     // 写动作：补暖会刷新宿主的派生缓存记录，且是长跑扫；进到达序链，单请求自带工作预算压住链占用。
     run: async (deps, body) =>
-      runProjectionWarm(deps, parseBody(body, BODY_GROUPS.projectionWarm).cursor, Date.now),
+      runProjectionWarm(deps, fieldsOf(body, BODY_GROUPS.projectionWarm).cursor, Date.now),
   }),
   rowTitles: defineRoute('rowTitles', {
     slice: 'core',
@@ -484,7 +499,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     read: 'none',
     response: 'json',
     // 纯读：只为窗口里点名的那几行开日志补暖；写回是宿主 fail-soft、进不了到达序链。不扫语料、不改清册。
-    run: async (deps, body) => readRowTitles(deps, rowTitlesBodyOf(parseBody(body, BODY_GROUPS.rowTitles))),
+    run: async (deps, body) => readRowTitles(deps, rowTitlesBodyOf(fieldsOf(body, BODY_GROUPS.rowTitles))),
   }),
   filterPreview: defineRoute('filterPreview', {
     slice: 'core',
@@ -493,7 +508,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     response: 'json',
     // 纯读：按前缀 / 标题 / 来源范围筛选待移入回收站的会话，不写清册与插件状态，只消费单趟缓存或候选集；
     // 标题筛选会经宿主 `coldSnapshot` 尽力回填派生缓存（ADR-0086），那是宿主的 fail-soft、不进到达序链。
-    run: async (deps, body) => runFilterPreview(deps, filterBodyOf(parseBody(body, BODY_GROUPS.filterPreview))),
+    run: async (deps, body) => runFilterPreview(deps, filterBodyOf(fieldsOf(body, BODY_GROUPS.filterPreview))),
   }),
 })
 
