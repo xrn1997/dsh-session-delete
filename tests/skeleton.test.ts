@@ -5,6 +5,7 @@ import semver from 'semver'
 import { describe, expect, it } from 'vitest'
 import config, { PLATFORM_MODULES, gateClientImport } from '../tsdown.config.js'
 import * as plugin from '../src/index.js'
+import { PLUGIN_ID, PLUGIN_KEY_PREFIX } from '../src/client/core/plugin.js'
 import { pick } from './support/fixture.js'
 
 /** tsdown 配置数组的窄镜像：本门只查浏览器半那一段的解析平台。 */
@@ -70,9 +71,25 @@ const FROZEN_PLATFORM_MODULES = [
 ]
 
 describe('插件入口形状', () => {
-  it('导出 name 与 apply，且 name 是本包名', () => {
-    expect(plugin.name).toBe('@xrn1997/dsh-session-delete')
+  it('导出 name 与 apply，且 name 是本包名（包名的事实源只有 package.json）', () => {
+    expect(plugin.name).toBe(manifest.name)
     expect(typeof plugin.apply).toBe('function')
+  })
+
+  it('包名以 package.json 为准：入口名 / 客户端条目名 / 插件 key / 构建 banner 由门钉住同值', () => {
+    // 构建 banner 直接读 `package.json`；其余三处是字面量（入口名 / 客户端条目名 / 插件 key），
+    // 本门把它们钉成同值——改名时不会静默漂，但仍要一起改。
+    const clientEntry = readFileSync(
+      fileURLToPath(new URL('../src/client/index.tsx', import.meta.url)), 'utf8',
+    )
+    expect(clientEntry).toContain(`export const name = '${manifest.name}/client'`)
+    const buildConfig = readFileSync(
+      fileURLToPath(new URL('../tsdown.config.ts', import.meta.url)), 'utf8',
+    )
+    expect(buildConfig).toContain("new URL('./package.json', import.meta.url)")
+    expect(buildConfig).not.toContain(`'${manifest.name}'`)
+    expect(PLUGIN_ID).toBe(manifest.name)
+    expect(PLUGIN_KEY_PREFIX.startsWith('xrn1997.')).toBe(true)
   })
 
   // exact Fetch 路由注册在宿主 `connection` 上（`/api` bridge 做鉴权），所以 Node 半必须注入

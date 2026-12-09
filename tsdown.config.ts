@@ -4,7 +4,12 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'tsdown'
 
-const PKG_NAME = '@xrn1997/dsh-session-delete'
+/** 包名以 `package.json` 的 `name` 为准：客户端条目的 `__ModuleLoader__.load({ id })` 必须与它逐字
+ *  相同（scoped 包写全名），所以这里读文件；入口名 / 客户端条目名 / 插件 key 三处字面量由
+ *  `tests/skeleton.test.ts` 钉住同值。 */
+const PKG_NAME = (JSON.parse(
+  readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
+) as { name: string }).name
 
 /** 浏览器半允许表 = **本插件真正 require 的宿主冻结平台模块**（宿主外壳里 `staticModules` 的实参，
  *  在隔离数据根上实测过；那份原文不住本仓，来历留在 git 历史）。
