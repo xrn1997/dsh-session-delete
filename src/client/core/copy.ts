@@ -931,6 +931,11 @@ export function stepsText(n: number, t: Translate): string {
   return t(n === 1 ? 'detail.process.step' : 'detail.process.steps', { n })
 }
 
+/** 相对时间的最小刻度是分钟：把「现在」落到分钟桶，行读数才不会每帧换引用（行是 memo 的）。 */
+export function minuteBucket(now: number = Date.now()): number {
+  return Math.floor(now / 60_000) * 60_000
+}
+
 /** 「7分钟前」这类**不带谓语**的相对短语；`now` 桶不套模板——"刚刚前"不是话。 */
 export function agoText(at: number, now: number, t: Translate): string {
   const { unit, n } = relativeTime(at, now)

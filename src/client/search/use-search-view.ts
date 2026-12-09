@@ -62,13 +62,23 @@ export interface SearchViewStateInput<TSelection> {
   readonly previewMounted?: boolean
   /** 写动作成功后重跑检索（调用方给；状态机只在清单换版时调它）。 */
   readonly refresh: () => void
-  /** 面板壳保存的还原点（切档卸载后仍活着）：挂载时非空视为「已进入检索」，不再重新 capture。 */
-  readonly savedSelection?: TSelection | null
-  /** 进入检索前控制器里的选中（清空时还原）。 */
-  readonly captureSelection: () => TSelection | null
-  readonly restoreSelection: (saved: TSelection) => void
+  /**
+   * 还原点：**值只有一个主人**（面板的检索接线那一层），本状态机只在 active 翻转时叫它。
+   * 原先这里还私存一份 `savedPickRef`，与面板壳的 ref、视图的 capture 回调各存一份，三处都能写。
+   */
+  readonly restorePoint: SearchRestorePoint<TSelection>
   /** 自动选中标题命中行时，把右栏喂成那条的正常详情。 */
   readonly selectTitleRow: (row: TitleResultRow) => void
+}
+
+/** 进入检索前的那一层视图态：谁捕获、存哪、怎么还原都归调用方；这里只留三个动作。 */
+export interface SearchRestorePoint<TSelection> {
+  /** 挂载那一刻已存的点（切档往返：视图卸载但点还在）。 */
+  readonly read: () => TSelection | null
+  /** 进入检索：把当前控制器里的选中记成还原点（存 + 持久由调用方做）。 */
+  readonly capture: () => void
+  /** 清空检索：还原已存的点并作废它。 */
+  readonly restore: () => void
 }
 
 export interface SearchViewState {
@@ -109,10 +119,7 @@ export function useSearchViewState<TSelection>(input: SearchViewStateInput<TSele
     target: target === null ? null : { rowId: target.rowId, messageIndex: target.messageIndex },
   })
 
-  /** 进入检索前的选中与「是否还原」：检索会临时改变控制器选中，清空时必须还原（ui-spec §3.2）。 */
-  const savedPickRef = useRef<TSelection | null>(null)
-  /** 挂载那一刻的面板壳还原点：只认初值，不是每帧输入（effect 不必把它列进依赖）。 */
-  const savedSelectionRef = useRef(input.savedSelection)
+  /** 「是否还原」：检索会临时改变控制器选中，清空时必须还原（ui-spec §3.2）。值本身不住这里。 */
   const restoreOnExitRef = useRef(false)
   const prevActiveRef = useRef<boolean | null>(null)
   useLayoutEffect(() => {
@@ -121,27 +128,20 @@ export function useSearchViewState<TSelection>(input: SearchViewStateInput<TSele
     // 视图在检索态挂载（切档往返）：还原点住面板壳；没有它才拿当前选中记一次。
     if (was === null) {
       if (input.active) {
-        if (savedSelectionRef.current !== undefined && savedSelectionRef.current !== null) {
-          savedPickRef.current = savedSelectionRef.current
-        } else {
-          savedPickRef.current = latest.current.captureSelection()
-        }
+        if (latest.current.restorePoint.read() === null) latest.current.restorePoint.capture()
         restoreOnExitRef.current = true
       }
       return
     }
     if (input.active === was) return
     if (input.active) {
-      savedPickRef.current = latest.current.captureSelection()
+      latest.current.restorePoint.capture()
       restoreOnExitRef.current = true
       return
     }
     if (!restoreOnExitRef.current) return
     restoreOnExitRef.current = false
-    const saved = savedPickRef.current
-    savedPickRef.current = null
-    if (saved === null) return
-    latest.current.restoreSelection(saved)
+    latest.current.restorePoint.restore()
   }, [input.active, latest])
 
   /** 结果集换了（首次到达 / 重跑 / 续页）：在首帧绘制前（layout 阶段，同 ADR-0050）把选中落到第一条并对齐预览目标，避免空选闪烁及事件处理与滞后效果互相覆写。 */

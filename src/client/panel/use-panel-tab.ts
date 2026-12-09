@@ -36,6 +36,30 @@ export interface PanelTabListView<R> {
   readonly refreshing: boolean
 }
 
+/**
+ * 「清单怎么读这一档」的那一面：活动行、窄档钻位、选中动作、意图预取、窄档详情挂载与详情帧档位门。
+ * 六条判据原先各是一行 adapter 选择器（装配线每档再问一次）；现在档把答案装在自己身上，
+ * 装配线只读 `controller.nav`——加一档不再需要复述这六格。
+ */
+export interface PanelTabNavFace<R> {
+  /** 「详情正画着哪一条」的行 id（底色 / `aria-activedescendant` / 键盘落点读它）。 */
+  readonly activeId: string | null
+  /** 键盘里的「已下钻」判据。 */
+  readonly drilled: boolean
+  /** 键盘的 select 动作（带 `drill` 才下钻）。 */
+  readonly select: (row: R, options?: { readonly drill?: boolean }) => Promise<void>
+  /** 意图预取：行 → 本档读路。 */
+  readonly prefetch: (row: R) => void
+  /** 窄档下详情栏在 DOM 里的条件（宽档恒挂，判据住装配线）。 */
+  readonly detailMountedNarrow: boolean
+  /** 详情帧的挂载判据（缺省 = `detailMounted`）：归档档还要看档位是否在眼前。 */
+  readonly framePaneMounted?: (facts: {
+    readonly split: boolean
+    readonly detailMounted: boolean
+    readonly active: boolean
+  }) => boolean
+}
+
 /** 一档控制器的**共有面**：详情主体 + 写闸 + 行失败落点；本档差异不进这里。 */
 export interface PanelTabController<R, S, D extends RailDetailLike> {
   readonly busy: boolean
@@ -54,6 +78,8 @@ export interface PanelTabController<R, S, D extends RailDetailLike> {
   readonly back: () => void
   readonly loadOlder: () => Promise<void>
   readonly retry: () => void
+  /** 键盘 / 布局读的那一面：adapter 不再逐格转述。 */
+  readonly nav: PanelTabNavFace<R>
 }
 
 /** 面板交给一档的宿主事实：依赖、闸、文案、布局宽窄、档位门、Esc 作用域根。 */
@@ -92,21 +118,6 @@ export interface PanelTabAdapter<Q, R, S, D extends RailDetailLike, C extends Pa
   ) => readonly ProjectGroup<R>[]
   readonly useQuery: (ctx: PanelTabContext) => Q
   readonly useController: (ctx: PanelTabControllerContext<Q, R>) => C
-  /** 「详情正画着哪一条」的行 id：回收站 = 选中 id；归档 = 选中优先、窄档回退光标。 */
-  readonly activeRowId: (controller: C) => string | null
-  /** 键盘里的「已下钻」判据：回收站 = drilled 位；归档 = 窄档选中即下钻。 */
-  readonly navDrilled: (controller: C, split: boolean) => boolean
-  /** 键盘的 select 动作（两档同形，来源不同：回收站的 `select` / 归档的 `selectRow`）。 */
-  readonly navSelect: (controller: C) => (row: R, options?: { readonly drill?: boolean }) => Promise<void>
-  /** 意图预取：行 → 读路（两档参数域不同：清册行 vs 会话 id）。 */
-  readonly prefetchOf: (controller: C) => (row: R) => void
-  /** 窄档下详情栏在 DOM 里的条件（回收站要 drilled 过，归档选中即等价于下钻）。 */
-  readonly detailMountedNarrow: (controller: C) => boolean
-  /** 详情帧的挂载判据（缺省 = `detailMounted`）：归档档还要看档位是否在眼前（不活动不挂轨监听）。 */
-  readonly framePaneMounted?: (
-    controller: C,
-    facts: { readonly split: boolean; readonly detailMounted: boolean; readonly active: boolean },
-  ) => boolean
 }
 
 /** 一档装配完的整份现场：视图件只读它，不自己接线。 */
@@ -169,16 +180,16 @@ export function usePanelTab<Q, R, S, D extends RailDetailLike, C extends PanelTa
   /** 焦点交还只拿这一个动作：行 DOM 查询留在清单那一侧（`session-list.tsx` 的 `useRowFocus`）。 */
   const focusRow = useRowFocus(listRef, adapter.dom.idAttr)
 
-  const activeId = adapter.activeRowId(controller)
+  const activeId = controller.nav.activeId
   const { revealRow } = selection
   // 检索跳转或外部选中落在组内默认窗口之外时自动扩窗，确保活动行真的渲染并可落焦。
   useEffect(() => {
     if (activeId !== null) revealRow(activeId)
   }, [activeId, revealRow])
   /** 详情栏的 DOM 判据：宽档常驻；窄档由本档的「已下钻」条件给。 */
-  const detailMounted = split || adapter.detailMountedNarrow(controller)
+  const detailMounted = split || controller.nav.detailMountedNarrow
   /** 详情帧的挂载判据（ADR-0057 的挂载事实）：缺省与 DOM 判据同一份，归档档另加档位门。 */
-  const framePaneMounted = adapter.framePaneMounted?.(controller, {
+  const framePaneMounted = controller.nav.framePaneMounted?.({
     split,
     detailMounted,
     active: ctx.active,
@@ -195,8 +206,8 @@ export function usePanelTab<Q, R, S, D extends RailDetailLike, C extends PanelTa
     selectedId: activeId,
     selectMode: selection.selectMode,
     drillEnabled: !split && ctx.active,
-    drilled: adapter.navDrilled(controller, split),
-    select: adapter.navSelect(controller),
+    drilled: controller.nav.drilled,
+    select: controller.nav.select,
     toggleCheck: selection.toggleCheck,
     back: controller.back,
     focusRow,
@@ -204,7 +215,7 @@ export function usePanelTab<Q, R, S, D extends RailDetailLike, C extends PanelTa
   })
 
   /** 清单行的意图预取：hover / focus 150ms 后才读；只热身，不动选中与当前详情（ADR-0051）。 */
-  const prefetch = useDelayedPrefetch(adapter.prefetchOf(controller))
+  const prefetch = useDelayedPrefetch(controller.nav.prefetch)
 
   return {
     query,

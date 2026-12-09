@@ -1,7 +1,9 @@
 // 检索结果视图（`src/client/search/search-results.tsx`）：两区分开、按会话收行、状态行、键盘与空/失败态。
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { resultRowsOf, SearchResults, ROW_SNIPPET_LIMIT } from '../../../src/client/search/search-results.js'
+import {
+  resultRowsOf, SearchResults, ROW_SNIPPET_LIMIT, type SearchResultsProps,
+} from '../../../src/client/search/search-results.js'
 import { zhTranslate, type Translate } from '../../../src/client/core/copy.js'
 import type { SearchBodyHitWire, SearchPageWire, SearchTitleHitWire } from '../../../src/shared/wire.js'
 import type { SearchController } from '../../../src/client/search/use-search.js'
@@ -88,10 +90,20 @@ describe('resultRowsOf', () => {
   })
 })
 
+/** 直渲面：结果行本由面板的检索接线算好交进来，这里用同一份 `resultRowsOf` 造，只保留 `titleOf` 作夹具。 */
+function Results({
+  titleOf: lookup = titleOf,
+  ...props
+}: Omit<SearchResultsProps, 'rows'> & { readonly titleOf?: (groupId: string) => string | null }) {
+  const state = props.controller.state
+  const rows = state.status === 'ready' ? resultRowsOf(state.page, lookup) : []
+  return <SearchResults {...props} rows={rows} />
+}
+
 describe('SearchResults', () => {
   it('标题区与正文区分开渲染，标题行带「标题」标签', () => {
     render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({
           titleHits: [titleHit('r1', { snippet: '竞品调研', ranges: [] })],
           bodyHits: [bodyHit('r2', { messageIndex: 0 })],
@@ -111,7 +123,7 @@ describe('SearchResults', () => {
 
   it('正文行的摘录里命中词包成 mark，且一行最多两条摘录', () => {
     const { container } = render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({
           bodyHits: [bodyHit('r2', { messageIndex: 0 }), bodyHit('r2', { messageIndex: 1 }), bodyHit('r2', { messageIndex: 2 })],
         }))}
@@ -132,7 +144,7 @@ describe('SearchResults', () => {
 
   it('正文行的标题不做高亮（摘录区间不能套到标题上），摘要按会话去重', () => {
     const { container } = render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({
           titleHits: [titleHit('r1', { snippet: '竞品调研', ranges: [] })],
           bodyHits: [bodyHit('r1', { messageIndex: 0 }), bodyHit('r2', { messageIndex: 0 })],
@@ -157,7 +169,7 @@ describe('SearchResults', () => {
   it('标题行画命中摘录本身（服务端 ranges 属于那一串），且不再重复一条摘录行', () => {
     const longTitle = `…${'前'.repeat(20)}附件${'后'.repeat(20)}…`
     const { container } = render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({
           titleHits: [titleHit('r1', { snippet: longTitle, ranges: [[21, 23]] })],
         }))}
@@ -180,7 +192,7 @@ describe('SearchResults', () => {
   it('结果区按 Esc 清空检索（从结果行拿焦点也生效）', () => {
     const onClearQuery = vi.fn()
     const { container } = render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({ bodyHits: [bodyHit('r2')] }))}
         titleOf={titleOf}
         selectedKey={null}
@@ -199,7 +211,7 @@ describe('SearchResults', () => {
   it('扫描未完成时给显式「继续检索」入口（鼠标 / 触屏也能翻页），扫完即收', () => {
     const loadMore = vi.fn()
     const scanning = render(
-      <SearchResults
+      <Results
         controller={{ ...controllerOf(page({ cursor: 'c1', scanned: 4, total: 9 })), loadMore }}
         titleOf={titleOf}
         selectedKey={null}
@@ -214,7 +226,7 @@ describe('SearchResults', () => {
     scanning.unmount()
 
     render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({ cursor: null, scanned: 9, total: 9 }))}
         titleOf={titleOf}
         selectedKey={null}
@@ -229,7 +241,7 @@ describe('SearchResults', () => {
 
   it('扫描未完成时显示进度行，扫完不显示', () => {
     const scanning = render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({ cursor: 'c1', scanned: 4, total: 9 }))}
         titleOf={titleOf}
         selectedKey={null}
@@ -243,7 +255,7 @@ describe('SearchResults', () => {
     scanning.unmount()
 
     render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({ cursor: null, scanned: 9, total: 9 }))}
         titleOf={titleOf}
         selectedKey={null}
@@ -258,7 +270,7 @@ describe('SearchResults', () => {
 
   it('有跳过的会话时单独一行说「未参与检索」并带原因', () => {
     render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({
           skipped: [
             { rowId: 'r2', groupId: 'r2', reason: 'unreadable' },
@@ -285,7 +297,7 @@ describe('SearchResults', () => {
     Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scrollIntoView })
     try {
       const { container } = render(
-        <SearchResults
+        <Results
           controller={controllerOf(page({
             titleHits: [titleHit('r1')],
             bodyHits: [bodyHit('r2')],
@@ -314,7 +326,7 @@ describe('SearchResults', () => {
 
   it('清单未就绪时给「无法对齐」的独立状态，不折成「没有找到」', () => {
     render(
-      <SearchResults
+      <Results
         controller={controllerOf(page())}
         titleOf={() => null}
         selectedKey={null}
@@ -333,7 +345,7 @@ describe('SearchResults', () => {
 
   it('空结果落空态，不折成「回收站为空」', () => {
     render(
-      <SearchResults
+      <Results
         controller={controllerOf(page())}
         titleOf={titleOf}
         selectedKey={null}
@@ -350,7 +362,7 @@ describe('SearchResults', () => {
   it('失败落失败态，带原文与重试', () => {
     const refresh = vi.fn()
     render(
-      <SearchResults
+      <Results
         controller={controllerOf(page(), { state: { status: 'failed', message: '读不出日志' }, refresh })}
         titleOf={titleOf}
         selectedKey={null}
@@ -369,7 +381,7 @@ describe('SearchResults', () => {
     const loadMore = vi.fn()
     const failedPage = page({ bodyHits: [bodyHit('r2')], cursor: 'c1', total: 2 })
     render(
-      <SearchResults
+      <Results
         controller={controllerOf(failedPage, {
           loadMore,
           state: { status: 'ready', page: failedPage, paging: false, pagingFailure: '续页读不出', query: '附件', version: 1 },
@@ -392,7 +404,7 @@ describe('SearchResults', () => {
     const refresh = vi.fn()
     const incompletePage = page({ bodyHits: [bodyHit('r2')], incomplete: true })
     render(
-      <SearchResults
+      <Results
         controller={controllerOf(incompletePage, { refresh })}
         titleOf={titleOf}
         selectedKey={null}
@@ -411,7 +423,7 @@ describe('SearchResults', () => {
     const onSelect = vi.fn()
     const onOpenDetail = vi.fn()
     const { container } = render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({ bodyHits: [bodyHit('r2')] }))}
         titleOf={titleOf}
         selectedKey={null}
@@ -431,7 +443,7 @@ describe('SearchResults', () => {
 
   it('选中行标 aria-selected 且容器指 aria-activedescendant', () => {
     const { container } = render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({ bodyHits: [bodyHit('r2')] }))}
         titleOf={titleOf}
         selectedKey="body:r2"
@@ -454,7 +466,7 @@ describe('SearchResults', () => {
     const onOpenDetail = vi.fn()
     const loadMore = vi.fn()
     const { container } = render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({
           titleHits: [titleHit('r1', { snippet: '竞品调研', ranges: [] })],
           bodyHits: [bodyHit('r2', { messageIndex: 0 })],
@@ -484,7 +496,7 @@ describe('SearchResults', () => {
     const onSelect = vi.fn()
     const onMove = vi.fn()
     const { container, rerender } = render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({
           titleHits: [titleHit('r1', { snippet: '竞品调研', ranges: [] })],
           bodyHits: [bodyHit('r2', { messageIndex: 0 })],
@@ -504,7 +516,7 @@ describe('SearchResults', () => {
     expect(onMove).toHaveBeenCalledTimes(1)
     expect(onSelect).not.toHaveBeenCalled()
     rerender(
-      <SearchResults
+      <Results
         controller={controllerOf(page({ bodyHits: [bodyHit('r2', { messageIndex: 0 })] }))}
         titleOf={titleOf}
         selectedKey={null}
@@ -523,7 +535,7 @@ describe('SearchResults', () => {
   it('已选中最后一行时再按下 ⇒ 续页', () => {
     const loadMore = vi.fn()
     const { container } = render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({
           titleHits: [titleHit('r1', { snippet: '竞品调研', ranges: [] })],
           bodyHits: [bodyHit('r2', { messageIndex: 0 })],
@@ -546,7 +558,7 @@ describe('SearchResults', () => {
   it('焦点在摘录按钮上按 Enter 不劫持为打开整本详情', () => {
     const onOpenDetail = vi.fn()
     const { container } = render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({
           bodyHits: [bodyHit('r2', { messageIndex: 0 })],
         }))}
@@ -574,7 +586,7 @@ describe('SearchResults', () => {
       return t(key, params)
     }
     render(
-      <SearchResults
+      <Results
         controller={controllerOf(page({
           bodyHits: [bodyHit('r2', { messageIndex: 0 })],
           skipped: [

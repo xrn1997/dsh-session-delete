@@ -108,8 +108,8 @@ _唯一实现_: `src/client/detail/prompt-rail.tsx` 的 `PromptRail`；补页与
 _Avoid_: 轮次轨（这里按用户提问分格，不按 turn）。
 
 **档（panel tab）**:
-回收站面板里与另一档平级的一份内容（回收站档 / 归档档）：一条装配线 + 四格版面；两档状态各一份、互不读写（ADR-0060 第 4 条），差异全在 adapter。
-_唯一实现_: `src/client/panel/use-panel-tab.ts` 的 `usePanelTab` / `PanelTabAdapter`；四格版面住 `src/client/panel/panel-tab.tsx` 的 `PanelTabFrame`；两档视图住 `src/client/panel/trash-tab.tsx` / `src/client/panel/archive-pane.tsx`。
+回收站面板里与另一档平级的一份内容（回收站档 / 归档档）：一条装配线 + 四格版面；两档状态各一份、互不读写（ADR-0060 第 4 条），差异全在 adapter 与本档控制器的 `nav` 面。
+_唯一实现_: `src/client/panel/use-panel-tab.ts` 的 `usePanelTab` / `PanelTabAdapter`；四格版面住 `src/client/panel/panel-tab.tsx` 的 `PanelTabFrame`；两台控制器的共有面住 `src/client/panel/use-panel-detail-core.ts` 的 `usePanelDetailCore`；两档视图住 `src/client/panel/trash-tab.tsx` / `src/client/panel/archive-pane.tsx`。
 _Avoid_: 标签页 / tab（宿主 tab 是导航控件）。
 
 **未分组（ungrouped）**:
@@ -276,7 +276,7 @@ _Avoid_: 范围选择（与「选中看详情」的「选中」撞词）。
 
 **检索（search）**:
 在回收站档与归档档按 `标题 + 对话正文` 找回会话的只读面：不建索引、不缓存；回收站每次现解压走帧，归档读宿主 `readSession` 事件流。标题命中首页一次给全，正文命中按游标续页追加；游标锚点行在分页间消失时结果标 `incomplete`，不冒充搜完。只搜用户与助手文字——思考、工具调用与结果、注入上下文、系统消息、压缩摘要都不进语料。
-_唯一实现_: `src/verbs/search.ts` 的 `runSearch` / `runArchiveSearch`（两档各自成段：回收站读清册目录日志、归档读宿主 `readSession` 事件流，归档档平铺且只认归档集成员）；分页 / 预算 / 游标的共用驱动作 `src/verbs/search.ts` 的 `runPagedSearch` / `SearchSource`（两档只交适配器）；纯函数面 `src/trash/search-text.ts` 的 `normalizeQuery` / `findRanges` / `windowOf` / `snippetOf`；语料抽取 `src/trash/search-corpus.ts` 的 `createMessageExtractor`；通道 `src/api/search.ts` 的 `searchBodyOf`；检索框 `src/client/search/search-box.tsx` 的 `SearchBox`。
+_唯一实现_: `src/verbs/search.ts` 的 `runSearch` / `runArchiveSearch`（两档各自成段：回收站读清册目录日志、归档读宿主 `readSession` 事件流，归档档平铺且只认归档集成员）；分页 / 预算 / 游标的共用驱动作 `src/verbs/search.ts` 的 `runPagedSearch` / `SearchSource`（两档只交适配器）；纯函数面 `src/trash/search-text.ts` 的 `normalizeQuery` / `findRanges` / `windowOf` / `snippetOf`；语料抽取 `src/trash/search-corpus.ts` 的 `createMessageExtractor`；通道 `src/api/search.ts` 的 `searchBodyOf`；检索框 `src/client/search/search-box.tsx` 的 `SearchBox`；两档检索接线（还原点 / 跳转 / 孩子链路）`src/client/panel/use-tab-search.ts` 的 `useTabSearch`（ADR-0092）。
 _Avoid_: 过滤（那是客户端在已有行上筛，检索是要读日志的）。
 
 **命中（search hit）**:

@@ -149,8 +149,8 @@ function skippedText(skipped: readonly SearchSkippedWire[], t: Translate): strin
 
 export interface SearchResultsProps {
   readonly controller: SearchController
-  /** 组根显示名；`null` = 这条命中在手上的清单里没有对应行（raw 快照与已对账清单的差异），整行丢弃。 */
-  readonly titleOf: (groupId: string) => string | null
+  /** 收好的结果行：面板的检索接线算一次就交进来，结果组件不再按 `controller.state.page` 重算。 */
+  readonly rows: readonly ResultRow[]
   /** 选中行的 key（`title:x` / `body:x`）。 */
   readonly selectedKey: string | null
   /** 单击 / 勾选一条结果行（窄档会下钻到它的预览或详情）。 */
@@ -168,7 +168,7 @@ export interface SearchResultsProps {
   readonly t: Translate
 }
 
-export function SearchResults({ controller, titleOf, selectedKey, onSelect, onMove, onSelectHit, onOpenDetail, onClearQuery, listReady = true, t }: SearchResultsProps): ReactElement {
+export function SearchResults({ controller, rows, selectedKey, onSelect, onMove, onSelectHit, onOpenDetail, onClearQuery, listReady = true, t }: SearchResultsProps): ReactElement {
   const state = controller.state
   const gridRef = useRef<HTMLDivElement | null>(null)
 
@@ -214,7 +214,6 @@ export function SearchResults({ controller, titleOf, selectedKey, onSelect, onMo
   }
 
   const page = state.page
-  const rows = resultRowsOf(page, titleOf)
   const titleRows = rows.filter((row): row is TitleResultRow => row.kind === 'title')
   const bodyRows = rows.filter((row): row is BodyResultRow => row.kind === 'body')
   const hitCount = rows.reduce((sum, row) => sum + (row.kind === 'title' ? 1 : row.hits.length), 0)

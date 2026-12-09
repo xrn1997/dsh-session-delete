@@ -335,3 +335,46 @@ describe('分组列 · 分组渐进渲染', () => {
     expect(selection.showMoreInGroup).toHaveBeenCalledWith('--A--')
   })
 })
+
+describe('分组列 · 行渲染 memo', () => {
+  it('换选中行不重算整列行读数：rowOf 按行对象身份缓存，只有读数换版才重算', () => {
+    const listRef: RefObject<HTMLDivElement | null> = { current: null }
+    const selection = makeSelection({})
+    const nav: TrashNav = { activeDescendantId: 'a2', tabStopId: 'a2', onListKeyDown: vi.fn() }
+    const prefetch: DelayedPrefetch<TestRow> = { schedule: vi.fn(), cancel: vi.fn() }
+    const groups = groupRows(rows, zhTranslate, { timeOf: (r) => r.at, projectDirOf: (r) => r.projectDir }, 'folder')
+    const rowOf = vi.fn((r: TestRow): SessionRowView => ({
+      id: r.id,
+      title: `标题 ${r.id}`,
+      titleTip: `全文 ${r.id}`,
+      meta: '1天前移入回收站 · 10 KB',
+      metaTip: '2026-01-01 00:00:00',
+      checkLabel: `勾选「${r.id}」这条会话`,
+      failure: null,
+      actions: null,
+      onSelect: () => undefined,
+    }))
+    const props = {
+      listRef,
+      dom: { kind: 'trash', idAttr: 'data-entry-id' } as const,
+      gridLabel: '回收站会话',
+      refreshing: false,
+      notice: null,
+      groups,
+      selection,
+      nav,
+      prefetch,
+      rowOf,
+      t: zhTranslate,
+    }
+    const view = render(<SessionList {...props} activeId="a2" />)
+    expect(rowOf).toHaveBeenCalledTimes(rows.length)
+    rowOf.mockClear()
+
+    // 「选中换一行」= 只有活动行变化：读数一个都不该重算，活动底色照旧落到新行。
+    view.rerender(<SessionList {...props} activeId="a1" />)
+    expect(rowOf).not.toHaveBeenCalled()
+    expect(screen.getByRole('row', { name: /标题 a1/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('row', { name: /标题 a2/ })).toHaveAttribute('aria-selected', 'false')
+  })
+})

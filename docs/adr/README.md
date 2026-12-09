@@ -94,6 +94,8 @@
 | `0089` | 清册摘除为什么按批落一次盘：`ManifestBatch` 双向（add / remove 共用一段缓冲，flush 先整批摘再整批加）、多行计划走批单行仍逐行、通告在批提交之后、恢复不批（被否：逐行摘、连恢复一起批、flush 绕过端口、跨计划共享批） |
 | `0090` | 请求体字段闸为什么在分发边界：`defineRoute` 从段名表派生 `parse`、`dispatch` 在纯度判定前解析一次、`run` 拿 typed 字段、`config` 仍归 Standard Schema（被否：run 内解析、签名按路由推导、config 也走字段组、语义校验提到边界） |
 | `0091` | 归档检索续页为什么只验语料身份：`SearchSource` 拆 `open`（首页贵）/ `resume`（续页便宜）、游标带 `total`、扫描按 id 寻址、归档顺序只认 `archivedSessionIds`（被否：每页重建语料、客户端缓存、keyset 分页、id 哈希、时间戳） |
+| `0092` | 面板检索态为什么收进「档」的装配线：`useTabSearch(facts)` 一个 module、adapter 只交本档不同的事实、`SearchRestorePoint` 一个主人、`resultRowsOf` 只算一次、两档状态仍各一份（被否：两档各写一遍、合并状态机、只抽 JSX、还原点留在壳里） |
+| `0093` | 线上行形状为什么用 schema 声明：行形状进 `wire-values.ts`、`Infer` 出类型、`check` 出判形、DSL 只补 `arrayOf`、跨分支排除的联合仍手写（被否：一次迁完、`closed` 对象、按域拆 wire、只换 guard） |
 
 ## 文档与真相
 

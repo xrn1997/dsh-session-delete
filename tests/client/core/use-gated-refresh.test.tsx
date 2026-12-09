@@ -16,7 +16,7 @@ import {
 interface Input {
   active: boolean
   demand?: boolean
-  revisions: number[]
+  revisions: Record<string, number>
   onInvalidate?: () => void
   refresh: () => Promise<void>
   policy?: GatedRefreshPolicy
@@ -97,9 +97,9 @@ describe('useGatedRefresh · 档位门与合并', () => {
 
   it('(a) active=false 修订 0 次读；置 active 后恰好 1 次（dirty 不丢）', async () => {
     const { refresh, calls } = controllableRefresh()
-    const m = mountGated(refresh, { active: false, revisions: [0] })
+    const m = mountGated(refresh, { active: false, revisions: {a: 0} })
 
-    m.set({ revisions: [1] })
+    m.set({ revisions: {a: 1} })
     await flush(calls)
     await tick(1000)
     expect(calls.length).toBe(0)
@@ -116,7 +116,7 @@ describe('useGatedRefresh · 档位门与合并', () => {
     // initialDirty 让挂载读一次；先结算并追平，随后的一次 rerender 同时推进两台修订号。
     const m = mountGated(refresh, {
       active: true,
-      revisions: [0, 0],
+      revisions: {a: 0, b: 0},
       policy: { initialDirty: true },
     })
     await flush(calls)
@@ -124,7 +124,7 @@ describe('useGatedRefresh · 档位门与合并', () => {
     calls[0]?.resolve()
     await flush(calls)
 
-    m.set({ revisions: [1, 1] })
+    m.set({ revisions: {a: 1, b: 1} })
     await flush(calls)
     expect(calls.length).toBe(2)
 
@@ -139,12 +139,12 @@ describe('useGatedRefresh · 档位门与合并', () => {
     const { refresh, calls } = controllableRefresh()
     const m = mountGated(refresh, {
       active: true,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { coalesceMs: 120 },
     })
 
     for (let i = 1; i <= 5; i++) {
-      m.set({ revisions: [i] })
+      m.set({ revisions: {a: i} })
       if (i < 5) await tick(50)
     }
     // 最后一次修订之后不足窗口：还在等，一次都没读。
@@ -160,15 +160,15 @@ describe('useGatedRefresh · 档位门与合并', () => {
 
   it('(d) 在飞期间修订只置脏；结算后恰好 1 次追补（单飞，不并发）', async () => {
     const { refresh, calls } = controllableRefresh()
-    const m = mountGated(refresh, { active: true, revisions: [0], policy: { initialDirty: true } })
+    const m = mountGated(refresh, { active: true, revisions: {a: 0}, policy: { initialDirty: true } })
     // 挂载读排在微任务上（initialDirty），deferred 让它停在飞。
     await flush(calls)
     expect(calls.length).toBe(1)
 
     // 第一张票还没落地时来两次修订：不排第二次并发读，也不立刻再读。
-    m.set({ revisions: [1] })
+    m.set({ revisions: {a: 1} })
     await flush(calls)
-    m.set({ revisions: [2] })
+    m.set({ revisions: {a: 2} })
     await flush(calls)
     expect(calls.length).toBe(1)
 
@@ -185,9 +185,9 @@ describe('useGatedRefresh · 档位门与合并', () => {
 
   it('(e) demand false→true 且 dirty → 1 次；干净时翻上来不读', async () => {
     const { refresh, calls } = controllableRefresh()
-    const m = mountGated(refresh, { active: true, demand: false, revisions: [0] })
+    const m = mountGated(refresh, { active: true, demand: false, revisions: {a: 0} })
 
-    m.set({ revisions: [1] })
+    m.set({ revisions: {a: 1} })
     await flush(calls)
     expect(calls.length).toBe(0)
 
@@ -209,7 +209,7 @@ describe('useGatedRefresh · 档位门与合并', () => {
     const { refresh, calls } = controllableRefresh()
     const m = mountGated(refresh, {
       active: true,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { coalesceMs: 120, initialDirty: true },
     })
     await flush(calls)
@@ -225,7 +225,7 @@ describe('useGatedRefresh · 档位门与合并', () => {
     const forced = controllableRefresh()
     const mForced = mountGated(forced.refresh, {
       active: false,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { refreshOnActivate: true },
     })
     mForced.set({ active: true })
@@ -246,7 +246,7 @@ describe('useGatedRefresh · 档位门与合并', () => {
     const gatedAgain = controllableRefresh()
     const mClean = mountGated(gatedAgain.refresh, {
       active: false,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { refreshOnActivate: false },
     })
     // 挂载本身不再算一次修订：不活动挂载干净，激活也不读。
@@ -263,7 +263,7 @@ describe('useGatedRefresh · 挂载策略与作废回调', () => {
     const withList = controllableRefresh()
     const mList = mountGated(withList.refresh, {
       active: true,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { initialDirty: true },
     })
     await flush(withList.calls)
@@ -275,7 +275,7 @@ describe('useGatedRefresh · 挂载策略与作废回调', () => {
     const inactive = controllableRefresh()
     const mInactive = mountGated(inactive.refresh, {
       active: false,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { initialDirty: true },
     })
     await flush(inactive.calls)
@@ -291,7 +291,7 @@ describe('useGatedRefresh · 挂载策略与作废回调', () => {
 
   it('后续修订换票重排：旧微任务认输，只落地最新那一趟读', async () => {
     const { refresh, calls } = controllableRefresh()
-    const m = mountGated(refresh, { active: true, revisions: [0], policy: { initialDirty: true } })
+    const m = mountGated(refresh, { active: true, revisions: {a: 0}, policy: { initialDirty: true } })
     await flush(calls)
     expect(calls.length).toBe(1)
     calls[0]?.resolve()
@@ -299,8 +299,8 @@ describe('useGatedRefresh · 挂载策略与作废回调', () => {
 
     // 两次 `set` 各是一次提交（RTL rerender 不批处理）：两趟都换票，旧票认输，
     // 最终只落地最新那一趟读。（跨提交的连续修订不丢读，由结算后的追补兜住——见下一条。）
-    m.set({ revisions: [1] })
-    m.set({ revisions: [2] })
+    m.set({ revisions: {a: 1} })
+    m.set({ revisions: {a: 2} })
     await flush(calls)
     expect(calls.length).toBe(2)
     calls[1]?.resolve()
@@ -309,14 +309,14 @@ describe('useGatedRefresh · 挂载策略与作废回调', () => {
 
   it('跨提交的连续修订不丢读：前一趟结算后恰好一轮追补', async () => {
     const { refresh, calls } = controllableRefresh()
-    const m = mountGated(refresh, { active: true, revisions: [0], policy: { initialDirty: true } })
+    const m = mountGated(refresh, { active: true, revisions: {a: 0}, policy: { initialDirty: true } })
     await flush(calls)
     expect(calls.length).toBe(1)
 
     // 第一读在飞时来第二次修订：只置脏；结算后追补一次（P4 + P5）。
-    m.set({ revisions: [1] })
+    m.set({ revisions: {a: 1} })
     await flush(calls)
-    m.set({ revisions: [2] })
+    m.set({ revisions: {a: 2} })
     await flush(calls)
     expect(calls.length).toBe(1)
     calls[0]?.resolve()
@@ -333,7 +333,7 @@ describe('useGatedRefresh · 挂载策略与作废回调', () => {
     const invalidateSpy = vi.fn(() => { order.push('invalidate') })
     const m = mountGated(async () => { order.push('refresh') }, {
       active: true,
-      revisions: [0],
+      revisions: {a: 0},
       onInvalidate: invalidateSpy,
     })
 
@@ -343,13 +343,13 @@ describe('useGatedRefresh · 挂载策略与作废回调', () => {
     expect(order).toEqual([])
 
     // 一次真实修订：作废在 commit 里同步跑，读排在它之后的微任务。
-    m.set({ revisions: [1] })
+    m.set({ revisions: {a: 1} })
     expect(order).toEqual(['invalidate'])
     await flush([])
     expect(order).toEqual(['invalidate', 'refresh'])
 
     // 不活动照样作废，只是不读。
-    m.set({ active: false, revisions: [2] })
+    m.set({ active: false, revisions: {a: 2} })
     expect(order.at(-1)).toBe('invalidate')
     await flush([])
     await tick(1000)
@@ -359,7 +359,7 @@ describe('useGatedRefresh · 挂载策略与作废回调', () => {
 
   it('refresh 失败不隐式重试：reject 后不再排读，脏已被启动时消费', async () => {
     const { refresh, calls } = controllableRefresh()
-    const m = mountGated(refresh, { active: true, revisions: [0], policy: { initialDirty: true } })
+    const m = mountGated(refresh, { active: true, revisions: {a: 0}, policy: { initialDirty: true } })
     await flush(calls)
     expect(calls.length).toBe(1)
 
@@ -369,7 +369,7 @@ describe('useGatedRefresh · 挂载策略与作废回调', () => {
     expect(calls.length).toBe(1)
 
     // 失败面仍归调用方上屏；后续修订照常走节奏。
-    m.set({ revisions: [1] })
+    m.set({ revisions: {a: 1} })
     await flush(calls)
     expect(calls.length).toBe(2)
     calls[1]?.resolve()
@@ -380,14 +380,14 @@ describe('useGatedRefresh · 挂载策略与作废回调', () => {
     const seen: string[] = []
     const first = async (): Promise<void> => { seen.push('first') }
     const second = async (): Promise<void> => { seen.push('second') }
-    const m = mountGated(first, { active: true, revisions: [0], policy: { initialDirty: true } })
+    const m = mountGated(first, { active: true, revisions: {a: 0}, policy: { initialDirty: true } })
 
-    m.set({ revisions: [1] })
+    m.set({ revisions: {a: 1} })
     await flush([])
     expect(seen).toEqual(['first'])
 
     // 同一拍里换 refresh + 进修订：落地的那趟读用的是最新那份回调，不是调度那一刻的旧闭包。
-    m.set({ revisions: [2] }, second)
+    m.set({ revisions: {a: 2} }, second)
     await flush([])
     expect(seen).toEqual(['first', 'second'])
   })
@@ -398,7 +398,7 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     const { refresh, calls } = controllableRefresh()
     const m = mountGated(refresh, {
       active: true,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { initialDirty: true, coalesceMs: 120 },
     })
     await flush(calls)
@@ -421,7 +421,7 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     const { refresh, calls } = controllableRefresh()
     const m = mountGated(refresh, {
       active: true,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { initialDirty: true },
     })
     // 不让出微任务：挂载排的票还在队列里，先关档。
@@ -442,7 +442,7 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     const { refresh, calls } = controllableRefresh()
     const m = mountGated(refresh, {
       active: true,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { initialDirty: true, coalesceMs: 120 },
     })
     await flush(calls)
@@ -465,7 +465,7 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     const { refresh, calls } = controllableRefresh()
     const m = mountGated(refresh, {
       active: false,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { refreshOnActivate: true },
     })
     m.set({ active: true })
@@ -493,7 +493,7 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     const m = mountGated(refresh, {
       active: false,
       demand: false,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { refreshOnActivate: true },
     })
     m.set({ active: true })
@@ -513,7 +513,7 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     const { refresh, calls } = controllableRefresh()
     const m = mountGated(refresh, {
       active: true,
-      revisions: [0],
+      revisions: {a: 0},
       onInvalidate: invalidateSpy,
     })
     await flush(calls)
@@ -527,7 +527,7 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     const dirty = controllableRefresh()
     const mDirty = mountGated(dirty.refresh, {
       active: true,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { initialDirty: true },
     })
     await flush(dirty.calls)
@@ -536,13 +536,13 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     const clean = controllableRefresh()
     const mClean = mountGated(clean.refresh, {
       active: true,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { initialDirty: false },
     })
     await flush(clean.calls)
     expect(clean.calls.length).toBe(0)
 
-    mClean.set({ revisions: [1] })
+    mClean.set({ revisions: {a: 1} })
     await flush(clean.calls)
     expect(clean.calls.length).toBe(1)
     clean.calls[0]?.resolve()
@@ -558,14 +558,14 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     const { refresh, calls } = controllableRefresh()
     const m = mountGated(refresh, {
       active: true,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { initialDirty: true },
     })
     await flush(calls)
     expect(calls.length).toBe(1)
 
     // 在飞期间来一次修订：dirty=true；随后卸载，结算到点也不许再排追补。
-    m.set({ revisions: [1] })
+    m.set({ revisions: {a: 1} })
     await flush(calls)
     expect(calls.length).toBe(1)
 
@@ -582,7 +582,7 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     const { refresh, calls } = controllableRefresh()
     const m = mountGated(refresh, {
       active: true,
-      revisions: [0],
+      revisions: {a: 0},
       onInvalidate: invalidateSpy,
       policy: { initialDirty: true },
     })
@@ -591,7 +591,7 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     calls[0]?.resolve()
     await flush(calls)
 
-    m.set({ revisions: [0] })
+    m.set({ revisions: {a: 0} })
     await flush(calls)
     expect(invalidateSpy).not.toHaveBeenCalled()
     expect(calls.length).toBe(1)
@@ -612,13 +612,13 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     }) as () => Promise<void>
     const m = mountGated(refresh, {
       active: true,
-      revisions: [0],
+      revisions: {a: 0},
       policy: { initialDirty: true },
     })
     await flush([])
     expect(calls.length).toBe(1)
 
-    m.set({ revisions: [1] })
+    m.set({ revisions: {a: 1} })
     await flush([])
     expect(calls.length).toBe(2)
     m.unmount()
@@ -628,17 +628,17 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     const { refresh, calls } = controllableRefresh()
     const m = mountGated(refresh, {
       active: true,
-      revisions: [0, 0],
+      revisions: {a: 0, b: 0},
     })
     await flush(calls)
     expect(calls.length).toBe(0)
 
-    act(() => { m.result.current.markConsumed([1, 0]) })
-    m.set({ revisions: [1, 0] })
+    act(() => { m.result.current.markConsumed({ a: 1, b: 0 }) })
+    m.set({ revisions: {a: 1, b: 0} })
     await flush(calls)
     expect(calls.length).toBe(0)
 
-    m.set({ revisions: [2, 0] })
+    m.set({ revisions: {a: 2, b: 0} })
     await flush(calls)
     expect(calls.length).toBe(1)
     calls[0]?.resolve()

@@ -1,0 +1,320 @@
+/**
+ * 两档共用的**检索接线**：检索状态机取数、结果行收口、选中/预览状态机、命中跳转、还原点、
+ * 「在完整详情中打开」与子会话命中的开孩子链路——两档原先在各自视图里各写一遍（156 行 / 24 段
+ * 逐字相同）。差异只交 adapter 回答：本档的行从哪来、组根标题是什么、选中与还原怎么落。
+ *
+ * 三条承重规矩：
+ * ① **还原点只有一个主人**：这一层持有进入检索前的视图态，`persist` 只是跨卸载的持久缝（面板壳）；
+ *    状态机不再私存第二份（见 `use-search-view.ts` 的 `SearchRestorePoint`）。
+ * ② **结果行只算一次**：`resultRowsOf` 在这里按「检索页 + 本档标题」收好，视图把同一份交给
+ *    `SearchResults`，不在结果组件里按 `controller.state.page` 再算一遍。
+ * ③ **状态按档各一份**：两个实例互不读写（ADR-0060 决定第 4 条）；查询串仍归面板壳。
+ */
+import {
+  useCallback, useEffect, useMemo, useRef, useState, type RefObject,
+} from 'react'
+import type { SearchBodyHitWire, SearchPreviewWire, SearchScopeWire } from '../../shared/wire.js'
+import type { Translate } from '../core/copy.js'
+import type { DetailJump } from '../detail/index.js'
+import { useLatest } from '../core/value-store.js'
+import {
+  resultRowsOf,
+  useSearch,
+  useSearchViewState,
+  type BodyResultRow,
+  type OpenTarget,
+  type PreviewActions,
+  type ResultRow,
+  type SearchController,
+  type SearchPreviewState,
+  type SearchRestorePoint,
+} from '../search/index.js'
+import type { PanelTabDeps } from './use-panel-tab.js'
+
+/** 命中要打开的那条孩子：父行 + 孩子 id（详情就绪后才走 `openChild`）。 */
+export interface TabSearchChild {
+  readonly parentId: string
+  readonly childId: string
+  /** 命中位置拿得到时详情就绪后对齐到那一块；`null` = 只开视图不对齐。 */
+  readonly time: number | null
+  readonly query: string
+}
+
+/** 每档只回答**本档不同**的那几格；接线本身不认识回收站还是归档。 */
+export interface TabSearchFacts<Row, Saved> {
+  readonly deps: Pick<PanelTabDeps, 'search' | 'searchPreview'>
+  readonly scope: SearchScopeWire
+  /** 受控查询串（归面板壳）。 */
+  readonly query: string
+  readonly onQuery: (next: string) => void
+  /** 多选态：检索整体退场（两套批量心智不并存）。 */
+  readonly selectMode: boolean
+  /** 两栏成立（宽档）：结果行单击走右栏，窄档单击即下钻。 */
+  readonly split: boolean
+  /** 右栏在不在眼前：不在时自动选中与方向键不取预览、也不改控制器选中。 */
+  readonly previewMounted: boolean
+  /** 写后重跑认的清单身份（每帧新建的对象会让 effect 每帧重跑）；不可用 = null。 */
+  readonly listVersion: unknown
+  /** 组根 id → 本档的行；`null` = 这一行不在手上（整条结果丢弃）。 */
+  readonly rowOfGroup: (groupId: string) => Row | null
+  /** 组根 id → 显示名（标题行 / 预览头）。 */
+  readonly titleOfGroup: (groupId: string) => string | null
+  /** 选中本档的一行；`drill` = 窄档下钻。 */
+  readonly select: (row: Row, drill: boolean) => void | Promise<void>
+  /** 进入检索前的视图态（本档形状）。 */
+  readonly capture: () => Saved
+  /** 还原一份视图态；命中孩子时把要开的那个孩子交回来。 */
+  readonly restore: (saved: Saved) => TabSearchChild | null
+  /** 跨卸载的持久缝：面板壳只存，不解释。 */
+  readonly persist: {
+    readonly read: () => Saved | null
+    readonly write: (next: Saved | null) => void
+  }
+  /** 窄档第一次进入检索：先退回清单。 */
+  readonly enterNarrow: () => void
+  /** 检索期间暂停跨挂载的选中快照（回收站有，归档没有）。 */
+  readonly pauseSnapshot?: (paused: boolean) => void
+  /** 命中要打开的孩子；`null` = 这条命中不开孩子。 */
+  readonly childOfTarget: (row: ResultRow, target: OpenTarget | null, query: string) => TabSearchChild | null
+  /** 这个孩子是否真在手上（父详情摘要 / 本档清单）。 */
+  readonly childExists: (childId: string) => boolean
+  /** 详情就绪那张主体的身份；未就绪 = null。 */
+  readonly detailSubjectId: string | null
+  readonly detailFailed: boolean
+  readonly canNavigate: boolean
+  /** 当前选中行身份（子会话命中要等父行选中才动）。 */
+  readonly selectedId: string | null
+  readonly openChild: (childId: string) => Promise<void>
+  readonly t: Translate
+}
+
+/** 两档视图读的那一份现场。 */
+export interface TabSearch<Row> {
+  readonly controller: SearchController
+  /** 检索态是否活动（查询词非空且不在多选态）。 */
+  readonly active: boolean
+  /** 收好的结果行（标题区 + 正文区，按会话聚合）：视图只透传，不再重算。 */
+  readonly rows: readonly ResultRow[]
+  readonly selectedKey: string | null
+  readonly selectedRow: ResultRow | null
+  /** 方向键只移动结果区选中（不激活）：窄档清单不因此下钻。 */
+  readonly moveRow: (row: ResultRow) => void
+  readonly preview: SearchPreviewState
+  /** 选中结果行对应的组根行（预览动作与右栏判据读它）。 */
+  readonly rootRow: Row | null
+  readonly jump: DetailJump | null
+  readonly onJumpDone: () => void
+  /** 子会话命中打不开时的明确提示（不静默停在父详情）。 */
+  readonly childNotice: string | null
+  readonly previewActions: (row: BodyResultRow, value: SearchPreviewWire) => PreviewActions
+  readonly onSelectRow: (row: ResultRow) => void
+  readonly onSelectHit: (row: BodyResultRow, hit: SearchBodyHitWire) => void
+  readonly onOpenDetail: (row: ResultRow) => void
+  /** 命中预览的滚动容器（预览与详情正文共用右栏几何，各有一个容器）。 */
+  readonly previewScrollRef: RefObject<HTMLDivElement | null>
+}
+
+/** 还原点的跨卸载持久缝：面板壳只持一个 ref，读 / 写两格两档共用这一份实现。 */
+export function restorePersistOf<Saved>(ref: RefObject<Saved | null>): {
+  readonly read: () => Saved | null
+  readonly write: (next: Saved | null) => void
+} {
+  return { read: () => ref.current, write: (next) => { ref.current = next } }
+}
+
+export function useTabSearch<Row, Saved>(facts: TabSearchFacts<Row, Saved>): TabSearch<Row> {
+  const { deps, query: searchQuery, onQuery } = facts
+  const latest = useLatest(facts)
+
+  const search = useSearch({
+    search: deps.search,
+    scope: facts.scope,
+    active: !facts.selectMode,
+    query: searchQuery,
+  })
+  const active = !facts.selectMode && searchQuery.trim() !== ''
+  // 进 effect 依赖的只有**本档身份**这几格；回调一律经 `latest` 现读，facts 的身份不进依赖。
+  const { split, previewMounted, selectedId, canNavigate, detailFailed, detailSubjectId, t: translate } = facts
+
+  /** 「在完整详情中打开」留下的跳转目标：详情就绪后对齐到命中块（只对齐、不画落地框），落地即清。 */
+  const [jump, setJump] = useState<DetailJump | null>(null)
+  const onJumpDone = useCallback((): void => { setJump(null) }, [])
+  /** 子会话命中要打开的是那条孩子视图：先选中父行、等父详情就绪，再走既有 `openChild` 链路。 */
+  const [pendingChild, setPendingChild] = useState<TabSearchChild | null>(null)
+  const [childNotice, setChildNotice] = useState<string | null>(null)
+  const previewScrollRef = useRef<HTMLDivElement>(null)
+
+  /** 还原点是这一层唯一持有的值；持久缝只负责跨卸载。 */
+  const savedRef = useRef<Saved | null>(facts.persist.read())
+  const restorePoint = useMemo<SearchRestorePoint<Saved>>(() => ({
+    read: () => savedRef.current,
+    capture: () => {
+      const saved = latest.current.capture()
+      savedRef.current = saved
+      latest.current.persist.write(saved)
+    },
+    restore: () => {
+      const saved = savedRef.current
+      savedRef.current = null
+      latest.current.persist.write(null)
+      if (saved === null) return
+      const child = latest.current.restore(saved)
+      if (child !== null) setPendingChild(child)
+    },
+  }), [latest])
+
+  /** 结果行只算一次：本档标题 + 这一页命中（标题区首页给全、正文区按游标追加由状态机管）。 */
+  const rows = useMemo(
+    () => search.state.status === 'ready' ? resultRowsOf(search.state.page, facts.titleOfGroup) : [],
+    [search.state, facts.titleOfGroup],
+  )
+
+  const viewState = useSearchViewState<Saved>({
+    active,
+    rows,
+    searchPreview: deps.searchPreview,
+    scope: facts.scope,
+    query: search.resultQuery ?? '',
+    pageVersion: search.state.status === 'ready' ? search.state.version : 0,
+    listVersion: facts.listVersion,
+    previewMounted: facts.previewMounted,
+    refresh: search.refresh,
+    restorePoint,
+    // 标题行自动喂右栏：本档的选中动作与清单行同一口径。
+    selectTitleRow: (row) => {
+      const target = latest.current.rowOfGroup(row.groupId)
+      if (target !== null) void latest.current.select(target, false)
+    },
+  })
+  const {
+    selectedKey, selectedRow, preview, selectRow, moveRow,
+    previewActions, openTargetOf, cancelRestore,
+  } = viewState
+
+  /**
+   * 窄档从详情里开始检索：先退回清单，结果才在眼前。只认「本次检索第一次激活」——
+   * 之后单击结果行下钻到预览不算（`searchOpenedRef` 已置位）。
+   */
+  const searchOpenedRef = useRef(false)
+  useEffect(() => {
+    if (!active) {
+      searchOpenedRef.current = false
+      return
+    }
+    if (split || searchOpenedRef.current) return
+    searchOpenedRef.current = true
+    if (previewMounted) latest.current.enterNarrow()
+    // 判据只认这三格翻转；回调经 `useLatest` 现读（facts 逐渲染换身份，进依赖会让 effect 每帧重跑）。
+  }, [active, split, previewMounted, latest])
+
+  /** 检索期间不写跨挂载快照：临时选中不该在面板重开后冒充「上次看的那条」。 */
+  useEffect(() => {
+    latest.current.pauseSnapshot?.(active)
+  }, [active, latest])
+
+  /** 检索词在另一档被清掉（本视图当时已卸载）时，补做一次还原。 */
+  useEffect(() => {
+    if (active) return
+    if (savedRef.current === null) return
+    restorePoint.restore()
+  }, [active, restorePoint])
+
+  /** 换选中 = 上一次「开不了孩子」的提示不再适用。 */
+  useEffect(() => { setChildNotice(null) }, [selectedId])
+
+  /** 单击结果行：宽档标题行直接喂右栏详情；窄档没有右栏，单击即下钻（正文行走进命中预览）。 */
+  const onSelectRow = (row: ResultRow): void => {
+    selectRow(row)
+    const target = facts.rowOfGroup(row.groupId)
+    if (target === null) return
+    if (!facts.split) {
+      void facts.select(target, true)
+      return
+    }
+    if (row.kind === 'title') void facts.select(target, false)
+  }
+
+  /** 点行内某条摘录 = 把预览目标换到那一处（组行可能混着父 / 子会话的命中，各走各的会话命中序）。 */
+  const onSelectHit = (row: BodyResultRow, hit: SearchBodyHitWire): void => {
+    selectRow(row, hit)
+    const target = facts.rowOfGroup(row.groupId)
+    if (target !== null && !facts.split) void facts.select(target, true)
+  }
+
+  /**
+   * 「在完整详情中打开」：**先退出检索、再选中那一条**。子会话命中打开的是那条孩子视图：
+   * 先选父行、等父详情就绪后由下面的 effect 走 `openChild`；标题命中没有命中位置，不开跳转。
+   */
+  const onOpenDetail = (row: ResultRow): void => {
+    const target = facts.rowOfGroup(row.groupId)
+    if (target === null) return
+    const hit = row.kind === 'body' ? openTargetOf(row) : null
+    const resultQuery = search.resultQuery ?? searchQuery.trim()
+    // 「在完整详情中打开」是显式跳目标：不该被「清空检索还原选中」覆盖；先清旧跳转态。
+    cancelRestore()
+    // 显式跳目标不是「清空还原」：还原点就此作废，别在下次检索/挂载时冒出来。
+    savedRef.current = null
+    latest.current.persist.write(null)
+    setPendingChild(null)
+    setJump(null)
+    onQuery('')
+    const child = facts.childOfTarget(row, hit, resultQuery)
+    if (child !== null) {
+      setPendingChild(child)
+      void facts.select(target, !facts.split)
+      return
+    }
+    if (hit?.time !== null && hit?.time !== undefined) {
+      setJump({ time: hit.time, query: resultQuery, subjectId: row.groupId })
+    }
+    void facts.select(target, !facts.split)
+  }
+
+  /** 子会话命中：父详情到位后才拿得到孩子行；拿到就切孩子视图，随后跳转按孩子详情对齐。 */
+  useEffect(() => {
+    if (pendingChild === null) return
+    if (selectedId !== pendingChild.parentId) {
+      setPendingChild(null)
+      return
+    }
+    if (!canNavigate) return
+    if (detailFailed) {
+      setPendingChild(null)
+      return
+    }
+    if (detailSubjectId !== pendingChild.parentId) return
+    const target = pendingChild
+    setPendingChild(null)
+    if (!latest.current.childExists(target.childId)) {
+      setJump(null)
+      // 摘要最多列 `SUBAGENT_SUMMARY_LIMIT` 条；超出或孩子已写走时不能静默停在父详情。
+      setChildNotice(translate('search.childMissing'))
+      return
+    }
+    setChildNotice(null)
+    setJump(target.time === null ? null : { time: target.time, query: target.query, subjectId: target.childId })
+    void latest.current.openChild(target.childId)
+    // 判据是本档身份与详情这三格；孩子存在判据与开孩子回调经 `useLatest` 现读。
+  }, [pendingChild, selectedId, canNavigate, detailFailed, detailSubjectId, translate, latest])
+
+  const rootRow = selectedRow === null ? null : facts.rowOfGroup(selectedRow.groupId)
+
+  return {
+    controller: search,
+    active,
+    rows,
+    selectedKey,
+    selectedRow,
+    moveRow,
+    preview,
+    rootRow,
+    jump,
+    onJumpDone,
+    childNotice,
+    previewActions,
+    onSelectRow,
+    onSelectHit,
+    onOpenDetail,
+    previewScrollRef,
+  }
+}

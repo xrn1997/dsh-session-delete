@@ -117,28 +117,42 @@ export function useListSelection<R>({
   }, [pageSize])
 
   /** 若目标行所在的组被折叠则先展开，再把该组渲染窗口扩到覆盖该行，供检索跳转或选中时自动显现。 */
-  const revealRow = useCallback((id: string): void => {
+  /**
+   * 行身份 → 所在组与组内位置：一份按组列表换版建一次。
+   * 原先每帧 `for group → findIndex` 是 O(行)：选中 / 跳转落在窗口外时每条都扫一遍整张清单。
+   */
+  const rowPosition = useMemo(() => {
+    const position = new Map<string, { readonly group: ProjectGroup<R>; readonly at: number }>()
     for (const group of groups) {
-      const index = group.rows.findIndex((row) => keyOf(row) === id)
-      if (index < 0) continue
-      setCollapsedGroups((current) => {
-        if (!current.has(group.projectDir)) return current
-        const next = new Set(current)
-        next.delete(group.projectDir)
-        return next
+      group.rows.forEach((row, at) => {
+        const id = keyOf(row)
+        // 同一行重复出现在两个组时不改判据：仍认第一个组（与旧 `findIndex` 的扫描序一致）。
+        if (!position.has(id)) position.set(id, { group, at })
       })
-      if (index < pageSize) return
-      const needed = Math.ceil((index + 1) / pageSize) * pageSize
-      setGroupLimits((current) => {
-        const existing = current.get(group.projectDir) ?? pageSize
-        if (existing >= needed) return current
-        const next = new Map(current)
-        next.set(group.projectDir, needed)
-        return next
-      })
-      return
     }
-  }, [groups, keyOf, pageSize])
+    return position
+  }, [groups, keyOf])
+
+  const revealRow = useCallback((id: string): void => {
+    const found = rowPosition.get(id)
+    if (found === undefined) return
+    const { group, at: index } = found
+    setCollapsedGroups((current) => {
+      if (!current.has(group.projectDir)) return current
+      const next = new Set(current)
+      next.delete(group.projectDir)
+      return next
+    })
+    if (index < pageSize) return
+    const needed = Math.ceil((index + 1) / pageSize) * pageSize
+    setGroupLimits((current) => {
+      const existing = current.get(group.projectDir) ?? pageSize
+      if (existing >= needed) return current
+      const next = new Map(current)
+      next.set(group.projectDir, needed)
+      return next
+    })
+  }, [rowPosition, pageSize])
 
   const ordered = useMemo(
     () => groups.filter((group) => !collapsedOf(group)).flatMap((group) => visibleRowsOf(group)),
@@ -151,7 +165,7 @@ export function useListSelection<R>({
     !groupFullyChecked(group) && group.rows.some((row) => checked.has(keyOf(row)))
 
   /** 单条翻转（`toggleCheck` 与 `rangeCheck` 的退化支共用）：翻哪条，锚点就落在哪条。 */
-  const flipCheck = (id: string): void => {
+  const flipCheck = useCallback((id: string): void => {
     anchorRef.current = id
     setChecked((current) => {
       const next = new Set(current)
@@ -159,7 +173,21 @@ export function useListSelection<R>({
       next.add(id)
       return next
     })
-  }
+  }, [])
+
+  /** 行组件是 memo 的：这条会被逐行传下去，身份必须恒稳（否则每次渲染整列都重画）。 */
+  const rangeCheck = useCallback((id: string): void => {
+    const order = ordered.map(keyOf)
+    const from = anchorRef.current === null ? -1 : order.indexOf(anchorRef.current)
+    const to = order.indexOf(id)
+    if (from === -1 || to === -1) {
+      // 锚点缺失/不可见或目标不可见：范围无从谈起，退化单条（退化本身照旧立锚）。
+      flipCheck(id)
+      return
+    }
+    const [lo, hi] = from <= to ? [from, to] : [to, from]
+    setChecked((current) => new Set([...current, ...order.slice(lo, hi + 1)]))
+  }, [ordered, keyOf, flipCheck])
 
   return {
     selectMode,
@@ -190,21 +218,8 @@ export function useListSelection<R>({
     toggleAllGroups: () => {
       setCollapsedGroups(allCollapsed ? new Set() : new Set(groups.filter(collapsibleGroup).map((group) => group.projectDir)))
     },
-    toggleCheck: (id) => {
-      flipCheck(id)
-    },
-    rangeCheck: (id) => {
-      const order = ordered.map(keyOf)
-      const from = anchorRef.current === null ? -1 : order.indexOf(anchorRef.current)
-      const to = order.indexOf(id)
-      if (from === -1 || to === -1) {
-        // 锚点缺失/不可见或目标不可见：范围无从谈起，退化单条（退化本身照旧立锚）。
-        flipCheck(id)
-        return
-      }
-      const [lo, hi] = from <= to ? [from, to] : [to, from]
-      setChecked((current) => new Set([...current, ...order.slice(lo, hi + 1)]))
-    },
+    toggleCheck: flipCheck,
+    rangeCheck,
     toggleGroupCheck: (group) => {
       const ids = group.rows.map(keyOf)
       const clear = groupFullyChecked(group)

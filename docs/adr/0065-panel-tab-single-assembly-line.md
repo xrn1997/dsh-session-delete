@@ -11,7 +11,7 @@ Status: accepted
 ## 决定
 
 1. **新增「档」：`src/client/panel/use-panel-tab.ts` 的 `usePanelTab(adapter, ctx)`。** 一档 = 清单读数 → 分组 → 选择面 → 控制器 → 键盘导航 → 意图预取 → 详情帧；共享判据只写一份（`split = wide && rows 非空`、详情栏挂载、`drillEnabled = !split && active` 等）。两个实例在面板顶层**无条件调用**：常驻挂载、切档保留已读缓存的语义不变。
-2. **两档差异全交 `PanelTabAdapter`。** 行身份、行读数投影、分组键、两个 hook、活动行 id、键盘的 drilled / select、预取参数域、窄档详情挂载判据、详情帧挂载判据——每一条只回答「本档与另一档不同的那一点」；装配线本身不认识任何一档的具体形状。
+2. **两档差异全交 `PanelTabAdapter` 与本档的 `controller.nav`。** 行身份、行读数投影、分组键、两个 hook 仍由 adapter 回答；活动行 id、键盘的 drilled / select、预取参数域、窄档详情挂载判据、详情帧挂载判据由各档控制器装进 `nav`（`PanelTabNavFace`），装配线只读 `controller.nav`——adapter 不再为这六格各写一条转述 selector。每一条仍只回答「本档与另一档不同的那一点」；装配线本身不认识任何一档的具体形状。
 3. **控制器收成共有面。** `PanelTabController` 只声明两档共有（busy / selected / detail / canNavigate / 分页 / detailNav / openChild / closeChild / actionFailure / back / loadOlder / retry）；两档控制器改为 `extends` 它，只声明本档差异（待确认动作、光标、下钻位、解除归档、删除座位）。`panelDetailNav` 与 `useGuardedLoadOlder` 收掉两档各写一遍的详情导航装配与保持期守卫。
 4. **四格版面只写一次：`src/client/panel/panel-tab.tsx` 的 `PanelTabFrame`。** 容器、分栏/下钻分支、详情栏外壳接线与样式集中；返回 fragment，不新增 DOM 容器。两档视图件搬到 `trash-tab.tsx` / `archive-pane.tsx`，面板只留页面骨架、两档分段、布局几何与互斥（Esc 归属、切档清勾选、归档惰性读）与 header / notice / 确认框宿主。
 
@@ -25,7 +25,7 @@ Status: accepted
 
 ## 后果
 
-- 面板只剩页面骨架与跨档互斥；两档装配线与四格版面在仓里各只剩一条，改档内行为只改 `use-panel-tab.ts` 或对应 adapter / 视图件。
+- 面板只剩页面骨架与跨档互斥；两档装配线与四格版面在仓里各只剩一条，改档内行为只改 `use-panel-tab.ts`、对应 adapter / 视图件或控制器的 `nav` 面。
 - 面板测试只保留跨档组合（Esc 归属、切档清勾选、惰性 M）与布局；档内状态机在各自控制器 / 视图件的 seam 上验。
 - 新增第三档（若来）不再复制一条装配线：交一个 adapter + 一个视图件即可。
 

@@ -8,5 +8,10 @@
 export { SearchBox, type SearchInputRef } from './search-box.js'
 export { SearchPreview } from './search-preview.js'
 export { SearchResults, resultRowsOf, type BodyResultRow, type ResultRow } from './search-results.js'
-export { useSearch } from './use-search.js'
-export { useSearchViewState } from './use-search-view.js'
+export { useSearch, type SearchController, type SearchPreviewState } from './use-search.js'
+export {
+  useSearchViewState,
+  type OpenTarget,
+  type PreviewActions,
+  type SearchRestorePoint,
+} from './use-search-view.js'

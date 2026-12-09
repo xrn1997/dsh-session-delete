@@ -2,7 +2,7 @@
  * 意图预取的延时器：hover / focus 之后等一小段再读，鼠标扫过整列不会变成一串 `/detail` 请求。
  * `run` 常是内联箭头：经 `useLatest` 归一，定时器只认最新那一份；卸载时清掉未落地的定时器。
  */
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useLatest } from './value-store.js'
 
 /** 150ms：够区分「扫过」与「停下来看」，又短到点下去之前通常已经读完（本机一次读数 ~135ms）。 */
@@ -37,7 +37,8 @@ export function useDelayedPrefetch<T>(run: (value: T) => void): DelayedPrefetch<
   // 卸载清定时器：面板 / 详情随时可能被切走，别让一颗旧计时器在卸载后读数据。
   useEffect(() => cancel, [cancel])
 
-  return { schedule, cancel }
+  // 把手按恒稳身份回：清单行是 memo 的，逐渲染新建的对象会让每行都判不等（整列重画）。
+  return useMemo(() => ({ schedule, cancel }), [schedule, cancel])
 }
 
 /** 悬停/聚焦的四个指针事件：两处调用点（清单行、子会话行）共用这一份，不各抄一遍。 */

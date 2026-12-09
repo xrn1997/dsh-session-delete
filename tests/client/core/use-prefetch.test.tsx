@@ -58,4 +58,16 @@ describe('意图预取 · 延时与取消', () => {
     expect(first).not.toHaveBeenCalled()
     expect(second).toHaveBeenCalledWith('a')
   })
+
+  it('返回的把手跨渲染恒稳：清单行 memo 按它判等（逐渲染新建对象会让整列重画）', () => {
+    const { result, rerender } = renderHook(
+      ({ run }: { run: (value: string) => void }) => useDelayedPrefetch(run),
+      { initialProps: { run: vi.fn() } },
+    )
+    const first = result.current
+
+    rerender({ run: vi.fn() })
+
+    expect(result.current).toBe(first)
+  })
 })

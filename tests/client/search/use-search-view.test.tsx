@@ -76,8 +76,7 @@ function SearchViewRaceHarness({
     pageVersion: page.pageVersion,
     listVersion: ['v1'],
     refresh: () => undefined,
-    captureSelection: () => null,
-    restoreSelection: () => undefined,
+    restorePoint: { read: () => null, capture: () => undefined, restore: () => undefined },
     selectTitleRow: () => undefined,
   })
 
@@ -124,8 +123,7 @@ function setup<T = null>(over: Partial<SearchViewStateInput<T>> = {}) {
     pageVersion: 1,
     listVersion: ['v1'],
     refresh: () => undefined,
-    captureSelection: () => null,
-    restoreSelection: () => undefined,
+    restorePoint: { read: () => null, capture: () => undefined, restore: () => undefined },
     selectTitleRow: () => undefined,
     ...over,
   }
@@ -153,15 +151,19 @@ describe('useSearchViewState', () => {
     expect(calls.at(-1)).toMatchObject({ query: '新词', rowId: 'a', messageIndex: 0 })
   })
 
-  it('检索态挂载（切档往返）也算一次进入：清空检索时还原进入前的选中', async () => {
-    const restoreSelection = vi.fn()
-    const captureSelection = vi.fn(() => ({ id: 'prev' }))
-    const { view, base } = setup<{ readonly id: string }>({ restoreSelection, captureSelection })
+  it('检索态挂载（切档往返）也算一次进入：清空检索时叫还原点还原', async () => {
+    // 还原点只有一个主人（面板检索接线那一层）：状态机只在进入时叫 capture、退出时叫 restore，值不经过它。
+    const restorePoint = {
+      read: vi.fn((): { readonly id: string } | null => null),
+      capture: vi.fn(),
+      restore: vi.fn(),
+    }
+    const { view, base } = setup<{ readonly id: string }>({ restorePoint })
     await act(async () => { await Promise.resolve() })
     view.rerender({ ...base, active: false })
     await act(async () => { await Promise.resolve() })
-    expect(captureSelection).toHaveBeenCalledTimes(1)
-    expect(restoreSelection).toHaveBeenCalledWith({ id: 'prev' })
+    expect(restorePoint.capture).toHaveBeenCalledTimes(1)
+    expect(restorePoint.restore).toHaveBeenCalledTimes(1)
   })
 
   it('预览导航只认服务端给的相邻命中下标', async () => {

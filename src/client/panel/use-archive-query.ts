@@ -128,17 +128,17 @@ export function useArchiveQuery({
   // 失效链的唯一落点：生命周期判 active/修订与合并节奏（本档每次激活都重读），这里只交 reload。
   const { markConsumed } = useGatedRefresh({
     active,
-    revisions: [trashRevision, archiveRevision],
+    revisions: { trash: trashRevision, archive: archiveRevision },
     refresh: read.reload,
     policy: { initialDirty: true, refreshOnActivate: true },
   })
 
   const { reload: readReload } = read
   const reload = useCallback((): Promise<void> => {
-    // 显式重读（如归档档移入回收站后包进写闸的 reload）把此刻两台修订一并消费（顺序与上面的
-    // `revisions` 入参一致），避免同拍 `invalidateTrash()` 随后触发 React 提交时经 `useGatedRefresh`
+    // 显式重读（如归档档移入回收站后包进写闸的 reload）把此刻两台修订一并消费（键集与上面的
+    // `revisions` 入参一致；签名按名排序，声明顺序不参与），避免同拍 `invalidateTrash()` 随后触发 React 提交时经 `useGatedRefresh`
     // 再补一趟 `/archive-list`。
-    markConsumed([scene.trashRevisions.read(), scene.archiveRevisions.read()])
+    markConsumed({ trash: scene.trashRevisions.read(), archive: scene.archiveRevisions.read() })
     return readReload()
   }, [markConsumed, readReload, scene])
 

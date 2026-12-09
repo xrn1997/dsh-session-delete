@@ -22,14 +22,14 @@
 - **段名只有一张表**（`src/shared/wire.ts` 的 `ROUTES`，每段 `{ path, method, body }`）。二十二段：`/ping`、`/list`、`/detail`、`/empty`、`/orphans`、`/attachment`、`/attachment-orphans`、`/attachment-clean`、`/projection-orphans`、`/projection-clean`、`/archive-list`、`/archive-detail`、`/config`、`/apply`、`/progress`、`/search`、`/archive-search`、`/search-preview`、`/archive-search-preview`、`/filter-preview`、`/row-titles`、`/projection-warm`。检索按语料分行、读面静态声明（回收站两段 `raw`、归档两段 `none`）。
 - `/apply` **六个动作**：`delete` / `restore` / `purge` / `count` / `orphan-clean` / `unarchive`；`count` 是纯读，其余五个是写动作。
 - **一组 id 进、逐条结果出**：单条就是长度为 1 的批量。
-- **状态语义**：请求体不对 → 400 + 信封；路径/方法不在路由声明内 → 宿主在 handler 之前回 404；401/403 是宿主鉴权；操作失败回 200 + 信封（浏览器半先解信封再看状态）。信封形状 `{ok:true,value}` / `{ok:false,error:{code,message,details?}}`。
+- **状态语义**：请求体不对 → 400 + 信封（字段闸由 `defineRoute` 从段名表派生，分发边界只过一次）；路径/方法不在路由声明内 → 宿主在 handler 之前回 404；401/403 是宿主鉴权；操作失败回 200 + 信封（浏览器半先解信封再看状态）。信封形状 `{ok:true,value}` / `{ok:false,error:{code,message,details?}}`。
 - **浏览器半不许 import 任何 `@deepseek-ai/*`**（type-only 也不留）：要用的控件按官方处方抄进 `src/client/ui/*`（类名 `sd-` 前缀、配色走 token）。宿主类型面用本地窄镜像，不装宿主类型包。
 - **生效**：浏览器半靠宿主 HMR；Node 半必须重启宿主。
 
 ## 2. Node 半的分层与依赖方向
 
 ```
-domain/   零依赖纯部件（会话闭包、bare 归一）
+domain/   零依赖纯部件（会话闭包、bare 归一、有界并发调度）
   ▲
 ports/    端口与宿主窄镜像（HostPort 五角色 / FsPort / Presence / Attachments / agent-handles）
   ▲
@@ -70,12 +70,13 @@ index.ts  组合根：装配 + exact Fetch 注册
 
 - **层序只向下**：值 import 只许从上层指向下层（上图自上而下即由内到外）；值 import 同层之间不互相 import（两条同层边说不清谁先谁后，真要拉关系就下沉一层）。`src/client/scene.ts` 是唯一 hub：八份现场都在 `state/`，与它互相 import（ADR-0067），注册处只向外装配。**浏览器半只许跨半 import `src/shared/` 的契约**，不碰 Node 半（ADR-0079 记了为什么按层切、为什么不按功能切）。
 - **目录登记单源**：目录名 / 形态 / 层序住 `tests/support/client-layers.ts`；`tests/dependency-direction.test.ts` 拿它判方向，本节的目录表由文档门与它对账（加目录、改层序、换形态三处会一起响）。
-- **`panel/` 内部不再分目录**：按前缀分四组——骨架（`panel-tab` / `use-panel-tab` / `trash-panel` / `view-switches`）、清单（`session-list` / `trash-nav` / `trash-entry` / `drop-machine` / `trash-drop` / `use-panel-list-*` / `use-list-selection` / `use-panel-selection` / `use-column-resize` / `use-panel-width`）、两档（`trash-tab` / `archive-pane` / `*-detail` / `detail-pane` / `trash-confirm` / `use-panel-child-view`）、数据（`use-*-query` / `use-*-panel-controller`）。内部簇间边是双向的，再切会成环（ADR-0079）。
+- **`panel/` 内部不再分目录**：按前缀分四组——骨架（`panel-tab` / `use-panel-tab` / `trash-panel` / `view-switches`）、清单（`session-list` / `trash-nav` / `trash-entry` / `drop-machine` / `trash-drop` / `use-panel-list-*` / `use-list-selection` / `use-panel-selection` / `use-column-resize` / `use-panel-width`）、两档（`trash-tab` / `archive-pane` / `*-detail` / `detail-pane` / `trash-confirm` / `use-panel-child-view`）、数据与接线（`use-*-query` / `use-*-panel-controller` / `use-panel-detail-core` / `use-tab-search`）。内部簇间边是双向的，再切会成环（ADR-0079）。
 - **注册处只有一处**：`src/client/index.tsx` 的贡献表 + 一个注册循环；会话菜单两行与两个 icon key 是唯一例外（`src/client/host/context-menu-actions.tsx`，ADR-0059）。槽位只挂官方已声明的；每条贡献经 `src/client/host/guard.tsx` 的 `withErrorBoundary` 包一次（边界本体住 `src/client/ui/ErrorBoundary.tsx`，场景实例在同一层进子树）。
 - **通道探测决定入口**：注册前先探 `/ping`，打不通就一个入口都不注册（ADR-0033）；失败原因留 console。
 - **场景 seam**：`src/client/scene.ts` 的 `ClientScene` 聚合八份跨槽位现场。注册面在激活期安装一份；各贡献经 `ClientSceneProvider` 读同一实例；未安装即抛错（ADR-0067）。八份现场全在 `src/client/state/*`（含删除动作现场 `src/client/state/delete-action.ts`），仍导出自由函数，委托进程场景的实例。
 - **失效 → 重读一条实现**：`src/client/core/use-gated-refresh.ts` 的 `useGatedRefresh` 管修订到达、active / demand 两道门、合并窗与单飞；显式重读可经 `markConsumed` 消费当拍修订，免补发第二趟。**一次清单读的落地**也一条：`src/client/panel/use-panel-list-read.ts` 的 `usePanelListRead`（latest-wins、挂载归属、三态 + 缺席、首帧初值）。
-- **档的装配线一条**：`src/client/panel/use-panel-tab.ts` 的 `usePanelTab` 把清单读数 → 分组 → 选择面 → 控制器 → 键盘 → 预取 → 详情帧接成一份，两档差异全交 `PanelTabAdapter`；四格版面住 `src/client/panel/panel-tab.tsx`；两档状态仍各一份（ADR-0060 第 4 条、ADR-0065）。
+- **档的装配线一条**：`src/client/panel/use-panel-tab.ts` 的 `usePanelTab` 把清单读数 → 分组 → 选择面 → 控制器 → 键盘 → 预取 → 详情帧接成一份，两档差异全交 `PanelTabAdapter` 与本档的 `controller.nav`；四格版面住 `src/client/panel/panel-tab.tsx`；**两台控制器的共有面**（详情读路 / 孩子收口 / 分页守卫 / 预取）住 `src/client/panel/use-panel-detail-core.ts` 的 `usePanelDetailCore`，两档仍各 `{ ...core, ...本档 }`；两档状态仍各一份（ADR-0060 第 4 条、ADR-0065）。
+- **检索态的接线一条**：`src/client/panel/use-tab-search.ts` 的 `useTabSearch` 管检索取数、结果行收口、选中与预览、命中跳转、孩子命中链路与还原点（`use-search-view.ts` 的 `SearchRestorePoint`）；两档只交本档不同的事实，面板壳只做还原点的跨卸载持久化（ADR-0092）。
 - **孩子视图的收口一条**：`src/client/panel/use-panel-child-view.ts` 的 `usePanelChildView` 管收尾顺序、返回两程与 `DetailNav` 装配；孩子怎么找、主体怎么投影归各档（ADR-0055 单级）。
 - **详情读路一条**：`src/client/detail/use-detail-reader.ts` 的 `useDetailReader` 管账本、在飞、失败、保持与分页；右缘提问轨住 `src/client/detail/prompt-rail.tsx` 与 `src/client/detail/use-prompt-rail.ts`。
 - **写链一条**：`src/client/write/write-seats.ts` 七个写入座位共用一条 `apply → 解信封 → 回执摘要 → settlement → refresh` 生命周期；闸住 `src/client/write/busy-gate.ts`。
@@ -93,7 +94,8 @@ index.ts  组合根：装配 + exact Fetch 注册
 | --- | --- |
 | 段名 / 请求字段组 / 请求与信封类型 / 失败码 / 信封判形 `isRemoteResult` / 回收站目录名 | `src/shared/wire.ts` |
 | `/apply` 动作索引（规范动作序 / 静态纯度 / 慢请求档）与成功值形状 | `src/shared/apply-actions.ts` 的 `APPLY_ACTIONS` / `APPLY_ACTION_INDEX`；值形状住 `src/shared/apply-values.ts` 的 `APPLY_VALUE_SCHEMAS` |
-| 值形状 DSL（`check` + `Infer`） | `src/shared/value-schema.ts` |
+| 值形状 DSL（`check` + `Infer` / `object` / `union` / `arrayOf`） | `src/shared/value-schema.ts` |
+| 线上**行形状**的 schema 声明（清单行 / 归档行 / 归档子会话 / 归档列表） | `src/shared/wire-values.ts` |
 | 浏览器半取数（信封解析 / 401·403 原文 / 网络失败归一 / 单次往返超时 / 探测） | `src/client/core/remote.ts` 的 `SessionDeleteRemote` |
 | 取数地址的挂载点 | `src/client/core/api-base.ts` 的 `apiPath` |
 | 写回执的读法与摘要 | `src/client/core/receipt.ts` 的 `summarizeReceipt` |
@@ -111,7 +113,7 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 项目目录编码 / 会话目录段编解码 | `src/shared/project-key.ts` · `src/shared/session-path.ts` |
 | 条目显示名次序（两半共用） | `src/shared/display-name.ts` 的 `preferredNameOf` |
 | ID 前缀筛选规则（解析与可用判据） | `src/shared/id-prefix.ts` 的 `parseIdPrefixes` / `hasUsableIdPrefix` |
-| 条目 id 与路径闸 / 清册读写介质（单条记录 + 批量 chunk 记录 + 批内缓冲） / 与目录对账 / storage 域绑定 | `src/trash/entry.ts` · `src/trash/manifest.ts` · `src/trash/ledger.ts` · `src/trash/reconcile.ts` · `src/trash/storage-manifest.ts` |
+| 条目 id / 回收站根路径闸 / 清册读写介质（单条记录 + 批量 chunk 记录 + **双向**批内缓冲：批加与批摘共用一次落盘、已落盘段 id 交回调用方补通告） / 与目录对账 / storage 域绑定 | `src/trash/entry.ts`（`trashDirOf` / `trashRootOf`）· `src/trash/manifest.ts` · `src/trash/ledger.ts` · `src/trash/reconcile.ts` · `src/trash/storage-manifest.ts` |
 | 组语义 / 收缩视图 / 会话闭包 | `src/trash/groups.ts` · `src/trash/shrinking-view.ts` · `src/domain/closure.ts` |
 | 一批的循环与逐条信封 / 批执行形态（预裁决 → 波次并发 → 第二波补跑） / 同批已带走集 | `src/verbs/batch.ts` · `src/verbs/batch-carried.ts` |
 | 清空回收站的批驱动（`/empty` 的驱动序与失败面） | `src/verbs/empty-batch.ts` |
@@ -120,17 +122,19 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 会话目录搬移与瞬态占用重试 | `src/verbs/move-directory.ts` |
 | 活体准入判据 | `src/verbs/live-admission.ts` 的 `assertNoLive` |
 | 永久删除的计划与执行 / 清册作用域（purge 拿目标） | `src/verbs/permanent-removal.ts` · `src/verbs/trash-scope.ts` |
-| 附件内容块、引用扫描、独占计划与复核、孤儿扫描 | `src/trash/attachments.ts` |
+| 附件内容块、引用扫描（有界并发）、独占计划与复核、孤儿扫描 | `src/trash/attachments.ts` |
+| 读一条回收站日志（目录 → 挑代 → 上限 → 整本读，三态结果） | `src/trash/log-read.ts` 的 `readTrashLog` |
 | 孤儿投影缓存的判据与清理、逐会话缓存收尾 | `src/trash/projection-cache.ts` |
 | 无主子会话扫描与分组 | `src/verbs/orphan-subagents.ts` |
 | 按条件筛选预览（标题关键字 / 来源范围与编排） | `src/verbs/filter-preview.ts`；前缀规则住 `src/shared/id-prefix.ts` |
 | 会话日志选代与走帧 / 整本读取上限 | `src/log/session-log.ts` · `src/log/zstd-frames.ts` |
 | 详情块投影、工具配对、分页与子会话摘要 | `src/trash/detail.ts` · `src/trash/display-name.ts` · `src/trash/subagent-summary.ts` |
-| 检索扫描与分页驱动（两档共用一条状态机）/ 匹配与开窗纯函数 / 参与检索的文本边界 | `src/verbs/search.ts` · `src/trash/search-text.ts` · `src/trash/search-corpus.ts` |
+| 检索扫描与分页驱动（两档共用一条状态机；首页读语料、续页只验**语料身份**）/ 匹配与开窗纯函数 / 参与检索的文本边界 | `src/verbs/search.ts` · `src/trash/search-text.ts` · `src/trash/search-corpus.ts` |
 | 正文文字抽取（用户 / 系统 / 压缩块 / 工具结果与检索语料共用一份；助手块按段建块另有切法） | `src/trash/content-text.ts` 的 `contentText` |
 | 检索四段的读面分行（回收站 `raw` / 归档 `none`）与请求面（查询串 / 游标 / 寻址键的语义校验） | `src/api/route-table.ts` 的四个检索行 · `src/api/search.ts` 的 `searchBodyOf` / `searchPreviewBodyOf` |
 | 归档单条详情读路 / 归档列表投影 / 清册行投影 / 工作区组序投影 | `src/trash/archive-detail.ts` · `src/api/archive-rows.ts` · `src/api/trash-rows.ts` · `src/api/project-ranks.ts` |
-| 行读数装配、单趟缓存折行、冷行补暖引擎与有界并发（`coldFillProjectionRows` / `COLD_FILL_CONCURRENCY`） | `src/trash/session-rows.ts` |
+| 行读数装配、单趟缓存折行、冷行补暖引擎（`coldFillProjectionRows` / `COLD_FILL_CONCURRENCY`） | `src/trash/session-rows.ts` |
+| 有界并发调度原语（跨层共用：行读数 / 盘上测量 / 批执行 / 检索 / 引用扫描） | `src/domain/map-limit.ts` 的 `mapLimit` |
 | 窗口补读与全量补暖两段的请求面 / 游标 / 单请求预算 / 路由行 | `src/api/row-titles.ts` · `src/verbs/projection-warm.ts` · `src/api/route-table.ts` 的 `rowTitles` / `projectionWarm` |
 | 附件二进制读取与下载头 | `src/api/attachment.ts` |
 | 可调项默认值 / 归一 / Schema / 读写段 | `src/config.ts` · `src/verbs/config.ts` |
@@ -146,8 +150,8 @@ index.ts  组合根：装配 + exact Fetch 注册
 | 清单读生命周期 / 失效节奏 | `src/client/panel/use-panel-list-read.ts` · `src/client/core/use-gated-refresh.ts` |
 | 清单分组、平铺与组间顺序 | `src/client/widgets/trash-view.ts` 的 `groupByProject` / `groupByTime` / `groupRows` / `nextListSortMode` |
 | 失效通告台（回收站 / 归档各自的修订号） | `src/client/state/trash-store.ts` · `src/client/state/archive-store.ts` |
-| 两档控制器 | `src/client/panel/use-trash-panel-controller.ts` · `src/client/panel/use-archive-panel-controller.ts` |
-| 检索态（状态机 / 选中与预览状态机 / 检索框 / 结果视图 / 命中预览 / 高亮切片） | `src/client/search/use-search.ts` · `src/client/search/use-search-view.ts` · `src/client/search/search-box.tsx` · `src/client/search/search-results.tsx` · `src/client/search/search-preview.tsx` · `src/client/search/search-text.tsx` |
+| 两档控制器 / 共有面（详情读路 · 孩子收口 · 分页守卫 · 预取） | `src/client/panel/use-trash-panel-controller.ts` · `src/client/panel/use-archive-panel-controller.ts` · `src/client/panel/use-panel-detail-core.ts` |
+| 检索态（接线 / 状态机 / 选中与预览状态机 / 检索框 / 结果视图 / 命中预览 / 高亮切片） | `src/client/panel/use-tab-search.ts` · `src/client/search/use-search.ts` · `src/client/search/use-search-view.ts` · `src/client/search/search-box.tsx` · `src/client/search/search-results.tsx` · `src/client/search/search-preview.tsx` · `src/client/search/search-text.tsx` |
 | 检索跳转落点（命中块对齐 / 更早一页提示 / 补页重试） | `src/client/detail/session-detail.tsx` 的 `DetailJump` 与跳转 effect |
 | 孩子视图收口（收尾顺序 / 返回两程 / 导航面） | `src/client/panel/use-panel-child-view.ts` |
 | 选中面 / 选择面（含组内渐进渲染窗口）/ 批量选中集与整行点击守卫 | `src/client/panel/use-panel-selection.ts` · `src/client/panel/use-list-selection.ts` · `src/client/state/batch-selection-store.ts` · `src/client/batch/batch-pick.ts` |

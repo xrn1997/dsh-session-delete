@@ -84,7 +84,7 @@ export function useArchiveDetailReader(input: {
   useGatedRefresh({
     active: input.active,
     demand: input.subject !== null,
-    revisions: [archiveRevision],
+    revisions: { archive: archiveRevision },
     refresh: async () => {
       const subject = current.current.subject
       if (subject === null) return

@@ -24,8 +24,8 @@ import {
 } from '../detail/index.js'
 import type { ArchiveQuery } from './use-archive-query.js'
 import { usePanelSelection } from './use-panel-selection.js'
-import { useGuardedLoadOlder, type PanelTabController } from './use-panel-tab.js'
-import { usePanelChildView } from './use-panel-child-view.js'
+import type { PanelTabController } from './use-panel-tab.js'
+import { usePanelDetailCore, type PanelNavFacts } from './use-panel-detail-core.js'
 
 /** 归档档离清单的孩子视图：父仍是清单选中那条已归档行，看的却是它的一个子会话。 */
 export interface ArchiveChildView {
@@ -43,7 +43,6 @@ export interface ArchivePanelController
   selectRow: (row: ArchiveRowWire, options?: { drill?: boolean }) => Promise<void>
   /** 只收选中、不动读路（清空检索还原到「原来没有选中」的清单用）：与 `back()` 不同，它不关心下钻位。 */
   drop: () => void
-  prefetch: (sessionId: string) => void
   /** 单条/批量解除归档：`/apply` 的 `unarchive`，无确认框（幂等）、无撤销座位。 */
   unarchive: (ids: readonly string[]) => Promise<void>
   /** 单条/批量移入回收站：即执行，成功发撤销，失败按行落原文。 */
@@ -75,8 +74,7 @@ export function useArchivePanelController(input: {
    * 选中面（`use-panel-selection.ts` 的归档那一台）：清场与宽档自动选中都走 layout 阶段，与回收站读
    * 同一份实现（ADR-0050 的「不露未选中那一帧」靠这条阶段判据）。
    */
-  const { selected, actionFailure, pick, drop, clearRowFailures, setRowFailures } =
-    usePanelSelection<ArchiveRowWire>({
+  const selection = usePanelSelection<ArchiveRowWire>({
       rows,
       idOf: (row) => row.sessionId,
       ordered,
@@ -89,6 +87,7 @@ export function useArchivePanelController(input: {
       // 那一行被清单收走：丢详情账本 + 收分页现场、作废在飞读数（选中 id 由选中面清）。
       onGone: (sessionId) => { reader.forget(sessionId); reader.reset(sessionId) },
     })
+  const { selected, pick, drop, clearRowFailures, setRowFailures } = selection
   const present = useCallback(
     (sessionId: string): boolean => rows?.some((row) => row.sessionId === sessionId) ?? false,
     [rows],
@@ -117,8 +116,6 @@ export function useArchivePanelController(input: {
     canNavigate,
     ensure,
     prefetch,
-    loadOlder: loadOlderDetail,
-    retry,
     forget: forgetDetail,
     reset: resetDetail,
   } = reader
@@ -140,8 +137,6 @@ export function useArchivePanelController(input: {
     setCursorId(row.sessionId)
     if (options?.drill === true || split) await pick(row)
   }, [split, pick])
-
-  const loadOlder = useGuardedLoadOlder(canNavigate, loadOlderDetail)
 
   /** 父行被清单换版收走（解除归档 / 移入回收站 / 语料消失）⇒ 孩子视图失去只读根：关掉并丢账本。 */
   useEffect(() => {
@@ -169,15 +164,30 @@ export function useArchivePanelController(input: {
   /** 孩子视图的收口（状态仍在本控制器，ADR-0060 第 4 条）：收尾顺序、返回两程与导航面
    *  共用 `use-panel-child-view.ts`（ADR-0055 单级判据）。 */
   const parentTitle = useCallback((row: ArchiveRowWire): string => displayNameOf(row, t), [t])
-  const { closeChild, back, detailNav } = usePanelChildView<ArchiveChildView, ArchiveRowWire>({
+  /** 导航面：归档档的六格判据装在自己身上，装配线只读 `nav`。 */
+  const nav: PanelNavFacts<ArchiveRowWire> = {
+    activeId,
+    // 归档档没有回收站那样的独立 drilled 位：窄档选中即下钻，宽档不回退。
+    drilled: !split && selected !== null,
+    select: selectRow,
+    // 窄档下选中即等价于下钻（selectRow 只在 drill / split 时真正选中）。
+    detailMountedNarrow: selected !== null,
+    // 归档档不活动时详情帧不挂轨监听。
+    framePaneMounted: (facts) => facts.active && facts.detailMounted,
+  }
+  const core = usePanelDetailCore<ArchiveRowWire, ArchiveChildView, ArchiveDetailSubject, ArchiveDetailLike>({
+    gate,
+    selection,
+    idOf: (row: ArchiveRowWire): string => row.sessionId,
+    reader,
     childView,
     setChildView,
-    selected,
     parentTitle,
     openChild,
     prefetchChild: prefetch,
-    onClose: (child) => { resetDetail(child.child.sessionId) },
+    onClose: (child: ArchiveChildView) => { resetDetail(child.child.sessionId) },
     backWithoutChild: drop,
+    nav,
   })
 
   const unarchive = useCallback(async (ids: readonly string[]): Promise<void> => {
@@ -221,25 +231,10 @@ export function useArchivePanelController(input: {
   }, [deps, gate, clearRowFailures, setRowFailures, reload])
 
   return {
-    busy: gate.busy,
-    selected,
+    ...core,
     activeId,
-    childView,
-    detail: detailState,
-    canNavigate,
-    loadingOlder: reader.loadingOlder,
-    olderFailure: reader.olderFailure,
-    actionFailure,
-    detailNav,
     select: pick,
     selectRow,
-    drop,
-    back,
-    prefetch,
-    openChild,
-    closeChild,
-    loadOlder,
-    retry,
     unarchive,
     deleteOne,
     deleteMany,

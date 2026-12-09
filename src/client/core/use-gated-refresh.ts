@@ -3,7 +3,7 @@
  * 修订到达时同步作废（必达、便宜）；读只在 `active` 与 `demand` 两道门都开时排，落地那一刻再验一次
  * 门。合并窗把风暴收敛成一次读；单飞保证至多一个 refresh 在飞，期间修订只置脏、结算后补一轮。
  * latest-wins / 失败上屏由调用方的 `refresh` 自持——本 hook 只管节奏。显式重读可用 `markConsumed`
- * 消费当拍修订（顺序与 `revisions` 入参一致），免补发第二趟。挂载不算修订：清单类靠
+ * 消费当拍修订（键集与 `revisions` 入参一致），免补发第二趟。挂载不算修订：清单类靠
  * `initialDirty` 读第一趟。纪律：hook 内不 setState（现场全住 ref）；输入逐渲染换新对象由 `useLatest`
  * 归一、修订拼签名进依赖；effect 不闭包捕获当拍门值，门一律在动作点现读。
  */
@@ -22,20 +22,31 @@ export interface GatedRefreshPolicy {
   readonly coalesceMs?: number
 }
 
-export interface GatedRefreshHandle {
-  /** 告知生命周期：调用方已直接发起覆盖这组修订号的重读，避免同拍修订到达 React 后补发第二趟。
-   *  `revisions` 必须与 `revisions` 入参**同序同义**（调用方在发起重读那一刻现读，不用渲染拍的值）；
-   *  被消费的这一跳不再触发 `onInvalidate`——调用方要保证显式读覆盖了它的职责。 */
-  readonly markConsumed: (revisions: readonly number[]) => void
+/** 修订号集合：一格一源、**具名**。签名按名字排序拼（声明顺序变了不算一次修订）；
+ *  `markConsumed` 与 `revisions` 共用同一个键集（`K` 由入参对象推断，少一格/多一格都是编译错）。 */
+export type RevisionMap<K extends string = string> = Readonly<Record<K, number>>
+
+function signatureOf<K extends string>(revisions: RevisionMap<K>): string {
+  return Object.keys(revisions)
+    .sort()
+    .map((key) => `${key}:${String(revisions[key as K])}`)
+    .join('|')
 }
 
-export function useGatedRefresh(input: {
+export interface GatedRefreshHandle<K extends string = string> {
+  /** 告知生命周期：调用方已直接发起覆盖这组修订号的重读，避免同拍修订到达 React 后补发第二趟。
+   *  `revisions` 必须与 `revisions` 入参**同键同义**（调用方在发起重读那一刻现读，不用渲染拍的值）；
+   *  被消费的这一跳不再触发 `onInvalidate`——调用方要保证显式读覆盖了它的职责。 */
+  readonly markConsumed: (revisions: RevisionMap<K>) => void
+}
+
+export function useGatedRefresh<K extends string>(input: {
   /** 面板/档位是否活动：不活动只置脏不读。 */
   readonly active: boolean
   /** 读需求（reader 传 `subject !== null`）；默认 true。 */
   readonly demand?: boolean
-  /** 订阅的修订号集合：任一变化即一次失效。 */
-  readonly revisions: readonly number[]
+  /** 订阅的修订号集合：任一格变化即一次失效。 */
+  readonly revisions: RevisionMap<K>
   /**
    * 便宜、同步、每次修订都跑的现场作废——唯一不过两道门的回调，所以「档位关着也要立刻丢」的现场只能
    * 落这里。整本账本作废不属于这一类（当场丢会让兜底首读绕过合并窗与单飞，归档 reader 放进自己的
@@ -45,9 +56,9 @@ export function useGatedRefresh(input: {
   /** 实际的读；latest-wins 与失败面由它自持。 */
   readonly refresh: () => Promise<void>
   readonly policy?: GatedRefreshPolicy
-}): GatedRefreshHandle {
-  // 修订序列的稳定签名：数组逐渲染新身份不误触发，内容变了才算一次修订。
-  const signature = input.revisions.join('|')
+}): GatedRefreshHandle<K> {
+  // 修订序列的稳定签名：对象逐渲染新身份不误触发，内容变了才算一次修订；键序不参与。
+  const signature = signatureOf(input.revisions)
 
   const invalidate = useLatest(input.onInvalidate)
   const refresh = useLatest(input.refresh)
@@ -184,8 +195,8 @@ export function useGatedRefresh(input: {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 判据只有 demand 的翻转；其余经 ref 现读。
   }, [input.demand])
 
-  const markConsumed = useCallback((revisions: readonly number[]): void => {
-    seenSignature.current = revisions.join('|')
+  const markConsumed = useCallback((revisions: RevisionMap<K>): void => {
+    seenSignature.current = signatureOf(revisions)
     dirty.current = false
     cancelPending()
   }, [cancelPending])

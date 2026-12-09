@@ -4,7 +4,9 @@
  * 只有真有行才挂 grid 与它的 aria（ADR-0028）：失败/加载/空是一块普通内容；`aria-busy` 在容器上（刷新不是第四态，ADR-0048）。
  * 底色（详情正画这一条）与 `aria-selected`（勾选集）是两套判据，互不冒充；行 id 在这侧编码，原始身份留 `dom.idAttr`。
  */
-import { Fragment, useCallback, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import {
+  Fragment, memo, useCallback, useMemo, type CSSProperties, type ReactNode, type RefObject,
+} from 'react'
 import { CARD, ROW, ROW_SELECTED, type ProjectGroup } from '../widgets/trash-view.js'
 import type { ListSelection } from './use-list-selection.js'
 import type { TrashNav } from './trash-nav.js'
@@ -117,6 +119,103 @@ export interface SessionListProps<R> {
   t: Translate
 }
 
+interface SessionRowProps<R> {
+  readonly dom: ListDom
+  readonly row: R
+  readonly view: SessionRowView
+  readonly checked: boolean
+  readonly selected: boolean
+  readonly selectMode: boolean
+  readonly tabStop: boolean
+  readonly prefetch: DelayedPrefetch<R>
+  /** 选择面的两条动作恒稳（否则整列 memo 失效）：一条行只重画自己的勾选 / 底色。 */
+  readonly onToggleCheck: (id: string) => void
+  readonly onRangeCheck: (id: string) => void
+}
+
+/**
+ * 一行清单的**渲染模块**：读数（`view`）由视图算好交进来，行只负责把勾选 / 活动 / 多选态
+ * 落到 DOM。拆出来是为了 memo——多选里点一行只该重画那两行，不该整列重算 `rowOf`（ADR-0084 不做虚拟滚动，
+ * 渐进窗口之外还有键鼠两套判据要保住）。
+ */
+function SessionRowInner<R>({
+  dom, row, view, checked, selected, selectMode, tabStop, prefetch, onToggleCheck, onRangeCheck,
+}: SessionRowProps<R>): ReactNode {
+  // 档位名进 DOM、行 id 只编码——原始 entry id 是回收站目录名，不许改形（`trash/entry.ts` 往返契约）。
+  const domId = `sd-${dom.kind}-${encodeURIComponent(view.id)}`
+  // Shift 只在 click 上有、onChange 带不出来 ⇒ click 记一笔、change 分派。
+  let rowShift = false
+  return (
+    <div
+      id={domId}
+      role="row"
+      aria-selected={selectMode ? checked : selected}
+      tabIndex={tabStop ? 0 : -1}
+      data-dsh-session-delete={`${dom.kind}-row`}
+      className="sd-session-row"
+      {...{ [dom.idAttr]: view.id }}
+      style={selected ? ROW_SELECTED : ROW}
+      {...intentPrefetchHandlers(prefetch, row)}
+      onMouseDown={(event) => {
+        // 浏览器原生 Shift+点选字发生在 mousedown；多选态拦住它以免拉出大面积文字选中。
+        if (selectMode && event.shiftKey) event.preventDefault()
+      }}
+      onClick={(event) => {
+        // 多选态下点行是「勾上/取消这一条」，不再切详情（`docs/ui-spec.md` §2 ④）。
+        // Shift+点 = 范围勾选（锚点→本行整段）。
+        if (selectMode) {
+          if (event.shiftKey) {
+            onRangeCheck(view.id)
+            return
+          }
+          onToggleCheck(view.id)
+          return
+        }
+        view.onSelect()
+      }}
+    >
+      {selectMode ? (
+        <div role="gridcell" style={CHECK_CELL}>
+          <Checkbox
+            checked={checked}
+            label={view.checkLabel}
+            onClick={(event) => { rowShift = event.shiftKey }}
+            onChange={() => {
+              if (rowShift) {
+                rowShift = false
+                onRangeCheck(view.id)
+                return
+              }
+              onToggleCheck(view.id)
+            }}
+          />
+        </div>
+      ) : null}
+      <div role="gridcell" style={ROW_CELL}>
+        <div style={ROW_TITLE} title={view.titleTip ?? undefined}>{view.title}</div>
+        <div style={ROW_META} title={view.metaTip}>{view.meta}</div>
+        {/* 动作与原因同一行（docs/ui-spec.md「失败落点」）：失败只坏这一行，不冻结清单。 */}
+        {view.failure === null ? null : (
+          <div role="status" style={ROW_FAILURE}>
+            <span style={{ display: 'inline-flex', flex: 'none' }} aria-hidden="true">
+              <IconWarningOutlineRegular size={13} />
+            </span>
+            <span>{view.failure}</span>
+          </div>
+        )}
+      </div>
+      {/* 动作住右侧自己的格子：常驻低强调，悬停/聚焦/选中提亮，窄档常亮；多选态整排退场。 */}
+      {selectMode ? null : (
+        <div role="gridcell" style={ACTION_CELL}>
+          {view.actions}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const SessionRow = memo(SessionRowInner) as typeof SessionRowInner
+
 /** 分组列本体：`notice` 在场时容器仍渲染（焦点与滚动要它），但 grid 的 role 与 aria 不挂。 */
 export function SessionList<R>({
   listRef,
@@ -132,7 +231,17 @@ export function SessionList<R>({
   rowOf,
   t,
 }: SessionListProps<R>) {
-  // 档位名进 DOM、行 id 只编码——原始 entry id 是回收站目录名，不许改形（`trash/entry.ts` 往返契约）。
+  /**
+   * 行读数按**行对象身份**缓存：`rowOf` 恒稳时选中 / 多选态变化不再逐行重算（字符串与翻译是这里的大头）。
+   * 视图侧只要把 `rowOf` 用 `useCallback` 按真实依赖收住，这份缓存就跨点击存活。
+   */
+  const views = useMemo(() => {
+    const map = new Map<R, SessionRowView>()
+    for (const group of groups) {
+      for (const row of group.rows) map.set(row, rowOf(row))
+    }
+    return map
+  }, [groups, rowOf])
   const domIdOf = (id: string): string => `sd-${dom.kind}-${encodeURIComponent(id)}`
   const gridActive = notice === null && groups.length > 0
   return (
@@ -161,79 +270,22 @@ export function SessionList<R>({
           const visibleRows = collapsed ? [] : selection.visibleRowsOf(group)
           const remaining = group.rows.length - visibleRows.length
           const rowsNode = collapsed ? null : visibleRows.map((row) => {
-            const view = rowOf(row)
-            const checked = selection.checked.has(view.id)
-            const selected = view.id === activeId
-            // Shift 只在 click 上有、onChange 带不出来 ⇒ click 记一笔、change 分派。
-            // map 里不能用 hook，用每行一个闭包标志（与 BatchPickCheckbox 的 ref 同一判据）。
-            let rowShift = false
+            // 读数命中缓存（同一个行对象只在 `rowOf` 换版时重算）；行组件再按读数 + 勾选/活动 memo。
+            const view = views.get(row) ?? rowOf(row)
             return (
-              <div
+              <SessionRow
                 key={view.id}
-                id={domIdOf(view.id)}
-                role="row"
-                aria-selected={selection.selectMode ? checked : selected}
-                tabIndex={view.id === nav.tabStopId ? 0 : -1}
-                data-dsh-session-delete={`${dom.kind}-row`}
-                className="sd-session-row"
-                {...{ [dom.idAttr]: view.id }}
-                style={selected ? ROW_SELECTED : ROW}
-                {...intentPrefetchHandlers(prefetch, row)}
-                onMouseDown={(event) => {
-                  // 浏览器原生 Shift+点选字发生在 mousedown；多选态拦住它以免拉出大面积文字选中。
-                  if (selection.selectMode && event.shiftKey) event.preventDefault()
-                }}
-                onClick={(event) => {
-                  // 多选态下点行是「勾上/取消这一条」，不再切详情（`docs/ui-spec.md` §2 ④）。
-                  // Shift+点 = 范围勾选（锚点→本行整段）。
-                  if (selection.selectMode) {
-                    if (event.shiftKey) {
-                      selection.rangeCheck(view.id)
-                      return
-                    }
-                    selection.toggleCheck(view.id)
-                    return
-                  }
-                  view.onSelect()
-                }}
-              >
-                {selection.selectMode ? (
-                  <div role="gridcell" style={CHECK_CELL}>
-                    <Checkbox
-                      checked={checked}
-                      label={view.checkLabel}
-                      onClick={(event) => { rowShift = event.shiftKey }}
-                      onChange={() => {
-                        if (rowShift) {
-                          rowShift = false
-                          selection.rangeCheck(view.id)
-                          return
-                        }
-                        selection.toggleCheck(view.id)
-                      }}
-                    />
-                  </div>
-                ) : null}
-                <div role="gridcell" style={ROW_CELL}>
-                  <div style={ROW_TITLE} title={view.titleTip ?? undefined}>{view.title}</div>
-                  <div style={ROW_META} title={view.metaTip}>{view.meta}</div>
-                  {/* 动作与原因同一行（docs/ui-spec.md「失败落点」）：失败只坏这一行，不冻结清单。 */}
-                  {view.failure === null ? null : (
-                    <div role="status" style={ROW_FAILURE}>
-                      <span style={{ display: 'inline-flex', flex: 'none' }} aria-hidden="true">
-                        <IconWarningOutlineRegular size={13} />
-                      </span>
-                      <span>{view.failure}</span>
-                    </div>
-                  )}
-                </div>
-                {/* 动作住右侧自己的格子：常驻低强调，悬停/聚焦/选中提亮，窄档常亮；多选态整排退场。 */}
-                {selection.selectMode ? null : (
-                  <div role="gridcell" style={ACTION_CELL}>
-                    {view.actions}
-                  </div>
-                )}
-              </div>
+                dom={dom}
+                row={row}
+                view={view}
+                checked={selection.checked.has(view.id)}
+                selected={view.id === activeId}
+                selectMode={selection.selectMode}
+                tabStop={view.id === nav.tabStopId}
+                prefetch={prefetch}
+                onToggleCheck={selection.toggleCheck}
+                onRangeCheck={selection.rangeCheck}
+              />
             )
           })
           const moreNode = !collapsed && remaining > 0 ? (

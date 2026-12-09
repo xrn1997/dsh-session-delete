@@ -17,5 +17,5 @@ export {
 } from './use-archive-detail-reader.js'
 export { useDetailFrame, type DetailFrame } from './use-detail-frame.js'
 export { NO_DETAIL_RAIL, type DetailRail, type RailDetailLike } from './use-detail-rail.js'
-export { type DetailState } from './use-detail-reader.js'
+export { type DetailBody, type DetailReader, type DetailState } from './use-detail-reader.js'
 export { useTrashDetailReader } from './use-trash-detail-reader.js'
