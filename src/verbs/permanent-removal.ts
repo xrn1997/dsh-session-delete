@@ -20,7 +20,7 @@ import {
   type BatchAttachmentPlan,
 } from '../trash/attachments.js'
 import type { HostCorpusPort, SubagentMember } from '../ports/host-port.js'
-import { mapLimit } from '../trash/session-rows.js'
+import { mapLimit } from '../domain/map-limit.js'
 import { bareSessionId, firstByBare } from '../domain/closure.js'
 import type { CoreDeps, RemovalDeps } from '../deps.js'
 import { isSessionDeleteCodeError, type AttachmentCleanupWire } from '../shared/wire.js'

@@ -106,7 +106,13 @@ export function sessionDirForId(projectDir: string, sessionId: string, home: str
   return sessionDirOf(projectDir, sessionDirSegmentOf(sessionId), home)
 }
 
+/** 回收站根（`$DSH_HOME/session-trash`）：**与 `sessions/` 同卷**是搬移靠 `rename` 的前提。
+ *  拼路径只住这里——`ensureDir`、对账、引用扫描、孤儿缓存扫描都走它，卷关系才有名字。 */
+export function trashRootOf(home: string): string {
+  return `${home}/${TRASH_DIR_NAME}`
+}
+
 export function trashDirOf(entryId: string, home: string): string {
   assertSingleSegment(entryId, '回收站条目 id')
-  return `${home}/${TRASH_DIR_NAME}/${entryId}`
+  return `${trashRootOf(home)}/${entryId}`
 }

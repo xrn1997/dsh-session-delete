@@ -1,6 +1,5 @@
-import { makeEntryId, sessionDirForId, sessionDirOf, sessionDirSegmentOf, trashDirOf, type TrashEntry } from '../trash/entry.js'
+import { makeEntryId, sessionDirForId, sessionDirOf, sessionDirSegmentOf, trashDirOf, trashRootOf, type TrashEntry } from '../trash/entry.js'
 import type { CoreDeps, DeleteSessionDeps } from '../deps.js'
-import { TRASH_DIR_NAME } from '../shared/wire.js'
 import { verbError } from '../errors.js'
 import { attempt, createJournal, stepUndo, type Journal, type JournalStep } from './member-journal.js'
 import { assertNoLive } from './live-admission.js'
@@ -100,15 +99,40 @@ export function deleteSession(deps: DeleteSessionDeps) {
         // 根搬完后孩子还在盘上，轮到它时再查一次就够。
         const recheckIds = rootResult === undefined ? groupIds : [member.sessionId]
         const prefetchedTitle = rootResult === undefined ? prefetched?.title : undefined
-        const move = await memberMove(
-          deps, presence, member, deletedAt, parentEntryId, recheckIds, prefetchedTitle,
-          prefetched?.ensureTrashRoot, prefetched?.manifestBatch, prefetched?.deferredRemoved,
-        )
+        const move = await memberMove(deps, presence, {
+          member, deletedAt, recheckIds,
+          ...(parentEntryId === undefined ? {} : { parentEntryId }),
+          ...(prefetchedTitle === undefined ? {} : { prefetchedTitle }),
+        }, {
+          ...(prefetched?.ensureTrashRoot === undefined ? {} : { ensureTrashRoot: prefetched.ensureTrashRoot }),
+          ...(prefetched?.manifestBatch === undefined ? {} : { manifestBatch: prefetched.manifestBatch }),
+          ...(prefetched?.deferredRemoved === undefined ? {} : { deferredRemoved: prefetched.deferredRemoved }),
+        })
         return { journal: move.journal, result: move.entry }
       },
     })
     return { entry: rootEntry, movedSessionIds: members.map((member) => member.sessionId) }
   }
+}
+
+/** 一个成员的搬移现场：**每成员不同**的那几件（成员、时刻、归属、复查名单、组根预取标题）。 */
+interface MemberMoveInput {
+  readonly member: Member
+  readonly deletedAt: number
+  /** 跟随者的父条目 id；组根缺席。 */
+  readonly parentEntryId?: string
+  /** 这一拍要复查的活体名单（组根是整组、跟随者是自己）。 */
+  readonly recheckIds: readonly string[]
+  /** 组根才有：批级预取的标题，省一次宿主日志读。 */
+  readonly prefetchedTitle?: string
+}
+
+/** 批级共享现场：**一次批只建一次**的那几件（根目录闸 / 清册缓冲 / 待通告名单，ADR-0083 · 0087 · 0088）。
+ *  单条与组内跟随者都交 `{}`——接口从十个位置参数收到两个对象，调用点不再靠参数顺序对号。 */
+interface MoveBatch {
+  readonly ensureTrashRoot?: () => Promise<void>
+  readonly manifestBatch?: ManifestBatch
+  readonly deferredRemoved?: Set<string>
 }
 
 /**
@@ -124,15 +148,11 @@ export function deleteSession(deps: DeleteSessionDeps) {
 async function memberMove(
   deps: CoreDeps,
   presence: PresenceCapability,
-  member: Member,
-  deletedAt: number,
-  parentEntryId: string | undefined,
-  recheckIds: readonly string[],
-  prefetchedTitle?: string,
-  ensureTrashRoot?: () => Promise<void>,
-  manifestBatch?: ManifestBatch,
-  deferredRemoved?: Set<string>,
+  input: MemberMoveInput,
+  batch: MoveBatch = {},
 ): Promise<{ entry: TrashEntry; journal: Journal }> {
+  const { member, deletedAt, parentEntryId, recheckIds, prefetchedTitle } = input
+  const { ensureTrashRoot, manifestBatch, deferredRemoved } = batch
   const { sessionId, projectDir } = member
   const workspaceId = await deps.host.workspaceOf(sessionId)
   // 编码只做一次：目录与条目 id 用的是同一段（宿主目录名），不会一边编码一边不编码。
@@ -185,7 +205,7 @@ async function memberMove(
       run: async () => {
         writeProgress.step('moving')
         await (ensureTrashRoot === undefined
-          ? deps.fs.ensureDir(`${deps.home}/${TRASH_DIR_NAME}`)
+          ? deps.fs.ensureDir(trashRootOf(deps.home))
           : ensureTrashRoot())
         await moveDirectoryWithRetry(deps.fs.rename, sessionDir, trashDir)
         moved = true

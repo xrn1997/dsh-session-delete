@@ -16,12 +16,14 @@
  * 不折孩子，`groupId` 就是 `sessionId`），且只认归档集成员（ADR-0061 的寻址边界）。分页 / 预算 / 游标的状态机
  * 只写一遍（{@link runPagedSearch}），档差异由 {@link SearchSource} 的七格适配器注入。
  */
-import { trashDirOf, type TrashEntry } from '../trash/entry.js'
+import { type TrashEntry } from '../trash/entry.js'
+import { readTrashLog } from '../trash/log-read.js'
 import { preferredNameOf } from '../shared/display-name.js'
-import { pickSessionLog, readWholeSessionLog, walkSessionLog } from '../log/session-log.js'
+import { walkSessionLog } from '../log/session-log.js'
 import { rootIdOf, visibleGroups } from '../trash/groups.js'
 import { createMessageExtractor } from '../trash/search-corpus.js'
-import { mapLimit, ROW_READ_CONCURRENCY } from '../trash/session-rows.js'
+import { mapLimit } from '../domain/map-limit.js'
+import { ROW_READ_CONCURRENCY } from '../trash/session-rows.js'
 import {
   decodeCursor,
   encodeCursor,
@@ -117,24 +119,9 @@ async function scanOne(
   afterMessageIndex: number,
   limit: number,
 ): Promise<ScanOutcome> {
-  const dir = trashDirOf(cell.row.id, deps.home)
-  let logName: string | undefined
-  try {
-    logName = pickSessionLog(await deps.fs.listFiles(dir))
-  } catch {
-    return { ok: false, reason: 'unreadable' }
-  }
-  if (logName === undefined) return { ok: false, reason: 'unreadable' }
-  const logPath = `${dir}/${logName}`
-  let size: number
-  try {
-    size = (await deps.fs.statFile(logPath)).size
-  } catch {
-    return { ok: false, reason: 'unreadable' }
-  }
-  if (size > SEARCH_MAX_LOG_BYTES) return { ok: false, reason: 'too-large' }
-  const read = await readWholeSessionLog(deps.fs, logPath)
-  if (!read.ok) return { ok: false, reason: read.kind === 'too-large' ? 'too-large' : 'unreadable' }
+  // 读路一份（`readTrashLog`）：这一段过去与命中预览各写一遍，上限与失败分类三处同步。
+  const read = await readTrashLog(deps, cell.row, deps.home, SEARCH_MAX_LOG_BYTES)
+  if (!read.ok) return { ok: false, reason: read.reason }
 
   const hits: SearchBodyHitWire[] = []
   let lastHitIndex = -1
@@ -450,25 +437,12 @@ export async function runSearchPreview(
   if (row === undefined) throw verbError('not-found', `回收站里没有这一条：${request.rowId}`)
   const groupId = rootIdOf(rows, row.id)
 
-  const dir = trashDirOf(row.id, deps.home)
-  let logName: string | undefined
-  try {
-    logName = pickSessionLog(await deps.fs.listFiles(dir))
-  } catch (error) {
-    throw verbError('io', '读不出这条会话的日志', error)
-  }
-  if (logName === undefined) throw verbError('io', '读不出这条会话的日志')
-  const logPath = `${dir}/${logName}`
-  let size: number
-  try {
-    size = (await deps.fs.statFile(logPath)).size
-  } catch (error) {
-    throw verbError('io', '读不出这条会话的日志', error)
-  }
-  if (size > SEARCH_MAX_LOG_BYTES) throw verbError('io', '这条会话的日志太大，取不出预览', 'too-large')
-  const read = await readWholeSessionLog(deps.fs, logPath)
+  // 预览与扫描同一条读路；差别只在落地：读不出 / 太大都抛成用户可见原文。
+  const read = await readTrashLog(deps, row, deps.home, SEARCH_MAX_LOG_BYTES)
   if (!read.ok) {
-    throw verbError('io', read.kind === 'too-large' ? '这条会话的日志太大，取不出预览' : '读不出这条会话的日志', read.kind)
+    throw read.reason === 'too-large'
+      ? verbError('io', '这条会话的日志太大，取不出预览', 'too-large')
+      : verbError('io', '读不出这条会话的日志', read.cause)
   }
 
   const messages: { index: number; role: 'user' | 'assistant'; time: number; text: string }[] = []

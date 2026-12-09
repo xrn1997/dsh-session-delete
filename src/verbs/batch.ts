@@ -11,11 +11,11 @@
 import { toRemoteFailure } from '../remote/map-error.js'
 import { bareSessionId } from '../domain/closure.js'
 import type { GroupClaim } from '../trash/groups.js'
-import { ATTACHMENT_SKIPPED_SEPARATOR, FAILURE_DETAILS_ATTACHMENTS_KEY, TRASH_DIR_NAME, isApplyOutcomeOf, verbCodeOf, type ApplyAction, type ApplyOutcome, type ApplyValueByAction, type AttachmentCleanupWire } from '../shared/wire.js'
+import { ATTACHMENT_SKIPPED_SEPARATOR, FAILURE_DETAILS_ATTACHMENTS_KEY, isApplyOutcomeOf, verbCodeOf, type ApplyAction, type ApplyOutcome, type ApplyValueByAction, type AttachmentCleanupWire } from '../shared/wire.js'
 import type { CoreDeps, DeleteDeps, DeleteSessionDeps, RemovalDeps } from '../deps.js'
 import { preferredNameOf } from '../shared/display-name.js'
-import { parseEntryId, sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
-import { mapLimit } from '../trash/session-rows.js'
+import { parseEntryId, sessionDirForId, trashDirOf, trashRootOf, type TrashEntry } from '../trash/entry.js'
+import { mapLimit } from '../domain/map-limit.js'
 import { planBatchImageAttachmentRemoval, unreadableCandidatesReason, unreadableObjectsReason, type BatchAttachmentGroup, type BatchAttachmentPlan } from '../trash/attachments.js'
 import { createEntryCarried, createSessionCarried, preAdjudicateSession } from './batch-carried.js'
 import { deleteSession, type DeleteSessionPrefetch } from './delete-session.js'
@@ -313,7 +313,7 @@ async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[]): Pro
   let trashRootAttempt: Promise<void> | undefined
   const ensureTrashRoot = async (): Promise<void> => {
     if (trashRootAttempt !== undefined) return await trashRootAttempt
-    const attempt = deps.fs.ensureDir(`${deps.home}/${TRASH_DIR_NAME}`)
+    const attempt = deps.fs.ensureDir(trashRootOf(deps.home))
     trashRootAttempt = attempt
     try {
       await attempt

@@ -10,8 +10,8 @@
  * 删除只经宿主端口（`storageDomain.get('session_projcache').table('sessions')` 的同一条写链），**不直接删 `storages/` 下的文件**——绕过域的内存权威会与运行中的宿主不一致。
  */
 import { bareSessionId, sessionIdShapes } from '../domain/closure.js'
-import { parseEntryId, type TrashEntry } from './entry.js'
-import { TRASH_DIR_NAME, type ProjectionCacheCleanupWire, type ProjectionCacheOrphanReportWire } from '../shared/wire.js'
+import { parseEntryId, trashRootOf, type TrashEntry } from './entry.js'
+import { type ProjectionCacheCleanupWire, type ProjectionCacheOrphanReportWire } from '../shared/wire.js'
 import { decodeSessionSegment } from '../shared/session-path.js'
 import type { CoreDeps, RemovalDeps } from '../deps.js'
 import type { CorpusRead, SessionIdentity } from '../ports/host-port.js'
@@ -48,7 +48,7 @@ async function protectedBareIds(deps: CoreDeps, trash: readonly TrashEntry[]): P
     throw verbError('io', '持久化服务在场但会话列表读不出，无法判断投影缓存是否孤儿')
   }
   for (const row of trash) protectedIds.add(bareSessionId(row.sessionId))
-  const trashRoot = `${deps.home}/${TRASH_DIR_NAME}`
+  const trashRoot = trashRootOf(deps.home)
   try {
     if (await deps.fs.exists(trashRoot)) {
       for (const name of await deps.fs.listDirs(trashRoot)) {

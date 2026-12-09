@@ -147,7 +147,7 @@ const UNRESOLVED: readonly string[] = ANALYSES.flatMap((analysis) => analysis.br
 const CORE_FILES = new Set(['src/config.ts', 'src/deps.ts', 'src/errors.ts'])
 
 /**
- * 每一层允许 import 的层。**空集不是笔误**：`domain/` 是零依赖纯部件（闭包、bare 归一），
+ * 每一层允许 import 的层。**空集不是笔误**：`domain/` 是零依赖部件（闭包、bare 归一、有界并发调度），
  * 它一旦开始 import 谁，就说明那条语义该搬去别的层。
  */
 const NODE_LAYERS: Record<string, readonly string[]> = {

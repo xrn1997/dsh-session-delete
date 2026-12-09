@@ -14,6 +14,7 @@
  * **整本读取归 `readWholeSessionLog`**：日志大小没有宿主上限；这里只把判别结果翻成落点——详情抛 `io` 带实际字节与上限原文（不截断成半条正文），名字兜底放弃。
  */
 import { entryWire, trashDirOf, type TrashEntry } from './entry.js'
+import { readTrashLog } from './log-read.js'
 import type { FsDetailPort } from '../ports/fs-port.js'
 import { bareSessionId } from '../domain/closure.js'
 import type {
@@ -299,17 +300,14 @@ class PageBuilder {
  * （它们没有 label，清册标题是删除时的快照）；读不出就返回 `undefined`，绝不让父详情失败——看不见那个名字比整条详情打不开轻。
  */
 async function childDisplayNameOf(deps: DetailDeps, entry: TrashEntry): Promise<string | undefined> {
+  const read = await readTrashLog(deps, entry, deps.home)
+  if (!read.ok) return undefined
   try {
-    const dir = trashDirOf(entry.id, deps.home)
-    const logName = pickSessionLog(await deps.fs.listFiles(dir))
-    if (logName === undefined) return undefined
-    const logPath = `${dir}/${logName}`
-    // 同一道整本读取（文件头注）：名字兜底读不出就放弃，绝不为它多付一次超限读。
-    const read = await readWholeSessionLog(deps.fs, logPath)
-    if (!read.ok) return undefined
     const { label, title } = displayNameOfLog(read.raw)
     return label !== '' ? label : title !== '' ? title : undefined
   } catch {
+    // 整本读得出来、却解不开（坏帧 / 截断的尾巴）：与「读不出」同落，名字放弃。
+    // 父详情不因一条坏的孩子日志失败——这条判据原来由这里的 try/catch 成立，抽读路后必须留在这里。
     return undefined
   }
 }

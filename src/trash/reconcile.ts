@@ -19,8 +19,8 @@ import type { ManifestPort } from './manifest.js'
 import type { FsReconcilePort } from '../ports/fs-port.js'
 import { projectDirOfCwd } from '../ports/host-port.js'
 import { pickSessionLog, readSessionHeader } from '../log/session-log.js'
-import { TRASH_DIR_NAME } from '../shared/wire.js'
 import { decodeSessionSegment } from '../shared/session-path.js'
+import { trashRootOf } from './entry.js'
 
 /** 对账只为读 header：**有界头读**的窗口（1 MiB）。header 是第一帧里的第一行（实测远小于 1 KiB），这个数是"不为一行把整本日志读进内存"的读取预算，
  *  不是"日志大小上限"。窗口切在帧中间时按前缀读的容忍口径丢掉最后那个不完整帧——header 在第一个完整帧里，照样读得到；不在窗口里才算"认不出"。 */
@@ -99,7 +99,7 @@ async function buildEntry(deps: ReconcileDeps, id: string): Promise<TrashEntry |
 /** 对账并回清单——**返回的就是修好之后的那份**（与 `manifest.list()` 同序：最近删除在前）。 */
 export async function reconcileTrash(deps: ReconcileDeps): Promise<TrashEntry[]> {
   const rows = await deps.manifest.list()
-  const root = `${deps.home}/${TRASH_DIR_NAME}`
+  const root = trashRootOf(deps.home)
   if (!(await deps.fs.exists(root))) return rows
 
   const dirIds = new Set<string>()

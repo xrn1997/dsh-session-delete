@@ -804,6 +804,29 @@ it('fork 孩子的日志读不出：父详情照常出，孩子行回落清册�
   expect(detail.subagents?.[0]).not.toHaveProperty('label')
 })
 
+it('fork 孩子的日志整本读得出、帧却解不开：父详情照常出，孩子行回落清册标题', async () => {
+  const parentLog = body(userLine(13, '父的话'))
+  const forkKidId = makeEntryId(DELETED_AT, 'session-fork-kid')
+  // 一帧合法 + 尾部垃圾：整本读成功（大小也过关），`walkSessionLog` 在帧边界上抛。
+  const corrupt = Buffer.concat([
+    frame(rec({ type: 'session', version: 4, id: 'session-fork-kid', createdAt: 10, cwd: 'C:/develop/x' })),
+    Buffer.from('not-a-zstd-frame'),
+  ])
+  const fs = {
+    exists: vi.fn(async () => true),
+    listFiles: vi.fn(async () => ['session.v4.jsonl.zstd']),
+    statFile: vi.fn(async () => ({ size: 0 })),
+    readFile: vi.fn(async (path: string) => path.includes(forkKidId) ? corrupt : parentLog),
+  }
+  const rows = createMemoryManifest([
+    entry(),
+    trashEntry(forkKidId, { sessionId: 'session-fork-kid', parentEntryId: id, deletedAt: DELETED_AT, title: '清册标题', sizeBytes: 55 }),
+  ])
+  // 名字兜底的错误不许把父详情带崩：这条曾经由 `childDisplayNameOf` 的整体 try/catch 成立。
+  const detail = await readTrashDetail({ fs, rows: () => rows.list(), home: '/h' })(id)
+  expect(detail.subagents?.[0]).not.toHaveProperty('label')
+})
+
 it('descriptor 的 label 后写覆盖前写；空 label 是重置，不冒充名字', async () => {
   // fork 种子可能先带祖先的 descriptor，子会话自己的 descriptor 必须覆盖它；坏/空的后写按宿主
   // 投影的同一语义重置，不保留祖先 label。

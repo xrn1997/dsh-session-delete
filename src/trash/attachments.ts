@@ -13,7 +13,9 @@ import path from 'node:path'
 import { isAbsentPath } from '../ports/fs-port.js'
 import type { FsReferenceScanPort, FsReferenceScanRemovalPort } from '../ports/fs-port.js'
 import type { SessionDeleteConfig } from '../config.js'
-import { ATTACHMENT_SKIPPED_SEPARATOR, TRASH_DIR_NAME, type AttachmentCleanupWire } from '../shared/wire.js'
+import { ATTACHMENT_SKIPPED_SEPARATOR, type AttachmentCleanupWire } from '../shared/wire.js'
+import { trashRootOf } from './entry.js'
+import { mapLimit } from '../domain/map-limit.js'
 import { isCanonicalSessionLogName, MAX_SESSION_LOG_BYTES, pickSessionLog, readWholeSessionLog, walkSessionLog, type SessionRecord } from '../log/session-log.js'
 
 export interface ImageRef {
@@ -288,6 +290,11 @@ interface RemainingImageRefs {
   unreadable: string[]
 }
 
+/** 一整本日志并发读的预算：一次 purge 的引用证明要读全部活动会话，串行时这条路是分钟级的（每条都要解压走帧）。
+ *  这里读的是**整本**（上限 `MAX_SESSION_LOG_BYTES` = 256 MiB/本），4 路把最坏在飞缓冲压在 ~1 GiB，再高会把
+ *  病态家庭推到 GiB 级峰值；**失败关闭**不受影响——任一条读不出仍然整趟判失败。 */
+const REFERENCE_SCAN_CONCURRENCY = 4
+
 /** 读全部剩余引用源；任何一处读不出都记进 `unreadable`。 */
 async function collectRemainingImageRefs(
   deps: AttachmentReadDeps,
@@ -297,30 +304,37 @@ async function collectRemainingImageRefs(
   },
 ): Promise<RemainingImageRefs> {
   const exclude = new Set(input.excludeDirs)
-  const visited = new Set<string>()
-  const ids = new Set<string>()
-  const unreadable: string[] = []
-
-  const visit = async (dir: string): Promise<void> => {
-    if (exclude.has(dir) || visited.has(dir)) return
-    visited.add(dir)
-    const read = await imageIdsOfDir(deps, dir)
-    if (read.unreadable !== undefined) unreadable.push(read.unreadable)
-    for (const id of read.ids) ids.add(id)
-  }
+  const dirs: string[] = []
 
   if (await deps.fs.exists(input.sessionRoot)) {
     for (const project of await deps.fs.listDirs(input.sessionRoot)) {
       const projectDir = `${input.sessionRoot}/${project}`
       if (exclude.has(projectDir)) continue
-      for (const session of await deps.fs.listDirs(projectDir)) await visit(`${projectDir}/${session}`)
+      for (const session of await deps.fs.listDirs(projectDir)) {
+        const dir = `${projectDir}/${session}`
+        if (!exclude.has(dir)) dirs.push(dir)
+      }
     }
   }
   // 清册是缓存不是真相：`session-trash` 下每个目录都是剩余引用源，包括没进清册的（手工拷贝/半途对账失败）。
   // 只认这一层子目录——递归会把条目内部目录当成新引用源。
-  const trashRoot = `${deps.home}/${TRASH_DIR_NAME}`
+  const trashRoot = trashRootOf(deps.home)
   if (await deps.fs.exists(trashRoot)) {
-    for (const name of await deps.fs.listDirs(trashRoot)) await visit(`${trashRoot}/${name}`)
+    for (const name of await deps.fs.listDirs(trashRoot)) {
+      const dir = `${trashRoot}/${name}`
+      if (!exclude.has(dir)) dirs.push(dir)
+    }
+  }
+
+  // 目录清单先摆好，再按一份有界队列读完；合并按输入序（`mapLimit` 同序同长），所以 `unreadable[0]`
+  // 与串行时是同一句——失败原文不随完成序漂。
+  const uniqueDirs = [...new Set(dirs)]
+  const reads = await mapLimit(uniqueDirs, REFERENCE_SCAN_CONCURRENCY, (dir) => imageIdsOfDir(deps, dir))
+  const ids = new Set<string>()
+  const unreadable: string[] = []
+  for (const read of reads) {
+    if (read.unreadable !== undefined) unreadable.push(read.unreadable)
+    for (const id of read.ids) ids.add(id)
   }
 
   const scanJson = async (root: string): Promise<void> => {
@@ -346,7 +360,9 @@ async function collectRemainingImageRefs(
             continue
           }
           const text = (await deps.fs.readFile(file)).toString('utf8')
-          for (const match of text.matchAll(/sha256:[0-9a-f]{64}/gu)) ids.add(match[0])
+          for (const match of text.matchAll(/sha256:[0-9a-f]{64}/gu)) {
+            ids.add(match[0])
+          }
         }
       } catch (error) {
         unreadable.push(`${dir}: ${String(error)}`)
