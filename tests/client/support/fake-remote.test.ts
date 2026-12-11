@@ -16,7 +16,10 @@ it('FakeRemote 是完整的 SessionDeleteRemote，默认安静成功', async () 
   await expect(remote.emptyTrash()).resolves.toEqual({ ok: true, value: { removed: 0, freedBytes: 0 } })
   await expect(remote.progress()).resolves.toEqual({ ok: true, value: { status: 'idle' } })
   await expect(remote.applyOutcomes('delete', [])).resolves.toEqual({ ok: true, value: [] })
-  await expect(remote.scanAttachmentOrphans()).resolves.toEqual({ ok: true, value: { count: 0, totalBytes: 0, items: [] } })
+  await expect(remote.scanAttachmentOrphans()).resolves.toEqual({
+    ok: true,
+    value: { count: 0, totalBytes: 0, items: [] },
+  })
   await expect(remote.cleanAttachmentOrphans()).resolves.toEqual({
     ok: true,
     value: { removed: 0, freedBytes: 0, failed: 0 },
@@ -35,11 +38,13 @@ describe('假件原样交回用例设的落地面', () => {
 
   it('失败支：生产形状的 RemoteFailure 原样交回（code / message / details 三件不丢）', async () => {
     const remote = createFakeRemote({
-      detail: vi.fn(async () => remoteFail({
-        code: 'sessiondelete/live',
-        message: '会话正在运行',
-        details: { sessionId: 'session-a' },
-      })),
+      detail: vi.fn(async () =>
+        remoteFail({
+          code: 'sessiondelete/live',
+          message: '会话正在运行',
+          details: { sessionId: 'session-a' },
+        }),
+      ),
     })
     await expect(remote.detail('a')).resolves.toEqual({
       ok: false,

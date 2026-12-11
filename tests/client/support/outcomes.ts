@@ -14,15 +14,15 @@
  *
  * 本 module 只造数据、不碰宿主：`readReceipt` 是浏览器半的纯读法，所以这里也只用它起空回执。
  */
-import { readReceipt, summarizeReceipt, type ReceiptRead } from '../../../src/client/core/receipt.js'
-import type { SeatedAction, WriteFailure, WriteSuccess } from '../../../src/client/write/write-seats.js'
+import { readReceipt, summarizeReceipt, type ReceiptRead } from '../../../src/client/api/receipt.js'
+import type { SeatedAction, WriteFailure, WriteSuccess } from '../../../src/client/features/write/write-seats.js'
 import {
   SESSION_DELETE_CODES,
-  type ApplyAction,
   type ApplyOutcome,
   type ApplyValueByAction,
   type TrashRowWire,
 } from '../../../src/shared/wire.js'
+import type { ApplyAction } from '../../../src/shared/routes.js'
 
 /** 逐条失败的默认原文：批量删除的用例断言的那一句；其余座位给自己的原文覆盖。 */
 const DEFAULT_MESSAGE = '会话目录不在盘上'
@@ -53,7 +53,10 @@ export function ok<A extends ApplyAction>(action: A, id: string, value: ApplyVal
 /** 一条失败的逐条回执（`error` 支）；`code` 缺省是兜底码 `sessiondelete/io`。
  *  不收类型参数：返回值固定是 `ApplyOutcome` 的失败支，动作只作运行时取值。 */
 export function failed(
-  action: ApplyAction, id: string, message: string, code: string = SESSION_DELETE_CODES.io,
+  action: ApplyAction,
+  id: string,
+  message: string,
+  code: string = SESSION_DELETE_CODES.io,
 ): ApplyOutcome {
   return { id, action, ok: false, error: { code, message } }
 }
@@ -80,41 +83,54 @@ export function countOutcomes(ids: readonly string[], kids: Readonly<Record<stri
 
 /** 一条回收站行的缺省：`entryId` 是条目 id、`sessionId` 是会话 id，其余取最安静的值
  *  （回执判读只认这两格：撤销名单取 `value.id`，恢复取 `value.sessionId`）。
- *  带着 `releaseBytes` ⇒ 同一个值既是 `/apply` 成功支里的那一行（`TrashEntryWire`），
+ *  带着 `groupBytes` ⇒ 同一个值既是 `/apply` 成功支里的那一行（`TrashEntryWire`），
  *  也是面板清单里的那一行（`TrashEntryLike`），用例不必再造一份带 `as never` 的窄夹具。 */
 export function trashRow(entryId: string, sessionId: string): TrashRowWire {
   return {
-    id: entryId, sessionId, projectDir: '--p--', workspaceId: 'ws',
-    wasArchived: false, deletedAt: 0, title: entryId, sizeBytes: 0, releaseBytes: 0,
+    id: entryId,
+    sessionId,
+    projectDir: '--p--',
+    workspaceId: 'ws',
+    wasArchived: false,
+    deletedAt: 0,
+    title: entryId,
+    sizeBytes: 0,
+    groupBytes: 0,
   }
 }
 
 /** 逐条删除：`failIds` 里的 id 落失败原文，其余给一行**已进回收站**的条目（条目 id 是 `entry-<id>`）。 */
 export function deleteOutcomes(
-  ids: readonly string[], failIds: readonly string[] = [], message: string = DEFAULT_MESSAGE,
+  ids: readonly string[],
+  failIds: readonly string[] = [],
+  message: string = DEFAULT_MESSAGE,
 ): ApplyOutcome[] {
-  return ids.map((id) => failIds.includes(id)
-    ? failed('delete', id, message)
-    : ok('delete', id, trashRow(`entry-${id}`, id)))
+  return ids.map((id) =>
+    failIds.includes(id) ? failed('delete', id, message) : ok('delete', id, trashRow(`entry-${id}`, id)),
+  )
 }
 
 /** 逐条恢复：`failIds` 里的 id 落失败原文，其余给一行**回到清册**的条目（会话 id 是 `session-<id>`）。
- *  单条恢复也用它——N=1 的 `null` 是协议错（`src/client/core/receipt.ts` 的读法），成功支必须是一行。 */
+ *  单条恢复也用它——N=1 的 `null` 是协议错（`src/client/api/receipt.ts` 的读法），成功支必须是一行。 */
 export function restoreOutcomes(
-  ids: readonly string[], failIds: readonly string[] = [], message: string = DEFAULT_MESSAGE,
+  ids: readonly string[],
+  failIds: readonly string[] = [],
+  message: string = DEFAULT_MESSAGE,
 ): ApplyOutcome[] {
-  return ids.map((id) => failIds.includes(id)
-    ? failed('restore', id, message)
-    : ok('restore', id, trashRow(id, `session-${id}`)))
+  return ids.map((id) =>
+    failIds.includes(id) ? failed('restore', id, message) : ok('restore', id, trashRow(id, `session-${id}`)),
+  )
 }
 
 /** 逐条彻底删除：`failIds` 里的 id 落失败原文，其余给"这一组带走了一条"的聚合回执。 */
 export function purgeOutcomes(
-  ids: readonly string[], failIds: readonly string[] = [], message: string = DEFAULT_MESSAGE,
+  ids: readonly string[],
+  failIds: readonly string[] = [],
+  message: string = DEFAULT_MESSAGE,
 ): ApplyOutcome[] {
-  return ids.map((id) => failIds.includes(id)
-    ? failed('purge', id, message)
-    : ok('purge', id, { removed: 1, freedBytes: 1 }))
+  return ids.map((id) =>
+    failIds.includes(id) ? failed('purge', id, message) : ok('purge', id, { removed: 1, freedBytes: 1 }),
+  )
 }
 
 /** `runWrite` 的**信封成功**那一支：回执照 `readReceipt` 的读法起（空 outcomes ⇒ 逐条 missing），
@@ -125,7 +141,9 @@ function summarizeOutcomes(action: ApplyAction, ids: readonly string[]): Receipt
 }
 
 export function writeOutcome<A extends SeatedAction>(
-  action: A, ids: readonly string[], over: Partial<WriteSuccess<A>> = {},
+  action: A,
+  ids: readonly string[],
+  over: Partial<WriteSuccess<A>> = {},
 ): WriteSuccess<A> {
   const read = summarizeOutcomes(action, ids)
   const success: WriteSuccess<A> = {
@@ -141,7 +159,9 @@ export function writeOutcome<A extends SeatedAction>(
 
 /** `runWrite` 的**顶层失败**那一支：同一句原文铺到每个请求 id（与 `runWrite` 自己造的一致）。 */
 export function writeFailed<A extends SeatedAction>(
-  action: A, ids: readonly string[], message: string,
+  action: A,
+  ids: readonly string[],
+  message: string,
 ): WriteFailure<A> {
   return {
     ok: false,

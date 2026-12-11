@@ -15,7 +15,7 @@
 | --- | --- | --- | --- |
 | `@deepseek-ai/dsh-client-ui-primitives` | `IconTrashOutlineRegular` 的图标形状 | `icon.svg` | 颜色分浅/深两档写死（`#0f1115` / `#f9fafb`，取自宿主 `--dsw-alias-label-primary`），由 SVG 内部的 `prefers-color-scheme` 切换（图片形式的 SVG 不继承 `currentColor`）；不带 `aria-hidden`（可及名由承载它的宿主卡片提供） |
 | `@deepseek-ai/dsh-client-ui-primitives` | 图标集的明文产物（恢复箭头除外） | `src/client/ui/icons.tsx` | 只保留本插件用到的图标；官方字形几何、`viewBox`、`strokeWidth` 不动；只暴露 `size`；唯一自绘的 `IconRestoreOutlineRegular` 不声称派生自官方图标集（其 ↩ 字形为本插件自绘，见文件头注） |
-| `@deepseek-ai/dsh-client-ui-primitives` | `Button` / `Modal` / `Tooltip` / `Toast` / `MenuItemButton` / `Checkbox` 的明文实现，以及 `top-layer.ts` / `format.ts` | `src/client/ui/Button.tsx`、`src/client/ui/Modal.tsx`、`src/client/ui/Tooltip.tsx`、`src/client/ui/Toast.tsx`、`src/client/ui/MenuItemButton.tsx`、`src/client/ui/Checkbox.tsx`、`src/client/ui/top-layer.ts`、`src/client/ui/format.ts` | 只收本插件用到的变体与行为；组件 API 收窄；文件头注点名与官方的差异 |
+| `@deepseek-ai/dsh-client-ui-primitives` | `Button` / `Modal` / `Tooltip` / `Toast` / `MenuItemButton` / `Checkbox` 的明文实现，以及 `top-layer.ts` / `format.ts` | `src/client/ui/Button.tsx`、`src/client/ui/Modal.tsx`、`src/client/ui/Tooltip.tsx`、`src/client/ui/Toast.tsx`、`src/client/ui/MenuItemButton.tsx`、`src/client/ui/Checkbox.tsx`、`src/client/ui/top-layer.ts`、`src/client/lib/format.ts` | 只收本插件用到的变体与行为；组件 API 收窄；文件头注点名与官方的差异 |
 | `@deepseek-ai/dsh-client-ui-primitives` | `Button` / `Modal` / `Tooltip` / `Toast` / `Menu` / `Checkbox` / `DisclosureRow` 的 CSS Module 明文 | `src/client/ui/ui.css` | 类名加 `sd-` 前缀；`@keyframes` 改名；配色与几何走 `--sd-*` 别名层（解析到宿主 `--dsw-*` token）；只收用到的变体；文件头点名的本插件自造差异 |
 | `@deepseek-ai/dsh-client-ui-primitives` | `markdown/MarkdownText.module.css`（`.markdown` 一支）、`markdown/CodeBlock.module.css`（`pre`） | `src/client/ui/markdown.css` | 选择器适配 react-markdown 产出的 DOM；文件头点名的有意差异 |
 | `@deepseek-ai/dsh-client-ui-conversation` | `ConversationRoot.module.css` 的 `.widthHandle` 族 | `src/client/ui/ui.css` | 同上（类名前缀 / token 别名层） |
@@ -25,11 +25,11 @@
 
 ## 2. 构建期内联的 npm 依赖
 
-`lib/client.js` 内联了 `react-markdown`、`remark-gfm` 及其传递依赖；`react` / `react-dom` 由宿主
-平台表提供，不在分发物内。本包的**生产依赖为空**（这条内联闭包住 `devDependencies`，只在构建期进产物），
-所以 `pnpm licenses list --prod` 是空的；下表是 `pnpm-lock.yaml` 里从 `react-markdown` / `remark-gfm`
-可达的**运行期**闭包（`@types/*` 等只在类型面出现、不进产物）。升级依赖后按同一份 lockfile 重跑
-`pnpm licenses list --dev`，只取这条闭包核对并更新。
+`lib/client.js` 内联了 `react-markdown`、`remark-gfm`、`zustand` 与 `zod`；`lib/index.js` 也内联了
+`zod`；`react` / `react-dom` 由宿主平台表提供，不在分发物内。本包的**生产依赖为空**（这些内联闭包住
+`devDependencies`，只在构建期进产物），所以 `pnpm licenses list --prod` 是空的；下表是 `pnpm-lock.yaml`
+里从 `react-markdown` / `remark-gfm` 可达的**运行期**闭包（`@types/*` 等只在类型面出现、不进产物），
+另有两项直接内联依赖同列在表末。升级依赖后按同一份 lockfile 重跑 `pnpm licenses list --dev`，核对并更新。
 
 | 包 | 版本 | 许可证 | 作者 |
 | --- | --- | --- | --- |
@@ -125,6 +125,8 @@
 | `unist-util-visit-parents` | 6.0.2 | MIT | Titus Wormer |
 | `vfile` | 6.0.3 | MIT | Titus Wormer |
 | `vfile-message` | 4.0.3 | MIT | Titus Wormer |
+| `zod` | 4.6.7 | MIT | Colin McDonnell |
+| `zustand` | 5.1.0 | MIT | Paul Henschel |
 | `zwitch` | 2.0.4 | MIT | Titus Wormer |
 
 ## 许可全文

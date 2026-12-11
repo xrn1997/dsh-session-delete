@@ -1,7 +1,7 @@
 /** 用真实的 `EN` 字典绑一个英文 `t`：注册替身只负责把 `register` 收到的那份 en 交回来。 */
 import { vi } from 'vitest'
-import { createTranslate, type Translate } from '../../../src/client/core/copy.js'
-import type { ClientContextLike } from '../../../src/client/core/context.js'
+import { createTranslate, type Translate } from '../../../src/client/lib/copy.js'
+import type { ClientContextLike } from '../../../src/client/lib/context.js'
 
 export function englishTranslate(): Translate {
   let dict: Record<string, string> = {}

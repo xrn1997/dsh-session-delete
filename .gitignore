@@ -1,6 +1,8 @@
 # 依赖与构建产物
 node_modules/
-lib/
+# 只忽略**根层**构建输出：不带斜杠的 `lib/` 会把 `scripts/lib/` 一起吞掉，
+# 让门脚本的共享实现静默不入库（`pnpm gates` 在干净 clone 上直接红）。
+/lib/
 *.tsbuildinfo
 
 # 日志
@@ -17,6 +19,11 @@ coverage
 # 打包产物
 *.tgz
 dist/
+
+# Playwright 产物（e2e 运行副产品）
+test-results/
+playwright-report/
+blob-report/
 
 # 缓存与编辑器
 .cache
@@ -44,7 +51,7 @@ Thumbs.db
 .worktrees/
 
 # Qoder 的本地产物整棵不入库（含生成的 repowiki 知识快照）：工具产物、不是事实源，且只能在
-# Qoder 里整棵重生成；入库会让一份落后的“现状”跟着每次 clone 走（docs/development.md 的「已知的环境坑」）。
+# Qoder 里整棵重生成；入库会让一份落后的“现状”跟着每次 clone 走（AGENTS.md 的「已知环境坑」）。
 .qoder/
 
 # 本地调试临时文件（probe 页面等）——只忽略仓库根层：

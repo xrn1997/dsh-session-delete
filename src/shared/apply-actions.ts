@@ -1,7 +1,7 @@
 /** `/apply` 六个动作的**索引**：每行只列 Node 半可判定的静态事实——静态纯度、是否慢请求。
  *  一个动作的口径散在六家，这里收可枚举的最小公共事实：`purity` 由路由表投影，`slow` 由浏览器半
  *  超时分档投影；成功值形状住 `src/shared/apply-values.ts`。放 `shared/` 是因为两半都要投影。 */
-import type { ApplyAction } from './wire.js'
+import type { ApplyAction } from './routes.js'
 
 /** 动作索引的一行：两格都是静态事实，运行时不按它分派。 */
 export interface ApplyActionFacts {

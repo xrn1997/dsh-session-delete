@@ -44,7 +44,12 @@ export function Checkbox({
     if (input.current !== null) input.current.indeterminate = indeterminate
   }, [indeterminate])
   return (
-    <span className="sd-checkbox" onClick={(event) => { event.stopPropagation() }}>
+    <span
+      className="sd-checkbox"
+      onClick={(event) => {
+        event.stopPropagation()
+      }}
+    >
       <input
         ref={input}
         type="checkbox"
@@ -52,7 +57,9 @@ export function Checkbox({
         disabled={disabled}
         aria-label={label}
         aria-checked={indeterminate ? 'mixed' : checked}
-        onChange={(event) => { onChange(event.target.checked) }}
+        onChange={(event) => {
+          onChange(event.target.checked)
+        }}
         onClick={onClick}
       />
     </span>

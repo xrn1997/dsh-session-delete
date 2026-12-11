@@ -20,7 +20,8 @@
  *    `workspaceOf`）；点名了也照记——`recorder` 只按 `logMethods` 过滤，不按读写分。
  */
 import { vi } from 'vitest'
-import type { FsPort } from '../../src/ports/fs-port.js'
+import type { FsPort } from '../../src/server/adapters/ports/fs-port.js'
+import type { SearchScanPort } from '../../src/server/adapters/ports/search-port.js'
 import {
   normalizeParentIds,
   type BatchSessionSnapshotRead,
@@ -33,16 +34,16 @@ import {
   type ProjectionCacheDropResult,
   type SessionIdentity,
   type SubagentMember,
-} from '../../src/ports/host-port.js'
-import type { TrashEntry } from '../../src/trash/entry.js'
-import { createTrashLedger, type TrashLedger } from '../../src/trash/ledger.js'
-import type { ManifestPort } from '../../src/trash/manifest.js'
+} from '../../src/server/adapters/ports/host-port.js'
+import type { TrashEntry } from '../../src/server/services/trash/entry.js'
+import { createTrashLedger, type TrashLedger } from '../../src/server/services/trash/ledger.js'
+import type { ManifestPort } from '../../src/server/services/trash/manifest.js'
 import { createMemoryManifest } from './memory-manifest.js'
-import type { DeleteDeps } from '../../src/deps.js'
-import { DEFAULT_CONFIG, type SessionDeleteConfig } from '../../src/config.js'
-import type { AttachmentsPort } from '../../src/ports/attachments-port.js'
-import { AttachmentsUnavailableError } from '../../src/ports/attachments-port.js'
-import { createMemberPresence } from '../../src/verbs/member-presence.js'
+import type { DeleteDeps } from '../../src/server/deps.js'
+import { DEFAULT_CONFIG, type SessionDeleteConfig } from '../../src/server/config.js'
+import type { AttachmentsPort } from '../../src/server/adapters/ports/attachments-port.js'
+import { AttachmentsUnavailableError } from '../../src/server/adapters/ports/attachments-port.js'
+import { createMemberPresence } from '../../src/server/services/verbs/member-move.js'
 import { TRASH_DIR_NAME } from '../../src/shared/wire.js'
 import type { Mocked } from './mocked.js'
 
@@ -119,7 +120,9 @@ export interface FakeHostOptions extends CallLog {
   projectionCacheAvailable?: boolean | undefined
   /** `dropProjectionCache` 的替身：缺省按名单长度成功；数字 = 只给 `removed`（`failed: 0`）；
    *  要模拟部分失败就给 `{ removed, failed }`，要模拟整批失败就给一个抛错的函数。 */
-  dropProjectionCache?: ((ids: readonly string[]) => number | ProjectionCacheDropResult | Promise<number | ProjectionCacheDropResult>) | undefined
+  dropProjectionCache?:
+    | ((ids: readonly string[]) => number | ProjectionCacheDropResult | Promise<number | ProjectionCacheDropResult>)
+    | undefined
   /** id → 整本读（`readSession`）；缺席的 id 抛 `SESSION_QUERY_SESSION_NOT_FOUND`，整个 `logs` 缺席 = 方法缺席。 */
   logs?: Record<string, CorpusLogRead> | undefined
   /** id → 单条补暖结果；缺省 = 旧宿主（`{ status: 'unavailable' }`）。要给失败面就回 `failed`。 */
@@ -135,20 +138,21 @@ export interface FakeHostOptions extends CallLog {
 export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
   const record = recorder(over)
   const projectDirOf = (sessionId: string): string | undefined =>
-    typeof over.projectDirOf === 'function' ? over.projectDirOf(sessionId) : over.projectDirOf ?? '--p--'
+    typeof over.projectDirOf === 'function' ? over.projectDirOf(sessionId) : (over.projectDirOf ?? '--p--')
   const workspaceOf = (sessionId: string): string | undefined =>
-    typeof over.workspaceOf === 'function' ? over.workspaceOf(sessionId) : over.workspaceOf ?? 'ws-1'
+    typeof over.workspaceOf === 'function' ? over.workspaceOf(sessionId) : (over.workspaceOf ?? 'ws-1')
   const isLive = (sessionId: string): boolean =>
-    typeof over.live === 'function' ? over.live(sessionId) : over.live ?? false
+    typeof over.live === 'function' ? over.live(sessionId) : (over.live ?? false)
   /** `subagentMembersOf` 的值：`counts` 是"只关心条数"的语法糖（造等长的占位成员，身份不会上盘）。
    *  父 id 的归一（丢空 / 去重保序）调生产的 `normalizeParentIds`——**不是第二本账**：口径改了两边一起红。 */
   const membersOf = (parentIds: readonly string[]): Record<string, readonly SubagentMember[]> => {
     const out: Record<string, readonly SubagentMember[]> = {}
     for (const id of normalizeParentIds(parentIds)) {
       const count = over.counts?.[id]
-      out[id] = count === undefined
-        ? over.members?.[id] ?? []
-        : Array.from({ length: count }, (_, index) => ({ sessionId: `${id}-member-${index}`, projectDir: '--p--' }))
+      out[id] =
+        count === undefined
+          ? (over.members?.[id] ?? [])
+          : Array.from({ length: count }, (_, index) => ({ sessionId: `${id}-member-${index}`, projectDir: '--p--' }))
     }
     return out
   }
@@ -162,29 +166,45 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
     labelOf: vi.fn(async () => over.label ?? ''),
     isLive: vi.fn(async (sessionId: string) => isLive(sessionId)),
     isArchived: vi.fn(async (sessionId: string) =>
-      (typeof over.archived === 'function' ? over.archived(sessionId) : over.archived ?? false)),
+      typeof over.archived === 'function' ? over.archived(sessionId) : (over.archived ?? false),
+    ),
     archivedSessionIds: vi.fn(async () => over.archivedIds ?? []),
     workspaceSessionIds: vi.fn(async () => over.ownedIds ?? []),
     evictLive: vi.fn(async (sessionId: string) => {
       record('evictLive', [sessionId])
       return over.evicted ?? 'not-live'
     }),
-    announceRemoved: vi.fn(async (sessionId: string) => { record('announceRemoved', [sessionId]) }),
-    announceRestored: vi.fn(async (ids: readonly string[]) => { record('announceRestored', [ids]) }),
-    unarchive: vi.fn(async (sessionId: string) => { record('unarchive', [sessionId]) }),
-    detach: vi.fn(async (sessionId: string, workspaceId: string) => { record('detach', [sessionId, workspaceId]) }),
-    attach: vi.fn(async (sessionId: string, workspaceId: string) => { record('attach', [sessionId, workspaceId]) }),
-    archive: vi.fn(async (sessionId: string) => { record('archive', [sessionId]) }),
-    coldFillProjectionRow: vi.fn(async (sessionId: string): Promise<ColdFillResult> =>
-      await (over.coldFill?.(sessionId) ?? { status: 'unavailable' as const })),
-    listSessions: vi.fn(async (): Promise<CorpusRead<readonly SessionIdentity[]>> =>
-      (over.corpus === undefined
-        ? { available: false }
-        : { available: true, value: over.corpus })),
-    cachedSessionRows: vi.fn(async (): Promise<CachedSessionRowsRead> =>
-      over.cachedRows ?? { status: 'cache-missing' }),
+    announceRemoved: vi.fn(async (sessionId: string) => {
+      record('announceRemoved', [sessionId])
+    }),
+    announceRestored: vi.fn(async (ids: readonly string[]) => {
+      record('announceRestored', [ids])
+    }),
+    unarchive: vi.fn(async (sessionId: string) => {
+      record('unarchive', [sessionId])
+    }),
+    detach: vi.fn(async (sessionId: string, workspaceId: string) => {
+      record('detach', [sessionId, workspaceId])
+    }),
+    attach: vi.fn(async (sessionId: string, workspaceId: string) => {
+      record('attach', [sessionId, workspaceId])
+    }),
+    archive: vi.fn(async (sessionId: string) => {
+      record('archive', [sessionId])
+    }),
+    coldFillProjectionRow: vi.fn(
+      async (sessionId: string): Promise<ColdFillResult> =>
+        await (over.coldFill?.(sessionId) ?? { status: 'unavailable' as const }),
+    ),
+    listSessions: vi.fn(
+      async (): Promise<CorpusRead<readonly SessionIdentity[]>> =>
+        over.corpus === undefined ? { available: false } : { available: true, value: over.corpus },
+    ),
+    cachedSessionRows: vi.fn(
+      async (): Promise<CachedSessionRowsRead> => over.cachedRows ?? { status: 'cache-missing' },
+    ),
     /** 批快照的假件：委托给 `cachedSessionRows`（用例仍只翻那一格）并带上声明的成员表；
-     *  真实 adapter 的闭包派生由 `tests/host-roles.test.ts` 钉住，这里只保持形状与状态同源。 */
+     *  真实 adapter 的闭包派生由 `tests/server/adapters/ports/host-port.test.ts` 钉住，这里只保持形状与状态同源。 */
     batchSessionSnapshot: vi.fn(async (ids: readonly string[]): Promise<BatchSessionSnapshotRead> => {
       const read = await host.cachedSessionRows(undefined, { sizeFailure: 'absent' })
       if (read.status !== 'ready') return { status: read.status }
@@ -194,26 +214,34 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
     }),
     /** 缺席显式化版的 `members` 读：`membersAvailable:false` 表达"这一趟看不见语料"，
      *  其余情况按「看得见」作答（缺席的父回空表，与真实 adapter 同形）。 */
-    subagentMembersOf: vi.fn(async (parentIds: readonly string[]): Promise<CorpusRead<Record<string, readonly SubagentMember[]>>> =>
-      (over.membersAvailable === false
-        ? { available: false }
-        : { available: true, value: membersOf(parentIds) })),
-    titleSnapshots: vi.fn(async (): Promise<CorpusRead<ReadonlyMap<string, string>>> =>
-      (over.titles === undefined
-        ? { available: false }
-        : { available: true, value: new Map(Object.entries(over.titles)) })),
-    sessionActivity: vi.fn(async (): Promise<CorpusRead<ReadonlyMap<string, number>>> =>
-      (over.activity === undefined
-        ? { available: false }
-        : { available: true, value: new Map(Object.entries(over.activity)) })),
-    persistedSizes: vi.fn(async () => (over.persistedSizesAvailable === false
-      ? { available: false as const }
-      : { available: true as const, value: new Map(Object.entries(over.sizes ?? {})) })),
+    subagentMembersOf: vi.fn(
+      async (parentIds: readonly string[]): Promise<CorpusRead<Record<string, readonly SubagentMember[]>>> =>
+        over.membersAvailable === false ? { available: false } : { available: true, value: membersOf(parentIds) },
+    ),
+    titleSnapshots: vi.fn(
+      async (): Promise<CorpusRead<ReadonlyMap<string, string>>> =>
+        over.titles === undefined
+          ? { available: false }
+          : { available: true, value: new Map(Object.entries(over.titles)) },
+    ),
+    sessionActivity: vi.fn(
+      async (): Promise<CorpusRead<ReadonlyMap<string, number>>> =>
+        over.activity === undefined
+          ? { available: false }
+          : { available: true, value: new Map(Object.entries(over.activity)) },
+    ),
+    persistedSizes: vi.fn(async () =>
+      over.persistedSizesAvailable === false
+        ? { available: false as const }
+        : { available: true as const, value: new Map(Object.entries(over.sizes ?? {})) },
+    ),
     persistenceMounted: vi.fn(() => over.persistenceMounted ?? over.persistedSizesAvailable !== false),
-    projectionCacheIds: vi.fn(async (): Promise<CorpusRead<readonly string[]>> =>
-      (over.projectionCacheAvailable === false
-        ? { available: false }
-        : { available: true, value: over.projectionCache ?? [] })),
+    projectionCacheIds: vi.fn(
+      async (): Promise<CorpusRead<readonly string[]>> =>
+        over.projectionCacheAvailable === false
+          ? { available: false }
+          : { available: true, value: over.projectionCache ?? [] },
+    ),
     dropProjectionCache: vi.fn(async (ids: readonly string[]): Promise<ProjectionCacheDropResult> => {
       record('dropProjectionCache', [ids])
       if (over.dropProjectionCache === undefined) return { removed: ids.length, failed: 0 }
@@ -276,7 +304,7 @@ export function createFakeFs(over: FakeFsOptions = {}): FakeFs {
   for (const dir of over.seedDirs ?? []) present.set(dir, { size: over.seedSize ?? perDirSize() })
 
   const baseExists = (p: string): boolean =>
-    (typeof over.exists === 'function' ? over.exists(p) : over.exists ?? true)
+    typeof over.exists === 'function' ? over.exists(p) : (over.exists ?? true)
   const parentOf = (p: string): string => {
     const i = p.lastIndexOf('/')
     return i <= 0 ? '' : p.slice(0, i)
@@ -285,8 +313,7 @@ export function createFakeFs(over: FakeFsOptions = {}): FakeFs {
   const under = (prefix: string, p: string): boolean => p === prefix || p.startsWith(prefix + '/')
 
   /** `listDirs` 的基础读数（旧入口 `dirs` 保留兼容；缺省"没有子目录"）。 */
-  const baseNames = (p: string): string[] =>
-    (typeof over.dirs === 'function' ? over.dirs(p) : over.dirs ?? [])
+  const baseNames = (p: string): string[] => (typeof over.dirs === 'function' ? over.dirs(p) : (over.dirs ?? []))
 
   /** 直接子目录名 =（基础读数 ∪ 世界里在的子目录）− 世界里已墓碑的子目录。 */
   const listDirsOf = (p: string): string[] => {
@@ -319,15 +346,26 @@ export function createFakeFs(over: FakeFsOptions = {}): FakeFs {
     for (const dir of [...present.keys()]) if (under(to, dir)) present.delete(dir)
     for (const dir of [...absent]) if (under(to, dir)) absent.delete(dir)
     // 源子树摘掉、落墓碑：搬走即"源消失"。
-    for (const dir of [...present.keys()]) if (under(from, dir)) { present.delete(dir); absent.add(dir) }
+    for (const dir of [...present.keys()])
+      if (under(from, dir)) {
+        present.delete(dir)
+        absent.add(dir)
+      }
     absent.add(from)
     // 搬来的放上去。
-    for (const [dir, node] of moved) { absent.delete(dir); present.set(dir, node) }
+    for (const [dir, node] of moved) {
+      absent.delete(dir)
+      present.set(dir, node)
+    }
   }
 
   /** `removeDir` 真删：整棵子树从世界里摘掉、落墓碑。 */
   const removeTree = (p: string): void => {
-    for (const dir of [...present.keys()]) if (under(p, dir)) { present.delete(dir); absent.add(dir) }
+    for (const dir of [...present.keys()])
+      if (under(p, dir)) {
+        present.delete(dir)
+        absent.add(dir)
+      }
     absent.add(p)
   }
 
@@ -342,13 +380,24 @@ export function createFakeFs(over: FakeFsOptions = {}): FakeFs {
 
   const fs = {
     exists: vi.fn(async (p: string) => existsOf(p)),
-    ensureDir: vi.fn(async (p: string) => { record('ensureDir', [p]) }),
-    rename: vi.fn(async (from: string, to: string) => { record('rename', [from, to]); moveTree(from, to) }),
-    removeDir: vi.fn(async (p: string) => { record('removeDir', [p]); removeTree(p) }),
-    sizeOfDir: vi.fn(async (p: string) => { record('sizeOfDir', [p]); return sizeOfDirOf(p) }),
+    ensureDir: vi.fn(async (p: string) => {
+      record('ensureDir', [p])
+    }),
+    rename: vi.fn(async (from: string, to: string) => {
+      record('rename', [from, to])
+      moveTree(from, to)
+    }),
+    removeDir: vi.fn(async (p: string) => {
+      record('removeDir', [p])
+      removeTree(p)
+    }),
+    sizeOfDir: vi.fn(async (p: string) => {
+      record('sizeOfDir', [p])
+      return sizeOfDirOf(p)
+    }),
     listFiles: vi.fn(async (p: string) => {
       record('listFiles', [p])
-      return typeof over.files === 'function' ? over.files(p) : over.files ?? []
+      return typeof over.files === 'function' ? over.files(p) : (over.files ?? [])
     }),
     listDirs: vi.fn(async (p: string) => {
       record('listDirs', [p])
@@ -361,7 +410,7 @@ export function createFakeFs(over: FakeFsOptions = {}): FakeFs {
     statFile: vi.fn(async (p: string) => {
       record('statFile', [p])
       if (over.statFile !== undefined) return await over.statFile(p)
-      const size = typeof over.fileSize === 'function' ? over.fileSize(p) : over.fileSize ?? 0
+      const size = typeof over.fileSize === 'function' ? over.fileSize(p) : (over.fileSize ?? 0)
       return { size }
     }),
     removeFile: vi.fn(async (p: string) => {
@@ -397,12 +446,24 @@ export interface FakeDepsOptions extends Omit<FakeHostOptions, 'log' | 'logMetho
   attachments?: AttachmentsPort | undefined
   /** 归一后的可调项；缺省是 `DEFAULT_CONFIG`。用例按值覆盖，不再改进程级现场。 */
   config?: SessionDeleteConfig | undefined
+  /** 检索 worker 面的替身；缺省是一个「池不可用」的拒绝实现（动词照旧回落主线程同步扫描）。 */
+  searchScan?: SearchScanPort | undefined
+}
+
+/** 缺省检索面：池不可用 ⇒ `scanOne` 落主线程同步扫描，测试不必每条都造 worker。 */
+const unavailableSearchScan: SearchScanPort = {
+  scan: async () => {
+    throw new Error('检索 worker 池不可用（测试缺省）')
+  },
+  dispose: () => {},
 }
 
 /** 缺省附件读面：服务不在，读调用直接按"不可用"抛——调用方应退回直接 fs，而不是把读取判成 io。 */
 const unavailableAttachments: AttachmentsPort = {
   available: () => false,
-  readImage: async () => { throw new AttachmentsUnavailableError() },
+  readImage: async () => {
+    throw new AttachmentsUnavailableError()
+  },
   readFileStream: async function* () {
     // 生成器必须有 yield；先给一个空块再抛，读调用方（`available()` 为假时不会走到这里）会看到不可用。
     yield new Uint8Array()
@@ -434,7 +495,7 @@ export type FakeDeps = Omit<DeleteDeps, 'fs' | 'host'> & {
  * （`initRowIds` 快照），此后世界只被**写操作**改变（`rename` 真搬、`removeDir` 真删）——漂移于是可观察。
  * `over.fs.dirs` 仍是"要测漂移自己翻一格"的入口（它声明 `listDirs` 的基础读数），`over.fs.seedDirs`
  * 则是显式声明初值世界（含刻意漂移，优先于缺省行派生）。`manifest` 露出来只给 raw 断言，动词与路由只认
- * `ledger`（真相读 `list()` 先对账，pure 读面（`/orphans` / `/detail`）走 `raw()` 不对账，见 `src/trash/ledger.ts`）。
+ * `ledger`（真相读 `list()` 先对账，pure 读面（`/orphans` / `/detail`）走 `raw()` 不对账，见 `src/server/services/trash/ledger.ts`）。
  */
 export function createFakeDeps(over: FakeDepsOptions = {}): {
   deps: FakeDeps
@@ -452,10 +513,18 @@ export function createFakeDeps(over: FakeDepsOptions = {}): {
   const initRowIds = seed.map((entry) => entry.id)
   const manifest: ManifestPort = {
     list: () => rows.list(),
-    add: async (entry) => { await rows.add(entry) },
-    addMany: async (entries) => { await rows.addMany(entries) },
-    remove: async (id) => { await rows.remove(id) },
-    removeMany: async (ids) => { await rows.removeMany(ids) },
+    add: async (entry) => {
+      await rows.add(entry)
+    },
+    addMany: async (entries) => {
+      await rows.addMany(entries)
+    },
+    remove: async (id) => {
+      await rows.remove(id)
+    },
+    removeMany: async (ids) => {
+      await rows.removeMany(ids)
+    },
     beginBatch: () => rows.beginBatch(),
   }
   const home = over.home ?? '/h'
@@ -485,6 +554,7 @@ export function createFakeDeps(over: FakeDepsOptions = {}): {
       config: over.config ?? DEFAULT_CONFIG,
       attachments: over.attachments ?? unavailableAttachments,
       now: typeof now === 'function' ? now : () => now ?? 0,
+      searchScan: over.searchScan ?? unavailableSearchScan,
     },
     host,
     fs,

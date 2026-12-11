@@ -5,7 +5,7 @@
 import { createElement, type ReactElement } from 'react'
 import { act, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { ClientContextLike } from '../../src/client/core/context.js'
+import type { ClientContextLike } from '../../src/client/lib/context.js'
 import {
   ClientSceneProvider,
   createClientScene,
@@ -13,27 +13,15 @@ import {
   installClientScene,
   type ClientScene,
 } from '../../src/client/scene.js'
-import type { TrashEntryLike } from '../../src/client/core/remote.js'
-import {
-  publishUndoBatchNotice,
-  useUndoNotice,
-} from '../../src/client/state/undo-notices.js'
+import type { TrashEntryLike } from '../../src/client/api/remote.js'
+import { trashRow } from './support/fixtures.js'
+import { publishUndoBatchNotice, useUndoNotice } from '../../src/client/state/undo-notices.js'
 import { useTrashRevision } from '../../src/client/state/trash-store.js'
 import { useSelection } from '../../src/client/state/batch-selection-store.js'
 import { useDeleteActionRequest } from '../../src/client/state/delete-action.js'
 import { useVisibleSelectableRows } from '../../src/client/state/host-rows.js'
 
-const ROW: TrashEntryLike = {
-  id: 'a',
-  sessionId: 'session-a',
-  projectDir: '--p--',
-  workspaceId: 'ws',
-  wasArchived: false,
-  deletedAt: 1,
-  sizeBytes: 10,
-  releaseBytes: 10,
-  title: '条目',
-}
+const ROW: TrashEntryLike = trashRow({ title: '条目' })
 
 /** 一条探测贡献：把四类现场里「组件能读到的那几格」摊成一行文本。 */
 function Probe(): ReactElement {
@@ -57,14 +45,15 @@ const probeText = (): string => screen.getByTestId('probe').textContent
 /** 一段假 ctx：只给 `main-view` 要的 `uiWorkspace` 服务与 `get`。 */
 function ctxWithMainView(current: string, clearMain: () => void): ClientContextLike {
   return {
-    get: (name: string) => name === 'uiWorkspace'
-      ? {
-        selection: { getSnapshot: () => ({ sessionId: current }) },
-        sessions: { list: { getSnapshot: () => ({ byId: { [current]: {} } }) } },
-        clearMain,
-        openSession: () => undefined,
-      }
-      : undefined,
+    get: (name: string) =>
+      name === 'uiWorkspace'
+        ? {
+            selection: { getSnapshot: () => ({ sessionId: current }) },
+            sessions: { list: { getSnapshot: () => ({ byId: { [current]: {} } }) } },
+            clearMain,
+            openSession: () => undefined,
+          }
+        : undefined,
   } as unknown as ClientContextLike
 }
 
@@ -75,9 +64,19 @@ describe('场景实例 · 互不共享', () => {
     a.snapshot.reloadSucceeded([ROW])
     a.snapshot.noteSelection('a')
     a.snapshot.writeDetail('a', {
-      entryId: 'a', cwd: '', createdAt: 0, lastActivity: 0, logTitle: '', models: [],
-      turnCount: 0, userMessageCount: 0, assistantMessageCount: 0, toolCallCount: 0,
-      injectedCount: 0, blocks: [], olderCursor: null,
+      entryId: 'a',
+      cwd: '',
+      createdAt: 0,
+      lastActivity: 0,
+      logTitle: '',
+      models: [],
+      turnCount: 0,
+      userMessageCount: 0,
+      assistantMessageCount: 0,
+      toolCallCount: 0,
+      injectedCount: 0,
+      blocks: [],
+      olderCursor: null,
     })
 
     expect(a.snapshot.read()?.selectedId).toBe('a')
@@ -129,13 +128,7 @@ describe('场景实例 · 互不共享', () => {
 describe('场景实例 · Provider 下发', () => {
   it('Provider 里的组件读到的是传入的那一份（含修订/撤销/选中/请求/行登记）', () => {
     const scene = createClientScene()
-    render(
-      createElement(
-        ClientSceneProvider,
-        { scene },
-        createElement(Probe),
-      ),
-    )
+    render(createElement(ClientSceneProvider, { scene }, createElement(Probe)))
     expect(probeText()).toBe('rev:0|notice:-|selecting:no|delete:-|rows:0')
 
     act(() => {
@@ -148,7 +141,9 @@ describe('场景实例 · Provider 下发', () => {
     expect(probeText()).toBe('rev:1|notice:e1|selecting:yes|delete:session-a|rows:1')
 
     // 默认场景（自由函数）里的公告不进这棵 Provider 树。
-    act(() => { publishUndoBatchNotice({ entryIds: ['default-only'], n: 9 }) })
+    act(() => {
+      publishUndoBatchNotice({ entryIds: ['default-only'], n: 9 })
+    })
     expect(probeText()).toBe('rev:1|notice:e1|selecting:yes|delete:session-a|rows:1')
   })
 
@@ -160,10 +155,14 @@ describe('场景实例 · Provider 下发', () => {
     render(createElement(Probe))
     expect(probeText()).toBe('rev:0|notice:-|selecting:no|delete:-|rows:0')
 
-    act(() => { publishUndoBatchNotice({ entryIds: ['e1', 'e2'], n: 2 }) })
+    act(() => {
+      publishUndoBatchNotice({ entryIds: ['e1', 'e2'], n: 2 })
+    })
     expect(probeText()).toContain('notice:batch:e1,e2')
 
-    act(() => { getDefaultClientScene().reset() })
+    act(() => {
+      getDefaultClientScene().reset()
+    })
     expect(probeText()).toBe('rev:0|notice:-|selecting:no|delete:-|rows:0')
     // 默认场景被清，私有场景原样。
     expect(privateScene.snapshot.read()?.rows).toHaveLength(1)
@@ -211,7 +210,9 @@ describe('场景安装 · 注册面', () => {
 
   it('`replace` 换新：采纳候选、旧现场原样留着，返回的就是候选那一份', () => {
     const before = getDefaultClientScene()
-    act(() => { publishUndoBatchNotice({ entryIds: ['old'], n: 1 }) })
+    act(() => {
+      publishUndoBatchNotice({ entryIds: ['old'], n: 1 })
+    })
     const candidate = createClientScene()
 
     const installed = installClientScene(candidate, { replace: true })
@@ -228,7 +229,28 @@ describe('场景安装 · 注册面', () => {
     render(createElement(ClientSceneProvider, { scene: installed }, createElement(Probe)))
     expect(probeText()).toBe('rev:0|notice:-|selecting:no|delete:-|rows:0')
 
-    act(() => { publishUndoBatchNotice({ entryIds: ['same-account'], n: 1 }) })
+    act(() => {
+      publishUndoBatchNotice({ entryIds: ['same-account'], n: 1 })
+    })
     expect(probeText()).toContain('notice:batch:same-account')
+  })
+})
+
+/**
+ * 进程场景只认安装的那一份（ADR-0067）：未安装时读取直接响亮失败，不懒建第二份账。
+ * `vi.resetModules()` 绕开 `support/setup.ts` 每例装入的场景，拿到一枚真正未安装的模块实例。
+ */
+describe('进程场景 · 未安装', () => {
+  it('`getDefaultClientScene` 抛错，不静默造第二份账', async () => {
+    vi.resetModules()
+    const { getDefaultClientScene: readScene } = await import('../../src/client/scene.js')
+    expect(() => readScene()).toThrow(/尚未安装/)
+  })
+
+  it('未安装时省略候选的安装现造一份，随后读取就是那一份', async () => {
+    vi.resetModules()
+    const { getDefaultClientScene: readScene, installClientScene: install } = await import('../../src/client/scene.js')
+    const installed = install()
+    expect(installed).toBe(readScene())
   })
 })

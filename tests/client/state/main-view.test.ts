@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { ClientContextLike } from '../../../src/client/core/context.js'
-import { afterDelete, afterRestore, bindMainView, forgetMainView, resetMainView } from '../../../src/client/state/main-view.js'
+import type { ClientContextLike } from '../../../src/client/lib/context.js'
+import {
+  afterDelete,
+  afterRestore,
+  bindMainView,
+  forgetMainView,
+  resetMainView,
+} from '../../../src/client/state/main-view.js'
 
 /** 只给 `get('uiWorkspace')` 的窄 ctx（`slots` 在这一层用不到）。 */
 function ctxWith(ui: unknown): ClientContextLike {
@@ -10,12 +16,14 @@ function ctxWith(ui: unknown): ClientContextLike {
   }
 }
 
-function uiWith(over: {
-  sessionId?: string
-  byId?: Record<string, unknown>
-  clearMain?: () => void
-  openSession?: (id: string) => void
-} = {}) {
+function uiWith(
+  over: {
+    sessionId?: string
+    byId?: Record<string, unknown>
+    clearMain?: () => void
+    openSession?: (id: string) => void
+  } = {},
+) {
   return {
     selection: { getSnapshot: () => ({ ...(over.sessionId === undefined ? {} : { sessionId: over.sessionId }) }) },
     sessions: { list: { getSnapshot: () => ({ byId: over.byId ?? {} }), subscribe: () => () => {} } },
@@ -31,13 +39,16 @@ function listStore(getById: () => Record<string, unknown>) {
     getSnapshot: () => ({ byId: getById() }),
     subscribe: (listener: () => void) => {
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
-    notify: () => { for (const listener of [...listeners]) listener() },
+    notify: () => {
+      for (const listener of [...listeners]) listener()
+    },
     listenerCount: () => listeners.size,
   }
 }
-
 
 describe('删除/恢复时主视图的收尾', () => {
   it('afterDelete 关掉当前会话并记住它；afterRestore 重开它', () => {
@@ -76,12 +87,16 @@ describe('删除/恢复时主视图的收尾', () => {
       let byId: Record<string, unknown> = {}
       const list = listStore(() => byId)
       const openSession = vi.fn()
-      bindMainView(ctxWith({
-        selection: { getSnapshot: () => selected },
-        sessions: { list },
-        clearMain: () => { selected = {} },
-        openSession,
-      }))
+      bindMainView(
+        ctxWith({
+          selection: { getSnapshot: () => selected },
+          sessions: { list },
+          clearMain: () => {
+            selected = {}
+          },
+          openSession,
+        }),
+      )
       afterDelete(['session-a'])
       selected = { sessionId: 'session-b' }
       afterDelete(['session-b'])
@@ -104,12 +119,16 @@ describe('删除/恢复时主视图的收尾', () => {
       let byId: Record<string, unknown> = {}
       const list = listStore(() => byId)
       const openSession = vi.fn()
-      bindMainView(ctxWith({
-        selection: { getSnapshot: () => selected },
-        sessions: { list },
-        clearMain: () => { selected = {} },
-        openSession,
-      }))
+      bindMainView(
+        ctxWith({
+          selection: { getSnapshot: () => selected },
+          sessions: { list },
+          clearMain: () => {
+            selected = {}
+          },
+          openSession,
+        }),
+      )
       afterDelete(['session-a'])
       afterRestore(['session-a'])
       afterDelete(['session-b'])
@@ -128,12 +147,16 @@ describe('删除/恢复时主视图的收尾', () => {
       let byId: Record<string, unknown> = {}
       const list = listStore(() => byId)
       const openSession = vi.fn()
-      bindMainView(ctxWith({
-        selection: { getSnapshot: () => selected },
-        sessions: { list },
-        clearMain: () => { selected = {} },
-        openSession,
-      }))
+      bindMainView(
+        ctxWith({
+          selection: { getSnapshot: () => selected },
+          sessions: { list },
+          clearMain: () => {
+            selected = {}
+          },
+          openSession,
+        }),
+      )
       afterDelete(['session-a'])
       afterRestore(['session-a'])
       afterRestore(['session-c'])
@@ -152,12 +175,16 @@ describe('删除/恢复时主视图的收尾', () => {
       let byId: Record<string, unknown> = {}
       const list = listStore(() => byId)
       const openSession = vi.fn()
-      bindMainView(ctxWith({
-        selection: { getSnapshot: () => selected },
-        sessions: { list },
-        clearMain: () => { selected = {} },
-        openSession,
-      }))
+      bindMainView(
+        ctxWith({
+          selection: { getSnapshot: () => selected },
+          sessions: { list },
+          clearMain: () => {
+            selected = {}
+          },
+          openSession,
+        }),
+      )
       afterDelete(['session-a'])
       afterRestore(['session-a'])
       afterDelete([])
@@ -176,12 +203,16 @@ describe('删除/恢复时主视图的收尾', () => {
       let selected: { sessionId?: string } = { sessionId: 'session-a' }
       let byId: Record<string, unknown> = {}
       const list = listStore(() => byId)
-      bindMainView(ctxWith({
-        selection: { getSnapshot: () => selected },
-        sessions: { list },
-        clearMain: () => { selected = {} },
-        openSession,
-      }))
+      bindMainView(
+        ctxWith({
+          selection: { getSnapshot: () => selected },
+          sessions: { list },
+          clearMain: () => {
+            selected = {}
+          },
+          openSession,
+        }),
+      )
       afterDelete(['session-a'])
       afterRestore(['session-a'])
       vi.advanceTimersByTime(50)
@@ -197,12 +228,16 @@ describe('删除/恢复时主视图的收尾', () => {
   it('等摘要期间用户选了别的会话 ⇒ 不抢焦点', () => {
     const openSession = vi.fn()
     let selected: { sessionId?: string } = { sessionId: 'session-a' }
-    bindMainView(ctxWith({
-      selection: { getSnapshot: () => selected },
-      sessions: { list: { getSnapshot: () => ({ byId: { 'session-a': {} } }) } },
-      clearMain: () => { selected = {} },
-      openSession,
-    }))
+    bindMainView(
+      ctxWith({
+        selection: { getSnapshot: () => selected },
+        sessions: { list: { getSnapshot: () => ({ byId: { 'session-a': {} } }) } },
+        clearMain: () => {
+          selected = {}
+        },
+        openSession,
+      }),
+    )
     afterDelete(['session-a'])
     selected = { sessionId: 'session-b' }
     afterRestore(['session-a'])
@@ -225,12 +260,16 @@ describe('删除/恢复时主视图的收尾', () => {
       let byId: Record<string, unknown> = {}
       const list = listStore(() => byId)
       const openSession = vi.fn()
-      bindMainView(ctxWith({
-        selection: { getSnapshot: () => selected },
-        sessions: { list },
-        clearMain: () => { selected = {} },
-        openSession,
-      }))
+      bindMainView(
+        ctxWith({
+          selection: { getSnapshot: () => selected },
+          sessions: { list },
+          clearMain: () => {
+            selected = {}
+          },
+          openSession,
+        }),
+      )
       afterDelete(['session-a'])
       afterRestore(['session-a'])
       forgetMainView(['session-b'])
@@ -257,12 +296,14 @@ describe('删除/恢复时主视图的收尾', () => {
     try {
       let byId: Record<string, unknown> = {}
       const stale = vi.fn()
-      bindMainView(ctxWith({
-        selection: { getSnapshot: () => ({ sessionId: 'session-a' }) },
-        sessions: { list: { getSnapshot: () => ({ byId }) } },
-        clearMain: () => {},
-        openSession: stale,
-      }))
+      bindMainView(
+        ctxWith({
+          selection: { getSnapshot: () => ({ sessionId: 'session-a' }) },
+          sessions: { list: { getSnapshot: () => ({ byId }) } },
+          clearMain: () => {},
+          openSession: stale,
+        }),
+      )
       afterDelete(['session-a'])
       afterRestore(['session-a'])
       resetMainView()
@@ -283,10 +324,7 @@ describe('删除/恢复时主视图的收尾', () => {
     afterDelete(['session-a'])
     expect(openSession).not.toHaveBeenCalled()
 
-    for (const broken of [
-      undefined,
-      { selection: { getSnapshot: () => ({ sessionId: 'session-a' }) } },
-    ]) {
+    for (const broken of [undefined, { selection: { getSnapshot: () => ({ sessionId: 'session-a' }) } }]) {
       bindMainView(ctxWith(broken))
       expect(() => afterDelete(['session-a'])).not.toThrow()
       expect(() => afterRestore(['session-a'])).not.toThrow()
@@ -300,7 +338,9 @@ describe('删除/恢复时主视图的收尾', () => {
     // `get` 自己抛错：必须直接绑这份 ctx。经 `ctxWith` 包一层的话抛的是服务*值*，会被形状判据先挡下，进不了 catch。
     bindMainView({
       slots: {} as never,
-      get: () => { throw new Error('service boom') },
+      get: () => {
+        throw new Error('service boom')
+      },
     })
     expect(() => afterDelete(['session-a'])).not.toThrow()
     expect(() => afterRestore(['session-a'])).not.toThrow()
@@ -309,22 +349,34 @@ describe('删除/恢复时主视图的收尾', () => {
 
   it('宿主服务抛错也不外溢：clearMain 抛 ⇒ 不记重开；openSession 抛 ⇒ 不外溢', () => {
     const openSession = vi.fn()
-    bindMainView(ctxWith(uiWith({
-      sessionId: 'session-a',
-      byId: { 'session-a': {} },
-      clearMain: () => { throw new Error('clear boom') },
-      openSession,
-    })))
+    bindMainView(
+      ctxWith(
+        uiWith({
+          sessionId: 'session-a',
+          byId: { 'session-a': {} },
+          clearMain: () => {
+            throw new Error('clear boom')
+          },
+          openSession,
+        }),
+      ),
+    )
     expect(() => afterDelete(['session-a'])).not.toThrow()
     // 没关成就不算"我们关掉的"：恢复不重开。
     afterRestore(['session-a'])
     expect(openSession).not.toHaveBeenCalled()
 
-    bindMainView(ctxWith(uiWith({
-      sessionId: 'session-a',
-      byId: { 'session-a': {} },
-      openSession: () => { throw new Error('open boom') },
-    })))
+    bindMainView(
+      ctxWith(
+        uiWith({
+          sessionId: 'session-a',
+          byId: { 'session-a': {} },
+          openSession: () => {
+            throw new Error('open boom')
+          },
+        }),
+      ),
+    )
     afterDelete(['session-a'])
     expect(() => afterRestore(['session-a'])).not.toThrow()
   })
@@ -335,12 +387,14 @@ describe('删除/恢复时主视图的收尾', () => {
       let byId: Record<string, unknown> = {}
       const list = listStore(() => byId)
       const openSession = vi.fn()
-      bindMainView(ctxWith({
-        selection: { getSnapshot: () => ({ sessionId: 'session-a' }) },
-        sessions: { list },
-        clearMain: () => {},
-        openSession,
-      }))
+      bindMainView(
+        ctxWith({
+          selection: { getSnapshot: () => ({ sessionId: 'session-a' }) },
+          sessions: { list },
+          clearMain: () => {},
+          openSession,
+        }),
+      )
       afterDelete(['session-a'])
       afterRestore(['session-a'])
       expect(list.listenerCount()).toBe(1)
@@ -356,12 +410,21 @@ describe('删除/恢复时主视图的收尾', () => {
 
   it('store.subscribe 抛错 ⇒ 这次等待作废，但不把恢复收尾染红', () => {
     const openSession = vi.fn()
-    bindMainView(ctxWith({
-      selection: { getSnapshot: () => ({ sessionId: 'session-a' }) },
-      sessions: { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => { throw new Error('store gone') } } },
-      clearMain: () => {},
-      openSession,
-    }))
+    bindMainView(
+      ctxWith({
+        selection: { getSnapshot: () => ({ sessionId: 'session-a' }) },
+        sessions: {
+          list: {
+            getSnapshot: () => ({ byId: {} }),
+            subscribe: () => {
+              throw new Error('store gone')
+            },
+          },
+        },
+        clearMain: () => {},
+        openSession,
+      }),
+    )
     afterDelete(['session-a'])
     expect(() => afterRestore(['session-a'])).not.toThrow()
     expect(openSession).not.toHaveBeenCalled()
@@ -370,20 +433,24 @@ describe('删除/恢复时主视图的收尾', () => {
   it('退订抛错同样不染红：取消等待与重置都安静收场', () => {
     const listeners = new Set<() => void>()
     const openSession = vi.fn()
-    bindMainView(ctxWith({
-      selection: { getSnapshot: () => ({ sessionId: 'session-a' }) },
-      sessions: {
-        list: {
-          getSnapshot: () => ({ byId: {} }),
-          subscribe: (listener: () => void) => {
-            listeners.add(listener)
-            return () => { throw new Error('store gone') }
+    bindMainView(
+      ctxWith({
+        selection: { getSnapshot: () => ({ sessionId: 'session-a' }) },
+        sessions: {
+          list: {
+            getSnapshot: () => ({ byId: {} }),
+            subscribe: (listener: () => void) => {
+              listeners.add(listener)
+              return () => {
+                throw new Error('store gone')
+              }
+            },
           },
         },
-      },
-      clearMain: () => {},
-      openSession,
-    }))
+        clearMain: () => {},
+        openSession,
+      }),
+    )
     afterDelete(['session-a'])
     afterRestore(['session-a'])
     expect(listeners.size).toBe(1)
@@ -397,12 +464,14 @@ describe('删除/恢复时主视图的收尾', () => {
     try {
       let byId: Record<string, unknown> = {}
       const openSession = vi.fn()
-      bindMainView(ctxWith({
-        selection: { getSnapshot: () => ({ sessionId: 'session-a' }) },
-        sessions: { list: { getSnapshot: () => ({ byId }) } },
-        clearMain: () => {},
-        openSession,
-      }))
+      bindMainView(
+        ctxWith({
+          selection: { getSnapshot: () => ({ sessionId: 'session-a' }) },
+          sessions: { list: { getSnapshot: () => ({ byId }) } },
+          clearMain: () => {},
+          openSession,
+        }),
+      )
       afterDelete(['session-a'])
       afterRestore(['session-a'])
       byId = { 'session-a': {} }

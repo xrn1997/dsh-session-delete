@@ -1,6 +1,6 @@
 # 编译器档位一次开齐，lint 门与发版门收成同一条 gates
 
-Status: accepted
+Status: superseded by 0103
 
 本仓此前只有 `strict`、`isolatedModules`、`verbatimModuleSyntax` 与未用变量检查，没有任何 ESLint；CI 与发版各自手写了一份步骤清单（typecheck / test / build）。这留下两个洞：`tsc` 看不见显式 `any`，而两份手写清单必然漂移——漂移的结果是发版门比检查门更宽。
 

@@ -1,0 +1,168 @@
+/**
+ * Playwright 浏览器台架的内存假远端：只实现 `TrashPanel` 用到的那一窄面。
+ * 与 `tests/client/support/fake-remote.ts` 同一套落地面（成功 / 失败都是数据），但不依赖 vitest。
+ */
+import type { ArchiveDetailLike, SessionDeleteRemote, TrashDetailLike } from '../../src/client/api/remote.js'
+import type { ApplyAction } from '../../src/shared/routes.js'
+import type {
+  ApplyOutcome,
+  ArchiveRowWire,
+  AttachmentCleanupWire,
+  TrashEntryWire,
+  TrashRowWire,
+} from '../../src/shared/wire.js'
+
+const PROJECT_DIR = 'D-demo-workspace'
+
+const entryOf = (entryId: string, title: string): TrashEntryWire => ({
+  id: entryId,
+  sessionId: `session-${entryId}`,
+  projectDir: PROJECT_DIR,
+  workspaceId: 'ws-playwright',
+  wasArchived: false,
+  deletedAt: Date.now() - 60_000,
+  title,
+  sizeBytes: 2048,
+})
+
+const rowOf = (entryId: string, title: string): TrashRowWire => ({
+  ...entryOf(entryId, title),
+  groupBytes: 2048,
+})
+
+const archiveRowOf = (sessionId: string, title: string): ArchiveRowWire => ({
+  sessionId,
+  projectDir: PROJECT_DIR,
+  title,
+  updatedAt: Date.now() - 120_000,
+  updatedAtSource: 'prompt',
+  sizeBytes: 4096,
+  subagent: false,
+})
+
+const detailOf = (entryId: string): TrashDetailLike => {
+  const createdAt = Date.now() - 86_400_000
+  return {
+    entryId,
+    cwd: '/work/project',
+    createdAt,
+    lastActivity: createdAt + 3_600_000,
+    logTitle: '',
+    models: ['deepseek-v4'],
+    turnCount: 1,
+    userMessageCount: 1,
+    assistantMessageCount: 1,
+    toolCallCount: 0,
+    injectedCount: 0,
+    blocks: [
+      {
+        kind: 'user',
+        id: 'block-user',
+        time: createdAt + 1_000,
+        text: '帮我看一下这个会话，为什么清单里一直没有标题？',
+        truncated: false,
+        attachments: [],
+      },
+      {
+        kind: 'assistant',
+        id: 'block-assistant',
+        time: createdAt + 2_000,
+        text: '这是一条冷会话：宿主投影缓存里还没有当前代的记录。到「维护 → 投影缓存」手动补暖后，标题就会回填。',
+        truncated: false,
+        attachments: [],
+      },
+    ],
+    olderCursor: null,
+  }
+}
+
+const archiveDetailOf = (sessionId: string): ArchiveDetailLike => ({
+  sessionId,
+  archived: true,
+  cwd: '/work/project',
+  createdAt: Date.now() - 86_400_000,
+  lastActivity: Date.now() - 3_600_000,
+  logTitle: '',
+  models: [],
+  turnCount: 0,
+  userMessageCount: 0,
+  assistantMessageCount: 0,
+  toolCallCount: 0,
+  injectedCount: 0,
+  blocks: [],
+  olderCursor: null,
+})
+
+const zeroCleanup: AttachmentCleanupWire = { removed: 0, freedBytes: 0, failed: 0 }
+
+let trash: TrashRowWire[] = [rowOf('entry-a', '会话甲'), rowOf('entry-b', '会话乙')]
+let archive: ArchiveRowWire[] = [archiveRowOf('archive-a', '归档甲')]
+
+const ok = <T>(value: T): { ok: true; value: T } => ({ ok: true, value })
+
+function applyOutcome(action: ApplyAction, id: string): ApplyOutcome {
+  if (action === 'restore') return { id, action, ok: true, value: entryOf(id, `会话 ${id}`) }
+  if (action === 'purge') return { id, action, ok: true, value: { removed: 1, freedBytes: 2048 } }
+  if (action === 'unarchive') return { id, action, ok: true, value: 1 }
+  if (action === 'delete') return { id, action, ok: true, value: entryOf(`entry-${id}`, `会话 ${id}`) }
+  if (action === 'orphan-clean') return { id, action, ok: true, value: { removed: 0, freedBytes: 0 } }
+  return { id, action, ok: true, value: 0 }
+}
+
+export const fakeRemote: SessionDeleteRemote = {
+  ping: async () => ok('pong'),
+  list: async () => ok(trash),
+  releasePreview: async (ids) => ok({ groups: ids.map((id) => ({ id, bytes: 2048 })) }),
+  config: async () =>
+    ok({ orphanPreviewLimit: 200, maxAttachmentBytes: 10 * 1024 * 1024, maxJsonRefBytes: 1024 * 1024 }),
+  saveConfig: async (config) => ok(config),
+  scanOrphans: async () => ok({ roots: [], totalSessions: 0, totalBytes: 0, missingParents: 0, groups: [] }),
+  scanAttachmentOrphans: async () => ok({ count: 0, totalBytes: 0, items: [] }),
+  cleanAttachmentOrphans: async () => ok(zeroCleanup),
+  scanProjectionCacheOrphans: async () => ok({ count: 0 }),
+  cleanProjectionCacheOrphans: async () => ok({ removed: 0, failed: 0 }),
+  detail: async (entryId) => ok(detailOf(entryId)),
+  archiveList: async () =>
+    ok({
+      available: true,
+      rows: archive,
+      totalBytes: archive.reduce((sum, row) => sum + (row.sizeBytes ?? 0), 0),
+      missingSizeCount: 0,
+    }),
+  archiveDetail: async (sessionId) => ok(archiveDetailOf(sessionId)),
+  filterPreview: async () =>
+    ok({
+      available: true,
+      sessionIds: [],
+      totalSessions: 0,
+      totalBytes: 0,
+      missingSizeCount: 0,
+      archivedCount: 0,
+      unownedCount: 0,
+      subagentCount: 0,
+      groups: [],
+      preview: [],
+    }),
+  rowTitles: async () => ok({ available: false }),
+  warmProjectionCache: async () => ok({ available: true, filled: 0, failed: 0 }),
+  search: async () => ok({ titleHits: [], bodyHits: [], cursor: null, scanned: 0, total: 0, skipped: [] }),
+  searchPreview: async () => ({
+    ok: false,
+    failure: { code: 'sessiondelete/io', message: '台架不提供检索预览' },
+  }),
+  applyOutcomes: async (action, ids) => {
+    if (action === 'restore' || action === 'purge') {
+      trash = trash.filter((row) => !ids.includes(row.id))
+    }
+    if (action === 'unarchive') {
+      archive = archive.filter((row) => !ids.includes(row.sessionId))
+    }
+    return ok(ids.map((id) => applyOutcome(action, id)))
+  },
+  emptyTrash: async () => {
+    const removed = trash.length
+    trash = []
+    return ok({ removed, freedBytes: removed * 2048, attachments: zeroCleanup })
+  },
+  progress: async () => ok({ status: 'idle' }),
+}

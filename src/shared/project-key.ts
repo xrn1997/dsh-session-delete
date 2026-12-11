@@ -29,8 +29,5 @@ export function escapeProjectKey(cwd: string): string {
 
 /** 项目目录名 → 可读文本（只还原 `~XXXX`，分隔符折叠的那一段不还原）。 */
 export function unescapeProjectKey(encoded: string): string {
-  return encoded.replace(
-    /~([0-9A-F]{4})/g,
-    (_whole, hex: string) => String.fromCharCode(parseInt(hex, 16)),
-  )
+  return encoded.replace(/~([0-9A-F]{4})/g, (_whole, hex: string) => String.fromCharCode(parseInt(hex, 16)))
 }

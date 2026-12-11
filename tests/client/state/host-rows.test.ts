@@ -9,6 +9,7 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { createElement, Fragment, type ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fakeHostRow, type FakeHostRow } from '../support/dom-rows.js'
 import {
   getVisibleSelectableRowsSnapshot,
   readVisibleSelectableRows,
@@ -21,7 +22,7 @@ import {
   areAllVisibleRowsSelected,
   selectAllVisible,
   useSelectionRowClickGuard,
-} from '../../../src/client/batch/batch-pick.js'
+} from '../../../src/client/features/batch/batch-pick.js'
 import {
   enterSelection,
   exitSelection,
@@ -30,7 +31,6 @@ import {
   isSelecting,
   togglePick,
 } from '../../../src/client/state/batch-selection-store.js'
-
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -61,21 +61,7 @@ function titleOf(container: HTMLElement, sessionId: string): Element {
 }
 
 /** 真宿主会话行替身：行自己的 onClick 模拟"切会话"（document 行，不走 React）。 */
-function fakeRow(sessionId: string, titleText = 'A'): {
-  row: HTMLDivElement
-  title: HTMLSpanElement
-  opened: () => number
-} {
-  const row = document.createElement('div')
-  row.setAttribute('data-row-key', `session:${sessionId}`)
-  const title = document.createElement('span')
-  title.textContent = titleText
-  row.appendChild(title)
-  document.body.appendChild(row)
-  let count = 0
-  row.addEventListener('click', () => { count += 1 })
-  return { row, title, opened: () => count }
-}
+const fakeRow = (sessionId: string, titleText = 'A'): FakeHostRow => fakeHostRow(sessionId, titleText)
 
 const ids = (): string[] => getPicks().map((item) => item.sessionId)
 
@@ -197,8 +183,7 @@ describe('selectAllVisible', () => {
 
 describe('areAllVisibleRowsSelected', () => {
   // 渲染侧配快照；这里用 fresh 读把四态语义测穿。
-  const allVisibleSelected = (): boolean =>
-    areAllVisibleRowsSelected(readVisibleSelectableRows(), getSelection().picks)
+  const allVisibleSelected = (): boolean => areAllVisibleRowsSelected(readVisibleSelectableRows(), getSelection().picks)
 
   it('四态：0 条 → false；可见行全选 → true；漏一条 → false；没有可见行且名单非空 → true', () => {
     registerHostRowInfo('a', { title: 'A', live: false })
@@ -286,7 +271,9 @@ describe('useSelectionRowClickGuard', () => {
     const action = document.createElement('button')
     row.appendChild(action)
     let actionClicks = 0
-    action.addEventListener('click', () => { actionClicks += 1 })
+    action.addEventListener('click', () => {
+      actionClicks += 1
+    })
     fireEvent.click(action)
     expect(actionClicks).toBe(1)
     expect(getPicks()).toEqual([])

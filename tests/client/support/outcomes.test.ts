@@ -1,13 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import {
-  countOutcomes, deleteOutcomes, failed, ok, outcomes, restoreOutcomes, trashRow, writeFailed, writeOutcome,
+  countOutcomes,
+  deleteOutcomes,
+  failed,
+  ok,
+  outcomes,
+  restoreOutcomes,
+  trashRow,
+  writeFailed,
+  writeOutcome,
 } from './outcomes.js'
 
 describe('测试回执构造器', () => {
   it('ok / failed 产出判别联合的两支', () => {
     expect(ok('count', 'a', 3)).toEqual({ id: 'a', action: 'count', ok: true, value: 3 })
     expect(failed('restore', 'e1', '读不到')).toEqual({
-      id: 'e1', action: 'restore', ok: false,
+      id: 'e1',
+      action: 'restore',
+      ok: false,
       error: { code: 'sessiondelete/io', message: '读不到' },
     })
   })
@@ -41,6 +51,9 @@ describe('测试回执构造器', () => {
 
     const failedWrite = writeFailed('delete', ['a', 'b'], '通道断了')
     expect(failedWrite.ok).toBe(false)
-    expect([...failedWrite.failures.entries()]).toEqual([['a', '通道断了'], ['b', '通道断了']])
+    expect([...failedWrite.failures.entries()]).toEqual([
+      ['a', '通道断了'],
+      ['b', '通道断了'],
+    ])
   })
 })

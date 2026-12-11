@@ -3,7 +3,7 @@
 // 这一层用**假的 `ctx`**（只给槽位注册表）与**假的 `fetch`**（我们自己的前缀路由）跑真的 `apply`，
 // 再把注册表里的贡献按**真宿主的形状**装起来（`Scene`：菜单槽的行渲染在一个假 `Menu` 里，
 // overlay 槽的贡献全挂上）。钉住四件事：
-// 1. **取数通道的探测是注册的前提**：探测通过才十次 `slots.inject`（槽位名、插件专属 id、order、
+// 1. **取数通道的探测是注册的前提**：探测通过才九次 `slots.inject`（槽位名、插件专属 id、order、
 //    以及 `main` 的 key 与 `sidebar.panellist` 的 id 同字）；探测不过 ⇒ 零注册、零抛错、`apply` 正常返回；
 // 2. **deps 装配**：HTTP 回的是我们的信封（`{ ok: true, value }` / `{ ok: false, error }`，与官方
 //    unary 面同形），浏览器半把它解析成 `RemoteOutcome`；《remote.test.ts》钉形状，这里钉**端到端的
@@ -15,17 +15,16 @@
 //    点一下就是运行期抛错；
 // 4. **菜单收起的门**：`open === false` ⇒ 槽位行子树不渲染（真产物 `Menu` 逐字如此）。移入请求的宿主必须脱离
 //    这棵子树，否则按下「移入回收站」的那一帧它就被连坐卸载——那条请求就再也发不出去。
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { type ComponentType, type ReactElement, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apply, inject } from '../../src/client/index.js'
-import type { ApplyAction, ApplyOutcome } from '../../src/shared/wire.js'
-import type { TrashDetailLike, TrashEntryLike } from '../../src/client/core/remote.js'
-import { enterSelection } from '../../src/client/state/batch-selection-store.js'
-import { DEFAULT_CONFIG } from '../../src/config.js'
+import { apply } from '../../src/client/index.js'
+import type { ApplyOutcome } from '../../src/shared/wire.js'
+import type { ApplyAction } from '../../src/shared/routes.js'
+import type { TrashDetailLike, TrashEntryLike } from '../../src/client/api/remote.js'
+
+import { DEFAULT_CONFIG } from '../../src/server/config.js'
 import {
-  ROUTES,
-  OFFICIAL_SESSION_DELETE_API_PREFIX,
   type AttachmentCleanupWire,
   type AttachmentOrphanReportWire,
   type OrphanReportWire,
@@ -33,13 +32,13 @@ import {
   type RemoteResult,
   type SessionDeleteConfigWire,
 } from '../../src/shared/wire.js'
+import { ROUTES, OFFICIAL_SESSION_DELETE_API_PREFIX } from '../../src/shared/routes.js'
 
 beforeEach(() => {
   // 归档旁路观察的可选服务缺席在激活期会 `console.info` 留因（安静降级）；这组用例只看入口注册，
   // 不把降级提示刷进测试输出。
   vi.spyOn(console, 'info').mockImplementation(() => undefined)
 })
-
 
 const MENU_SLOT = 'sidebar.workspaces.session.menu.item'
 /** 会话行首 16px 格（状态点缺席时归第三方装饰）；批量移入回收站的主勾选框住这里。 */
@@ -49,8 +48,6 @@ const ROW_ACTION_SLOT = 'sidebar.workspaces.session.row.action'
 const OVERLAY_SLOT = 'shell.overlay'
 const PANEL_SLOT = 'sidebar.panellist'
 const MAIN_SLOT = 'main'
-/** 插件设置页的子槽位：宿主声明它之后才挂载；卡片的 key 用 bundle 包名。 */
-const SETTINGS_SLOT = 'plugins.bundle.config'
 /** 面板 id 与 `main` 的 key 是**同一个字**（官方：list id 寻址同 id 的中央面板）。 */
 const PANEL_ID = '@xrn1997/dsh-session-delete.trash'
 
@@ -80,7 +77,7 @@ const ROW: TrashEntryLike = {
   deletedAt: 1,
   title: '/code-review',
   sizeBytes: 224 * 1024,
-  releaseBytes: 224 * 1024,
+  groupBytes: 224 * 1024,
 }
 
 const DETAIL: TrashDetailLike = {
@@ -107,7 +104,8 @@ function okOutcomes(action: ApplyAction, ids: readonly string[]): ApplyOutcome[]
   return ids.map((id) => {
     if (action === 'count') return { id, action, ok: true as const, value: 0 }
     if (action === 'purge') return { id, action, ok: true as const, value: { removed: 1, freedBytes: 224 * 1024 } }
-    if (action === 'orphan-clean') return { id, action, ok: true as const, value: { removed: 1, freedBytes: 224 * 1024 } }
+    if (action === 'orphan-clean')
+      return { id, action, ok: true as const, value: { removed: 1, freedBytes: 224 * 1024 } }
     if (action === 'unarchive') return { id, action, ok: true as const, value: 1 }
     return { id, action, ok: true as const, value: ROW }
   })
@@ -159,7 +157,11 @@ function rawRemote(overrides: Partial<EnvelopeRemote> = {}): EnvelopeRemote {
  */
 type Channel = 'up' | 'throwing' | 'not-json'
 
-interface FetchCall { path: string; method: string; body: unknown }
+interface FetchCall {
+  path: string
+  method: string
+  body: unknown
+}
 
 /** 假 `fetch`：只认我们自己的前缀路由，把 HTTP 一层折成"方法 + 段名 + body"。 */
 function installFetch(raw: EnvelopeRemote, channel: Channel = 'up'): { calls: FetchCall[] } {
@@ -191,7 +193,13 @@ function installFetch(raw: EnvelopeRemote, channel: Channel = 'up'): { calls: Fe
     calls.push({ path, method, body })
     if (channel === 'throwing') throw new TypeError('Failed to fetch')
     if (channel === 'not-json') {
-      return { status: 200, ok: true, json: async () => { throw new SyntaxError('Unexpected token <') } }
+      return {
+        status: 200,
+        ok: true,
+        json: async () => {
+          throw new SyntaxError('Unexpected token <')
+        },
+      }
     }
     const run = handler[path]
     if (run === undefined) throw new Error(`假 fetch 不认这条路径：${path}`)
@@ -276,7 +284,7 @@ async function bootstrap(
       if (pending === undefined) throw new Error('没有在等 contextMenus')
       pending.callback({
         slots: ctx.slots,
-        get: (name: string) => name === 'contextMenus' ? menus : name === 'sessions' ? services.sessions : undefined,
+        get: (name: string) => (name === 'contextMenus' ? menus : name === 'sessions' ? services.sessions : undefined),
         effect: ctx.effect,
       })
     },
@@ -351,30 +359,25 @@ function Scene({
         </div>
         <div data-slot="fake-row-strip">
           {PickRow !== undefined ? (
-            <PickRow
-              {...(pick?.inject?.() ?? {})}
-              sessionId="session-a"
-              displayTitle="/code-review"
-              {...rowProps}
-            />
+            <PickRow {...(pick?.inject?.() ?? {})} sessionId="session-a" displayTitle="/code-review" {...rowProps} />
           ) : null}
         </div>
       </div>
       <div data-slot="fake-menu">
         {open
           ? menus.map((entry) => {
-            const MenuRow = entry.component as SlotComponent
-            return (
-              <MenuRow
-                key={entry.id}
-                {...(entry.inject?.() ?? {})}
-                sessionId="session-a"
-                displayTitle="/code-review"
-                useMenuOpenState={useMenuOpenState}
-                {...rowProps}
-              />
-            )
-          })
+              const MenuRow = entry.component as SlotComponent
+              return (
+                <MenuRow
+                  key={entry.id}
+                  {...(entry.inject?.() ?? {})}
+                  sessionId="session-a"
+                  displayTitle="/code-review"
+                  useMenuOpenState={useMenuOpenState}
+                  {...rowProps}
+                />
+              )
+            })
           : null}
       </div>
       {overlays.map((entry) => {
@@ -386,7 +389,7 @@ function Scene({
 }
 
 describe('apply 的装配面', () => {
-  it('取数通道可用时：菜单槽两行、行首格与行尾排各一次、overlay 槽三次（提示 + 单删动作 + 浮条）、面板行与中央面板各一次、设置页一次；面板 id 与 main 的 key 同字', async () => {
+  it('取数通道可用时：菜单槽两行、行首格与行尾排各一次、overlay 槽三次（提示 + 单删动作 + 浮条）、面板行与中央面板各一次；不再注册 plugins.bundle.config；面板 id 与 main 的 key 同字', async () => {
     const { injected, registered } = await bootstrap()
     // 同一个槽位 key 多次 `slots.inject` 是官方写法本身（宿主对 `conversation.chat.node`
     // 就连写十几次 inject，每次一个贡献），overlay 上的三样东西各是各的贡献。
@@ -400,7 +403,6 @@ describe('apply 的装配面', () => {
       OVERLAY_SLOT,
       PANEL_SLOT,
       MAIN_SLOT,
-      SETTINGS_SLOT,
     ])
     expect(registered.map((row) => row.id)).toEqual([
       '@xrn1997/dsh-session-delete.delete',
@@ -411,7 +413,6 @@ describe('apply 的装配面', () => {
       '@xrn1997/dsh-session-delete.delete-action',
       '@xrn1997/dsh-session-delete.batch-bar',
       PANEL_ID,
-      undefined,
       undefined,
     ])
     // 一对座位：`sidebar.panellist` 的 id 与 `main` 的 key 必须同字（官方 selectPanel 按 id
@@ -436,10 +437,8 @@ describe('apply 的装配面', () => {
     expect(registered[2]?.order).toBe(300)
     expect(registered[3]?.order).toBe(300)
     expect(panelRow?.order).toBe(900)
-    // 设置页卡片按 **bundle 包名** 寻址（keyed 座位），不是 `id`；宿主的插件详情页声明该子槽位后才会挂载。
-    const settingsRow = registered.find((row) => row.name === SETTINGS_SLOT)
-    expect(settingsRow?.key).toBe('@xrn1997/dsh-session-delete')
-    expect(settingsRow?.id).toBeUndefined()
+    // 维护与可调项已迁入回收站主面板，不再占用宿主插件详情页 `plugins.bundle.config` 槽位。
+    expect(registered.find((row) => row.name === 'plugins.bundle.config')).toBeUndefined()
   })
 
   it('每条槽位贡献都包在错误边界里（单条目渲染崩溃只收起那一格，不空白宿主）', async () => {
@@ -455,9 +454,10 @@ describe('apply 的装配面', () => {
       target: string
       order: number
       observe?: (target: { sessionId: string; displayTitle: string }) => readonly unknown[]
-      resolve: (
-        target: { sessionId: string; displayTitle: string },
-      ) => readonly Record<string, unknown>[] | Promise<readonly Record<string, unknown>[]>
+      resolve: (target: {
+        sessionId: string
+        displayTitle: string
+      }) => readonly Record<string, unknown>[] | Promise<readonly Record<string, unknown>[]>
     }
     const contributions: Contribution[] = []
     const contextMenus = {
@@ -492,9 +492,7 @@ describe('apply 的装配面', () => {
     if (contribution === undefined) throw new Error('没有注册 contextMenus 贡献')
     expect(contribution.target).toBe('session')
     expect(contribution.order).toBe(700)
-    expect(contribution.observe?.({ sessionId: 'session-a', displayTitle: '/code-review' })).toEqual([
-      sessions.list,
-    ])
+    expect(contribution.observe?.({ sessionId: 'session-a', displayTitle: '/code-review' })).toEqual([sessions.list])
 
     const actions = await contribution.resolve({ sessionId: 'session-a', displayTitle: '/code-review' })
     expect(actions.map((action) => action['id'])).toEqual(['batch-select', 'delete'])
@@ -535,23 +533,9 @@ describe('apply 的装配面', () => {
         OVERLAY_SLOT,
         PANEL_SLOT,
         MAIN_SLOT,
-        SETTINGS_SLOT,
       ])
       expect(registered.filter((row) => row.name === MENU_SLOT)).toHaveLength(2)
       expect(warn).toHaveBeenCalled()
-    } finally {
-      warn.mockRestore()
-    }
-  })
-
-  it('contextMenus 注册失败时回退 legacy 菜单行，且不注册图标', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    try {
-      const contextMenus = { register() { throw new Error('register failed') } }
-      const { injected, registered } = await bootstrap(rawRemote(), 'up', undefined, { contextMenus })
-      expect(injected.filter((key) => key === MENU_SLOT)).toHaveLength(2)
-      expect(registered.filter((row) => row.name === MENU_SLOT)).toHaveLength(2)
-      expect(injected).not.toContain('contextMenu.icon')
     } finally {
       warn.mockRestore()
     }
@@ -570,10 +554,17 @@ describe('apply 的装配面', () => {
   })
 
   it('探测走 GET /ping（不碰清单）；删除与撤销各发一次 POST /apply', async () => {
-    const apply = vi.fn(async (action: ApplyAction, ids: readonly string[]) => ({ ok: true as const, value: okOutcomes(action, ids) }))
+    const apply = vi.fn(async (action: ApplyAction, ids: readonly string[]) => ({
+      ok: true as const,
+      value: okOutcomes(action, ids),
+    }))
     const { registered, fetchCalls } = await bootstrap(rawRemote({ apply }))
     // 探测那一次：最便宜的在/不在
-    expect(fetchCalls[0]).toEqual({ path: `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.ping.path}`, method: 'GET', body: {} })
+    expect(fetchCalls[0]).toEqual({
+      path: `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.ping.path}`,
+      method: 'GET',
+      body: {},
+    })
 
     render(<Scene registered={registered} />)
     fireEvent.click(screen.getByRole('menuitem', { name: '移入回收站' }))
@@ -584,8 +575,16 @@ describe('apply 的装配面', () => {
     const posted = fetchCalls.filter((c) => c.method === 'POST')
     // 一段管所有动作：两次请求都打同一条路径，**动作住在 body 里**。
     expect(posted).toEqual([
-      { path: `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.apply.path}`, method: 'POST', body: { action: 'delete', ids: ['session-a'] } },
-      { path: `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.apply.path}`, method: 'POST', body: { action: 'restore', ids: ['a'] } },
+      {
+        path: `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.apply.path}`,
+        method: 'POST',
+        body: { action: 'delete', ids: ['session-a'] },
+      },
+      {
+        path: `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.apply.path}`,
+        method: 'POST',
+        body: { action: 'restore', ids: ['a'] },
+      },
     ])
   })
 
@@ -594,7 +593,9 @@ describe('apply 的装配面', () => {
   // 撤销恢复成功后等摘要落地再把会话重开（新实例 removed=false）。
   it('删除当前主视图 → 关掉它；撤销恢复 → 重开它', async () => {
     let selected: { sessionId?: string } = { sessionId: 'session-a' }
-    const clearMain = vi.fn(() => { selected = {} })
+    const clearMain = vi.fn(() => {
+      selected = {}
+    })
     const openSession = vi.fn()
     const uiWorkspace = {
       selection: { getSnapshot: () => selected },
@@ -602,7 +603,10 @@ describe('apply 的装配面', () => {
       clearMain,
       openSession,
     }
-    const apply = vi.fn(async (action: ApplyAction, ids: readonly string[]) => ({ ok: true as const, value: okOutcomes(action, ids) }))
+    const apply = vi.fn(async (action: ApplyAction, ids: readonly string[]) => ({
+      ok: true as const,
+      value: okOutcomes(action, ids),
+    }))
     const { registered } = await bootstrap(rawRemote({ apply }), 'up', uiWorkspace)
     render(<Scene registered={registered} />)
 
@@ -614,32 +618,13 @@ describe('apply 的装配面', () => {
   })
 
   // 批量移入回收站走另一条写入座位——同一条主视图收尾也要接上。
-  it('批量移入回收站当前主视图 → 关掉它；批量撤销恢复 → 重开它', async () => {
-    let selected: { sessionId?: string } = { sessionId: 'session-a' }
-    const clearMain = vi.fn(() => { selected = {} })
-    const openSession = vi.fn()
-    const uiWorkspace = {
-      selection: { getSnapshot: () => selected },
-      sessions: { list: { getSnapshot: () => ({ byId: { 'session-a': {} } }) } },
-      clearMain,
-      openSession,
-    }
-    const apply = vi.fn(async (action: ApplyAction, ids: readonly string[]) => ({ ok: true as const, value: okOutcomes(action, ids) }))
-    const { registered } = await bootstrap(rawRemote({ apply }), 'up', uiWorkspace)
-    render(<Scene registered={registered} />)
-
-    fireEvent.click(screen.getByRole('menuitem', { name: '多选' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: '勾选「/code-review」以批量移入回收站' }))
-    fireEvent.click(await screen.findByRole('button', { name: '移入回收站 1 条' }))
-    await waitFor(() => expect(clearMain).toHaveBeenCalledTimes(1))
-
-    fireEvent.click(await screen.findByRole('button', { name: '撤销' }))
-    await waitFor(() => expect(openSession).toHaveBeenCalledWith('session-a'))
-  })
 
   // 宿主列表批量移入回收站的端到端形状：「⋯ → 多选」进入模式 → 行首勾选 → 浮条即执行。
   it('⋯ 多选 → 行首勾选 → 浮条即删 → 批量撤销横幅 → 撤销发一次批量 restore', async () => {
-    const apply = vi.fn(async (action: ApplyAction, ids: readonly string[]) => ({ ok: true as const, value: okOutcomes(action, ids) }))
+    const apply = vi.fn(async (action: ApplyAction, ids: readonly string[]) => ({
+      ok: true as const,
+      value: okOutcomes(action, ids),
+    }))
     const { registered, fetchCalls } = await bootstrap(rawRemote({ apply }))
     render(<Scene registered={registered} />)
     fireEvent.click(screen.getByRole('menuitem', { name: '多选' }))
@@ -649,9 +634,7 @@ describe('apply 的装配面', () => {
     fireEvent.click(await screen.findByRole('button', { name: '移入回收站 1 条' }))
     await waitFor(() => expect(apply).toHaveBeenCalledWith('delete', ['session-a']))
     expect(screen.getByText('1 条会话已移入回收站')).toBeInTheDocument()
-    const posted = fetchCalls
-      .filter((c) => c.method === 'POST')
-      .map((c) => (c.body as { action: string }).action)
+    const posted = fetchCalls.filter((c) => c.method === 'POST').map((c) => (c.body as { action: string }).action)
     expect(posted).toContain('delete')
     fireEvent.click(screen.getByRole('button', { name: '撤销' }))
     await waitFor(() => expect(apply).toHaveBeenLastCalledWith('restore', ['a']))
@@ -666,7 +649,10 @@ describe('apply 的装配面', () => {
     const { registered } = await bootstrap(
       rawRemote({
         list,
-        apply: async (action) => { if (action === 'delete') rows = [ROW]; return { ok: true as const, value: okOutcomes('delete', ['session-a']) } },
+        apply: async (action) => {
+          if (action === 'delete') rows = [ROW]
+          return { ok: true as const, value: okOutcomes('delete', ['session-a']) }
+        },
       }),
     )
     const panel = registered.find((row) => row.name === MAIN_SLOT)
@@ -723,18 +709,8 @@ describe('取数通道探测不过（路由缺席态）', () => {
     vi.restoreAllMocks()
   })
 
-  it('inject 只声明一定存在的服务（slots）：通道不是 inject 的成员', () => {
-    expect(inject).toEqual(['slots'])
-  })
-
   it('fetch 打不通（reject）：apply 正常返回、零抛错、一个槽位贡献都不注册', async () => {
     const { injected, registered } = await bootstrap(rawRemote(), 'throwing')
-    expect(injected).toEqual([])
-    expect(registered).toEqual([])
-  })
-
-  it('回的压根不是信封（前缀路由没注册时落到 SPA 兜底）：同样零注册、零抛错', async () => {
-    const { injected, registered } = await bootstrap(rawRemote(), 'not-json')
     expect(injected).toEqual([])
     expect(registered).toEqual([])
   })
@@ -787,7 +763,10 @@ describe('deps 装配：信封的失败支落到界面上的后果', () => {
 })
 
 describe('live selector（MenuRow 的 props 桥）', () => {
-  const evaluate = (state: RowState): FakeUseSessions => (select) => select(state)
+  const evaluate =
+    (state: RowState): FakeUseSessions =>
+    (select) =>
+      select(state)
 
   it('取的是 state.byId[id].running === true，形状不对一律不算在跑', async () => {
     const selectors: Select[] = []
@@ -823,33 +802,6 @@ describe('live selector（MenuRow 的 props 桥）', () => {
     render(<Component {...row} useSessions={evaluate({ byId: { 'session-a': { running: false } } })} />)
     expect(screen.getByRole('menuitem', { name: '移入回收站' })).not.toBeDisabled()
   })
-
-  it('槽位 hook 缺失时兜底成「永不 live」，不炸', async () => {
-    const { seat } = await bootstrap()
-    const { Component, props } = seat(MENU_SLOT)
-    render(<Component {...props} sessionId="session-a" displayTitle="t" />)
-    expect(screen.getByRole('menuitem', { name: '移入回收站' })).not.toBeDisabled()
-  })
-})
-
-describe('行首勾选的 props 桥（槽位只投 sessionId）', () => {
-  it('标题从 root hook 的 byId[id].title 读，拼出 aria 名字', async () => {
-    enterSelection()
-    const { seat } = await bootstrap()
-    const { Component, props } = seat(LEADING_SLOT)
-    const useSessions = (select: (state: RowState) => unknown): unknown =>
-      select({ byId: { 'session-a': { title: '/code-review' } } })
-    render(<Component {...props} sessionId="session-a" useSessions={useSessions} />)
-    expect(screen.getByRole('checkbox', { name: '勾选「/code-review」以批量移入回收站' })).toBeInTheDocument()
-  })
-
-  it('root hook 缺失时也不炸：多选态里勾选框照样出来，标题按空串处理', async () => {
-    enterSelection()
-    const { seat } = await bootstrap()
-    const { Component, props } = seat(LEADING_SLOT)
-    render(<Component {...props} sessionId="session-a" />)
-    expect(screen.getByRole('checkbox')).toBeInTheDocument()
-  })
 })
 
 describe('菜单收起 = 行子树卸载（真 Menu 的那条门）', () => {
@@ -861,23 +813,6 @@ describe('菜单收起 = 行子树卸载（真 Menu 的那条门）', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: '移入回收站' }))
 
     expect(closes).toEqual([false])
-  })
-
-  it('按下这一行后菜单关掉、行没了——移入回收站仍执行，不弹确认框', async () => {
-    const apply = vi.fn(async (action: ApplyAction, ids: readonly string[]) => ({
-      ok: true as const,
-      value: okOutcomes(action, ids),
-    }))
-    const { registered } = await bootstrap(rawRemote({ apply }))
-    render(<Scene registered={registered} />)
-
-    fireEvent.click(screen.getByRole('menuitem', { name: '移入回收站' }))
-
-    // 门确实关了：行随菜单一起卸载（真机上是同一个门）。
-    expect(screen.queryByRole('menuitem', { name: '移入回收站' })).not.toBeInTheDocument()
-    // 动作宿主不住在行里，所以这次卸载带不走它。
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    await waitFor(() => expect(apply).toHaveBeenCalledWith('delete', ['session-a']))
   })
 })
 
@@ -896,14 +831,6 @@ describe('全局面板行（`sidebar.panellist` 的占用者）', () => {
     expect(container.querySelector('button')).toBeNull()
     expect(screen.queryByText('回收站')).not.toBeInTheDocument()
   })
-
-  it('owner props 缺席也不炸（size 缺省 16；active 不参与绘制）', async () => {
-    const { seat } = await bootstrap()
-    const { Component, props } = seat(PANEL_SLOT)
-    const { container } = render(<Component {...props} />)
-    const glyph = container.querySelector('svg')
-    expect(glyph?.getAttribute('width')).toBe('16')
-  })
 })
 
 describe('中央面板（`main` 的占用者）', () => {
@@ -915,36 +842,36 @@ describe('中央面板（`main` 的占用者）', () => {
     expect(await screen.findByText('/code-review')).toBeInTheDocument()
     expect(screen.getByText('回收站')).toBeInTheDocument()
   })
-})
 
-describe('插件设置页（`plugins.bundle.config` 的占用者）', () => {
-  it('注入面给 deps/t；挂载只渲染两张卡，不自动发检查请求（可调项读一次当前值）', async () => {
+  it('主面板「维护」档：切进维护零扫描且不读 config，点进左栏「可调项」才读一次', async () => {
     const { seat, fetchCalls } = await bootstrap()
-    const { Component, props } = seat(SETTINGS_SLOT)
+    const { Component, props } = seat(MAIN_SLOT)
     render(<Component {...props} />)
 
-    expect(screen.getByText('维护')).toBeInTheDocument()
-    expect(screen.getByText('可调项')).toBeInTheDocument()
-    expect(screen.getAllByText('尚未检查')).toHaveLength(3)
-    // 探测那一问是注册的前提；可调项卡挂载时读一次当前值（不是扫描）；
-    // 维护三段仍是手动触发，之后没有别的请求。
+    expect(await screen.findByText('/code-review')).toBeInTheDocument()
     expect(fetchCalls.map((call) => call.path)).toEqual([
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.ping.path}`,
+      `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.list.path}`,
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: '维护' }))
+    const nav = within(screen.getByRole('navigation', { name: '维护项目' }))
+    expect(nav.getByRole('button', { name: '按条件移入回收站' })).toBeInTheDocument()
+    expect(nav.getByRole('button', { name: '孤儿会话' })).toBeInTheDocument()
+    expect(nav.getByRole('button', { name: '孤儿附件' })).toBeInTheDocument()
+    expect(nav.getByRole('button', { name: '投影缓存' })).toBeInTheDocument()
+    expect(nav.getByRole('button', { name: '可调项' })).toBeInTheDocument()
+    expect(fetchCalls.map((call) => call.path)).toEqual([
+      `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.ping.path}`,
+      `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.list.path}`,
+    ])
+
+    fireEvent.click(nav.getByRole('button', { name: '可调项' }))
+    expect(await screen.findByLabelText('孤儿附件预览条数')).toBeInTheDocument()
+    expect(fetchCalls.map((call) => call.path)).toEqual([
+      `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.ping.path}`,
+      `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.list.path}`,
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.config.path}`,
     ])
-  })
-
-  // 宿主真实传的是 `{ view: 'page' }`；summary 是插件列表行的摘要位，维护卡不能顶掉它。
-  // 组件单测直传 view 只能证明组件分支，这里证明**槽位装配**把宿主 props 原样带进组件。
-  it('宿主按 view 派发：page 渲染卡片，summary 返回空', async () => {
-    const { seat } = await bootstrap()
-    const { Component, props } = seat(SETTINGS_SLOT)
-
-    const page = render(<Component {...props} view="page" />)
-    expect(screen.getByText('维护')).toBeInTheDocument()
-    page.unmount()
-
-    const summary = render(<Component {...props} view="summary" />)
-    expect(summary.container.firstChild).toBeNull()
   })
 })

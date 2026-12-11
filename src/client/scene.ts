@@ -61,10 +61,7 @@ export function getDefaultClientScene(): ClientScene {
 }
 
 /** 已有就沿用（HMR 二次激活不换现场）；省略候选时只在未安装时现造一份；`replace` 只给测试。返回 Provider 要用的那一份。 */
-export function installClientScene(
-  candidate?: ClientScene,
-  options: { readonly replace?: boolean } = {},
-): ClientScene {
+export function installClientScene(candidate?: ClientScene, options: { readonly replace?: boolean } = {}): ClientScene {
   if (activeScene === null || options.replace === true) activeScene = candidate ?? createClientScene()
   return activeScene
 }
@@ -76,7 +73,10 @@ export function useClientScene(): ClientScene {
 }
 
 /** 宿主各槽位是互不相邻的 React 树：每个贡献各包一次，拿到的是同一实例（ADR-0048 无共同父级）。 */
-export function ClientSceneProvider({ scene, children }: {
+export function ClientSceneProvider({
+  scene,
+  children,
+}: {
   readonly scene: ClientScene
   readonly children?: ReactNode
 }): ReactElement {

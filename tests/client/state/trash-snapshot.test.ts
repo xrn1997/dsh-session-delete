@@ -15,22 +15,38 @@ import {
   writeTrashDetail,
   noteSelection,
 } from '../../../src/client/state/trash-snapshot.js'
-import type { TrashDetailLike, TrashEntryLike } from '../../../src/client/core/remote.js'
+import type { TrashDetailLike, TrashEntryLike } from '../../../src/client/api/remote.js'
 
 const A: TrashEntryLike = {
-  id: 'a', sessionId: 'session-a', projectDir: '--p--', workspaceId: 'ws',
-  wasArchived: false, deletedAt: 1, sizeBytes: 10, releaseBytes: 10, title: 'A',
+  id: 'a',
+  sessionId: 'session-a',
+  projectDir: '--p--',
+  workspaceId: 'ws',
+  wasArchived: false,
+  deletedAt: 1,
+  sizeBytes: 10,
+  groupBytes: 10,
+  title: 'A',
 }
 const B: TrashEntryLike = { ...A, id: 'b', sessionId: 'session-b', title: 'B' }
 
 function detailOf(entryId: string): TrashDetailLike {
   return {
-    entryId, cwd: '', createdAt: 0, lastActivity: 0, logTitle: '', models: [],
-    turnCount: 0, userMessageCount: 0, assistantMessageCount: 0, toolCallCount: 0,
-    injectedCount: 0, blocks: [], olderCursor: null,
+    entryId,
+    cwd: '',
+    createdAt: 0,
+    lastActivity: 0,
+    logTitle: '',
+    models: [],
+    turnCount: 0,
+    userMessageCount: 0,
+    assistantMessageCount: 0,
+    toolCallCount: 0,
+    injectedCount: 0,
+    blocks: [],
+    olderCursor: null,
   }
 }
-
 
 describe('首帧快照', () => {
   it('没有写过 ⇒ null', () => {

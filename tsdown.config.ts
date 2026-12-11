@@ -6,10 +6,8 @@ import { defineConfig } from 'tsdown'
 
 /** 包名以 `package.json` 的 `name` 为准：客户端条目的 `__ModuleLoader__.load({ id })` 必须与它逐字
  *  相同（scoped 包写全名），所以这里读文件；入口名 / 客户端条目名 / 插件 key 三处字面量由
- *  `tests/skeleton.test.ts` 钉住同值。 */
-const PKG_NAME = (JSON.parse(
-  readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
-) as { name: string }).name
+ *  `scripts/check-package.ts` 钉住同值。 */
+const PKG_NAME = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { name: string }).name
 
 /** 浏览器半允许表 = **本插件真正 require 的宿主冻结平台模块**（宿主外壳里 `staticModules` 的实参，
  *  在隔离数据根上实测过；那份原文不住本仓，来历留在 git 历史）。
@@ -43,7 +41,7 @@ const isPlatformModule = (spec: string): boolean => PLATFORM_MODULES.includes(sp
  * 于是 `resolveId` 把它改写成 `<绝对路径>?dsh-css-text`，`load` 认这个后缀。
  * 本仓不引新依赖（`@tsdown/css` 不在依赖里，也不会进），这道 guard 对我们是纯噪音。
  *
- * **只对 `.css` 生效**，且 Node 半那条配置不挂它 ⇒ 哪天有人在 `src/index.ts` 里 import 了 `.css`，
+ * **只对 `.css` 生效**，且 Node 半那条配置不挂它 ⇒ 哪天有人在 `src/server/index.ts` 里 import 了 `.css`，
  * 构建期会**响亮失败**（这正是想要的：样式只属于浏览器半）。
  *
  * **换行在这里归一成 LF**：CSS 是被当**字符串**抄进产物的，构建机工作树的换行会跟着进包。
@@ -98,7 +96,7 @@ const NODE_ENV = process.env.NODE_ENV ?? 'production'
  * - 其余 npm 依赖由下面 client 半的 `alwaysBundle` inline 进 bundle，不产生 require ⇒ 不拦。
  *
  * type-only import 已被擦除，到不了这道门（跨插件类型面按本仓规约走本地窄镜像）。
- * 这个函数与 `tests/skeleton.test.ts` 里的用例共用：门本身就是被测试钉住的行为。
+ * 这个函数与 `scripts/check-package.ts` 里的用例共用：门本身就是被测试钉住的行为。
  */
 export function gateClientImport(source: string): null {
   if (NODE_BUILTINS.has(source)) {
@@ -117,7 +115,7 @@ export function gateClientImport(source: string): null {
 export default defineConfig([
   {
     // Node 半：ESM node，`@deepseek-ai/*` 留 import（真实安装里由宿主提供），npm 依赖 inline
-    entry: { index: 'src/index.ts' },
+    entry: { index: 'src/server/index.ts' },
     outDir: 'lib',
     format: ['esm'],
     platform: 'node',
@@ -132,6 +130,25 @@ export default defineConfig([
     sourcemap: false,
     deps: {
       // 归属已由 neverBundle/alwaysBundle 全量表定，onlyBundle 关闭其白名单过滤并消掉构建期 hint
+      onlyBundle: false,
+      neverBundle: (s) => s.startsWith('@deepseek-ai/'),
+      alwaysBundle: (s) => !s.startsWith('@deepseek-ai/'),
+    },
+  },
+  {
+    // 检索 worker 的第二个入口：**单独一份配置但 `clean: false`**。同一份配置的多入口会让 rolldown
+    // 把共享模块拆成带哈希的 chunk（`lib/scan-*.js`）——那既进不了 `files` 的精确清单，也让产物名不稳定。
+    // 这里自带一份 scan / 抽取代码（体积换稳定），`lib/index.js` 与 `lib/client.js` 都不受影响。
+    entry: { 'search-worker': 'src/server/services/search/worker.ts' },
+    outDir: 'lib',
+    format: ['esm'],
+    platform: 'node',
+    target: 'es2024',
+    fixedExtension: false,
+    dts: false,
+    clean: false,
+    sourcemap: false,
+    deps: {
       onlyBundle: false,
       neverBundle: (s) => s.startsWith('@deepseek-ai/'),
       alwaysBundle: (s) => !s.startsWith('@deepseek-ai/'),

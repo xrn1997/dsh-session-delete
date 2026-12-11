@@ -23,7 +23,15 @@ const SCROLLED_PAST_TOP = -BLOCK_HEIGHT
 const UNSCROLLED_TOP = 400
 
 const rectOf = (top: number, height: number): DOMRect => ({
-  x: 0, y: top, top, left: 0, right: 0, bottom: top + height, height, width: 0, toJSON: () => ({}),
+  x: 0,
+  y: top,
+  top,
+  left: 0,
+  right: 0,
+  bottom: top + height,
+  height,
+  width: 0,
+  toJSON: () => ({}),
 })
 
 /**

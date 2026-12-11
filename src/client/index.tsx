@@ -5,16 +5,12 @@
  * 0.2.2 起内置动作改住 `ctx.contextMenus`，此槽位只剩 legacy React 扩展位）；
  * 浮层 `shell.overlay` @21206189（槽位说明原文 "a toast stack or a status pill all belong here"）；面板行 `sidebar.panellist` @44796980（`ctx.slots.subscribe` 叫醒 @44795361，
  * 行渲染 @44783481）与 `main` @21185725（同字 key、成对注册，selectPanel 只校验已注册 @21199710）；
- * 设置页 `plugins.bundle.config`（插件详情页的 keyed 子槽位，页面挂载时才声明）。
+ * 维护与可调项均住回收站主面板的平级档位，不再占用插件详情页 `plugins.bundle.config` 槽位。
  * 硬约束：inject 只写宿主必给的 `slots`，可选服务走 `ctx.get`（写错代价是进程死）；探测不过则不注册。
  * 宿主 ctx 用本地窄镜像：只声明用到的成员 + 一次强转，不装宿主类型包、不做 declare module 增强。
  */
 import type { ComponentProps, ComponentType } from 'react'
-import {
-  BatchBar,
-  BatchPickButton,
-  BatchPickCheckbox,
-} from './batch/index.js'
+import { BatchBar, BatchPickButton, BatchPickCheckbox } from './features/batch/index.js'
 import {
   installSessionMenus,
   NEVER_SESSIONS,
@@ -22,21 +18,14 @@ import {
   installArchiveHostWatch,
   withErrorBoundary,
   type UseSessions,
-} from './host/index.js'
-import { type ClientContextLike, type SlotRegistration } from './core/context.js'
-import { createTranslate, type Translate } from './core/copy.js'
-import {
-  DeleteActionHost,
-  UndoToast,
-} from './write/index.js'
+} from './features/host/index.js'
+import { type ClientContextLike, type SlotRegistration } from './lib/context.js'
+import { createTranslate, type Translate } from './lib/copy.js'
+import { DeleteActionHost, UndoToast } from './features/write/index.js'
 import { bindMainView } from './state/main-view.js'
-import { PLUGIN_ID } from './core/plugin.js'
-import { createHttpRemote, probeChannel, type SessionDeleteRemote } from './core/remote.js'
-import { SettingsCards } from './settings/index.js'
-import {
-  TrashPanelIcon,
-  TrashPanel,
-} from './panel/index.js'
+import { PLUGIN_ID } from './lib/plugin.js'
+import { createHttpRemote, probeChannel, type SessionDeleteRemote } from './api/remote.js'
+import { TrashPanelIcon, TrashPanel } from './features/trash/index.js'
 import { installClientScene, type ClientScene } from './scene.js'
 import { installPointerModality } from './ui/styles.js'
 
@@ -54,23 +43,13 @@ const ROW_ACTION_SLOT = 'sidebar.workspaces.session.row.action'
 const OVERLAY_SLOT = 'shell.overlay'
 const PANEL_SLOT = 'sidebar.panellist'
 const MAIN_SLOT = 'main'
-/** 插件详情页的子槽位：宿主页面挂载时才声明，未声明前 `inject` 等待（更早的宿主没有这张卡）。 */
-const SETTINGS_SLOT = 'plugins.bundle.config'
 
 /** 面板 id 与 `main` 的 key 同字：官方按 list id 去 `main` 里寻址同 id 的占用者。 */
 const PANEL_ID = `${PLUGIN_ID}.trash`
 
 /* ── 勾选框座位的适配：槽位投影 → 组件 props ─── */
 /** 多选模式行首勾选框的宿主：槽位只投 `sessionId`，标题从 root hook 的 `byId[id].title` 读。 */
-function PickLeadingRow({
-  sessionId,
-  useSessions,
-  t,
-}: {
-  sessionId: string
-  useSessions?: UseSessions
-  t: Translate
-}) {
+function PickLeadingRow({ sessionId, useSessions, t }: { sessionId: string; useSessions?: UseSessions; t: Translate }) {
   const select = typeof useSessions === 'function' ? useSessions : NEVER_SESSIONS
   // 与宿主 `sessionTitle()` 同一口径（trim 后空串兜底），免得勾选清单与撤销提示的标题不一样。
   const title = select((state) => state?.byId?.[sessionId]?.title?.trim() ?? '')
@@ -97,16 +76,12 @@ function PickRow({
 /* ── 槽位贡献表：一行 = 一个注册。菜单两行与两个 icon 有双轨协商，归 `context-menu-actions.tsx`。 ── */
 
 /** 每种注入面允许的组件 Props：组件放错组会在编译期报错；宿主额外派发的字段只窄镜像、不拥有。 */
-type TComponent =
-  | ComponentType<ComponentProps<typeof PickLeadingRow>>
-  | ComponentType<ComponentProps<typeof PickRow>>
-type DepsComponent =
-  | ComponentType<ComponentProps<typeof DeleteActionHost>>
+type TComponent = ComponentType<ComponentProps<typeof PickLeadingRow>> | ComponentType<ComponentProps<typeof PickRow>>
+type DepsComponent = ComponentType<ComponentProps<typeof DeleteActionHost>>
 type DepsTComponent =
   | ComponentType<ComponentProps<typeof UndoToast>>
   | ComponentType<ComponentProps<typeof BatchBar>>
   | ComponentType<ComponentProps<typeof TrashPanel>>
-  | ComponentType<ComponentProps<typeof SettingsCards>>
   | ComponentType<ComponentProps<typeof TrashPanelIcon>>
 
 interface SlotContributionBase {
@@ -137,10 +112,25 @@ function contributions(t: Translate): readonly SlotContribution[] {
       component: PickRow,
     },
     // 撤销提示的常驻宿主
-    { slot: OVERLAY_SLOT, spec: { name: OVERLAY_SLOT, id: `${PLUGIN_ID}.undo-toast` }, payload: 'deps+t', component: UndoToast },
+    {
+      slot: OVERLAY_SLOT,
+      spec: { name: OVERLAY_SLOT, id: `${PLUGIN_ID}.undo-toast` },
+      payload: 'deps+t',
+      component: UndoToast,
+    },
     // 菜单动作脱离菜单子树的生命周期；宿主不画界面，只执行移入回收站并发布结果。
-    { slot: OVERLAY_SLOT, spec: { name: OVERLAY_SLOT, id: `${PLUGIN_ID}.delete-action` }, payload: 'deps', component: DeleteActionHost },
-    { slot: OVERLAY_SLOT, spec: { name: OVERLAY_SLOT, id: `${PLUGIN_ID}.batch-bar` }, payload: 'deps+t', component: BatchBar },
+    {
+      slot: OVERLAY_SLOT,
+      spec: { name: OVERLAY_SLOT, id: `${PLUGIN_ID}.delete-action` },
+      payload: 'deps',
+      component: DeleteActionHost,
+    },
+    {
+      slot: OVERLAY_SLOT,
+      spec: { name: OVERLAY_SLOT, id: `${PLUGIN_ID}.batch-bar` },
+      payload: 'deps+t',
+      component: BatchBar,
+    },
     // 面板行：名字给宿主（`.panelTitle` 与折叠 tooltip），我们出 glyph + 拖放投放目标（`trash-entry.tsx`）；
     // 名字走 thunk（宿主每次重读时求值、语言变化时重读）。
     {
@@ -151,8 +141,6 @@ function contributions(t: Translate): readonly SlotContribution[] {
     },
     // 中央面板：同字 key；清单本体（自带页面骨架与滚动）。
     { slot: MAIN_SLOT, spec: { name: MAIN_SLOT, key: PANEL_ID }, payload: 'deps+t', component: TrashPanel },
-    // 插件设置页的两张卡（可调项 + 维护）：宿主按 **bundle 包名**寻址这个 keyed 子槽位。
-    { slot: SETTINGS_SLOT, spec: { name: SETTINGS_SLOT, key: PLUGIN_ID }, payload: 'deps+t', component: SettingsCards },
   ]
 }
 
@@ -164,25 +152,19 @@ function registerContributions(
   scene: ClientScene,
 ): void {
   for (const row of contributions(t)) {
-    const inject = row.payload === 'deps+t'
-      ? () => ({ deps, t })
-      : row.payload === 'deps'
-        ? () => ({ deps })
-        : () => ({ t })
+    const inject =
+      row.payload === 'deps+t' ? () => ({ deps, t }) : row.payload === 'deps' ? () => ({ deps }) : () => ({ t })
     // 每条贡献各自一颗错误边界：一条渲染崩了只收起它自己那一块（宿主那一格不许被连坐成空白）。
     // Props 形状由宿主按座位派发、彼此不同，边界这一层只关心"包住它"，所以擦成 `never` 面再包；
     // 场景实例随贡献进子树：宿主各槽位是独立 React 树，跨槽位共享靠同一个实例（不是树）。
     const guard = withErrorBoundary(row.component as ComponentType<never>, t('common.renderFailed'), scene)
-    client.slots.inject(row.slot, () => client.slots.register(
-      { ...row.spec, inject },
-      guard,
-    ))
+    client.slots.inject(row.slot, () => client.slots.register({ ...row.spec, inject }, guard))
   }
 }
 
 /**
  * **探测 → 注册**：探测不过（打不通 / 非信封 / 401·403 / 失败信封）⇒ **早返回**，一个槽位贡献都不注册——
- * 半吊子 UI 比没有 UI 更糟（docs/architecture.md §3）。探测过才注册；支持面是 web UI 与桌面端（ADR-0033）。
+ * 半吊子 UI 比没有 UI 更糟（`ARCHITECTURE.md` §3）。探测过才注册；支持面是 web UI 与桌面端（ADR-0033）。
  * 面板行与 `main` 是**一对座位**、成不了原子事务：漏一半的代价是宿主那句响亮的抛错，不是静默降级。
  */
 async function activate(client: ClientContextLike): Promise<void> {
@@ -194,9 +176,12 @@ async function activate(client: ClientContextLike): Promise<void> {
   // 卸载标记必须抢在探测之前登记，回来先看它——续拍再注册就是把贡献写进一个已销毁的注册表。
   let disposed = false
   if (typeof client.effect === 'function') {
-    client.effect(() => () => {
-      disposed = true
-    }, 'session-delete: activation')
+    client.effect(
+      () => () => {
+        disposed = true
+      },
+      'session-delete: activation',
+    )
   }
   const deps = createHttpRemote()
   if (!(await probeChannel(deps))) return

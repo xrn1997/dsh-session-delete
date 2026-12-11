@@ -89,10 +89,7 @@ export function IconTrashOpen({ size }: IconProps): ReactElement {
         stroke="currentColor"
       />
       <path d="M4.55 3.1L12.9 1.35" stroke="currentColor" />
-      <path
-        d="M7.9 2.42V1.35C7.9 1.16 8.06 1 8.25 1C8.44 1 8.6 1.16 8.6 1.35V2.13"
-        stroke="currentColor"
-      />
+      <path d="M7.9 2.42V1.35C7.9 1.16 8.06 1 8.25 1C8.44 1 8.6 1.16 8.6 1.35V2.13" stroke="currentColor" />
     </IconFrame>
   )
 }
@@ -197,10 +194,7 @@ export function IconTriangleRightFillRegular({ size }: IconProps): ReactElement 
 export function IconChevronDownOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <IconFrame size={size}>
-      <path
-        d="M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6"
-        stroke="currentColor"
-      />
+      <path d="M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6" stroke="currentColor" />
     </IconFrame>
   )
 }
@@ -209,10 +203,7 @@ export function IconChevronDownOutlineRegular({ size }: IconProps): ReactElement
 export function IconChevronRightOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <IconFrame size={size}>
-      <path
-        d="M6 12L9.29289 8.70711C9.68342 8.31658 9.68342 7.68342 9.29289 7.29289L6 4"
-        stroke="currentColor"
-      />
+      <path d="M6 12L9.29289 8.70711C9.68342 8.31658 9.68342 7.68342 9.29289 7.29289L6 4" stroke="currentColor" />
     </IconFrame>
   )
 }
@@ -232,17 +223,8 @@ export function IconSearchOutlineRegular({ size }: IconProps): ReactElement {
 export function IconRestoreOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <IconFrame size={size}>
-      <path
-        d="M4.4 2.7L1.5 5.6L4.4 8.5"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M1.5 5.6H9.9A4.1 4.1 0 0 1 9.9 13.8H4.7"
-        stroke="currentColor"
-        strokeLinecap="round"
-      />
+      <path d="M4.4 2.7L1.5 5.6L4.4 8.5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M1.5 5.6H9.9A4.1 4.1 0 0 1 9.9 13.8H4.7" stroke="currentColor" strokeLinecap="round" />
     </IconFrame>
   )
 }
@@ -346,11 +328,7 @@ export function IconSortFolderOutlineRegular({ size }: IconProps): ReactElement 
   return (
     <IconFrame size={size}>
       <SortLines />
-      <path
-        d="M9.5 6.3H11.3L12.2 5.4H14.5V11.5H9.5V6.3Z"
-        stroke="currentColor"
-        strokeLinejoin="round"
-      />
+      <path d="M9.5 6.3H11.3L12.2 5.4H14.5V11.5H9.5V6.3Z" stroke="currentColor" strokeLinejoin="round" />
     </IconFrame>
   )
 }

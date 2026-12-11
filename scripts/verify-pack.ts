@@ -152,7 +152,9 @@ function tarballEntries(tarball: string): string[] {
     // `tar` 在 Windows 上按 CRLF 出行，Linux runner 是 LF；包内路径两者都不带 `\r`。
     return execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' }).split(/\r?\n/)
   } catch (error) {
-    fail([`读不出 tarball 清单：${tarball}（tar -tzf 失败：${error instanceof Error ? error.message : String(error)}）`])
+    fail([
+      `读不出 tarball 清单：${tarball}（tar -tzf 失败：${error instanceof Error ? error.message : String(error)}）`,
+    ])
   }
 }
 
@@ -186,13 +188,16 @@ if (mode === '--tarball') {
 
   // 换行判据只走默认支：发版工作流是 gates（含这一格）→ pack → `--tarball`，同一份检出已经查过，
   // tarball 支再解一遍包不增加判据，只多烧一次 CI。
-  const endings = checkEndings((path) => {
-    try {
-      return readFileSync(join(ROOT, path), 'latin1')
-    } catch {
-      return undefined
-    }
-  }, [...actual])
+  const endings = checkEndings(
+    (path) => {
+      try {
+        return readFileSync(join(ROOT, path), 'latin1')
+      } catch {
+        return undefined
+      }
+    },
+    [...actual],
+  )
   if (endings.length > 0) fail(endings)
 
   for (const path of ['lib/index.js', 'lib/client.js']) {

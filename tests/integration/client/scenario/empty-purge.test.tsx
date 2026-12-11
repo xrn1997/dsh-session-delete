@@ -1,0 +1,198 @@
+/**
+ * 彻底删除 / 清空回收站的**用户场景层**：确认框（先确认再发请求）、确认时现测的释放量、写入在飞的进度行，
+ * 以及落定后清单的可见结果。
+ *
+ * 依赖面只翻三个读：`list`（重读后行没了）、`releasePreview`（确认框那行"将释放"）、`progress`（在飞 k/N）；
+ * 写入用 `applyOutcomes` / `emptyTrash`。不钉 pending 状态机内部，也不钉行上 `data-*` 钩子。
+ */
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
+import type { PurgeResultLike, RemoteOutcome } from '../../../../src/client/api/remote.js'
+import type { ApplyOutcome, TrashRowWire, WriteProgressWire } from '../../../../src/shared/wire.js'
+import { installWidthObserver } from '../../../client/support/observe-width.js'
+import { createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
+import { ok, trashRow } from '../../../client/support/outcomes.js'
+
+/** 一条回收站行：标题是用户可见身份，其余取 `outcomes.ts` 的缺省。 */
+function row(entryId: string, title: string): TrashRowWire {
+  return { ...trashRow(entryId, `session-${entryId}`), title }
+}
+
+/** 宽档：左清单右详情（jsdom 量不到宽度，这趟替身是必需的）。 */
+function renderWide(deps: FakeRemote): void {
+  const observer = installWidthObserver()
+  render(<TrashPanel deps={deps} />)
+  act(() => {
+    observer.pump(1200)
+  })
+}
+
+/** 在飞的进度快照：清空与彻底删除各一格（认领按 action 与 ids）。 */
+function progressOf(
+  action: 'purge' | 'empty',
+  ids: readonly string[],
+): () => Promise<RemoteOutcome<WriteProgressWire>> {
+  return async () =>
+    remoteOk({
+      status: 'running',
+      action,
+      ids: [...ids],
+      done: 0,
+      total: ids.length,
+      step: 'deleting',
+      startedAt: Date.now(),
+    })
+}
+
+describe('彻底删除与清空 · 用户场景', () => {
+  it('彻底删除：先确认再发请求；在飞时出进度行，落定后行消失、框收起', async () => {
+    let releasePurge!: (value: RemoteOutcome<ApplyOutcome[]>) => void
+    const applyOutcomes = vi.fn(
+      () =>
+        new Promise<RemoteOutcome<ApplyOutcome[]>>((resolve) => {
+          releasePurge = resolve
+        }),
+    )
+    const deps = createFakeRemote({
+      list: vi
+        .fn()
+        .mockResolvedValueOnce(remoteOk([row('a', '待彻底删除的会话')]))
+        .mockResolvedValue(remoteOk([])),
+      applyOutcomes,
+      progress: vi.fn(progressOf('purge', ['a'])),
+    })
+    renderWide(deps)
+
+    const line = await screen.findByRole('row', { name: /待彻底删除的会话/ })
+    fireEvent.click(within(line).getByRole('button', { name: /^彻底删除/ }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(/没有任何副本可以恢复/)).toBeInTheDocument()
+    expect(applyOutcomes).not.toHaveBeenCalled()
+
+    fireEvent.click(dialog.getByRole('button', { name: '彻底删除' }))
+    expect(await screen.findByText(/正在彻底删除 0\/1 · 删除中/)).toBeInTheDocument()
+    expect(applyOutcomes).toHaveBeenCalledWith('purge', ['a'])
+
+    await act(async () => {
+      releasePurge(remoteOk([ok('purge', 'a', { removed: 1, freedBytes: 10 })]))
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(await screen.findByText('回收站是空的')).toBeInTheDocument()
+  })
+
+  it('清空回收站：确认后只发一次 emptyTrash；在飞时有自己的进度行，落定后回到空态', async () => {
+    let releaseEmpty!: (value: RemoteOutcome<PurgeResultLike>) => void
+    const emptyTrash = vi.fn(
+      () =>
+        new Promise<RemoteOutcome<PurgeResultLike>>((resolve) => {
+          releaseEmpty = resolve
+        }),
+    )
+    const deps = createFakeRemote({
+      list: vi
+        .fn()
+        .mockResolvedValueOnce(remoteOk([row('a', '第一条'), row('b', '第二条')]))
+        .mockResolvedValue(remoteOk([])),
+      emptyTrash,
+      progress: vi.fn(progressOf('empty', ['a', 'b'])),
+    })
+    renderWide(deps)
+
+    fireEvent.click(await screen.findByRole('button', { name: '清空回收站…' }))
+    expect(emptyTrash).not.toHaveBeenCalled()
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: '彻底删除' }))
+
+    expect(await screen.findByText(/正在清空回收站 0\/2 · 删除中/)).toBeInTheDocument()
+    expect(emptyTrash).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      releaseEmpty(remoteOk({ removed: 2, freedBytes: 20 }))
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(await screen.findByText('回收站是空的')).toBeInTheDocument()
+  })
+
+  it('确认框现测「将释放」：读得到就显示那行实测字节，读不到只说无法测量', async () => {
+    const measured = createFakeRemote({
+      list: vi
+        .fn()
+        .mockResolvedValueOnce(remoteOk([row('a', '待删除')]))
+        .mockResolvedValue(remoteOk([])),
+      releasePreview: vi.fn(async () => remoteOk({ groups: [{ id: 'a', bytes: 162 }] })),
+    })
+    renderWide(measured)
+    const line = await screen.findByRole('row', { name: /待删除/ })
+    fireEvent.click(within(line).getByRole('button', { name: /^彻底删除/ }))
+    expect(await screen.findByText(/162B/)).toBeInTheDocument()
+  })
+
+  it('取消彻底删除：不发请求，行还在', async () => {
+    const applyOutcomes = vi.fn(async () => remoteOk<ApplyOutcome[]>([]))
+    const deps = createFakeRemote({
+      list: vi.fn(async () => remoteOk([row('a', '留下的会话')])),
+      applyOutcomes,
+    })
+    renderWide(deps)
+    const line = await screen.findByRole('row', { name: /留下的会话/ })
+    fireEvent.click(within(line).getByRole('button', { name: /^彻底删除/ }))
+
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(applyOutcomes).not.toHaveBeenCalled()
+    expect(screen.getByRole('row', { name: /留下的会话/ })).toBeInTheDocument()
+  })
+
+  it('取消清空：emptyTrash 一次都不发', async () => {
+    const emptyTrash = vi.fn(async () => remoteOk({ removed: 0, freedBytes: 0 }))
+    const deps = createFakeRemote({
+      list: vi.fn(async () => remoteOk([row('a', '第一条'), row('b', '第二条')])),
+      emptyTrash,
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '清空回收站…' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '取消' }))
+    expect(emptyTrash).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('清空在飞时取消与关闭都被按住：框不消失、写不重发', async () => {
+    let releaseEmpty!: (value: RemoteOutcome<PurgeResultLike>) => void
+    const emptyTrash = vi.fn(
+      () =>
+        new Promise<RemoteOutcome<PurgeResultLike>>((resolve) => {
+          releaseEmpty = resolve
+        }),
+    )
+    const deps = createFakeRemote({
+      list: vi
+        .fn()
+        .mockResolvedValueOnce(remoteOk([row('a', '第一条')]))
+        .mockResolvedValue(remoteOk([])),
+      emptyTrash,
+      progress: vi.fn(progressOf('empty', ['a'])),
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '清空回收站…' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '彻底删除' }))
+    await screen.findByText(/正在清空回收站/)
+
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByRole('button', { name: '取消' })).toBeDisabled()
+    fireEvent.click(dialog.getByRole('button', { name: '关闭' }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(emptyTrash).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      releaseEmpty(remoteOk({ removed: 1, freedBytes: 10 }))
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+  })
+})

@@ -3,7 +3,7 @@ name: Release
 # 发版资产：`V*` tag push 时把 `pnpm pack` 的 tarball 挂到 GitHub Release，给不想构建的
 # 用户一条免构建的安装路径（`lib/` 仍不入库，仓库 URL 的 github:/git: 直装依旧不支持）。
 # 决策与被否方案见 `ADR-0025`；安装 URL 与发版步骤住 `README.md`「安装」与
-# `docs/development.md`「发版流程」。
+# `AGENTS.md`「发版」。
 
 on:
   push:

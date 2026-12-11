@@ -1,0 +1,297 @@
+/**
+ * 宿主服务的**窄镜像**：只声明本端口用到的成员（AGENTS.md：不装宿主类型包、不做 declare module）。
+ * 成员注释写明宿主服务与出处——镜像的判据是宿主产物，不是包名；宿主换代先按这些出处复核。
+ *
+ * 这一层是 `ports/host-port.ts` 的**外部边界**：宿主换人只改这里，端口的五个角色与工厂不动。
+ * 为什么与端口分开：镜像随宿主版本走，端口随本仓语义走，两者的变更节奏不该同一条 diff。
+ */
+import type { AgentHandleStore } from './agent-handles.js'
+
+/** Workspace 实体的最小面：按方法面判，不按 constructor.name 判。出处：asar `dsh-workspace/lib/index.js` 的 `Workspace` 声明（运行时实体名 `WorkspaceEntity`）。 */
+export interface WorkspaceEntityLike {
+  readonly id: string
+  /** 规范目录路径（`fs.realpath`）；与 `Workspace.path` 同一格，`projectOrder` 的原料。 */
+  readonly path: string
+  readonly sessionIds: readonly string[]
+  detachSession(sessionId: string): Promise<void>
+  attachSession(sessionId: string): Promise<void>
+}
+
+/** `ctx.workspaceRegistry` 的最小面：`list()` 同步账本投影，`get(id)` 未知返回 `undefined`，归档集是全局的。
+ *  出处：asar `dsh-workspace/lib/index.js` 的 `WorkspaceRegistry`（inject `storageDomain` / `sessionPersistence`）。 */
+export interface WorkspaceRegistryLike {
+  list(): WorkspaceEntityLike[]
+  get(id: string): WorkspaceEntityLike | undefined
+  readonly archivedSessionIds: readonly string[]
+  unarchiveSession(sessionId: string): Promise<void>
+  archiveSession(sessionId: string, options?: { readonly stopActivity?: boolean }): Promise<void>
+}
+
+/** 会话 header 的窄镜像（保留原始对象传给缓存生命周期比对）。 */
+export interface SessionHeaderLike {
+  readonly id?: string
+  readonly cwd?: string
+  readonly parentSession?: string
+  readonly origin?: string
+  readonly createdAt?: number
+}
+
+/** `ctx.sessions` 的最小面：`get(id)` 取会话（header 供公开 header 读面用），`liveEntryFor(session).detach()` 摘活体。
+ *  出处：asar `dsh-session/lib/index.js` 的 `SessionStore.get` / `liveEntryFor` / `detachEntered`；detach 是宿主 owner 自己的摘除路
+ *  （单次、幂等、会发 `session/disposed`）。宿主换代先复核这两个方法；`list()` 为可选，供单趟缓存读直接收活体
+ *  （出处：asar `dsh-session/lib/index.js` 的 `SessionStore.list`，形状 `{ id?, header? }`）。 */
+export interface LiveSessionsLike {
+  get(id: string): unknown
+  /** 返回形状按真实宿主放宽：找不到活体时可能回 null / undefined，`detach` 也未必在——「镜像钉死≠运行时必有」。 */
+  liveEntryFor(session: unknown): { detach?: () => void } | null | undefined
+  list?(): readonly { readonly id?: string; readonly header?: SessionHeaderLike }[]
+}
+
+/** live store 的探针：拿到 store 或一条可记录的缺席原因。`evictLive` 的 unknown 诊断依赖这一格，
+ *  其余读面只关心 store 本身（{@link liveSessionsOf}）。 */
+export interface LiveSessionsProbe {
+  readonly store?: LiveSessionsLike
+  readonly reason?: string
+}
+
+/** live store 的最小方法面判据（同 `projectionCacheOf` 的手法：按方法面判，不按 constructor.name）。 */
+export function liveSessionsProbe(ctx: HostCtxLike): LiveSessionsProbe {
+  const candidate = ctx.get('sessions') as Partial<LiveSessionsLike> | null | undefined
+  // 宿主 `ctx.get` 可能回 null（镜像钉死≠运行时必有），空值判据连同 null 一起写。
+  if (candidate === undefined) return { reason: 'sessions service is absent' }
+  if (candidate === null) return { reason: 'sessions service returned null' }
+  const missing: string[] = []
+  if (typeof candidate.get !== 'function') missing.push('get')
+  if (typeof candidate.liveEntryFor !== 'function') missing.push('liveEntryFor')
+  if (missing.length > 0) return { reason: `sessions service shape mismatch (missing ${missing.join(' / ')})` }
+  return { store: candidate as LiveSessionsLike }
+}
+
+export function liveSessionsOf(ctx: HostCtxLike): LiveSessionsLike | undefined {
+  return liveSessionsProbe(ctx).store
+}
+
+/** 在场诊断只写宿主日志：unknown / agent 收尾失败是排查用的观测，不是用户面上的新状态。 */
+export function warnPresence(message: string, detail?: unknown): void {
+  if (detail === undefined) {
+    console.warn(`[dsh-session-delete] presence: ${message}`)
+    return
+  }
+  console.warn(`[dsh-session-delete] presence: ${message}:`, detail)
+}
+
+/** agent 收尾是**附属写**：它失败不改变 live store 是否已无这条会话这一事实；失败单独记录。 */
+export async function disposeAgentBestEffort(handles: AgentHandleStore, sessionId: string): Promise<void> {
+  try {
+    await handles.dispose(sessionId)
+  } catch (error: unknown) {
+    warnPresence(`agent handle dispose failed for "${sessionId}" (session presence unchanged)`, error)
+  }
+}
+
+/** `ctx.sessionPersistence` 的最小面：公开的单条会话元数据读面。出处：`@deepseek-ai/dsh-session-persistence` 的 `SessionPersistence.stat`
+ *  （快照 `header` 带 `cwd`）。它是 `workspaceRegistry` 的硬注入服务（标准组合必有），按 `ctx.get` 可选读、不进 inject。
+ *  `list` 是批量快照读（`SessionPersistenceSnapshot` 带可选 `sizeBytes`——JSONL 后端给物理工件字节，其他后端可能不给）。 */
+export interface SessionPersistenceLike {
+  stat(id: string, options?: unknown): Promise<{ readonly header?: { readonly cwd?: string } } | undefined>
+  list?(): Promise<readonly { readonly header?: SessionHeaderLike; readonly sizeBytes?: unknown }[]>
+  /** 只读打开一本日志（补暖面用）；旧宿主或别的 composition 可能没有这一面。 */
+  open?(id: string, access: 'read'): Promise<SessionHandleLike>
+}
+
+/** 只读句柄的窄面：补暖只要不可变的头、继承切点与一次完整事件流；关句柄是调用方的 finally。 */
+export interface SessionHandleLike {
+  readonly header: unknown
+  readonly inheritedEventCount: number
+  read(): Promise<{ readonly events?: unknown }>
+  close(): Promise<void>
+}
+
+/**
+ * 会话 header 的**公开**读面：live `sessions.get(id).header` 优先，否则 `sessionPersistence.stat(id).header`。未知会话回 `undefined`；
+ * 需要落到持久化时服务缺席 / 形状不符抛错，由调用方决定是响亮失败（projectDirOf）还是降级（titleOf 的空串）。
+ */
+export async function headerOf(host: HostCtxLike, sessionId: string): Promise<{ readonly cwd?: string } | undefined> {
+  const store = liveSessionsOf(host)
+  if (store !== undefined) {
+    try {
+      const live = store.get(sessionId) as { header?: { cwd?: string } } | null | undefined
+      if (live?.header !== undefined) return live.header
+    } catch {
+      // live 读面失败不改走"未命中"：交给持久化再答一次
+    }
+  }
+  const persistence = host.get('sessionPersistence') as SessionPersistenceLike | null | undefined
+  if (persistence === undefined || persistence === null || typeof persistence.stat !== 'function') {
+    throw new Error('session-delete: sessionPersistence 服务缺席')
+  }
+  const snapshot = await persistence.stat(sessionId)
+  return snapshot?.header
+}
+
+/** 会话标题的投影缓存读面；可选服务，按 `ctx.get` 读，不进 inject。出处：asar `dsh-api-session-controller/lib/index.js` 的 `projectionsFor`（`cachedSnapshot` 优先、回退 `cachedPredecessorTitle`）。
+ *  `title` 与 `subagent` 两个投影行都在同一份 checkpoint 里：`subagent` 行的 `label` 是宿主子智能体面给子会话的显示名。 */
+export interface ProjectionCacheLike {
+  cachedSnapshot(header: unknown, keys?: readonly string[]): { readonly values: Record<string, unknown> } | undefined
+  cachedPredecessorTitle(header: unknown): { readonly values: Record<string, unknown> } | undefined
+  /** 冷读 + 回写面：折完整本日志并刷新记录（写回由宿主自己 fail-soft）。旧宿主没有这一面。 */
+  coldSnapshot?(
+    meta: unknown,
+    inheritedEventCount: number,
+    events: readonly unknown[],
+  ): { readonly values: Record<string, unknown> }
+}
+
+/** 活体会话内存投影读面；可选服务，按 `ctx.get` 读，不进 inject。 */
+export interface SessionProjectionsLike {
+  snapshot(session: unknown, keys?: readonly string[]): { readonly values: Record<string, unknown> } | undefined
+}
+
+export const PROJECTION_ROW_KEYS = ['title', 'subagent'] as const
+/** 可选格单独一次读：宿主若不认这个键，只丢最后提问时间，不连累同一批的标题与 label。 */
+export const PROJECTION_METADATA_KEYS = ['sessionListMetadata'] as const
+
+/** `subagent` 投影行里的 label：形状不符 / 空串一律当没有（降级，不响亮失败）。 */
+export function subagentLabelOf(value: unknown): string {
+  if (typeof value !== 'object' || value === null) return ''
+  const label = (value as { label?: unknown }).label
+  return typeof label === 'string' ? label : ''
+}
+
+/** `sessionListMetadata` 投影行里的最后提问时间：只接受有限正数，其余视作缺席。 */
+export function lastPromptAtOf(value: unknown): number | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const lastPromptAt = (value as { readonly lastPromptAt?: unknown }).lastPromptAt
+  return typeof lastPromptAt === 'number' && Number.isFinite(lastPromptAt) && lastPromptAt > 0
+    ? lastPromptAt
+    : undefined
+}
+
+/** 从投影快照取出日志标题。快照这一格缺席时回退 predecessor 标题缓存；`liveFallback`（快照来自活体投影）时
+ *  先回看持久化缓存快照——活体投影尚未算出标题不该盖掉盘上已有的那一格。 */
+export function cachedTitleOf(
+  cache: ProjectionCacheLike | undefined,
+  header: unknown,
+  snapshot: { readonly values: Record<string, unknown> } | undefined,
+  liveFallback = false,
+): string {
+  if (snapshot !== undefined && snapshot.values.title !== undefined) {
+    const title = snapshot.values.title
+    return typeof title === 'string' ? title : ''
+  }
+  const cached = liveFallback ? cache?.cachedSnapshot(header, ['title']) : undefined
+  const block =
+    cached !== undefined && cached.values.title !== undefined ? cached : cache?.cachedPredecessorTitle(header)
+  const title = block?.values.title
+  return typeof title === 'string' ? title : ''
+}
+
+/** `storageDomain` facility 的最小面：`get(name)` 取**已经打开**的域。官方 `.d.ts` 把它标成 diagnostic surface；但缓存服务自己没有
+ *  删除面，这是当前唯一一条仍走域写链的落盘入口。`session_projcache` 由宿主的缓存服务以 `per-record` 布局打开，本插件只 `get`、不 `open`
+ *  （同名域第二次 `open` 会抛 `already-open`）。 */
+export interface ProjectionCacheTableLike {
+  keys(): IterableIterator<string>
+  delete(key: string): Promise<boolean>
+  /** 批量删：一个写槽；旧宿主没有就逐条 `delete`。 */
+  deleteMany?(keys: readonly string[]): Promise<number>
+}
+
+export interface ProjectionCacheDomainLike {
+  /** 运行时可能回 null / undefined（镜像钉死≠运行时必有）；调用方按方法面判。 */
+  table(name: string): ProjectionCacheTableLike | null | undefined
+}
+
+export interface StorageDomainFacilityLike {
+  /** 运行时可能回 null（镜像钉死≠运行时必有）；调用方按形状判。 */
+  get?(name: string): ProjectionCacheDomainLike | null | undefined
+}
+
+export const PROJECTION_CACHE_DOMAIN = 'session_projcache'
+export const PROJECTION_CACHE_TABLE = 'sessions'
+
+/** 取已打开的投影缓存表；域未打开 / 形状不符 ⇒ `undefined`。**缓存服务缺席不是一条判据**：旧版本可能留下记录，
+ *  只要域已打开就照读；读面回显式缺席，删除收尾降级为 warning。 */
+export function projectionCacheTableOf(host: HostCtxLike): ProjectionCacheTableLike | undefined {
+  const facility = host.get('storageDomain') as StorageDomainFacilityLike | null | undefined
+  if (facility === undefined || facility === null || typeof facility.get !== 'function') return undefined
+  let domain: ProjectionCacheDomainLike | null | undefined
+  try {
+    domain = facility.get(PROJECTION_CACHE_DOMAIN)
+  } catch {
+    return undefined
+  }
+  if (domain === undefined || domain === null) return undefined
+  let table: ProjectionCacheTableLike | null | undefined
+  try {
+    table = domain.table(PROJECTION_CACHE_TABLE)
+  } catch {
+    return undefined
+  }
+  if (typeof table?.keys !== 'function' || typeof table.delete !== 'function') return undefined
+  return table
+}
+
+/** 端口实际读到的 ctx 面（一次强转的落点）。 */
+export interface HostCtxLike {
+  readonly workspaceRegistry: WorkspaceRegistryLike
+  waterfall(
+    name: string,
+    args: { readonly sessionId: string },
+    next: () => Promise<readonly unknown[]>,
+  ): Promise<readonly unknown[]>
+  /** cordis 的可选服务读法（`ctx.get(name)`），官方用它读可选服务。 */
+  get(name: string): unknown
+  /** cordis 的卸载钩子：`effect` 当场跑交回的工厂、把返回的清理挂在插件作用域上。`agent-handles.ts` 用它登记 wrapper 的恢复；
+   *  缺席（旧 ctx / 假件）时只是没有恢复。 */
+  effect?(execute: () => () => unknown, label?: string): unknown
+  /** cordis 事件发送：首参不是对象/函数时不带 carrier，全量派发到转发器；announce* 依赖这一点。
+   *  出处：asar `@deepseek-ai/cordis/lib/index.js` 的 `dispatch`（`const filter = thisArg?.[Context.filter]`）。 */
+  emit(name: string, ...args: readonly unknown[]): void
+}
+
+/** `ctx.get('sessionQuery')` 的最小面；可选服务，不进 inject。出处：asar `dsh-session-query/lib/index.js` 的 `sessionPredicate`
+ *  （`filterSessions` 按 `header.parentSession` 取直接孩子，宿主换代先复核这一支）；`readTitleSnapshots` 与 `readSession`
+ *  供归档档读面，两者都是可选成员（旧宿主缺席，降级/失败口径归 `HostCorpusPort` 的成员注释）。 */
+export interface SessionQueryLike {
+  listSessions(signal?: unknown): Promise<
+    readonly {
+      readonly header?: {
+        readonly id?: string
+        readonly cwd?: string
+        readonly parentSession?: string
+        readonly origin?: string
+        readonly createdAt?: number
+      }
+    }[]
+  >
+  filterSessions(filters: readonly { readonly kind: string; readonly values: readonly string[] }[]): Promise<
+    readonly {
+      readonly header?: {
+        readonly id?: string
+        readonly cwd?: string
+        readonly parentSession?: string
+        readonly origin?: string
+      }
+    }[]
+  >
+  readTitleSnapshots?(ids: readonly string[], signal?: unknown): Promise<readonly unknown[]>
+  readSession?(sessionId: string, signal?: unknown): Promise<unknown>
+}
+
+/** 官方的「这些父的孩子」那一支：`kind:'parent'` 只按 `parentSession` 原样匹配，**不是**子会话分类器——旧宿主（≤0.2.1-rc.5）
+ *  的普通 fork 也写 `parentSession`，0.2.2-alpha.2 起才不写。子会话的判据是 `origin` 的 subagent 标记，所以调用方必须再筛一遍。 */
+export async function filterChildrenOf(
+  sessionQuery: SessionQueryLike,
+  values: readonly string[],
+): Promise<
+  readonly {
+    readonly header?: {
+      readonly id?: string
+      readonly cwd?: string
+      readonly parentSession?: string
+      readonly origin?: string
+    }
+  }[]
+> {
+  return sessionQuery.filterSessions([{ kind: 'parent', values: [...values].sort() }])
+}

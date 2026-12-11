@@ -38,7 +38,7 @@ function install(): void {
   // `markdown.css` 与控件那几份**分开写、一起装**：`markdown.css` 是我们给会话正文排的字阶（吃宿主
   // markdown token），`forms.css` 是设置表单控件、`layout.css` 是清单行 / 行内动作 / 工作步骤开关与
   // 组头图标的伪类（inline style 表达不了 `:hover` / `:focus-within`），三份都不属于抄本对照表；
-  // `ui.css` 是照官方明文逐字抄的那份表（核对口径见 docs/development.md 的界面保真复核门：按文件头
+  // `ui.css` 是照官方明文逐字抄的那份表（核对口径见 `scripts/check-package.ts` 的界面保真判据与 `ui.css` 文件头：按文件头
   // 那张来源表逐属性零差异，条数不钉在这里）——四份的来源与核对方式不同，装运可以同一趟。
   element.textContent = `${css}\n${markdownCss}\n${formsCss}\n${layoutCss}`
   head.appendChild(element)

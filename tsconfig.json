@@ -5,7 +5,7 @@
     "noUncheckedIndexedAccess": true, "exactOptionalPropertyTypes": true,
     "erasableSyntaxOnly": true, "noFallthroughCasesInSwitch": true,
     "noImplicitOverride": true,
-    "isolatedModules": true, "verbatimModuleSyntax": true,
+    "isolatedModules": true, "verbatimModuleSyntax": true, "resolveJsonModule": true,
     // `scripts/*.ts` 直接由 `node` 跑（Node 24 起原生剥离类型）：运行时不会把 `.js` 改写成 `.ts`，
     // 所以脚本之间的相对 import 必须写真实扩展名 `.ts`。只在 noEmit/emitDeclarationOnly 下合法。
     "allowImportingTsExtensions": true,
@@ -13,5 +13,15 @@
     "types": ["node"], "esModuleInterop": true,
     "jsx": "react-jsx", "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
-  "include": ["src", "tests", "scripts", "tsdown.config.ts", "vitest.config.ts", "eslint.config.ts"]
+  "include": [
+    "src",
+    "tests",
+    "scripts",
+    "e2e",
+    "tsdown.config.ts",
+    "vitest.config.ts",
+    "eslint.config.ts",
+    "playwright.config.ts",
+    "playwright.screenshots.config.ts"
+  ]
 }

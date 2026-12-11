@@ -1,14 +1,14 @@
 /**
  * 浏览器半的**第二个 adapter**：一份实现 `SessionDeleteRemote` 的内存假件。
  *
- * 生产 adapter 是 `src/client/core/remote.ts` 的同源 fetch；这里补齐测试那一个。用例与假件说**同一种语言**：
+ * 生产 adapter 是 `src/client/api/remote.ts` 的同源 fetch；这里补齐测试那一个。用例与假件说**同一种语言**：
  * 每个方法直接交 `RemoteOutcome`（成功 {@link remoteOk} / 失败 {@link remoteFail}），与生产通道同一条
  * 契约——没有「裸值 + 抛出」的第二套口径，也没有假件自己的抬升 / 归一层（通道不抛，失败是数据）。
  * 用例只翻自己关心的那一格，不再各自拿对象字面量凑依赖、也不再用 `as never` 跨过 interface——
  * 打洞意味着这个 interface 没被验证。
  */
 import { vi } from 'vitest'
-import { DEFAULT_CONFIG } from '../../../src/config.js'
+import { DEFAULT_CONFIG } from '../../../src/server/config.js'
 import {
   type ArchiveDetailLike,
   type FilterPreviewInput,
@@ -17,9 +17,8 @@ import {
   type SearchPageLike,
   type SessionDeleteRemote,
   type TrashDetailLike,
-} from '../../../src/client/core/remote.js'
+} from '../../../src/client/api/remote.js'
 import type {
-  ApplyAction,
   ApplyOutcome,
   FilterPreviewWire,
   OrphanReportWire,
@@ -27,6 +26,7 @@ import type {
   SessionDeleteConfigWire,
   WriteProgressWire,
 } from '../../../src/shared/wire.js'
+import type { ApplyAction } from '../../../src/shared/routes.js'
 import { outcomes } from './outcomes.js'
 import type { Mocked } from '../../support/mocked.js'
 
@@ -45,25 +45,57 @@ export function remoteFail(failure: RemoteFailure): RemoteOutcome<never> {
 export type FakeRemote = Mocked<SessionDeleteRemote>
 
 export const EMPTY_ORPHANS: OrphanReportWire = {
-  roots: [], totalSessions: 0, totalBytes: 0, missingParents: 0, groups: [],
+  roots: [],
+  totalSessions: 0,
+  totalBytes: 0,
+  missingParents: 0,
+  groups: [],
 }
 
 /** 最安静的一份详情：只服务"面板能读出来"的缺省，具体用例自己覆盖字段。 */
 const DETAIL_FIXTURE: TrashDetailLike = {
-  entryId: 'fake', cwd: '', createdAt: 0, lastActivity: 0, logTitle: '', models: [],
-  turnCount: 0, userMessageCount: 0, assistantMessageCount: 0, toolCallCount: 0,
-  injectedCount: 0, blocks: [], olderCursor: null,
+  entryId: 'fake',
+  cwd: '',
+  createdAt: 0,
+  lastActivity: 0,
+  logTitle: '',
+  models: [],
+  turnCount: 0,
+  userMessageCount: 0,
+  assistantMessageCount: 0,
+  toolCallCount: 0,
+  injectedCount: 0,
+  blocks: [],
+  olderCursor: null,
 }
 
 /** 归档详情的同款缺省（基座 + sessionId，没有清册身份格与子会话段）。 */
 const ARCHIVE_DETAIL_FIXTURE: ArchiveDetailLike = {
-  sessionId: 'fake', archived: true, cwd: '', createdAt: 0, lastActivity: 0, logTitle: '', models: [],
-  turnCount: 0, userMessageCount: 0, assistantMessageCount: 0, toolCallCount: 0,
-  injectedCount: 0, blocks: [], olderCursor: null,
+  sessionId: 'fake',
+  archived: true,
+  cwd: '',
+  createdAt: 0,
+  lastActivity: 0,
+  logTitle: '',
+  models: [],
+  turnCount: 0,
+  userMessageCount: 0,
+  assistantMessageCount: 0,
+  toolCallCount: 0,
+  injectedCount: 0,
+  blocks: [],
+  olderCursor: null,
 }
 
 /** 检索缺省：空标题区、空正文页、已扫完（用例自己覆盖命中）。 */
-const SEARCH_PAGE_FIXTURE: SearchPageLike = { titleHits: [], bodyHits: [], cursor: null, scanned: 0, total: 0, skipped: [] }
+const SEARCH_PAGE_FIXTURE: SearchPageLike = {
+  titleHits: [],
+  bodyHits: [],
+  cursor: null,
+  scanned: 0,
+  total: 0,
+  skipped: [],
+}
 
 /** 筛选预览缺省：零命中空列表。 */
 const FILTER_PREVIEW_FIXTURE: FilterPreviewWire = {
@@ -84,6 +116,8 @@ const FILTER_PREVIEW_FIXTURE: FilterPreviewWire = {
 const DEFAULTS: SessionDeleteRemote = {
   ping: async () => remoteOk('pong'),
   list: async () => remoteOk([]),
+  // 缺省测不到：确认框落「无法测量」；用例自己覆盖成具体字节。
+  releasePreview: async () => remoteOk({ groups: [] }),
   config: async () => remoteOk({ ...DEFAULT_CONFIG }),
   saveConfig: async (next) => remoteOk({ ...next }),
   scanOrphans: async () => remoteOk(EMPTY_ORPHANS),
@@ -100,10 +134,16 @@ const DEFAULTS: SessionDeleteRemote = {
   warmProjectionCache: async () => remoteOk({ available: false, reason: 'unsupported' }),
   applyOutcomes: async (action, ids) => remoteOk(outcomes(action, ids)),
   search: async () => remoteOk(SEARCH_PAGE_FIXTURE),
-  searchPreview: async (input) => remoteOk({
-    groupId: input.rowId, rowId: input.rowId, hitIndex: 0, hitCount: 1,
-    previousHitMessageIndex: null, nextHitMessageIndex: null, messages: [],
-  }),
+  searchPreview: async (input) =>
+    remoteOk({
+      groupId: input.rowId,
+      rowId: input.rowId,
+      hitIndex: 0,
+      hitCount: 1,
+      previousHitMessageIndex: null,
+      nextHitMessageIndex: null,
+      messages: [],
+    }),
   emptyTrash: async () => remoteOk({ removed: 0, freedBytes: 0 }),
   progress: async () => remoteOk<WriteProgressWire>({ status: 'idle' }),
 }
@@ -123,6 +163,7 @@ export function createFakeRemote(over: Partial<FakeRemote> = {}): FakeRemote {
   const defaults: FakeRemote = {
     ping: vi.fn(async () => DEFAULTS.ping()),
     list: vi.fn(async () => DEFAULTS.list()),
+    releasePreview: vi.fn(async (ids: readonly string[], signal?: AbortSignal) => DEFAULTS.releasePreview(ids, signal)),
     config: vi.fn(async () => DEFAULTS.config()),
     saveConfig: vi.fn(async (next: SessionDeleteConfigWire) => DEFAULTS.saveConfig(next)),
     scanOrphans: vi.fn(async () => DEFAULTS.scanOrphans()),
@@ -133,14 +174,16 @@ export function createFakeRemote(over: Partial<FakeRemote> = {}): FakeRemote {
     detail: vi.fn(async (entryId: string, before?: number) => DEFAULTS.detail(entryId, before)),
     archiveList: vi.fn(async () => DEFAULTS.archiveList()),
     archiveDetail: vi.fn(async (sessionId: string, before?: number, rootSessionId?: string) =>
-      DEFAULTS.archiveDetail(sessionId, before, rootSessionId)),
+      DEFAULTS.archiveDetail(sessionId, before, rootSessionId),
+    ),
     filterPreview: vi.fn(async (input: FilterPreviewInput) => DEFAULTS.filterPreview(input)),
     rowTitles: vi.fn(async (ids: readonly string[]) => DEFAULTS.rowTitles(ids)),
     warmProjectionCache: vi.fn(async (cursor?: string) => DEFAULTS.warmProjectionCache(cursor)),
-    applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) =>
-      DEFAULTS.applyOutcomes(action, ids)),
+    applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) => DEFAULTS.applyOutcomes(action, ids)),
     search: vi.fn(async (input: Parameters<SessionDeleteRemote['search']>[0]) => DEFAULTS.search(input)),
-    searchPreview: vi.fn(async (input: Parameters<SessionDeleteRemote['searchPreview']>[0]) => DEFAULTS.searchPreview(input)),
+    searchPreview: vi.fn(async (input: Parameters<SessionDeleteRemote['searchPreview']>[0]) =>
+      DEFAULTS.searchPreview(input),
+    ),
     emptyTrash: vi.fn(async () => DEFAULTS.emptyTrash()),
     progress: vi.fn(async () => DEFAULTS.progress()),
   }

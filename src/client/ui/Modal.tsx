@@ -72,13 +72,7 @@ function useModalLayer(dialog: RefObject<HTMLDivElement | null>, open: boolean, 
     const initial = initialFocusOf(element)
     if (!element.contains(doc.activeElement)) focusWithoutRing(initial)
     const keydown = (event: KeyboardEvent): void => {
-      if (
-        !isTopLayer(element) ||
-        event.defaultPrevented ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.metaKey
-      ) {
+      if (!isTopLayer(element) || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) {
         return
       }
       if (event.key === 'Escape' && !event.shiftKey) {

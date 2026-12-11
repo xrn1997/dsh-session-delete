@@ -57,8 +57,8 @@
  * **另有一处已知差异不住在本文件**：回收站组头那颗按钮的整套 UA reset。宿主 `DisclosureRow` 那份是
  * `div`，没有这个坑；我们这行要做成可点的 `<button>`，UA 样式表会把背景、边框、内距、字体、居中与
  * flex 基线一起渗进来（真机上就是项目名整条居中，2026-10-15 截图）。它写在
- * `src/client/panel/trash-panel.tsx` 组头那一行的 inline 样式上，**具体 reset 了哪几项由
- * `tests/skeleton.test.ts` 逐条钉住**（不在这里再抄一份名单）——所以「与官方逐条比对」时本表仍然只数
+ * `src/client/features/trash/trash-panel.tsx` 组头那一行的 inline 样式上，**具体 reset 了哪几项由
+ * `scripts/check-package.ts` 逐条钉住**（不在这里再抄一份名单）——所以「与官方逐条比对」时本表仍然只数
  * 上面那些，这条不算进抄本差异。
  */
 

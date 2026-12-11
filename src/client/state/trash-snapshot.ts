@@ -7,8 +7,8 @@
  * **何时丢什么**收进意图名（ADR-0048 的可观察规则）：`reloadSucceeded` 只管成功；`reloadFailed` /
  * `emptiedTrash` 见各自方法注；`writeSucceeded` 按落地名单丢详情，不等清单重读。
  */
-import { writeDetail } from '../core/detail-ledger.js'
-import type { TrashDetailLike, TrashEntryLike } from '../core/remote.js'
+import { writeDetail } from './detail-ledger.js'
+import type { TrashDetailLike, TrashEntryLike } from '../api/remote.js'
 import { getDefaultClientScene } from '../scene.js'
 
 /** 快照的形状：只搬清册/详情线上已有的只读事实，不带时间戳或"读了几次"这类读数。 */

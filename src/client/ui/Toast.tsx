@@ -87,7 +87,18 @@ export interface ToastProps {
   onDone: () => void
 }
 
-export function Toast({ text, detail, icon, tone, holdMs = DEFAULT_HOLD_MS, actions, paused = false, regionLabel, closeLabel, onDone }: ToastProps): ReactElement {
+export function Toast({
+  text,
+  detail,
+  icon,
+  tone,
+  holdMs = DEFAULT_HOLD_MS,
+  actions,
+  paused = false,
+  regionLabel,
+  closeLabel,
+  onDone,
+}: ToastProps): ReactElement {
   const latestOnDone = useRef(onDone)
   useLayoutEffect(() => {
     latestOnDone.current = onDone
@@ -134,22 +145,23 @@ export function Toast({ text, detail, icon, tone, holdMs = DEFAULT_HOLD_MS, acti
     }
   }, [])
   /** 横幅挂同一个容器：读屏能按「通知」这个区域找回来（指南「统一容器 + 区域名」）。 */
-  const region = useMemo(
-    () => (regionLabel === undefined ? undefined : ensureRegion(regionLabel)),
-    [regionLabel],
-  )
+  const region = useMemo(() => (regionLabel === undefined ? undefined : ensureRegion(regionLabel)), [regionLabel])
   return createPortal(
     <div
       ref={root}
       className="sd-toast"
       role="alert"
-      style={{
-        '--dsh-toast-hold': `${String(holdMs)}ms`,
-        // 退场动画与 JS timer 同源：暂停时连淡出也一起停住（只停 timer 会留下一条透明但仍占着
-        // `role=alert` 的横幅），恢复时两者从同一冻结点继续。
-        ...(frozen ? { animationPlayState: 'paused' } : {}),
-      } as CSSProperties}
-      onFocus={(): void => { setFocusInside(true) }}
+      style={
+        {
+          '--dsh-toast-hold': `${String(holdMs)}ms`,
+          // 退场动画与 JS timer 同源：暂停时连淡出也一起停住（只停 timer 会留下一条透明但仍占着
+          // `role=alert` 的横幅），恢复时两者从同一冻结点继续。
+          ...(frozen ? { animationPlayState: 'paused' } : {}),
+        } as CSSProperties
+      }
+      onFocus={(): void => {
+        setFocusInside(true)
+      }}
       onBlur={(event: ReactFocusEvent<HTMLDivElement>): void => {
         // 横幅内部换焦点（撤销 → 关闭钮）不算离开。
         if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return

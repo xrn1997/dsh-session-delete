@@ -8,18 +8,28 @@ function makeStore(initialReady: boolean) {
   let ready = initialReady
   return {
     isReady: () => ready,
-    setReady: (next: boolean) => { ready = next },
+    setReady: (next: boolean) => {
+      ready = next
+    },
     subscribe: (listener: () => void) => {
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
-    notify: () => { for (const listener of [...listeners]) listener() },
+    notify: () => {
+      for (const listener of [...listeners]) listener()
+    },
     listenerCount: () => listeners.size,
   }
 }
 
-beforeEach(() => { vi.useFakeTimers() })
-afterEach(() => { vi.useRealTimers() })
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe('createPendingOpen', () => {
   it('已经出现 ⇒ 立即打开，不订阅', () => {
@@ -123,12 +133,16 @@ describe('createPendingOpen', () => {
   it('subscribe 抛错 ⇒ 这次等待安静作废，cancel 仍安全', () => {
     const open = vi.fn()
     const pending = createPendingOpen()
-    expect(() => pending.schedule({
-      subscribe: () => { throw new Error('宿主 store 换代') },
-      isReady: () => false,
-      canOpen: () => true,
-      open,
-    })).not.toThrow()
+    expect(() =>
+      pending.schedule({
+        subscribe: () => {
+          throw new Error('宿主 store 换代')
+        },
+        isReady: () => false,
+        canOpen: () => true,
+        open,
+      }),
+    ).not.toThrow()
     expect(open).not.toHaveBeenCalled()
     expect(() => pending.cancel()).not.toThrow()
   })
@@ -143,7 +157,9 @@ describe('createPendingOpen', () => {
         listeners.add(listener)
         ready = true
         listener()
-        return () => { listeners.delete(listener) }
+        return () => {
+          listeners.delete(listener)
+        }
       },
       isReady: () => ready,
       canOpen: () => true,

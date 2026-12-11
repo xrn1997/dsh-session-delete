@@ -1,34 +1,15 @@
 /**
  * 归档档的**失效通告台**：动过归档可见性的动作戳一下（递增修订号），归档档据此重新取数。
  * 移入回收站/撤销不戳这里——那条链由 `useArchiveQuery` 直接订阅 `useTrashRevision()`；消费者只有它。
+ * 修订台的胶水与回收站档共用 `revision-store.ts` 的 `createRevisionScene`，但两档各持一份实例。
  */
 import { getDefaultClientScene, useClientScene } from '../scene.js'
-import { createStore } from '../core/value-store.js'
+import { createRevisionScene, type RevisionScene } from './revision-store.js'
 
-export interface ArchiveRevisionScene {
-  invalidate(): void
-  /** 当前修订号（当场读；显式 reload 用来同步消费当拍已达修订）。 */
-  read(): number
-  use(): number
-  reset(): void
-}
+export type ArchiveRevisionScene = RevisionScene
 
 export function createArchiveRevisionScene(): ArchiveRevisionScene {
-  const revisionStore = createStore(0)
-  return {
-    invalidate(): void {
-      revisionStore.update((revision) => revision + 1)
-    },
-    read(): number {
-      return revisionStore.get()
-    },
-    use(): number {
-      return revisionStore.use()
-    },
-    reset(): void {
-      revisionStore.reset()
-    },
-  }
+  return createRevisionScene()
 }
 
 export function invalidateArchive(): void {

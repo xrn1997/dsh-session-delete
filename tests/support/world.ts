@@ -13,17 +13,11 @@
  * ——那是「这个用例关心什么」，不是仪器。
  */
 import { expect, vi, type Mock } from 'vitest'
-import { readWriteProgress } from '../../src/verbs/write-progress.js'
-import type { TrashEntry } from '../../src/trash/entry.js'
-import type { TrashLedger } from '../../src/trash/ledger.js'
-import type { ManifestPort } from '../../src/trash/manifest.js'
-import {
-  createFakeDeps,
-  type FakeDeps,
-  type FakeDepsOptions,
-  type FakeFs,
-  type FakeHost,
-} from './fake-deps.js'
+import { readWriteProgress } from '../../src/server/services/verbs/write-progress.js'
+import type { TrashEntry } from '../../src/server/services/trash/entry.js'
+import type { TrashLedger } from '../../src/server/services/trash/ledger.js'
+import type { ManifestPort } from '../../src/server/services/trash/manifest.js'
+import { createFakeDeps, type FakeDeps, type FakeDepsOptions, type FakeFs, type FakeHost } from './fake-deps.js'
 
 /** 一条回收站记录的缺省：`sessionId` 跟着 `id`，其余取最安静的值。
  *  条目 id 的真实算法归各文件自己的夹具（id 由删除时刻算出，这里不替它猜）。 */
@@ -107,12 +101,18 @@ export function holdCalls<A extends unknown[], T>(target: HoldableCall<A, T>): H
   const original = target.getMockImplementation()
   if (original === undefined) throw new Error('holdCalls: 被包的替身没有实现可委派')
   target.mockImplementation(async (...args: A): Promise<T> => {
-    await new Promise<void>((resolve) => { waiting.push(resolve) })
+    await new Promise<void>((resolve) => {
+      waiting.push(resolve)
+    })
     return await original(...args)
   })
   return {
-    get waiting() { return waiting.length },
-    release: () => { waiting.shift()?.() },
+    get waiting() {
+      return waiting.length
+    },
+    release: () => {
+      waiting.shift()?.()
+    },
   }
 }
 
@@ -125,7 +125,10 @@ export function expectSteps(observed: readonly string[], expected: readonly stri
   let cursor = 0
   for (const step of expected) {
     const found = observed.indexOf(step, cursor)
-    expect(found, `期望步骤 '${step}' 按序出现在观察序列里；观察到: ${JSON.stringify(observed)}`).toBeGreaterThanOrEqual(0)
+    expect(
+      found,
+      `期望步骤 '${step}' 按序出现在观察序列里；观察到: ${JSON.stringify(observed)}`,
+    ).toBeGreaterThanOrEqual(0)
     cursor = found + 1
   }
 }
@@ -138,7 +141,9 @@ export function stepProbe(): { readonly observed: string[]; at: (held: HeldCalls
     observed,
     at: async (held: HeldCalls, times = 1) => {
       for (let i = 0; i < times; i += 1) {
-        await vi.waitFor(() => { expect(held.waiting).toBe(1) })
+        await vi.waitFor(() => {
+          expect(held.waiting).toBe(1)
+        })
         const snapshot = readWriteProgress()
         observed.push(snapshot.status === 'running' ? snapshot.step : 'idle')
         held.release()

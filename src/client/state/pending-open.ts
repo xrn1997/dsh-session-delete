@@ -2,7 +2,7 @@
  * 重开等待的唯一生命周期：一张票、一条订阅、一个放弃 timer、一次 settle/cleanup（ADR-0036：订阅优先、
  * 出现即开、最多等一个放弃边界、不轮询）。调用方 `schedule` / `cancel` 各一次，依赖由调用方交进来。
  */
-import { createLatestWins } from '../core/value-store.js'
+import { createLatestWins } from './value-store.js'
 
 export interface PendingOpenInput {
   /** 订阅「清单变了」；返回退订。旧 store 可能没有——那时只有"已经出现"这一支能开。 */

@@ -1,12 +1,12 @@
 /**
  * 宿主列表批量移入回收站的**选中集现场**：多选模式 + 选中名单，一份合并快照。
  * 读写它有四个座位（菜单入口、行首勾选、行尾兜底、浮条），状态住一处；订阅/通告仍只住
- * `core/value-store.ts` 的 `createStore`。**合并快照**而非两个 store：两半成对变化，分两份会让「进模式那一帧」
+ * `state/value-store.ts` 的 `createStore`。**合并快照**而非两个 store：两半成对变化，分两份会让「进模式那一帧」
  * 出现两次通告与不同步的缝。名单序 = 逐条勾选序，「全选」追加在登记序之后（`/apply` 吃的就是它）。
  * 形状是可实例化的现场（`createBatchSelectionScene`），聚合住 `scene.ts`；自由函数委托默认场景。
  */
 import { getDefaultClientScene, useClientScene } from '../scene.js'
-import { createStore } from '../core/value-store.js'
+import { createStore } from './value-store.js'
 
 /** 一条**待移入回收站的会话**：宿主投影的会话 id + 移入回收站那一刻的显示名（投影的 `displayTitle`）。
  *
@@ -92,9 +92,7 @@ export function createBatchSelectionScene(): BatchSelectionScene {
     },
     exit(): void {
       anchor = null
-      selectionStore.update((current) =>
-        current.selecting || current.picks.length > 0 ? INITIAL : current,
-      )
+      selectionStore.update((current) => (current.selecting || current.picks.length > 0 ? INITIAL : current))
     },
     toggle(item: PickItem): void {
       flip(item)
@@ -111,9 +109,7 @@ export function createBatchSelectionScene(): BatchSelectionScene {
     },
     clear(): void {
       anchor = null
-      selectionStore.update((current) =>
-        current.picks.length === 0 ? current : { ...current, picks: [] },
-      )
+      selectionStore.update((current) => (current.picks.length === 0 ? current : { ...current, picks: [] }))
     },
     add(items: readonly PickItem[]): void {
       selectionStore.update((current) => appendNew(current, items))

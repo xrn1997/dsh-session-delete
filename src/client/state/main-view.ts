@@ -7,7 +7,7 @@
  * 归档时 `clearMain()` 的判据在 `dsh-client-ui-workspace/lib/client.js`。
  * 不 import 宿主客户端包（AGENTS.md 红线）：只通过 `ctx.get('uiWorkspace')` 可选读服务，形状不符/缺席安静退回。
  */
-import type { ClientContextLike } from '../core/context.js'
+import type { ClientContextLike } from '../lib/context.js'
 import { createPendingOpen } from './pending-open.js'
 import { getDefaultClientScene } from '../scene.js'
 
@@ -121,10 +121,13 @@ export function createMainViewScene(): MainViewScene {
       client = ctx
       // 插件卸载时把在等的重开与记忆一起收掉；测试的窄 ctx 没有 effect 时安静跳过。
       if (typeof ctx.effect === 'function') {
-        ctx.effect(() => () => {
-          pendingOpen.cancel()
-          closedByUs = new Set()
-        }, 'session-delete: main-view')
+        ctx.effect(
+          () => () => {
+            pendingOpen.cancel()
+            closedByUs = new Set()
+          },
+          'session-delete: main-view',
+        )
       }
     },
     reset(): void {

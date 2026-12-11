@@ -1,0 +1,538 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createHostPort, projectDirOfCwd } from '../../../../src/server/adapters/ports/host-port.js'
+import type {
+  HostCorePort,
+  HostCorpusPort,
+  HostIdentityPort,
+  HostPort,
+  HostPresencePort,
+  HostProjectionPort,
+  HostProjectionReadPort,
+  HostProjectionWritePort,
+  HostColdFillPort,
+  HostRemovalPort,
+} from '../../../../src/server/adapters/ports/host-port.js'
+
+/**
+ * 宿主端口的**行为用例**：`subagentMembersOf` 的缺席 / 在场 / 空入参（`CorpusRead` 的判别）、
+ * 投影缓存键集与删除面的缺席 / 部分失败、单条补暖面的三态。角色接口的键集合形状由 `tsc` 的窄镜像
+ * 直接钉住，不在这里另立运行期副本；两个语料读面的完整行为住 `tests/server/index.test.ts`。
+ */
+
+/**
+ * 宿主 ctx 的最小替身：`createHostPort` 构造期只读 `workspaceRegistry`，`get` / `waterfall` / `emit`
+ * 是各方法运行期才碰的。形状用例不调任何方法；行为用例只走 `get('…')` 这一条
+ * （不复制 `assembly.test.ts` 的整套 `makeEnv`——那份钉的是两个语料读面的完整行为）。
+ */
+function makeCtx(
+  options: {
+    readonly sessionQuery?: unknown
+    readonly sessionProjections?: unknown
+    readonly projectionCache?: unknown
+    readonly sessionStore?: unknown
+    readonly storageDomain?: unknown
+    readonly sessionController?: unknown
+    readonly sessionPersistence?: unknown
+    readonly archived?: readonly string[]
+    readonly workspaces?: readonly {
+      readonly id: string
+      readonly path: string
+      readonly sessionIds?: readonly string[]
+    }[]
+  } = {},
+): unknown {
+  const services: Record<string, unknown> = {
+    sessionQuery: options.sessionQuery,
+    sessionProjections: options.sessionProjections,
+    sessionProjectionCache: options.projectionCache,
+    sessions: options.sessionStore,
+    storageDomain: options.storageDomain,
+    sessionController: options.sessionController,
+    sessionPersistence: options.sessionPersistence,
+  }
+  return {
+    workspaceRegistry: {
+      list: () =>
+        (options.workspaces ?? []).map((workspace) => ({
+          id: workspace.id,
+          path: workspace.path,
+          sessionIds: workspace.sessionIds ?? [],
+          detachSession: async () => {},
+          attachSession: async () => {},
+        })),
+      get: () => undefined,
+      archivedSessionIds: options.archived ?? [],
+      unarchiveSession: async () => {},
+      archiveSession: async () => {},
+    },
+    waterfall: async (_name: string, _args: object, next: () => Promise<readonly unknown[]>) => next(),
+    get: (name: string) => services[name],
+    emit: () => {},
+  }
+}
+
+/** `sessionQuery.filterSessions` 的替身：按 `values` 作答（宿主那一支的判据是
+ *  `values.includes(record.header.parentSession ?? null)`），并记下每次问了哪些写法。 */
+function closingQuery(
+  records: readonly { readonly id: string; readonly parentSession: string; readonly cwd?: string }[],
+  asked: string[][] = [],
+) {
+  return {
+    filterSessions: async (filters: readonly { readonly kind: string; readonly values: readonly string[] }[]) => {
+      const values = new Set(filters[0]?.values ?? [])
+      asked.push([...values])
+      return records.filter((r) => values.has(r.parentSession)).map((r) => ({ header: { ...r, origin: 'subagent' } }))
+    },
+  }
+}
+
+describe('宿主端口的角色接口', () => {
+  it('createHostPort 的返回对象可赋给每个角色与复合别名，且五个角色拼回来仍是一个 HostPort', () => {
+    const port = createHostPort(makeCtx())
+    const identity: HostIdentityPort = port
+    const presence: HostPresencePort = port
+    const corpus: HostCorpusPort = port
+    const projection: HostProjectionPort = port
+    const projectionRead: HostProjectionReadPort = port
+    const projectionWrite: HostProjectionWritePort = port
+    const core: HostCorePort = port
+    const removal: HostRemovalPort = port
+    const coldFill: HostColdFillPort = port
+    const composite: HostPort = port
+    // 反向：五个角色的并集能拼回 HostPort（复合别名若多出一个成员，这行编译不过）。
+    const rebuilt: HostPort = { ...identity, ...presence, ...corpus, ...projection, ...coldFill }
+
+    for (const view of [
+      identity,
+      presence,
+      corpus,
+      projection,
+      projectionRead,
+      projectionWrite,
+      coldFill,
+      core,
+      removal,
+      composite,
+    ]) {
+      expect(view).toBe(port)
+    }
+    expect(rebuilt).toEqual(port)
+  })
+
+  it('projectOrder：registry 的顺序原样成项目目录名（不排序、不去重）', async () => {
+    const port = createHostPort(
+      makeCtx({
+        workspaces: [
+          { id: 'ws-b', path: 'C:/b' },
+          { id: 'ws-a', path: 'C:/a' },
+        ],
+      }),
+    )
+    await expect(port.projectOrder()).resolves.toEqual([projectDirOfCwd('C:/b'), projectDirOfCwd('C:/a')])
+  })
+
+  it('workspaceSessionIds：汇总所有工作区认领的会话 id', async () => {
+    const port = createHostPort(
+      makeCtx({
+        workspaces: [
+          { id: 'ws-a', path: 'C:/a', sessionIds: ['s1', 's2'] },
+          { id: 'ws-b', path: 'C:/b', sessionIds: ['s3'] },
+        ],
+      }),
+    )
+    await expect(port.workspaceSessionIds()).resolves.toEqual(['s1', 's2', 's3'])
+  })
+})
+
+/**
+ * 语料读面的**缺席显式化**（`CorpusRead`）：调用方要分得开"这一趟看不见语料"与"看见了、里面是空的"——
+ * 前者只许降级，后者是可以行动的事实。BFS/闭包/去重都在这唯一一个 `subagentMembersOf` 读面后面，
+ * 这里只钉判别与键。
+ */
+describe('HostCorpusPort.subagentMembersOf（缺席显式化）', () => {
+  it('sessionQuery 缺席 ⇒ { available: false }，不拿空表冒充"没有后代"', async () => {
+    const port = createHostPort(makeCtx())
+    await expect(port.subagentMembersOf(['p'])).resolves.toEqual({ available: false })
+  })
+
+  it('服务在场、没有后代 ⇒ { available: true, value: { p: [] } }', async () => {
+    const port = createHostPort(makeCtx({ sessionQuery: closingQuery([]) }))
+    await expect(port.subagentMembersOf(['p'])).resolves.toEqual({
+      available: true,
+      value: { p: [] },
+    })
+  })
+
+  it('父 id 的两种写法各按键回；追到孙代（传递闭包）', async () => {
+    const asked: string[][] = []
+    const port = createHostPort(
+      makeCtx({
+        sessionQuery: closingQuery(
+          [
+            { id: 'session-kid', parentSession: 'session-x', cwd: 'C:/p' },
+            { id: 'session-grand', parentSession: 'session-kid', cwd: 'C:/p' },
+          ],
+          asked,
+        ),
+      }),
+    )
+    const members = [
+      { sessionId: 'session-kid', projectDir: '--C-p--' },
+      { sessionId: 'session-grand', projectDir: '--C-p--' },
+    ]
+
+    const prefixed = await port.subagentMembersOf(['session-x'])
+    expect(prefixed).toEqual({ available: true, value: { 'session-x': members } })
+
+    const bare = await port.subagentMembersOf(['x'])
+    expect(bare).toEqual({ available: true, value: { x: members } })
+  })
+
+  // 这一格钉的是「重复入参不放大结果与宿主调用」，**不是**「`membersFor` 的入参去重被单独覆盖」：
+  // `descendantsByParent` 的根集合本来就按 bare id 收过一次，删掉 `membersFor` 里那行去重它仍会绿。
+})
+
+/**
+ * 归档档的宿主读面（ADR-0060 决定第 3 条）：窄镜像 + **四条降级各不相同**——`readTitleSnapshots`
+ * 缺席只降级标题、`sessionController` 缺席只回退 createdAt、`sessionPersistence` 服务缺席逐行缺大小
+ * （整档照常）、`sessionPersistence.list` 抛错才是整档 `io` 的原料（不给空表）、`readSession` 缺席是响亮失败。
+ * 折码（`SESSION_QUERY_SESSION_NOT_FOUND` → `sessiondelete/not-found`）归上层（归档详情读路
+ * `readArchiveDetail`），端口只保证原样抛。
+ */
+describe('宿主端口的归档读面（窄镜像）', () => {
+  it('archivedSessionIds 原样交回归档集', async () => {
+    const port = createHostPort(makeCtx({ archived: ['session-a', 'session-b'] }))
+    await expect(port.archivedSessionIds()).resolves.toEqual(['session-a', 'session-b'])
+    const empty = createHostPort(makeCtx())
+    await expect(empty.archivedSessionIds()).resolves.toEqual([])
+  })
+
+  it('titleSnapshots：fulfilled 折标题、单条 rejected 只是该 id 不在 map；方法缺席回 available:false', async () => {
+    const port = createHostPort(
+      makeCtx({
+        sessionQuery: {
+          readTitleSnapshots: async () => [
+            { sessionId: 'a', status: 'fulfilled', value: { session: {}, title: { title: '甲' } } },
+            { sessionId: 'b', status: 'fulfilled', value: { session: {} } },
+            { sessionId: 'c', status: 'rejected', reason: new Error('boom') },
+          ],
+        },
+      }),
+    )
+    await expect(port.titleSnapshots(['a', 'b', 'c'])).resolves.toEqual({
+      available: true,
+      value: new Map([['a', '甲']]),
+    })
+
+    // 方法缺席（旧宿主）：整档降级的信号，不是失败。
+    const oldHost = createHostPort(makeCtx({ sessionQuery: closingQuery([]) }))
+    await expect(oldHost.titleSnapshots(['a'])).resolves.toEqual({ available: false })
+  })
+
+  it('readSession：events 原样、session 头只投影折叠消费的三格；方法缺席抛错；SESSION_QUERY_SESSION_NOT_FOUND 原样抛（折码归上层）', async () => {
+    const events = [{ type: 'user/message', seq: 3, time: 5, data: { x: 1 } }]
+    const port = createHostPort(
+      makeCtx({
+        sessionQuery: {
+          readSession: async () => ({
+            session: { id: 'session-a', createdAt: 1, cwd: '/p', parentSession: 'session-p', origin: 'subagent' },
+            inheritedEventCount: 2,
+            events,
+          }),
+        },
+      }),
+    )
+    // `origin` 宿主给了也不投影：折叠认的是 `parentSession`，投过来没有消费方。
+    await expect(port.readSession('session-a')).resolves.toEqual({
+      session: { createdAt: 1, cwd: '/p', parentSession: 'session-p' },
+      events,
+    })
+
+    const oldHost = createHostPort(makeCtx({ sessionQuery: closingQuery([]) }))
+    await expect(oldHost.readSession('session-a')).rejects.toThrow(/readSession/)
+
+    const notFound = Object.assign(new Error('gone'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+    const failing = createHostPort(
+      makeCtx({
+        sessionQuery: {
+          readSession: async () => {
+            throw notFound
+          },
+        },
+      }),
+    )
+    await expect(failing.readSession('ghost')).rejects.toBe(notFound)
+  })
+})
+
+describe('HostCorpusPort.cachedSessionRows（单趟缓存投影读）', () => {
+  it('sessionQuery 缺席回 corpus-missing，缓存服务缺席回 cache-missing，空 ids 零宿主读直接就绪', async () => {
+    await expect(createHostPort(makeCtx()).cachedSessionRows(['a'], { sizeFailure: 'throw' })).resolves.toEqual({
+      status: 'corpus-missing',
+    })
+    await expect(
+      createHostPort(makeCtx({ sessionQuery: closingQuery([]) })).cachedSessionRows(['a'], { sizeFailure: 'throw' }),
+    ).resolves.toEqual({ status: 'corpus-missing' })
+    const listSessions = vi.fn(async () => [])
+    await expect(
+      createHostPort(makeCtx({ sessionQuery: { listSessions } })).cachedSessionRows(['a'], { sizeFailure: 'throw' }),
+    ).resolves.toEqual({ status: 'cache-missing' })
+    const persistenceList = vi.fn(async () => [])
+    await expect(
+      createHostPort(
+        makeCtx({
+          sessionQuery: { listSessions },
+          sessionPersistence: { stat: async () => undefined, list: persistenceList },
+          projectionCache: { cachedSnapshot: () => undefined, cachedPredecessorTitle: () => undefined },
+        }),
+      ).cachedSessionRows([], { sizeFailure: 'throw' }),
+    ).resolves.toEqual({ status: 'ready', rows: [] })
+    expect(listSessions).not.toHaveBeenCalled()
+    expect(persistenceList).not.toHaveBeenCalled()
+  })
+
+  it('冷判据：读成功却无记录 ⇒ cold；读抛错不是冷（缺席与读错误是两件事）', async () => {
+    const cachedSnapshot = vi.fn((header: { id?: string }) => {
+      if (header.id === 'session-throws') throw new Error('domain closed')
+      return undefined
+    })
+    const port = createHostPort(
+      makeCtx({
+        sessionQuery: { listSessions: async () => [] },
+        sessionPersistence: {
+          stat: async () => undefined,
+          list: async () => [{ header: { id: 'session-miss' } }, { header: { id: 'session-throws' } }],
+        },
+        sessionStore: { get: () => undefined, liveEntryFor: () => undefined, list: () => [] },
+        projectionCache: { cachedSnapshot, cachedPredecessorTitle: () => undefined },
+      }),
+    )
+    const result = await port.cachedSessionRows(['session-miss', 'session-throws'], { sizeFailure: 'throw' })
+    if (result.status !== 'ready') throw new Error('应当就绪')
+    const byId = new Map(result.rows.map((row) => [row.sessionId, row]))
+    expect(byId.get('session-miss')?.cold).toBe(true)
+    expect(Object.hasOwn(byId.get('session-throws') ?? {}, 'cold')).toBe(false)
+  })
+})
+
+describe('HostCorpusPort.batchSessionSnapshot（写路径的单趟语料快照）', () => {
+  const headers = [
+    { header: { id: 'session-a', cwd: 'C:/p', createdAt: 1 }, sizeBytes: 10 },
+    {
+      header: { id: 'session-child', cwd: 'C:/p', createdAt: 2, origin: 'subagent', parentSession: 'session-a' },
+      sizeBytes: 5,
+    },
+    {
+      header: { id: 'session-grand', cwd: 'C:/p', createdAt: 3, origin: 'subagent', parentSession: 'session-child' },
+      sizeBytes: 4,
+    },
+    // 普通 fork 只记来源，不进闭包也不穿透它的 subagent 孩子。
+    { header: { id: 'session-fork', cwd: 'C:/p', createdAt: 4, parentSession: 'session-a' }, sizeBytes: 3 },
+    {
+      header: {
+        id: 'session-fork-child',
+        cwd: 'C:/p',
+        createdAt: 5,
+        origin: 'subagent',
+        parentSession: 'session-fork',
+      },
+      sizeBytes: 2,
+    },
+  ]
+  const cache = {
+    cachedSnapshot: (header: { id?: string }, keys?: readonly string[]) =>
+      keys?.includes('title') && header.id !== undefined ? { values: { title: `标题 ${header.id}` } } : undefined,
+    cachedPredecessorTitle: () => undefined,
+  }
+
+  it('一次采集同时给出请求行预取与后代闭包；不调 filterSessions / listSessions', async () => {
+    const listSessions = vi.fn(async () => {
+      throw new Error('不该走语料列表回退')
+    })
+    const filterSessions = vi.fn(async () => {
+      throw new Error('不该逐层 BFS')
+    })
+    const persistenceList = vi.fn(async () => headers)
+    const port = createHostPort(
+      makeCtx({
+        sessionQuery: { listSessions, filterSessions },
+        sessionPersistence: { stat: async () => undefined, list: persistenceList },
+        sessionStore: { get: () => undefined, liveEntryFor: () => undefined, list: () => [] },
+        projectionCache: cache,
+      }),
+    )
+    const read = await port.batchSessionSnapshot(['session-a', 'session-cold'])
+    expect(read).toEqual({
+      status: 'ready',
+      snapshot: {
+        rows: new Map([
+          [
+            'session-a',
+            {
+              sessionId: 'session-a',
+              projectDir: '--C-p--',
+              subagent: false,
+              createdAt: 1,
+              title: '标题 session-a',
+            },
+          ],
+        ]),
+        members: {
+          'session-a': [
+            { sessionId: 'session-child', projectDir: '--C-p--' },
+            { sessionId: 'session-grand', projectDir: '--C-p--' },
+          ],
+          'session-cold': [],
+        },
+      },
+    })
+    expect(persistenceList).toHaveBeenCalledTimes(1)
+    expect(listSessions).not.toHaveBeenCalled()
+    expect(filterSessions).not.toHaveBeenCalled()
+  })
+})
+
+/** `storageDomain` facility 的替身：只认 `session_projcache` 域与 `sessions` 表。 */
+function projectionFacility(table: {
+  keys: () => IterableIterator<string>
+  delete?: (key: string) => Promise<boolean>
+  deleteMany?: (keys: readonly string[]) => Promise<number>
+}): unknown {
+  return {
+    get: (name: string) =>
+      name === 'session_projcache'
+        ? {
+            table: (tableName: string) => {
+              if (tableName !== 'sessions') throw new Error(`no table ${tableName}`)
+              return table
+            },
+          }
+        : undefined,
+  }
+}
+
+/**
+ * 投影缓存的键集与删除面：**服务缺席不是空表**——只认已打开的存储域；域不可用才回
+ * `available:false`（维护卡必须报 io，不许折成 0 条）。删除只经 storage domain 的同一条写链。
+ */
+describe('HostProjectionPort（session_projcache 的键集与删除面）', () => {
+  it('存储域不可用 ⇒ available:false（缓存服务缺席也不能当没有记录）', async () => {
+    const port = createHostPort(makeCtx())
+    await expect(port.projectionCacheIds()).resolves.toEqual({ available: false })
+  })
+
+  it('缓存服务缺席但域已打开 ⇒ 仍读得到（服务不是读面的前提）', async () => {
+    const port = createHostPort(
+      makeCtx({
+        storageDomain: projectionFacility({ keys: () => ['session-a'][Symbol.iterator](), delete: async () => true }),
+      }),
+    )
+    await expect(port.projectionCacheIds()).resolves.toEqual({ available: true, value: ['session-a'] })
+  })
+
+  it('键集原样来自 sessions 表；删除优先走 deleteMany 且按名单去重', async () => {
+    const deleteMany = vi.fn(async (ids: readonly string[]) => ids.length)
+    const deleteOne = vi.fn(async () => true)
+    const port = createHostPort(
+      makeCtx({
+        storageDomain: projectionFacility({
+          keys: () => ['session-a', 'b'][Symbol.iterator](),
+          delete: deleteOne,
+          deleteMany,
+        }),
+      }),
+    )
+    await expect(port.projectionCacheIds()).resolves.toEqual({ available: true, value: ['session-a', 'b'] })
+    await expect(port.dropProjectionCache(['session-a', 'session-a', 'b'])).resolves.toEqual({ removed: 2, failed: 0 })
+    expect(deleteMany).toHaveBeenCalledWith(['session-a', 'b'])
+    expect(deleteOne).not.toHaveBeenCalled()
+  })
+
+  it('取不到表时 drop 抛错（调用方决定 warning 还是回执），空名单不发宿主调用', async () => {
+    const port = createHostPort(makeCtx())
+    await expect(port.dropProjectionCache([])).resolves.toEqual({ removed: 0, failed: 0 })
+    await expect(port.dropProjectionCache(['a'])).rejects.toThrow(/session_projcache/)
+  })
+})
+
+describe('HostColdFillPort.coldFillProjectionRow（单条补暖面）', () => {
+  /** 一份只读句柄的窄替身：头 + 继承切点 + 一次完整事件流 + close。 */
+  const handleOf = (
+    id: string,
+    events: readonly unknown[] = [{ type: 'session/title', seq: 0, time: 1, data: {} }],
+  ) => {
+    const close = vi.fn(async () => {})
+    const read = vi.fn(async () => ({ events }))
+    return { header: { id, cwd: 'C:/p', createdAt: 10 }, inheritedEventCount: 0, read, close }
+  }
+
+  it('open → read → coldSnapshot 拿到 header / cut / 事件流，交回快照里的 title 与 subagent label，finally 关句柄', async () => {
+    const handle = handleOf('session-a')
+    const open = vi.fn(async () => handle)
+    const coldSnapshot = vi.fn(() => ({ values: { title: '日志标题', subagent: { label: '子任务名' } } }))
+    const port = createHostPort(
+      makeCtx({
+        sessionPersistence: { stat: async () => undefined, open },
+        projectionCache: { cachedSnapshot: () => undefined, cachedPredecessorTitle: () => undefined, coldSnapshot },
+      }),
+    )
+    await expect(port.coldFillProjectionRow('session-a')).resolves.toEqual({
+      status: 'filled',
+      title: '日志标题',
+      label: '子任务名',
+    })
+    expect(open).toHaveBeenCalledWith('session-a', 'read')
+    expect(coldSnapshot).toHaveBeenCalledWith(handle.header, 0, [{ type: 'session/title', seq: 0, time: 1, data: {} }])
+    expect(handle.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('旧宿主没有 coldSnapshot ⇒ unavailable，且一次 open 都不发', async () => {
+    const open = vi.fn(async () => handleOf('session-a'))
+    const port = createHostPort(
+      makeCtx({
+        sessionPersistence: { stat: async () => undefined, open },
+        projectionCache: { cachedSnapshot: () => undefined, cachedPredecessorTitle: () => undefined },
+      }),
+    )
+    await expect(port.coldFillProjectionRow('session-a')).resolves.toEqual({ status: 'unavailable' })
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('open 抛错 ⇒ failed（这一行降级），不假装折出了空标题', async () => {
+    const port = createHostPort(
+      makeCtx({
+        sessionPersistence: {
+          stat: async () => undefined,
+          open: async () => {
+            throw new Error('missing')
+          },
+        },
+        projectionCache: {
+          cachedSnapshot: () => undefined,
+          cachedPredecessorTitle: () => undefined,
+          coldSnapshot: () => ({ values: {} }),
+        },
+      }),
+    )
+    await expect(port.coldFillProjectionRow('session-gone')).resolves.toEqual({ status: 'failed' })
+  })
+
+  it('coldSnapshot 抛错 ⇒ failed 且 close 仍被调用；close 自己的 rejection 不改结果', async () => {
+    const handle = handleOf('session-a')
+    handle.close.mockRejectedValue(new Error('already closed'))
+    const port = createHostPort(
+      makeCtx({
+        sessionPersistence: { stat: async () => undefined, open: async () => handle },
+        projectionCache: {
+          cachedSnapshot: () => undefined,
+          cachedPredecessorTitle: () => undefined,
+          coldSnapshot: () => {
+            throw new Error('corrupt log')
+          },
+        },
+      }),
+    )
+    await expect(port.coldFillProjectionRow('session-a')).resolves.toEqual({ status: 'failed' })
+    expect(handle.close).toHaveBeenCalledTimes(1)
+  })
+})

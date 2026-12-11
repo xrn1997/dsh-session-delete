@@ -1,59 +1,96 @@
-# dsh-session-delete — 给 agent 的工作须知
+# dsh-session-delete — Agent 与贡献者工作须知
 
-DSH 的「会话删除」插件。这份文件只回答三件事：先读哪份、哪些门必须过、哪些红线跨所有改动。架构细节、构建步骤、裁决理由都不在这里。双半产物：Node 半（Cordis 插件 + `/dsh-session-delete-api`，`src/{api,domain,log,ports,remote,shared,trash,verbs}` 与 `config.ts` / `deps.ts` / `errors.ts` / `index.ts`）与浏览器半（左侧栏回收站面板、行菜单、批量浮条、插件设置页的可调项 + 维护卡，`src/client`）。
+本仓是单包双半的 DeepSeek Harness（DSH）会话回收站插件：Node / Cordis 后端（`src/server/`）、React 浏览器端（`src/client/`）与共享契约（`src/shared/`）。代码与测试是最终真相，文档冲突时改文档。
 
 ## 先读哪份
 
-| 你要回答的问题 | 读 |
+| 触发场景 | 读 |
 | --- | --- |
-| 用户怎么装、怎么用、数据在哪 | `README.md` |
-| 这个词在本仓指什么 | `CONTEXT.md` |
-| 系统分成哪几块、某条语义归谁 | `docs/architecture.md`（§4 是唯一主人清单） |
-| 界面现在长什么样、有哪些状态与层级 | `docs/ui-spec.md` |
-| 怎么构建、怎么验、怎么发版、有哪些环境坑 | `docs/development.md` |
-| 怎么提交、PR、发版边界 | `CONTRIBUTING.md` |
-| 每个版本改了什么、升级注意 | `CHANGELOG.md` |
-| 当初为什么这么定、否掉了什么 | `docs/adr/`（索引 `docs/adr/README.md`；规范 `docs/adr/ADR-FORMAT.md`） |
-| 文档该放哪、什么时候更新/归档 | `docs/AGENTS.md` |
-| issue / 标签 / 领域文档约定 | `docs/agents/*` |
+| 用户安装、功能、兼容性与可调项 | `README.md`（兼容窗口与真机名单事实源在 `package.json`） |
+| 模块关系、双半通道、数据流、不变量与术语 | `ARCHITECTURE.md`（术语表在 §7） |
+| 已发布版本变化与升级注意 | `CHANGELOG.md` |
+| 既有裁决、取舍与被否方案 | `docs/adr/README.md`（写作与不可变规范见 `docs/adr/ADR-FORMAT.md`） |
+| 宿主端口成员面 / 客户端槽位注册清单 | `src/server/adapters/ports/host-port.ts`、`src/client/index.tsx` |
 
-**一条事实只住一个家**：动手前先在 `docs/architecture.md` §4 找到主人；同一判据不要在第二处再写一遍。代码与测试是最终真相；文档与代码冲突时，改文档。文档分层与生命周期见 `docs/AGENTS.md`；进行中的计划住 GitHub Issues 或本机 `.superpowers/`，不入库。根 `AGENTS.md` 预算 ≤ 8,000 字符。
+动手前先查 `docs/adr/`，需翻案时按 `docs/adr/ADR-FORMAT.md` 新写取代篇；命名新领域概念前先查 `ARCHITECTURE.md` §7。
 
-## 必须过的门
+## 构建与门
 
-1. **`pnpm gates` 是门的总入口**（typecheck / lint / test / build / pack，任一红即红）；`pnpm typecheck` 与 `pnpm test` 仍必须同批跑，各自确认退出码。`tsc` 管类型形状，**`any` 归 ESLint**——`tsc` 从不拒绝显式 `any`。
-2. **客户端半改动先在有可见浏览器的隔离 home 验过**：条目激活失败 = 宿主进程死（`web boot: N entry did not activate`），不是 warn、不是静默 pending。走法见 `docs/development.md` 的「真机验证」。
-3. **Node 半改动必须重启宿主**；浏览器半走宿主 HMR。
-4. **发版前跑 `pnpm gates`**，退出码看过；CI 与发版工作流共用同一条命令，不另抄步骤清单。
+```bash
+pnpm install
+pnpm build        # 先 tsdown 出 JS，后 tsc -p tsconfig.build.json 出 lib/types/**（顺序不可反）
+pnpm test         # vitest run（node + client jsdom 双 project）
+pnpm typecheck    # tsc --noEmit
+pnpm lint         # eslint .（类型规则 + react-hooks + boundaries）
+pnpm format:check # biome 排版检查（自动修正用 pnpm format）
+pnpm gates        # 唯一完整发版/CI 门入口
+pnpm test:e2e     # Playwright 浏览器主流程（不在 gates/CI；首次装 chromium 或设 PLAYWRIGHT_CHANNEL=msedge）
+pnpm screenshots  # 重拍 docs/screenshots/ 与 screenshots.json 的图（同样走台架，默认 e2e 不跑）
+```
+
+- **直接看退出码**：避免 `pnpm test | tail` 吞掉主命令失败码；单独确认命令退出码。
+- **工具分工**（ADR-0103）：`tsc` 管类型形状；ESLint 管 `any`、悬浮 Promise、非空断言与架构边界（`boundaries/dependencies`）；biome 管排版；值依赖环归 `dependency-cruiser`；成员关系、公开面、文件规模、发版正文与包形归 `scripts/check-*.ts`，全跑在 `pnpm gates`。
+- **扩展名纪律**（`engines.node >= 24` 原生类型剥离前提）：`scripts/**` 相对 import 必须写 `.ts`；`src/**` 相对 import 写 `.js`、不写 `.ts`（否则声明文件原样带出，而包只发 `.d.ts`）。
+- **产物与生效**：`lib/` 不入库，`link:` 安装前先在源码目录 `pnpm build`；Node 半改动必须重启宿主，浏览器半走 HMR（缓存未刷新则硬刷新）。
+- **性能基线**（非发版门）：`DSH_PERF=1 pnpm vitest run tests/perf/baseline.test.ts` 仅用于同机前后对比；worker 线程行为由 `pnpm gates` 的 `scripts/verify-worker.ts` 冒烟。
 
 ## 硬约束
 
-- **改通道先改契约**：段名 / 动作 / 方法 / 请求形状 / 失败码 / 信封住 `src/shared/wire.ts`（段名表每项 `{ path, method, body }`，两半只投影）；`/apply` 成功值形状住 `src/shared/apply-values.ts`（schema 由 `src/shared/value-schema.ts` 的 DSL 声明，wire 只派生类型与判形）；纯度 / 读面 / body 预读 / 字段闸 / 同源取数闸声明住 `src/api/route-table.ts`（`bodyOf` 只投影 wire 那一格，字段闸由 `defineRoute` 从段名表派生、分发边界只过一次）。加一个新段名：**声明层**改 `wire.ts` 与 `route-table.ts` 两处，端到端还要加客户端的对应方法、过两张见证表并更新架构文档。请求本身不对用 4xx，操作失败回 200 + 信封；浏览器半把信封解析成唯一落地面 `RemoteOutcome`（ADR-0053）。通道只走宿主 `connection` 的 exact Fetch 路由（`/api/dsh-session-delete-api/*`，鉴权归宿主 `/api`）；支持面是 web UI 与桌面端，没有自建前缀 / fallback（ADR-0033）。
-- **移入回收站 / 恢复不碰归档**：回收站与归档是两套状态；移入回收站必须把 session 和它的 agent handle 一起摘掉，恢复走冷 resume（ADR-0008）。`unarchive` 是用户显式动作，不是移入回收站 / 恢复的副作用（ADR-0060）。
-- **附件红线**：附件只随永久删除清 `.dsh` 内独占图片副本——不碰源文件、不碰普通文件、共享引用保留；剩余引用源读不出就跳过。判据住 `src/trash/attachments.ts`（ADR-0020）。孤儿会话、孤儿附件与孤儿投影缓存的检查/清理都是**手动**：只在插件设置页的维护卡里触发（ADR-0021 / ADR-0062）；永久删除逐条带走被删会话的缓存。
-- **浏览器半不许 import 任何宿主客户端包**（type-only 也不留）；跨插件一律 `import type`；宿主类型面用本地窄镜像，不装宿主类型包、不做 `declare module` 增强。
-- **客户端条目注册只在 `src/client/index.tsx`**（唯一例外：会话菜单两行的双轨注册与 `contextMenu.icon` 两个 key 归 `src/client/host/context-menu-actions.tsx` 的 `installSessionMenus`，由 `index.tsx` 调一次；ADR-0059）：槽位只挂官方已声明的；可选服务走 `ctx.get`，不进条目的 `inject`（条目 pending = 宿主进程死）；可能迟到的服务用 `ctx.inject([...])` 的 scoped 等待切过去。
-- **`src/client` 的子目录只有两种形态**：模块（`src/` 内的外部代码只 import `<dir>/index.ts`；测试可直接钉内部文件）与库（逐个文件可用）；两者都服从层序（值 import 只许向下，同层不横连，`scene.ts` 是唯一 hub）。测试按源目录镜像（`tests/client/<dir>/`）。新开子目录先在 `tests/support/client-layers.ts` 的 `CLIENT_DIRS` / `CLIENT_TIERS` 登记（文档表由文档门对账）——Node 半的层间方向也在同一份依赖门里。
-- **宿主要求只在顶层 `engines.dsh`**；`@deepseek-ai/dsh*` peer 保持零条。窗口值与真机名单的事实源是 `package.json`；README 与徽章是投影（文档门校验窗口 / 名单 / 徽章三句），`tests/skeleton.test.ts` 双向钉住 `package.json` 与实测代次。
-- **对外注册名带插件专属前缀**（路由前缀、locale 命名空间、插件 key、`data-dsh-session-delete`、工具 / 服务名）：宿主对重名直接抛错，不是显示难看，是整个面挂掉。
-- **`lib/` 是构建产物且不入库**：先 `pnpm build`；`files` 是精确清单，构建每新多出一个要发布的产物就同步加进去。运行时数据不在仓库：回收站、清册与会话本体都在 `$DSH_HOME`（缺省 `~/.dsh`）下，且**回收站必须与 `sessions/` 同卷**。
+- **改通道先改契约**：增改 HTTP 段须同步修改 `src/shared/routes.ts`（段名/方法/请求体 schema）、`src/shared/wire.ts` / `src/shared/apply-values.ts`（信封与 zod 值形状）、`src/server/routes/route-table.ts` 与 `src/client/api/remote.ts`。通道只走宿主 `connection` 的 exact Fetch 路由（`/api/dsh-session-delete-api/*`），不建自建前缀或 fallback（ADR-0033）。
+- **Cordis 浏览器半激活红线**：条目顶层 `inject` 只写宿主必给的 `slots`；可选服务走 `ctx.get(...)`，可能迟到的服务走 `ctx.inject([...])` scoped 等待——把可选服务写进 `inject` 或条目激活失败（`web boot: N entry did not activate`）会拖死宿主进程。浏览器半改动先在有可见浏览器的隔离 home 验激活。
+- **客户端注册落点**：条目注册集中在 `src/client/index.tsx`（唯一例外：会话菜单双轨注册与 `contextMenu.icon` 两个 key 住 `src/client/features/host/context-menu-actions.tsx`，ADR-0059）。
+- **跨插件与宿主类型边界**：Node 半对 `@deepseek-ai/*` 只用 `import type`；浏览器半零 `@deepseek-ai/*` import（含 type-only，由 `scripts/check-package.ts` 源码扫描把守）；宿主类型面用本地窄镜像（`src/server/adapters/ports/host-mirror.ts`、`src/client/lib/context.ts`），不装宿主类型包、不做 `declare module`。
+- **客户端目录登记**：浏览器半目录形态（`module` / `library`）与层序单源住 `tests/support/client-layers.ts`（`CLIENT_DIRS` / `CLIENT_TIERS`）；新开 `src/client/` 子目录须先登记再建目录，并同步更新 `ARCHITECTURE.md` §3。
+- **前缀与清单边界**：所有对外注册名（路由前缀、locale 命名空间、插件 key、`data-dsh-session-delete`、服务名）带插件专属前缀。宿主要求只写顶层 `engines.dsh`，`@deepseek-ai/dsh*` peer 保持零条；`xrn1997.dshReleases` 只列真机实测代次。
+- **数据与行为红线**：`$DSH_HOME` 下 `session-trash/` 与 `sessions/` 同卷（`storages/` 不手碰）、移入/恢复不碰归档、移入必摘 session + agent handle（恢复走冷 resume）、附件只随永久删除/孤儿清理删 `.dsh` 内独占图片副本、维护项与可调项只在主面板「维护」档手动触发零定时器、`ENOENT`/`ENOTDIR` 才算缺席（读错响亮失败零写入）——完整数据流与不变量见 `ARCHITECTURE.md` §4–§5。
 
-## 实现前先验
+## 编码与测试约定
 
-- 宿主公开面以 `src/ports/host-port.ts`、`src/client/index.tsx` 与 `docs/architecture.md` §4 为准；不要从历史日志或旧 ADR 的路径抄成员面与槽位名。
-- 改动前先看 `docs/adr/` 有没有相关裁决；翻案按 `docs/adr/ADR-FORMAT.md` 落字，别在正文里层层打补丁。
-- 命名新概念前先查 `CONTEXT.md`：自造同义词会让同一概念长出第二份抄本。
+- **内聚与已选技术栈**：优先写直白代码，同类逻辑出现 3 次以上再抽通用层；单业务文件建议 150–400 行（硬线 1,200 行由 `scripts/check-size.ts` 守）。已选定标准库：线上值形状用 `zod`（ADR-0101）、跨槽位状态用 `zustand` vanilla（每 `ClientScene` 一份实例，不建全局单例，ADR-0067）、样式用原生 `.css`、格式化用 `biome`。
+- **公开面 barrel**：`src/shared/wire.ts`、`src/server/adapters/ports/host-port.ts`、`src/server/services/verbs/permanent-removal.ts`、`src/server/services/trash/{attachments,detail}.ts`、`src/client/features/*/index.ts` 是稳定公开入口（只 re-export 不放业务逻辑；`src/server/services/verbs/batch.ts` 为 `/apply` 入口并承载分派与进度）；新增 barrel 须有真实外部消费者，由 `scripts/check-public-face.ts` 或类型/包装门兜底。
+- **测试目录与重心**：单一 `vitest.config.ts`（`node` + `client` jsdom 双 project）。测试统一放在镜像 `src/` 的 `tests/` 下（`tests/server/**`、`tests/shared/**`、`tests/client/**`），跨模块集成与场景放 `tests/integration/{server,client}/`，Playwright 端到端放 `e2e/`（`vitest` 只收集 `tests/`，不扫 `src/`）。以路由分发 + 真临时目录、完整 Feature UI（仅在网络边界拦请求）的集成测试为主力，纯函数/解析器/状态机补单测；夹具取位走 `tests/support/fixture.ts` 的 `must` / `pick`（越界即抛），不写只钉注释/文案/文档字面量的元测试（ADR-0103）。
 
-## Agent skills
+## 真机验证
 
-### Issue tracker
+1. **隔离 home 启动**：`DSH_HOME=<临时目录> dsh --profile <名> --from-default-profile web --no-open --port 0`，浏览器打开确认页面加载、槽位注册与控制台零 error/warn。
+2. **移入与热恢复**：移入回收站 → 恢复 → 直接发消息，确认送达并得到回复（重启后才恢复说明 agent handle 未摘干净）。
+3. **附件生命周期**：带图会话走「移入 → 恢复 → 再移入 → 彻底删除」，确认 `.dsh/attachments/v1/objects` 内独占对象消失、源文件仍在、共享引用另一条仍可看图。
+4. **维护档全流程**：依次验证按条件移入 / 孤儿会话 / 孤儿附件 / 投影缓存 / 可调项：挂载与切进不发请求 → 点检查出报告 → 内联预览 → 清理 → 重查归零；补暖在旧宿主只出「不支持」中性提示；点进「可调项」可读写三只旋钮。
+5. **LAN / 反代鉴权**：绑具体 LAN IP 从另一台机器打开；无 cookie 打 exact 路由回 401；跨站点附件请求回 403 + 失败信封。
 
-工单与 spec 住本仓 GitHub Issues（`gh` CLI）。见 `docs/agents/issue-tracker.md`。
+冒烟日志里带 token 的 URL 是活凭据，验完立即删除文件。
 
-### Triage labels
+## 宿主换代复核
 
-五个规范 triage 角色沿用默认标签串。见 `docs/agents/triage-labels.md`。
+- **通道**：核对 `ConnectionFetchRouteLike`（`src/server/routes/connection-route.ts`、ADR-0033）与宿主 `/api` 的 owner / 鉴权行为。
+- **清册**：跑 `storageDomain.open` 真实冒烟，核对 `valueSchema.parse` 契约（`src/server/services/trash/manifest.ts`、ADR-0042）。
+- **React 两代**：peer 收 `^18.3.1 || ^19.3.1`（18 桌面 / 19 Web）；`inert` 必须走 `src/client/ui/inert.ts` 的 `inertProps`（直接写 `inert=""` 在 React 19 上静默失效，ADR-0080）。
+- **槽位 / 主题 / DOM 锚点**：核对 `src/client/index.tsx` 槽位头注、`src/client/ui/ui.css` 主题 token 头注（`Theme.listTokens`）、`data-row-key` 的 `session:` 前缀（`src/client/features/batch/batch-pick.ts`、`src/client/features/trash/trash-entry.tsx`）与 `sidebar.panellist` 的 `<button>` 行结构。
+- **清单落账**：复核过的代次落进 `package.json` 的 `xrn1997.dshReleases`；`engines.dsh` 地板由支持面定（ADR-0095）。
 
-### Domain docs
+## 提交与协作
 
-单上下文：仓根 `CONTEXT.md` 是词表，决策住 `docs/adr/`。见 `docs/agents/domain.md`。
+- **提交格式**：conventional commits `type(scope): 描述`（`type` ∈ `feat`/`fix`/`refactor`/`docs`/`test`/`chore`/`build`/`perf`，跨模块逗号并列），中文动词前置、不写句号；一提交只做一类改动，正文讲为什么。
+- **过程工件与工单**：过程计划、审查草稿、采样脚本放本机 `.superpowers/`，不入库；工单走 GitHub Issues（`gh` CLI），外部 PR 不作功能请求。
+- **发版权限**：版本号、tag 与 `npm publish` 由维护者执行。
+
+## 发版
+
+1. 运行 `pnpm gates` 确认退出码 0，并对照 `package.json` 人工对齐 `README.md` 的兼容窗口、真机名单与徽章。
+2. 在 `CHANGELOG.md` 追加已发布版本（新增 / 变更 / 修复 / 升级注意）；未发布改动不预写。
+3. 提升 `package.json` 版本 → 提交 → 推送 annotated tag `Vx.y.z`（先于 npm，release 工作流自动构建并挂 Release 资产）。
+4. 执行 `npm publish`（`prepack` 跑 `build`）；构建新增随包产物须同步加入 `package.json` 的 `files` 精确清单。
+
+## 文档与 ADR
+
+- 常驻文档仅 4 份：`README.md`、`ARCHITECTURE.md`（≤ 200 行）、`AGENTS.md`（≤ 8,000 字符）、`CHANGELOG.md`；随包资产（`docs/DETAIL*.md`、`docs/preview*.svg`、`docs/screenshots/`、`THIRD_PARTY_NOTICES.md`）与 `docs/adr/` 不计入。
+- 一条事实只住一个家；现行文档只写现在时，引用仓内路径必须真实存在，不写行号，不抄易腐烂计数；ADR 不可变规则见 `docs/adr/ADR-FORMAT.md`。
+
+## 已知环境坑
+
+- **Windows 沙箱**：`node` 子进程 spawn 一律 `EPERM`（vitest 起 esbuild 会撞）。
+- **浏览器缓存**：`lib/client.js` 无哈希，改浏览器半后必须硬刷新页面。
+- **同版本重装**：pnpm 会静默跳过同版本 tarball，真机换包先 `remove` 再 `add`。
+- **真机镜像**：随宿主分发的 `@deepseek-ai/*` 用 `link:` 指宿主安装目录，不从 npm 安装。
+- **多帧日志**：会话日志是多帧 zstd，Node 原生 API 只给第一帧（读法住 `src/server/services/log/`）。
+- **换行符**：入库由 `.gitattributes` 固定 LF，打包读工作树；随包文本出现 CR 会被 `scripts/eol-check.ts` 拦截。

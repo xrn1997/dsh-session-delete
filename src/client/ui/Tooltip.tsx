@@ -57,7 +57,14 @@ interface AnchorRect {
   bottom: number
 }
 
-export function Tooltip({ label, side = 'right', gap = 8, disabled = false, portal = false, children }: TooltipProps): ReactElement {
+export function Tooltip({
+  label,
+  side = 'right',
+  gap = 8,
+  disabled = false,
+  portal = false,
+  children,
+}: TooltipProps): ReactElement {
   const anchor = useRef<HTMLElement | null>(null)
   const bubble = useRef<HTMLSpanElement | null>(null)
   const [rect, setRect] = useState<AnchorRect | null>(null)
@@ -173,19 +180,18 @@ export function Tooltip({ label, side = 'right', gap = 8, disabled = false, port
 
   const anchorElement = cloneElement(children, anchorProps)
 
-  const content =
-    visible ? (
-      <span
-        ref={bubble}
-        className="sd-tooltip-bubble"
-        data-side={side}
-        data-portal={portal ? 'true' : undefined}
-        style={{ left: rect.x, top: rect.top, visibility: 'hidden' }}
-        role="tooltip"
-      >
-        {label === '' ? null : <span className="sd-tooltip-label">{label}</span>}
-      </span>
-    ) : null
+  const content = visible ? (
+    <span
+      ref={bubble}
+      className="sd-tooltip-bubble"
+      data-side={side}
+      data-portal={portal ? 'true' : undefined}
+      style={{ left: rect.x, top: rect.top, visibility: 'hidden' }}
+      role="tooltip"
+    >
+      {label === '' ? null : <span className="sd-tooltip-label">{label}</span>}
+    </span>
+  ) : null
 
   return (
     <Fragment>

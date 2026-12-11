@@ -94,17 +94,17 @@ function repoWebUrl(repository: PackageFacts['repository']): string {
   return (repository?.url ?? '').replace(/^git\+/, '').replace(/\.git$/, '')
 }
 
-/** Release 页上把 `ADR-NNNN` 补成可点链接；docs/adr/ 里找不到对应文件就原样保留。 */
+/** Release 页上把 `ADR-NNNN` 补成可点链接：按编号在 `docs/adr/` 里找篇目；找不到就原样保留。 */
 function linkifyAdr(text: string, root: string, repoUrl: string): string {
-  const adrDir = join(root, 'docs', 'adr')
+  const dir = join(root, 'docs', 'adr')
   return text.replace(/\bADR-(\d{4})\b/g, (whole: string, num: string) => {
     let file: string | undefined
     try {
-      file = readdirSync(adrDir).find((name) => name.startsWith(`${num}-`) && name.endsWith('.md'))
+      file = readdirSync(dir).find((name) => name.startsWith(`${num}-`) && name.endsWith('.md'))
     } catch {
       return whole
     }
-    return file ? `[${whole}](${repoUrl}/blob/main/docs/adr/${file})` : whole
+    return file === undefined ? whole : `[${whole}](${repoUrl}/blob/main/docs/adr/${file})`
   })
 }
 
@@ -128,14 +128,11 @@ function buildNotes({ pkg, version, section, root }: BuildNotesInput): string {
   const tarball = `${pkg.name.replace('@', '').replace('/', '-')}-${version}.tgz`
   const tag = (v: string): string => `V${v}`
 
-  const lines = [
-    '## 📋 版本与兼容',
-    '',
-    `- 插件版本：\`${pkg.name}@${version}\``,
-    `- DSH 兼容窗口：\`${dshWindow}\``,
-  ]
+  const lines = ['## 📋 版本与兼容', '', `- 插件版本：\`${pkg.name}@${version}\``, `- DSH 兼容窗口：\`${dshWindow}\``]
   if (ledger.length > 0) {
-    lines.push(`- 真机实测：DSH Desktop ${ledger.map((v) => `\`${v}\``).join('、')}（真机账本 \`xrn1997.dshReleases\`；窗口内未列的版本没实测过）`)
+    lines.push(
+      `- 真机实测：DSH Desktop ${ledger.map((v) => `\`${v}\``).join('、')}（真机账本 \`xrn1997.dshReleases\`；窗口内未列的版本没实测过）`,
+    )
   }
   lines.push(
     '',
@@ -184,4 +181,6 @@ const notes = buildNotes({ pkg, version, section, root: options.root })
 const out = resolve(options.out)
 mkdirSync(dirname(out), { recursive: true })
 writeFileSync(out, notes, 'utf8')
-console.log(`Release 正文已写入 ${out}（${version}${section.previous ? `，上一版 ${section.previous}` : '，首个版本无 compare 段'}）`)
+console.log(
+  `Release 正文已写入 ${out}（${version}${section.previous ? `，上一版 ${section.previous}` : '，首个版本无 compare 段'}）`,
+)

@@ -1,113 +1,111 @@
 # 决策索引
 
-每篇一个决定，只记**难逆 + 无上下文会让人惊讶 + 当初真有过替代方案**的那三类。写作规范与翻案口径见 `docs/adr/ADR-FORMAT.md`。
+本目录按编号收录全部 ADR：不设篇数上限，也没有归档目录。被取代的篇目不搬走，原地标 `Status: superseded by NNNN`、正文保留原样——它记的是当时的取舍与被否方案，供回查；结论以取代篇为准。
 
-"某条语义归谁"的现状在 `docs/architecture.md` §4，不在这里重复；批次账与实测证据不再另存日志，历史留在 git。**现状以代码与 `docs/architecture.md` 为准**，本索引只回答「当初为什么这么定、被否掉的是什么」。
+写作、编号与取代规则见 [`ADR-FORMAT.md`](./ADR-FORMAT.md)。当前结构与数据流见根 `ARCHITECTURE.md`，不在这里重复；本索引只回答「当初为什么这么定、被否掉的是什么」。
 
-## 一个概念只住一个家
-
-| 篇 | 回答的问题 |
-| --- | --- |
-| `0001` | 回收站里「这一组有谁」为什么收进 `src/trash/groups.ts` 一个纯函数面（当时四处各算、且已算出过两个不同答案） |
-| `0002` | 「这一批」与「一次移动的步骤」为什么要各有一个 module，而不是散在三个动词里 |
-| `0003` | 线上形状为什么住 `src/shared/wire.ts`、落地形状为什么留 `src/trash/entry.ts`，投影为什么必须显式写一遍（段名表的请求体形状同属线上形状）（已被 `0068` 取代：请求形状仍住 wire，`/apply` 成功值形状搬到 `apply-values` 的 schema DSL） |
-| `0004` | 段名的方法 / 纯度 / 读面 / body 为什么是一条记录，`dispatch` 为什么只读它 |
-| `0005` | 成员离场 / 归位通告为什么收进 `src/verbs/member-presence.ts` 一个家（当时四个动词六处调用各写、三态与归位条件各拼各的）（已被 `0019` 取代） |
-| `0006` | 永久删除为什么收进 `src/verbs/permanent-removal.ts` 一个只读计划 + 执行器（当时 purge 与 orphan 各手写一遍删除序列，purge 还借 journal 放没有反向动作的步骤；`/list` 念的是清册里记的旧 `sizeBytes`）（已被 `0027` 取代） |
-| `0007` | 宿主端口为什么按角色切成身份 / 在场 / 语料三片、语料缺席为什么显式成 `CorpusRead`（当时 19 个方法平铺一个接口、缺席有 `undefined`/`{}`/`[]` 三种形状、三个 BFS 口共用一次遍历）（已被 `0019` 取代） |
-| `0008` | 回收站为什么与归档解耦、删除为什么必须把 session + agent 一起摘掉（当时删除用归档藏会话、`evictLive` 只摘 session，恢复后旧 agent 拦住 prompt） |
-| `0009` | 通道为什么走插件专属前缀路由、不挂官方 `remote.<namespace>`（第三方拿不到 Typert 描述符的动态发现挂载点）（已被 `0033` 取代） |
-| `0012` | 清册读为什么收进 `src/trash/ledger.ts` 一个 ledger seam（当时五个入口各自记得先对账，漏写两次） |
-| `0013` | 逐条 `/apply` 的写入收尾为什么按 action 收进 `src/client/write/write-seats.ts`（当时五个面各拼一遍顺序） |
-| `0014` | 恢复通告为什么收成一条 `announceRestored(ids)`、会话表预取为什么归 adapter（当时三条方法、调用方要记得先预取） |
-| `0015` | 宿主可见行的渲染读数为什么走快照订阅、DOM 观察为什么留在适配器（当时每个组件各自在渲染期查 DOM，DOM 变了也不重渲染）（已被 `0034` 取代） |
-| `0016` | 写后要不要重扫残留为什么由这次的 `WriteOutcome` 派生（当时调用方传 `rescan` 标记，漏传留下不露面的孤儿、全传每次白扫）（已被 `0021` 取代） |
-| `0017` | `undo-toast.tsx` ↔ `write-seats.ts` 的 import 环为什么按 init-safe 收下、为什么不用事件总线（settlement 自己发布会成更深的环）（已被 `0018` 取代） |
-| `0018` | 撤销通知台为什么从 Toast 组件里独立成 `undo-notices.ts`、环为什么消失 |
-| `0019` | 在场能力为什么从宿主端口拆成 `CoreDeps.presence`（ADR-0007 曾决定不拆这个字段；这里把危险能力从动词的 `host` 上摘掉；取代 `0005` / `0007` 的在场通告边界） |
-| `0020` | 附件为什么只随永久删除清 `.dsh` 内独占图片副本、为什么不碰源文件与普通文件、为什么没有自动 GC |
-| `0021` | 孤儿会话、孤儿附件与孤儿投影缓存为什么只在插件设置页手动检查/清理、为什么共住一张维护卡（回收站面板不再自动扫；被否：自动扫、留在面板、一次性脚本） |
-| `0022` | 非回环客户端（LAN / 反代部署）为什么不再被回环 socket 挡住、归属怎么判、远程身份为什么承宿主的 `connection.requestRejection`（被否：issue 的「同源 Origin/Referer 任一存在即放行」、只支持本机、插件自配 trustedHosts、复刻 cookie 校验）（已被 `0033` 取代） |
-| `0023` | 请求归属为什么只由 Host 决定、回环 socket 为什么不是 rebinding 的豁免（Origin==Host 只证同名，不证归属）（已被 `0033` 取代） |
-| `0025` | 发版为什么在 `V*` tag 上产出 GitHub Release 预构建 tarball、为什么 CI 不代发 npm（被否：恢复 `prepare`、`lib/` 入库、CI 代发 npm、只保留 npm） |
-| `0026` | 回收站详情为什么从“过滤后的消息”改成“对话全量块”：注入/思考/工具都进正文、宿主式折叠、游标分页（被否：复用宿主加载/渲染、Trajectory 逐事件全量、一次返回只提高总闸） |
-| `0027` | 永久删除为什么仍是计划 + 执行器、活体准入为什么在计划期与首笔写前各查一次（被否：只靠计划期准入、逐条复查、把附件扫描挪进计划） |
-| `0028` | 清单的 ARIA 模式为什么是 grid（组 rowgroup、行 row、内容与动作住 gridcell）：option 的后代会被 AT 抹平，行内按钮在读屏下够不着（被否：最小修法 role=group + 记边界、把按钮挪出 option、aria-hidden 藏按钮） |
-| `0029` | 子会话的查看入口为什么住详情不住清单：孩子身份随 `TrashDetailWire.subagents` 过线、孩子视图是离清单的单级导航（被否：清单行展开子行、双入口、摘要放 `TrashRowWire`、新开 `/children` 段）（已被 `0055` 取代；入口 / 组语义 / 单级导航由 `0055` 的「沿用」节承接） |
-| `0031` | 只读清单为什么不吃账本归属：字节口径仍同源，`workspaceOf` 只由删除计划与摘账本前的执行器复核付（ADR-0077；接住 ADR-0027 的测量决定） |
-| `0032` | 路由行为什么声明 deps 切片：读段运行期拿不到删除能力与时钟，宽 deps 为什么编译不过（ADR-0004 的路由记录之上） |
-| `0033` | 通道为什么只走宿主 `connection` 的 exact Fetch 路由：全部段名注册在 `/api`、鉴权归宿主；旧前缀 + 请求栅栏已删，支持面是 web UI 与桌面端（附件段另设同源取数闸收字节 oracle） |
-| `0034` | 批量可见行为什么从 slot 注册读、DOM 只留整行点击守卫（ADR-0015 的 DOM 观察被推翻；点击守卫是受约束偏离） |
-| `0035` | 附件读取为什么走宿主 `attachments` 的 `readImage` / `readFileStream`、直接 fs 只留 fallback（宿主已公开字节校验与归一化） |
-| `0036` | 主视图重开为什么用 snapshot `subscribe` 等摘要、不再轮询（一个 2 秒放弃 timer，pending 归 cleanup 与 `ctx.effect`） |
-| `0037` | 可调项为什么走本地 Standard Schema 的 `Config`、不引宿主 schema 库（三只旋钮 + `cordis.patch.yml`；字段表单由 `0043` 的自绘卡提供） |
-| `0038` | 组员判据为什么只看 `origin:'subagent'`、`parentSession` 为什么不是分类器（`0.2.1-rc.5` 及更早的 fork 也写它；被否：按宿主版本分支、改写 header） |
-| `0039` | 路径缺席为什么只认 ENOENT / ENOTDIR：`FsPort.exists` 不再把读错误折成「没有」，删除计划、孩子筛选与附件引用扫描据此 fail closed（被否：保留 `existsSync` 另加 `tryExists`、把读错误折成空结果、换 `lstat`） |
-| `0040` | 失败的永久删除为什么要把归档态放回去、目录为什么仍不回滚：先读 `isArchived`，只回滚还没删掉的会话（被否：把 `unarchive` 挪到删目录之后、只按 `wasArchived` 回滚、不回滚让用户自己再归档） |
-| `0041` | 附件计划为什么在执行期再复核一次：删对象前重扫剩余引用，只删这一刻仍无引用的对象；读不出仍整体跳过（被否：计划完就删、逐对象复查、把附件删除提前、接受窗口） |
-| `0042` | 清册记录 schema 为什么只承诺 `valueSchema.parse`、不引 zod（宿主存储域官方配方是 zod；本仓生产依赖为空，契约测试只钉我们的面）（被否：加 zod 内联、改用宿主 Schemastery、只留注释与测试） |
-| `0043` | 可调项的字段表单为什么走自绘「可调项」卡 + `/config` 读/写段（不引 Schemastery、不住宿主字段投影；写只走 `configEditor.edit`，保存会让这一行重启）（被否：值 import Schemastery、`plugins.row.config`、另开 GET、先回包再异步写） |
-| `0044` | 第三方许可声明与 README 截图为什么随包发布（头注不在产物里，npm 上的副本拿不到 MIT 声明；被否：只留源码头注、截图放外链、只发声明不发图）（翻 0.6.1 的移除） |
-| `0045` | patch 行 id 为什么带插件专属前缀、改名代价为什么接受（行 id 是宿主寻址这一行的键；被否：保持裸名等宿主分区、只提醒用户、id 写成包名全写） |
-| `0046` | 真机代次账本为什么从 `dsh.compatibility` 搬进 `xrn1997.dshReleases`、并补官方 optional 的 `dsh.manifestVersion`（公开面只放官方字段；被否：留在原位、删账本、README 当事实源） |
-| `0047` | 详情的工作步骤为什么抄宿主四档、简洁档为什么联动分页：档位是同一份块的四种投影、自动连翻有上限、只有游标耗尽才说“整条只有过程内容”（被否：保留全展开/折叠、只做两档、无上限自动翻、原生 select、档位跨会话记住）（已被 `0054` 取代；档位决定由 `0057` 的「沿用」节承接） |
-| `0048` | 回收站面板为什么跨挂载先画上一份成功读数：快照只做首帧起点、刷新中不是第四态、失败整份丢（被否：每次挂载都画 loading、把视图状态也存进去、持久化） |
-| `0049` | 换条目时为什么保持上一条已就绪的详情：骨架只给首次、正文 inert + aria-busy、孩子视图不 hold、失败不丢上一条（被否：每次切换都画骨架、整块淡出、hold 也管孩子、失败后继续顶位） |
-| `0050` | 切换时为什么版面不许重排：两栏无条件预留滚动条槽、换条目回顶、宽档首帧前自动选中（被否：只在溢出时预留、按条目记滚动位置、淡入淡出遮重排） |
-| `0051` | 详情为什么在 hover / focus 150ms 后预取：只热身账本、不占上屏槽、与选中共用在飞去重（被否：不预取、渲染即预取、延时调到接近点击、复用选中的上屏路径） |
-| `0052` | 各张确认框为什么共用一个页脚壳：只共 `Modal` + 取消/确认 + 关框规则 + 危险层级，各框状态机不合并（被否：继续逐框复制、合成一张通用确认框） |
-| `0053` | 浏览器半取数通道为什么只有一种落地面：一个 interface 交 `RemoteOutcome`、传输描述从 `ROUTES` 投影、失败归一收进唯一 adapter（被否：保留 raw + `buildDeps`、让调用点各自 try/catch） |
-| `0054` | 详情的分页按钮为什么换成右缘提问轨：一句提问一格、零开合、点一下补页到那句，正文改成滚到顶自动补页（被否：折叠目录条 / 常驻左栏 / 工具栏弹层、保留按钮另加轨、一次取一大段、sticky 轨）（已被 `0057` 取代） |
-| `0055` | 子会话段为什么默认收起成单行摘要条、标题排为什么另挂常驻计数徽标：列表是导航、核对读数另有家，代价是核对多点一次（被否：保持常显、只收列表不挂徽标、徽标跳确认框）；入口 / 组语义 / 单级导航沿用 `0029` 的决定 1–3 |
-| `0056` | 写闸的落地面为什么用 `GateRun` 判别联合而不是 `T \| undefined`：「没跑」是独立下落不是值域特殊值，调用方按 `kind` 分派写不出「拿没跑当跑完」（被否：靠注释约定、挡回抛错、挡回排队） |
-| `0057` | 「加载更早」为什么回到工具栏、滚到顶为什么不再自动补页：分页只由显式动作发起，提问轨与简洁档自动连翻不动（被否：自动补页加暂停开关、滚到底才补、按钮只在滚到顶时出现）；四档工作步骤沿用 `0047` 的档位裁决 |
-| `0058` | 子会话的回收站显示名为什么按 `subagent` label 起（与工作中同名）、存量条目为什么不回写只读时兜底（含无 catalog 的 fork 行按自己日志标题；被否：label 与 title 并排、只兜不改起名、迁移回写清册、无条件逐孩子读日志） |
-| `0059` | 会话菜单注册为什么从组合根分出去：注册表与循环仍住 `index.tsx`，菜单两行与两个 icon key 归 `installSessionMenus`，例外的边界只到菜单贡献，勾选行的 live 读法另住 `session-live.ts`（被否：协商留在组合根、把勾选行也搬进菜单模块、事件总线 / 全局 store） |
-| `0060` | 回收站面板为什么承载归档档：只读展示 + 显式解除归档 + 删除进回收站（不动 ADR-0008 的案；受约束偏离与被否方案见篇内；被否：侧栏第二面板、设置页卡、面板改名、Node 推送、挂载即预取、不校验归档集、复用回收站快照/账本） |
-| `0061` | 归档详情为什么允许只读已归档根的子会话闭包：目标自己已归档或在该根的 subagent 闭包里才放行，闭包读不出失败关闭；只读、不新增归档入口、不改宿主归档（被否：给子会话补归档入口、任意 subagent 放行、继续只给元信息、复用回收站 childView） |
-| `0062` | 永久删除为什么逐会话带走投影缓存、存量为什么只由维护卡手动清：删成一条清一条、不按计划名单批量；维护卡按「缓存 id − 语料/持久化 − 清册 raw 行 − 回收站目录」判孤儿（含幽灵行，不对账、不改写清册），失败关闭口径见篇内；只经 storage domain 的写链，不删 `storages/` 文件（被否：按 `plan.unarchive` 批量、直接删文件、只做前进不做维护卡、自动扫描、等上游 `drop`） |
-| `0063` | 三个读路径为什么共用一条重读生命周期：失效必达、active/demand 两道门、挂载不算修订、合并窗与单飞收进 `useGatedRefresh`，消费者只留数据语义；不轮询、不用 abort、失效粒度仍整条修订号（被否：三处各修各的 effect、轮询兜底、AbortController、精确 changed ids、用户可调合并窗） |
-| `0064` | 行读数为什么按输出计划读：批量面 / 逐行面（有界并发 8、只服务输出行）/ 合计三层；归档详情先算 limit 再投影、合计覆盖全部孩子；wire 与失败语义零变化（被否：端口加批量 label、用户并发旋钮、砍清单行、逐行串行、先全量投影再切片、合计只加显示行） |
-| `0065` | 面板两档为什么共用一条「档」装配线：`usePanelTab` 收两档装配与共有面、`PanelTabAdapter` 收两档差异、`PanelTabFrame` 收四格版面，两档状态仍各一份（ADR-0060 不翻）；不改 DOM / 文案 / 键盘语义（被否：继续两档各写一遍、合成一台状态机、只抽版面、运行时 adapter 容器） |
-| `0066` | 浏览器半跨槽位现场为什么收成可实例化的场景：`ClientScene` / `createClientScene` / `ClientSceneProvider` 聚合跨槽位现场，生产注册面一份、测试各造；自由函数与默认实例兜底兼容旧测试，`resetClientState` 退化成一条；`write-seats` 与事件路径仍走默认实例（被否：保留模块级只收复位口、全量显式 scene 参数、每棵树各自 Context、事件总线 / DI 容器、删掉默认实例）（已被 `0067` 取代：实例 seam 保留，懒建默认实例与复位口被推翻） |
-| `0067` | 进程场景为什么只认安装的那一份：不懒建默认实例、未安装即抛错；安装默认沿用已装实例（HMR），`replace` 只给测试；测试由 `tests/client/support/setup.ts` 每例换新，`reset-client-state.ts` 删除；自由函数仍是进程场景的薄委托（被否：保留懒建、全量显式传 scene、每棵树各自 Context） |
-| `0068` | `/apply` 成功值为什么从 `wire.ts` 搬进 `apply-values.ts` 的 schema DSL：一枚 schema 同时给运行期判形与类型，动作 → 值形状只留一张表；矩阵测试的期望表独立写死（被否：接口 + 手写判形两份、引入第三方 schema、把请求与信封也搬走） |
-| `0069` | 写入进度为什么走 `/progress` 纯读段 + 全局一份记录器：`begin`/`step`/`advance`/`finish` 真 tick、`done` 与「已处理条数」同义（含失败条）；界面轮询按「action 相同且 ids 相交」认领写身份，认领不上出「排队中」（被否：客户端分条发请求自数进度、流式响应报进度、写 token 进 `/apply` body） |
-| `0070` | 批量执行为什么重组为预裁决 + 波次 1 有界并发 + 第二波串行补跑：批级一次扫描、计划/执行分家、预判只管调度实况为准（载体成功回幂等支、没带走补跑）、附件尾只带走真删掉目录的独占副本（被否：客户端分条发请求、接受边缘不一致、跨请求并发） |
-| `0071` | 拖进回收站为什么不弹确认框、与行菜单确认框为什么并存：拖拽是显式手势、撤销横幅兜底；勾选集内拖一条删整集、payload 必须命中行登记表（已被 `0072` 取代） |
-| `0072` | 移入回收站为什么统一即执行：菜单、批量、归档与拖放走同一可恢复语义，成功发撤销、失败留原文；不可恢复动作仍确认（被否：保留行菜单确认、只免单删确认、把子会话提示换成轻量弹层） |
-| `0073` | 会话目录搬移为什么对瞬态占用做有界重试：Windows 目录句柄让 rename 回 EPERM/EBUSY/EACCES，动词层助手 3 次尝试、50/150ms、耗尽原样报错；只包正向与回滚搬移，fs 原语不藏重试（被否：重试进 fs port、无限/长退避、复制+删源、客户端自动重发、失败成员静默跳过） |
-| `0074` | 检索为什么按需扫日志、不建索引：流式抽取 + 两道预算闸 + 实体游标续页，超限会话进「未参与检索」而不是静默消失（被否：全文索引、持久化命中缓存、整本折数组、复刻视图分组排序） |
-| `0075` | 检索态为什么是面板的一个视图而不是新入口：输入即切结果视图、标题/正文分两区、预览三态、动作按组根、与多选互斥、写后重跑（被否：`⌘K` 浮层当唯一入口、清单内就地过滤、独立分段、预览复用详情读路） |
-| `0076` | 清单的组间顺序为什么跟宿主工作区顺序、不跟组内最新一条：组是地点、删除 / 归档是事件；无位组与未分组怎么排；序位为什么不落清册（被否：按项目名、客户端记住位置、Node 排序、浏览器半直读 `ctx.workspaces`） |
-| `0077` | 失败的永久删除为什么要把盘上成员的工作区归属补回去：detach 前记录、失败出口只对目录仍在且未被重新分配的成员 `attach(..., 'if-unassigned')`；已删 / 已重新归组 / 工作区已删都跳过（被否：不回滚、无条件 attach、另开方法） |
-| `0078` | 目录测量的 ENOENT 竞态为什么读写两策：读路径（`/list` / `/orphans`）照旧折叠成「不在」，写计划复核根目录、仍在就响亮失败（被否：一律折叠、一律失败、读路径也复核、写计划重试） |
-| `0079` | 浏览器半为什么按层切目录、目录为什么只有模块与库两种形态：层序只向下、接口宽度定形态、场景现场是库、拆分边界随语义（被否：按功能切、按 kind 切、继续平铺、宽接口也套入口、再拆 `panel`） |
-| `0081` | 归档列表与投影读为什么走单趟内存缓存：`cachedSessionRows` 单趟只读内存缓存避开全量日志重放、`archiveList` 走 120s 慢请求档、不做分页（被否：仅服务端分页、调大重放并发） |
-| `0082` | 按条件筛选预览为什么住维护卡、为什么保持纯手动：`POST /filter-preview` 覆盖全量语料、预览确认后走可恢复移入、定时自动维护被否（被否：定时自动清理、仅归档档内筛选） |
-| `0083` | 批量写路径的语料读为什么收成批级一次：delete 的 `batchSessionSnapshot` 同趟产出闭包与预取、purge 批首一次 `subagentMembersOf` 后按组切候选、单条复用 kids（被否：删预取回退逐条、一次发完全部 id、第二波复用批首候选、只调并发掩盖逐组扫） |
-| `0084` | 归档清单为什么组内渐进渲染而不是虚拟滚动：`GROUP_PAGE_SIZE` 窗口、`revealRow` 自动展开、保留 grid 键盘契约（被否：一次性全挂载、虚拟列表库、固定行高虚拟滚动） |
-| `0085` | 筛选确认后的批量移入为什么分块执行、走慢请求档：`FILTER_DELETE_CHUNK_SIZE` 串行、中途失败即停、多 id `/apply` 与 `/list` 走 120s、写链座位统一收尾（被否：单次发完全部 id、客户端分条发、只做归档档） |
-| `0086` | 冷标题补暖为什么走宿主 `sessionProjectionCache.coldSnapshot`：冷判据由 `cachedSessionRows` 派生、单条面取快照即终值、复数引擎独立并发预算、warm 进链但单请求有 10s 预算与游标（被否：自建持久标题缓存、memo、按空标题猜冷、塞进 `/archive-list`、调大重放并发） |
-| `0087` | 回收站清册为什么按批分记录写：单条仍一条小记录、批量写一条 chunk 记录、批内缓冲按水位落盘、摘除定位到记录、对账改批加批删、零迁移（被否：只调大分块、单文档聚合、清册分片域、WAL） |
-| `0088` | 批量搬移的离场通告为什么攒批、只发可见会话：`evictOnly` 逐条摘活体、批尾 `announceRemovedMany`、未归档且有工作区归属或活体才通告、永久删除不发 removed（被否：逐条发、按千条分片发、完全不发靠重连） |
-| `0089` | 清册摘除为什么按批落一次盘：`ManifestBatch` 双向（add / remove 共用一段缓冲，flush 先整批摘再整批加）、多行计划走批单行仍逐行、通告在批提交之后、恢复不批（被否：逐行摘、连恢复一起批、flush 绕过端口、跨计划共享批） |
-| `0090` | 请求体字段闸为什么在分发边界：`defineRoute` 从段名表派生 `parse`、`dispatch` 在纯度判定前解析一次、`run` 拿 typed 字段、`config` 仍归 Standard Schema（被否：run 内解析、签名按路由推导、config 也走字段组、语义校验提到边界） |
-| `0091` | 归档检索续页为什么只验语料身份：`SearchSource` 拆 `open`（首页贵）/ `resume`（续页便宜）、游标带 `total`、扫描按 id 寻址、归档顺序只认 `archivedSessionIds`（被否：每页重建语料、客户端缓存、keyset 分页、id 哈希、时间戳） |
-| `0092` | 面板检索态为什么收进「档」的装配线：`useTabSearch(facts)` 一个 module、adapter 只交本档不同的事实、`SearchRestorePoint` 一个主人、`resultRowsOf` 只算一次、两档状态仍各一份（被否：两档各写一遍、合并状态机、只抽 JSX、还原点留在壳里） |
-| `0093` | 线上行形状为什么用 schema 声明：行形状进 `wire-values.ts`、`Infer` 出类型、`check` 出判形、DSL 只补 `arrayOf`、跨分支排除的联合仍手写（被否：一次迁完、`closed` 对象、按域拆 wire、只换 guard） |
-
-## 文档与真相
-
-| 篇 | 回答的问题 |
-| --- | --- |
-| `0010` | 文档为什么分层、为什么不再存批次日志/plans/specs、为什么生成快照不能当事实源（已被 0011 取代） |
-| `0011` | 文档标准为什么单源：核心文件、ADR 格式与文档门清单（已被 0024 取代） |
-| `0024` | 文档标准为什么固定为一套：核心文件清单、界面规格与三件套文档门 |
-
-## 工具链与门
-
-| 篇 | 回答的问题 |
-| --- | --- |
-| `0030` | 编译器档位为什么一次开齐、lint 门与发版门为什么收成同一条 `gates` |
-| `0080` | 客户端半的 React 支持面为什么 peer 收 18 / 19 两代、编译面只跟最新那代：`inert` 两代写法统一走 `inertProps`（被否：peer 只写 19、dev 继续装 18、`inert={true}`、按版本分支两套组件） |
+| 篇 | 状态 | 管什么 |
+| --- | --- | --- |
+| [`0001`](./0001-group-membership-has-one-home.md) | 生效中 | 组语义只有一个家：`src/trash/groups.ts` |
+| [`0002`](./0002-batch-and-journal-own-the-request.md) | 生效中 | 「这一批」与「一次移动」各有自己的 module |
+| [`0003`](./0003-wire-owns-the-online-shape.md) | 被 0068 取代 | 线上形状的家是 `src/shared/wire.ts`，投影显式写一遍 |
+| [`0004`](./0004-route-table-is-one-record.md) | 生效中 | 路由表是一条记录，`dispatch` 读它 |
+| [`0005`](./0005-member-presence-has-one-home.md) | 被 0019 取代 | 成员离场 / 归位通告只有一个家：`src/verbs/member-presence.ts` |
+| [`0006`](./0006-permanent-removal-plan.md) | 被 0027 取代 | 永久删除的计划与执行只有一个家：`src/verbs/permanent-removal.ts` |
+| [`0007`](./0007-host-port-roles-and-corpus-absence.md) | 被 0019 取代 | 宿主端口按角色切成三片：身份、在场、语料（缺席显式成 `CorpusRead`） |
+| [`0008`](./0008-trash-independent-of-archive.md) | 生效中 | 回收站与归档解耦：删除完整摘除活体，恢复走冷 resume |
+| [`0009`](./0009-plugin-prefix-route-instead-of-remote.md) | 被 0033 取代 | 通道走插件专属前缀路由，不挂官方 `remote.<namespace>` |
+| [`0010`](./0010-docs-layering-and-history.md) | 被 0011 取代 | 文档分层：当前事实、裁决与历史各归一个家，过程工件不入库 |
+| [`0011`](./0011-docs-standard-single-source.md) | 被 0024 取代 | 文档标准单源：核心文件、ADR 格式与文档门清单 |
+| [`0012`](./0012-trash-ledger-owns-reconcile.md) | 生效中 | 清册读只有一个入口：ledger 拥有对账 |
+| [`0013`](./0013-write-settlement-by-action.md) | 生效中 | 写入收尾按 action 收进 settlement |
+| [`0014`](./0014-restore-announcement-by-ids.md) | 生效中 | 恢复通告收成一条按 id 的方法：会话表预取归 adapter |
+| [`0015`](./0015-visible-rows-render-as-snapshot.md) | 被 0034 取代 | 宿主可见行的渲染读数走快照订阅，DOM 观察留在适配器 |
+| [`0016`](./0016-post-write-rescan-derived-from-outcome.md) | 被 0021 取代 | 写后要不要重扫残留，由这次的写入结果派生 |
+| [`0017`](./0017-undo-toast-write-seats-cycle.md) | 被 0018 取代 | 撤销横幅与写入座位之间的 import 环按 init-safe 收下 |
+| [`0018`](./0018-undo-notices-own-the-store.md) | 生效中 | 撤销通知台独立于 Toast 组件 |
+| [`0019`](./0019-presence-capability-split.md) | 生效中 | 在场能力从宿主端口里拆成 CoreDeps.presence |
+| [`0020`](./0020-attachment-lifecycle.md) | 生效中 | 附件只随永久删除清理独占的 .dsh 副本 |
+| [`0021`](./0021-maintenance-settings.md) | 被 0099 取代 | 孤儿会话、孤儿附件与孤儿投影缓存只在插件设置页手动检查/清理，共住一张维护卡 |
+| [`0022`](./0022-non-loopback-clients-ride-host-identity.md) | 被 0033 取代 | 非回环客户端的门禁对齐宿主：归属自己判，身份承 connection |
+| [`0023`](./0023-host-is-the-only-unforgeable-authority.md) | 被 0033 取代 | Host 是唯一不可伪造的归属头：回环 socket 不构成豁免 |
+| [`0024`](./0024-doc-standard-and-doc-gates.md) | 被 0100 取代 | 文档标准固定为一套：核心文件清单、界面规格与三件套文档门 |
+| [`0025`](./0025-github-release-artifact-channel.md) | 生效中 | 源码装的第二条渠道：GitHub Release 挂预构建 tarball |
+| [`0026`](./0026-trash-detail-dialogue-full.md) | 生效中 | 回收站详情改为对话全量：块投影、折叠与游标分页 |
+| [`0027`](./0027-permanent-removal-live-recheck.md) | 被 0094 取代 | 永久删除仍是计划 + 执行器，活体准入在计划期与首笔写前各查一次 |
+| [`0028`](./0028-trash-list-grid-aria.md) | 生效中 | 清单的 ARIA 模式是 grid，行内动作不进 option |
+| [`0029`](./0029-subagent-detail-entry.md) | 被 0055 取代 | 子会话的查看入口住详情不住清单 |
+| [`0030`](./0030-strict-compiler-tiers-and-single-gates.md) | 被 0103 取代 | 编译器档位一次开齐，lint 门与发版门收成同一条 gates |
+| [`0031`](./0031-read-path-does-not-pay-ledger-attribution.md) | 生效中 | 只读清单不吃账本归属，字节口径仍同源 |
+| [`0032`](./0032-route-deps-slices-are-runtime-facts.md) | 生效中 | 路由行声明 deps 切片，读段拿不到删除能力与时钟 |
+| [`0033`](./0033-connection-fetch-route-and-host-auth.md) | 生效中 | 通道只走宿主 connection 的 exact Fetch 路由 |
+| [`0034`](./0034-batch-visible-rows-from-slots.md) | 生效中 | 批量选择的可见行从 slot 注册读，DOM 只留点击守卫 |
+| [`0035`](./0035-attachment-reads-through-host-attachments.md) | 生效中 | 附件读取走宿主 attachments 服务，直接 fs 只留 fallback |
+| [`0036`](./0036-main-view-subscribe-instead-of-poll.md) | 生效中 | 主视图重开等摘要用 snapshot subscribe，不再轮询 |
+| [`0037`](./0037-options-through-local-standard-schema-config.md) | 生效中 | 可调项走本地 Standard Schema 的 Config，不引宿主 schema 库 |
+| [`0038`](./0038-subagent-membership-is-origin.md) | 生效中 | 组员判据是 origin:'subagent'，parentSession 只是谱系记录 |
+| [`0039`](./0039-path-absence-is-enoent-not-read-error.md) | 生效中 | 路径缺席只认 ENOENT / ENOTDIR：`FsPort.exists` 不再把读错误折成「没有」 |
+| [`0040`](./0040-failed-purge-restores-archive-state.md) | 生效中 | 失败的永久删除要把归档态放回去（目录仍不回滚） |
+| [`0041`](./0041-attachment-recheck-before-delete.md) | 生效中 | 附件计划在执行期复核：删对象之前重扫剩余引用 |
+| [`0042`](./0042-storage-record-schema-promises-parse-only.md) | 生效中 | 清册记录 schema 只承诺 `valueSchema.parse` |
+| [`0043`](./0043-options-form-through-config-route.md) | 生效中 | 可调项表单走自绘视图 + `/config` 读/写段（落点后随 0099 迁入主面板「维护」档） |
+| [`0044`](./0044-third-party-notices-and-screenshots-shipped.md) | 生效中 | 第三方许可声明与 README 截图随包发布 |
+| [`0045`](./0045-patch-row-id-carries-plugin-prefix.md) | 生效中 | patch 行 id 带插件专属前缀，接受一次有意的破坏性改名 |
+| [`0046`](./0046-manifest-public-face-and-private-ledger.md) | 生效中 | 清单的公开面只放官方字段，真机代次账本移入私有命名空间 |
+| [`0047`](./0047-detail-work-step-modes.md) | 被 0054 取代 | 详情的工作步骤为什么抄宿主四档、简洁档为什么联动分页 |
+| [`0048`](./0048-trash-first-paint-snapshot.md) | 生效中 | 回收站面板跨挂载先画上一份成功读数 |
+| [`0049`](./0049-trash-detail-hold.md) | 生效中 | 换条目时保持上一条已就绪的详情 |
+| [`0050`](./0050-trash-switch-geometry.md) | 生效中 | 切换不重排版面：预留滚动条槽、回顶与首帧前自动选中 |
+| [`0051`](./0051-trash-intent-prefetch.md) | 生效中 | 悬停或聚焦 150ms 后再预取详情 |
+| [`0052`](./0052-confirm-dialog-shell.md) | 生效中 | 各张确认框共用一个页脚壳 |
+| [`0053`](./0053-client-channel-single-outcome.md) | 生效中 | 浏览器半的取数通道只有一种落地面 |
+| [`0054`](./0054-prompt-rail-replaces-load-older.md) | 被 0057 取代 | 详情的分页按钮为什么换成右缘的提问轨 |
+| [`0055`](./0055-subagent-section-collapsed-by-default.md) | 生效中 | 子会话段默认收起，标题排挂常驻计数徽标 |
+| [`0056`](./0056-gate-run-discriminated-union.md) | 生效中 | 写闸的落地面用判别联合，不用 `undefined` 兼职「没跑」 |
+| [`0057`](./0057-load-older-button-returns.md) | 生效中 | 「加载更早」为什么回到工具栏、滚到顶为什么不再自动补页 |
+| [`0058`](./0058-subagent-display-name-is-label.md) | 生效中 | 子会话的回收站显示名按 `subagent` label 起，与工作中同名 |
+| [`0059`](./0059-session-menu-registration-exception.md) | 生效中 | 会话菜单注册为什么从组合根分出去 |
+| [`0060`](./0060-archive-tab-in-trash-panel.md) | 生效中 | 回收站面板承载归档档：只读展示 + 显式解除归档 + 删除进回收站 |
+| [`0061`](./0061-archive-detail-reads-archived-root-closure.md) | 生效中 | 归档详情为什么允许只读已归档根的子会话闭包 |
+| [`0062`](./0062-permanent-removal-drops-projection-cache.md) | 生效中 | 永久删除为什么逐会话带走投影缓存、存量为什么只由维护卡手动清 |
+| [`0063`](./0063-read-path-liveness-is-shared.md) | 生效中 | 失效是事实、读是动作：三个读路径共用一条重读生命周期 |
+| [`0064`](./0064-row-reads-follow-output-plan.md) | 生效中 | 行读数按输出计划读：批量面 / 逐行面 / 合计三段，逐行读有界 |
+| [`0065`](./0065-panel-tab-single-assembly-line.md) | 生效中 | 面板两档共用一条「档」装配线，四格版面只写一份 |
+| [`0066`](./0066-client-scene-seam.md) | 被 0067 取代 | 浏览器半的跨槽位现场收成可实例化的场景，默认实例只为兼容兜底 |
+| [`0067`](./0067-scene-installed-instance-only.md) | 生效中 | 场景只认安装的那一份：不懒建默认实例，测试每例换新 |
+| [`0068`](./0068-value-schema-owns-apply-values.md) | 被 0101 取代 | `/apply` 成功值由本地 schema 声明一次，wire 只派生类型与判形 |
+| [`0069`](./0069-write-progress-channel.md) | 生效中 | 写入进度为什么走 `/progress` 纯读段 + 全局一份记录器 |
+| [`0070`](./0070-batch-scan-and-bounded-concurrency.md) | 生效中 | 批量永久删除的批级扫描与批内并发（预裁决 / 第二波补跑覆盖 delete / restore 调度） |
+| [`0071`](./0071-drag-drop-delete-skips-confirm.md) | 被 0072 取代 | 拖进回收站即删，不弹确认框 |
+| [`0072`](./0072-trash-move-is-immediate.md) | 生效中 | 移入回收站的直接入口统一即执行，不弹确认框 |
+| [`0073`](./0073-directory-move-transient-retry.md) | 生效中 | 会话目录搬移对瞬态占用做有界重试 |
+| [`0074`](./0074-search-scans-on-demand.md) | 生效中 | 检索按需扫日志，不建索引 |
+| [`0075`](./0075-search-state-is-a-panel-view.md) | 生效中 | 检索态是面板的一个视图，不是新入口 |
+| [`0076`](./0076-list-group-order-follows-workspace.md) | 生效中 | 清单的组间顺序跟工作区顺序，不跟组内事件 |
+| [`0077`](./0077-failed-purge-restores-workspace-for-disk-members.md) | 生效中 | 失败的永久删除要把盘上成员的工作区归属补回去 |
+| [`0078`](./0078-dir-measure-race-split-read-vs-write.md) | 生效中 | 目录测量的 ENOENT 竞态：读路径折叠成「不在」，写计划复核根目录后响亮失败 |
+| [`0079`](./0079-browser-half-layers-and-two-dir-forms.md) | 被 0102 取代 | 浏览器半为什么按层切目录、目录为什么只有模块与库两种形态 |
+| [`0080`](./0080-react-support-follows-two-generations.md) | 生效中 | 客户端半的 React 支持面跟着宿主两代走：peer 收 18 / 19、编译面只跟最新那代 |
+| [`0081`](./0081-archive-list-single-pass-cached-rows.md) | 生效中 | 归档列表与投影读为什么走单趟内存缓存 |
+| [`0082`](./0082-filter-preview-and-manual-maintenance.md) | 生效中 | 按条件筛选预览为什么住维护卡、为什么保持纯手动 |
+| [`0083`](./0083-batch-write-corpus-reads.md) | 生效中 | 批量写路径的语料读为什么收成批级一次（delete 快照 / purge 分候选） |
+| [`0084`](./0084-archive-list-progressive-rendering.md) | 生效中 | 归档清单为什么组内渐进渲染而不是虚拟滚动 |
+| [`0085`](./0085-filter-bulk-move-chunked-and-slow-tier.md) | 生效中 | 筛选确认后的批量移入为什么分块执行、为什么走慢请求档 |
+| [`0086`](./0086-cold-title-warm-uses-host-projection-cache.md) | 生效中 | 冷标题补暖为什么走宿主的 `sessionProjectionCache.coldSnapshot` |
+| [`0087`](./0087-trash-manifest-batched-chunk-records.md) | 生效中 | 回收站清册为什么按批分记录写 |
+| [`0088`](./0088-batch-removal-presence-announcements.md) | 生效中 | 批量搬移的离场通告为什么攒批、只发可见会话 |
+| [`0089`](./0089-trash-ledger-removal-batch.md) | 生效中 | 清册摘除为什么按批落一次盘 |
+| [`0090`](./0090-body-gate-at-dispatch.md) | 生效中 | 请求体字段闸为什么在分发边界 |
+| [`0091`](./0091-archive-search-resume-by-corpus-identity.md) | 生效中 | 归档检索续页为什么只验语料身份 |
+| [`0092`](./0092-panel-search-assembly-line.md) | 生效中 | 面板检索态为什么收进「档」的装配线 |
+| [`0093`](./0093-wire-row-shapes-as-schemas.md) | 被 0101 取代 | 线上行形状为什么用 schema 声明 |
+| [`0094`](./0094-trash-list-snapshot-bytes-and-release-preview.md) | 生效中 | 回收站列表为什么只出「移入时合计」，实测字节为什么只在确认时算 |
+| [`0095`](./0095-support-floor-0-2-0-rc-2.md) | 生效中 | 支持地板为什么抬到 0.2.0-rc.2，0.1.x 为什么直接移出支持面 |
+| [`0096`](./0096-search-scan-port-is-required.md) | 生效中 | 检索扫描端口为什么从可选改为必填 |
+| [`0097`](./0097-preview-reuses-scan-job.md) | 生效中 | 命中预览为什么复用扫描任务的模式，而不是新开一类 worker 消息 |
+| [`0098`](./0098-archive-scan-events-task.md) | 生效中 | 归档检索为什么把事件流当任务载荷，而不是另开一条 worker 通道 |
+| [`0099`](./0099-two-track-families-for-panel-tabs.md) | 生效中 | 维护与可调项收口进主面板「维护」档，取消插件设置页入口；面板分壳 + 内容轨 / 维护面两层（取代 0021 落点） |
+| [`0100`](./0100-gates-live-in-scripts-not-meta-tests.md) | 被 0103 取代 | 门禁分三种家：行为归 vitest、结构与包装归 scripts、只钉字面量的不设门 |
+| [`0101`](./0101-value-shapes-use-zod.md) | 生效中 | 线上值形状改用 zod，不再维护自研 schema DSL |
+| [`0102`](./0102-feature-first-client-directories.md) | 生效中 | 浏览器半按功能切目录（取代 0079） |
+| [`0103`](./0103-engineering-gates-and-boundaries.md) | 生效中 | 工程门：一条 gates 入口，判据按「判什么」分家 |

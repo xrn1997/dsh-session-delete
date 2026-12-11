@@ -42,11 +42,12 @@ export function fitBlock(options: BlockFitOptions): BlockFit {
   const { anchorTop, anchorBottom, blockSize, preferred, gap, edgeMargin, viewportBlockSize } = options
   const fitsBelow = anchorBottom + gap + blockSize <= viewportBlockSize - edgeMargin
   const fitsAbove = anchorTop - gap - blockSize >= edgeMargin
-  const placement = preferred === 'bottom' && !fitsBelow && fitsAbove
-    ? 'top'
-    : preferred === 'top' && !fitsAbove && fitsBelow
-      ? 'bottom'
-      : preferred
+  const placement =
+    preferred === 'bottom' && !fitsBelow && fitsAbove
+      ? 'top'
+      : preferred === 'top' && !fitsAbove && fitsBelow
+        ? 'bottom'
+        : preferred
   return {
     placement,
     boundary: placement === 'top' ? anchorTop - gap : anchorBottom + gap,
@@ -57,12 +58,7 @@ export function fitBlock(options: BlockFitOptions): BlockFit {
  * 横向夹边：给定元素**中心**与宽度，把它夹进「左右各留 `edgeMargin`」的视口里，返回左缘坐标。
  * 元素比视口还宽时按左缘贴边收口（先 `min` 后 `max`），不会算出负的左缘——与两份旧实现同序。
  */
-export function clampInline(
-  center: number,
-  size: number,
-  edgeMargin: number,
-  viewportSize: number,
-): number {
+export function clampInline(center: number, size: number, edgeMargin: number, viewportSize: number): number {
   const half = size / 2
   return Math.max(edgeMargin, Math.min(center - half, viewportSize - edgeMargin - size))
 }
