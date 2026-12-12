@@ -24,7 +24,7 @@ import { createTranslate, type Translate } from './lib/copy.js'
 import { DeleteActionHost, UndoToast } from './features/write/index.js'
 import { bindMainView } from './state/main-view.js'
 import { PLUGIN_ID } from './lib/plugin.js'
-import { createHttpRemote, probeChannel, type SessionDeleteRemote } from './api/remote.js'
+import { createHttpRemote, probeCapabilities, probeChannel, type SessionDeleteRemote } from './api/remote.js'
 import { TrashPanelIcon, TrashPanel } from './features/trash/index.js'
 import { installClientScene, type ClientScene } from './scene.js'
 import { installPointerModality } from './ui/styles.js'
@@ -186,6 +186,10 @@ async function activate(client: ClientContextLike): Promise<void> {
   const deps = createHttpRemote()
   if (!(await probeChannel(deps))) return
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `disposed` 由卸载闭包写成 true，TS 看不见闭包写入；删了会让探测回来的续拍注册进已销毁的注册表。
+  if (disposed) return
+  // 可选能力探测（不阻塞注册的成败）：拿到 `warm:false` 时维护档直接隐藏补暖入口；拿不到按未知保留既有 UI。
+  scene.capabilities.setWarm(await probeCapabilities(deps))
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- 同上一行：`disposed` 的闭包写入 TS 看不见。
   if (disposed) return
   // 文案：宿主 locale 服务在就注册字典并绑命名空间，不在就降级到内置 zh（见 `copy.ts` 头注）。
   const t = createTranslate(client)

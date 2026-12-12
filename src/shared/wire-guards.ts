@@ -13,7 +13,7 @@ import {
 import { ARCHIVE_CHILD_VALUE, ARCHIVE_LIST_VALUE, RELEASE_PREVIEW_VALUE, TRASH_ROWS_VALUE } from './wire-values.js'
 import { WRITE_PROGRESS_STEPS } from './wire-envelope.js'
 import type { ApplyOutcome, WriteProgressAction, WriteProgressStep, WriteProgressWire } from './wire-envelope.js'
-import type { ProjectionWarmWire, RowTitlesWire } from './wire-rows.js'
+import type { CapabilitiesWire, ProjectionWarmWire, RowTitlesWire } from './wire-rows.js'
 
 /* ── 线上值的轻量运行期判形（浏览器半落地前问一次） ────────────────────────────────
  * 只校到「数组 / 对象 / 判别键 / 渲染必读的那几格」，不复制完整类型；形状漂移在界面上是静默
@@ -396,6 +396,11 @@ export function isRowTitlesValue(value: unknown): value is RowTitlesWire {
   )
 }
 
+/** `/capabilities` 回包判形：只认 `warm` 布尔。 */
+export function isCapabilitiesValue(value: unknown): value is CapabilitiesWire {
+  return isRecordValue(value) && isBooleanValue(value.warm)
+}
+
 /** `/projection-warm` 回包判形：两个计数都是安全非负整数；游标可缺席；缺席面必带在册原因、不许带计数。 */
 export function isProjectionWarmValue(value: unknown): value is ProjectionWarmWire {
   if (!isRecordValue(value)) return false
@@ -419,6 +424,7 @@ export function isProjectionWarmValue(value: unknown): value is ProjectionWarmWi
 export const WIRE_VALUE_GUARDS: Record<JsonRouteName, WireValueGuard> = {
   list: (value) => isValueOf(TRASH_ROWS_VALUE, value),
   ping: isStringValue,
+  capabilities: isCapabilitiesValue,
   config: (value) => isRecordValue(value) && isConfigFields(value),
   detail: (value) =>
     isRecordValue(value) &&

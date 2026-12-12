@@ -168,7 +168,7 @@
   "maintenance.warm.running": "Warming…",
   "maintenance.warm.result": "Warmed {filled} rows",
   "maintenance.warm.failed": "{failed} rows were not warmed (you can run it again)",
-  "maintenance.warm.unsupported": "This host has no warm face (older version); the list keeps its current path.",
+  "maintenance.warm.unsupported": "This host offers no cold-log write-back face; warming is unavailable.",
   "maintenance.warm.unreadable": "The corpus or projection cache is unreadable right now; warming is unavailable. Try again later.",
   "maintenance.warm.error": "Warm failed: {message}",
   "maintenance.warm.note": "The write-back is best effort by the host; warming runs only when you press it, never on a timer.",

@@ -267,6 +267,14 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // eslint-disable-next-line @typescript-eslint/require-await -- `run` 的契约面是 Promise（路由处理器统一 await）；这一格没有可读的东西，同步字面量就是全部实现体——为一条写法规则把它改成同步值等于改契约。
     run: async () => 'pong',
   }),
+  capabilities: defineRoute('capabilities', {
+    slice: 'core',
+    purity: 'pure',
+    read: 'none',
+    response: 'json',
+    // 能力探测：只问端口的方法面，不读盘；旧宿主没有这一面时客户端按「未知」保留既有 UI。
+    run: async (deps) => ({ warm: await deps.host.warmAvailable() }),
+  }),
   config: defineRoute('config', {
     slice: 'config',
     // 空体是读，只有写才进到达序链（`configEditor.edit` 会让这一行重启，不能和在飞的写交错）。

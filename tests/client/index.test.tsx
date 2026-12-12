@@ -19,6 +19,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { type ComponentType, type ReactElement, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apply } from '../../src/client/index.js'
+import { getDefaultClientScene } from '../../src/client/scene.js'
 import type { ApplyOutcome } from '../../src/shared/wire.js'
 import type { ApplyAction } from '../../src/shared/routes.js'
 import type { TrashDetailLike, TrashEntryLike } from '../../src/client/api/remote.js'
@@ -116,6 +117,7 @@ function okOutcomes(action: ApplyAction, ids: readonly string[]): ApplyOutcome[]
 interface EnvelopeRemote {
   list(): Promise<RemoteResult<TrashEntryLike[]>>
   ping(): Promise<RemoteResult<string>>
+  capabilities(): Promise<RemoteResult<{ warm: boolean }>>
   config(): Promise<RemoteResult<SessionDeleteConfigWire>>
   saveConfig(next: SessionDeleteConfigWire): Promise<RemoteResult<SessionDeleteConfigWire>>
   orphans(): Promise<RemoteResult<OrphanReportWire>>
@@ -131,6 +133,8 @@ function rawRemote(overrides: Partial<EnvelopeRemote> = {}): EnvelopeRemote {
   return {
     list: async () => ({ ok: true, value: [ROW] }),
     ping: async () => ({ ok: true, value: 'pong' }),
+    // 缺省「有能力」：既有用例都在补暖区里找按钮；要测隐藏就覆盖成 `{ warm: false }`。
+    capabilities: async () => ({ ok: true, value: { warm: true } }),
     config: async () => ({
       ok: true,
       value: { ...DEFAULT_CONFIG },
@@ -170,6 +174,7 @@ function installFetch(raw: EnvelopeRemote, channel: Channel = 'up'): { calls: Fe
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.list.path]: async () => raw.list(),
     // 探测走这一问（不再每次页面加载都跑一遍全表对账）
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.ping.path]: async () => raw.ping(),
+    [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.capabilities.path]: async () => raw.capabilities(),
     // 可调项：空体读、带字段写（与 Node 半 `/config` 的判据同形）
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.config.path]: async (body) =>
       Object.keys(body).length === 0 ? raw.config() : raw.saveConfig(body as never),
@@ -553,6 +558,11 @@ describe('apply 的装配面', () => {
     expect(injected.filter((key) => key === 'contextMenu.icon')).toHaveLength(2)
   })
 
+  it('探测通过后读一次 /capabilities：warm:false 落到场景，维护档据此隐藏补暖入口', async () => {
+    await bootstrap(rawRemote({ capabilities: async () => ({ ok: true, value: { warm: false } }) }))
+    expect(getDefaultClientScene().capabilities.warm()).toBe(false)
+  })
+
   it('探测走 GET /ping（不碰清单）；删除与撤销各发一次 POST /apply', async () => {
     const apply = vi.fn(async (action: ApplyAction, ids: readonly string[]) => ({
       ok: true as const,
@@ -851,6 +861,7 @@ describe('中央面板（`main` 的占用者）', () => {
     expect(await screen.findByText('/code-review')).toBeInTheDocument()
     expect(fetchCalls.map((call) => call.path)).toEqual([
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.ping.path}`,
+      `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.capabilities.path}`,
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.list.path}`,
     ])
 
@@ -863,6 +874,7 @@ describe('中央面板（`main` 的占用者）', () => {
     expect(nav.getByRole('button', { name: '可调项' })).toBeInTheDocument()
     expect(fetchCalls.map((call) => call.path)).toEqual([
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.ping.path}`,
+      `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.capabilities.path}`,
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.list.path}`,
     ])
 
@@ -870,6 +882,7 @@ describe('中央面板（`main` 的占用者）', () => {
     expect(await screen.findByLabelText('孤儿附件预览条数')).toBeInTheDocument()
     expect(fetchCalls.map((call) => call.path)).toEqual([
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.ping.path}`,
+      `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.capabilities.path}`,
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.list.path}`,
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.config.path}`,
     ])

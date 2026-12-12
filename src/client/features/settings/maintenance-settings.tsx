@@ -449,7 +449,7 @@ function ProjectionPane({
           </MaintenanceBanner>
         ) : null}
 
-        <ProjectionWarmSection warm={warm} t={t} />
+        {warm.supported === false ? null : <ProjectionWarmSection warm={warm} t={t} />}
       </div>
 
       {confirm && report !== null ? (

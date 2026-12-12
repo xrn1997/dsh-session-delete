@@ -68,7 +68,7 @@ function matchesScopeAndPrefix(
 }
 
 /** 旧宿主回退路的行合并：逐行面折出的标题覆盖行上的值，但**空标题不抹掉行上已有的**——冷行可以带
- *  predecessor 标题（`cachedPredecessorTitle` 的回退值），把它抹成「未命名」是信息损失。 */
+ *  predecessor 标题（投影读面的低代次回退），把它抹成「未命名」是信息损失。 */
 function mergeFacts(rows: readonly CachedSessionRow[], facts: readonly SessionRowFact[]): readonly CachedSessionRow[] {
   const byId = new Map(facts.map((fact) => [fact.sessionId, fact]))
   return rows.map((row) => {

@@ -5,6 +5,7 @@
  * 不挂取数 effect、不挂定时器：只有点击触发。忙碌期再点不重复发（`inFlight` 是 ref，不受闭包新旧影响）。
  */
 import { useEffect, useRef, useState } from 'react'
+import { useClientScene } from '../../scene.js'
 import type { Translate } from '../../lib/copy.js'
 import type { SessionDeleteRemote } from '../../api/remote.js'
 
@@ -18,9 +19,11 @@ export interface ProjectionWarmView {
   readonly busy: boolean
   /** 跑完（或半途停在通道失败）时的累计计数；一次都没跑 = null。 */
   readonly result: ProjectionWarmResult | null
-  /** 中性提示（旧宿主没有补暖面）。 */
+  /** 中性提示（宿主没有补暖面时，作为未知/迟到回写的兜底；入口本身会按 `supported` 隐藏）。 */
   readonly notice: string | null
   readonly failure: string | null
+  /** 宿主有没有补暖面：`false` ⇒ 入口整块隐藏；`undefined` = 还没探到，保持既有 UI。 */
+  readonly supported: boolean | undefined
   run(): Promise<void>
 }
 
@@ -29,9 +32,16 @@ interface WarmState {
   readonly result: ProjectionWarmResult | null
   readonly notice: string | null
   readonly failure: string | null
+  readonly supported: boolean | undefined
 }
 
-const IDLE: WarmState = { busy: false, result: null, notice: null, failure: null }
+const idleState = (supported: boolean | undefined): WarmState => ({
+  busy: false,
+  result: null,
+  notice: null,
+  failure: null,
+  supported,
+})
 
 export function useProjectionWarm({
   deps,
@@ -40,7 +50,8 @@ export function useProjectionWarm({
   deps: Pick<SessionDeleteRemote, 'warmProjectionCache'>
   t: Translate
 }): ProjectionWarmView {
-  const [state, setState] = useState<WarmState>(IDLE)
+  const scene = useClientScene()
+  const [state, setState] = useState<WarmState>(() => idleState(scene.capabilities.warm()))
   const inFlight = useRef(false)
   const alive = useRef(true)
 
@@ -54,7 +65,7 @@ export function useProjectionWarm({
   const run = async (): Promise<void> => {
     if (inFlight.current) return
     inFlight.current = true
-    setState({ ...IDLE, busy: true })
+    setState({ ...idleState(scene.capabilities.warm()), busy: true })
     let filled = 0
     let failed = 0
     let cursor: string | undefined
@@ -64,20 +75,19 @@ export function useProjectionWarm({
         if (!alive.current) return
         if (!outcome.ok) {
           setState({
-            busy: false,
+            ...idleState(scene.capabilities.warm()),
             result: filled + failed > 0 ? { filled, failed } : null,
-            notice: null,
             failure: t('maintenance.warm.error', { message: outcome.failure.message }),
           })
           return
         }
         if (!outcome.value.available) {
-          // 两种不可用给不同的话：旧宿主升级才有，读面不可用重试 / 修读面才有（不把后者说成旧版本）。
+          // 两种不可用给不同的话：宿主没有回写面（入口随之隐藏），读面暂不可用（重试 / 修读面才有）。
+          const unsupported = outcome.value.reason === 'unsupported'
+          if (unsupported) scene.capabilities.setWarm(false)
           setState({
-            ...IDLE,
-            notice: t(
-              outcome.value.reason === 'unsupported' ? 'maintenance.warm.unsupported' : 'maintenance.warm.unreadable',
-            ),
+            ...idleState(unsupported ? false : scene.capabilities.warm()),
+            notice: t(unsupported ? 'maintenance.warm.unsupported' : 'maintenance.warm.unreadable'),
           })
           return
         }
@@ -86,14 +96,14 @@ export function useProjectionWarm({
         cursor = outcome.value.nextCursor
         if (cursor === undefined) break
       }
-      setState({ busy: false, result: { filled, failed }, notice: null, failure: null })
+      scene.capabilities.setWarm(true)
+      setState({ ...idleState(true), result: { filled, failed } })
     } catch (error) {
       // 通道直接抛（不是失败信封）也要落地：否则 `busy` 永远停在 true、按钮永久禁用，还留一个未处理 rejection。
       if (alive.current) {
         setState({
-          busy: false,
+          ...idleState(scene.capabilities.warm()),
           result: filled + failed > 0 ? { filled, failed } : null,
-          notice: null,
           failure: t('maintenance.warm.error', { message: error instanceof Error ? error.message : String(error) }),
         })
       }

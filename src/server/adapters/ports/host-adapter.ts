@@ -24,7 +24,7 @@ import {
   membersFor,
   membersFromCollected,
   projectCollectedRows,
-  projectionCacheOf,
+  projectionReadOf,
   WORKSPACE_MISSING_MESSAGE,
 } from './host-collect.js'
 import type { HostPort } from './host-port.js'
@@ -66,17 +66,17 @@ export function createHostPort(ctx: unknown): HostPort {
       return registry.list().map((workspace) => projectDirOfCwd(workspace.path))
     },
 
-    /** 显示名走宿主投影缓存（与工作中同名）：子会话取 `subagent` 投影的 label，其余取 `title` 行的**视图值**（整条未命中才回落 predecessor）。
-     *  header 来自公开的 live/持久化读面，尽力取，取不到返回空串。 */
+    /** 显示名走宿主投影读面（与工作中同名）：子会话取 `subagent` 投影的 label，其余取 `title` 行的**视图值**（整条未命中才回落 predecessor）。
+     *  header 来自公开的 live/持久化读面，尽力取，取不到返回空串。0.3.0 起读面在 `sessionProjections`，0.2.x 在缓存服务（ADR-0104）。 */
     async titleOf(sessionId) {
       try {
         const header = await headerOf(host, sessionId)
         if (header === undefined) return ''
-        const cache = projectionCacheOf(host)
-        const snapshot = cache?.cachedSnapshot(header, ['title', 'subagent'])
+        const read = projectionReadOf(host)
+        const snapshot = read?.cached(header, ['title', 'subagent'])
         const label = subagentLabelOf(snapshot?.values.subagent)
         if (label !== '') return label
-        return cachedTitleOf(cache, header, snapshot)
+        return cachedTitleOf(read, header, snapshot)
       } catch {
         return ''
       }
@@ -87,8 +87,8 @@ export function createHostPort(ctx: unknown): HostPort {
       try {
         const header = await headerOf(host, sessionId)
         if (header === undefined) return ''
-        const cache = projectionCacheOf(host)
-        return subagentLabelOf(cache?.cachedSnapshot(header, ['subagent'])?.values.subagent)
+        const read = projectionReadOf(host)
+        return subagentLabelOf(read?.cached(header, ['subagent'])?.values.subagent)
       } catch {
         return ''
       }
@@ -262,7 +262,7 @@ export function createHostPort(ctx: unknown): HostPort {
     async cachedSessionRows(ids, policy) {
       const read = await collectSessionHeaders(host, ids, policy)
       if (read.status !== 'ready') return read
-      const rows = projectCollectedRows(host, read.collected, read.cache)
+      const rows = projectCollectedRows(read.collected, read.projection)
       // 与 listSessions 的最新创建优先序保持一致，并以 sessionId 打破平手保证跨页游标稳定。
       rows.sort((a, b) => {
         const diff = (b.createdAt ?? 0) - (a.createdAt ?? 0)
@@ -289,7 +289,7 @@ export function createHostPort(ctx: unknown): HostPort {
       const wantedCollected = new Map()
       for (const [id, item] of read.collected) if (wanted.has(id)) wantedCollected.set(id, item)
       const rows = new Map()
-      for (const row of projectCollectedRows(host, wantedCollected, read.cache)) rows.set(row.sessionId, row)
+      for (const row of projectCollectedRows(wantedCollected, read.projection)) rows.set(row.sessionId, row)
       return { status: 'ready', snapshot: { rows, members: membersFromCollected(read.collected, ids) } }
     },
 
@@ -444,13 +444,20 @@ export function createHostPort(ctx: unknown): HostPort {
       }
     },
 
+    /** 补暖能力：只判宿主有没有冷日志回写面（`coldSnapshot`），不碰盘、不开日志。 */
+    warmAvailable() {
+      return Promise.resolve(projectionReadOf(host)?.cold !== undefined)
+    },
+
     /** 单条补暖：打开读句柄 → 一次读完整事件流 → 宿主 `coldSnapshot` 折并写回（fail-soft、fire-and-forget）。
-     *  **快照返回值即终值**：`put` 是 durability 之后才改内存，事后 `cachedSnapshot` 复查读不到这一行。
+     *  **快照返回值即终值**：`put` 是 durability 之后才改内存，事后按读面复查读不到这一行。
+     *  0.3.0 删掉了 `coldSnapshot`、也没有替代的冷日志回写面（宿主明说 no cache-side cold refold）⇒ `unavailable`，UI 出「不支持」。
      *  句柄在 finally 里关，`close` 自己的 rejection 吞掉、不改已经折出的结果。 */
     async coldFillProjectionRow(sessionId) {
       const persistence = host.get('sessionPersistence') as SessionPersistenceLike | null | undefined
-      const cache = projectionCacheOf(host)
-      if (cache === undefined || typeof cache.coldSnapshot !== 'function') return { status: 'unavailable' }
+      const read = projectionReadOf(host)
+      const cold = read?.cold?.bind(read)
+      if (cold === undefined) return { status: 'unavailable' }
       if (persistence === undefined || persistence === null || typeof persistence.open !== 'function') {
         return { status: 'unavailable' }
       }
@@ -459,7 +466,7 @@ export function createHostPort(ctx: unknown): HostPort {
         handle = await persistence.open(sessionId, 'read')
         const { events } = await handle.read()
         if (!Array.isArray(events)) return { status: 'failed' }
-        const snapshot = cache.coldSnapshot(handle.header, handle.inheritedEventCount, events)
+        const snapshot = cold(handle.header, handle.inheritedEventCount, events)
         const title = typeof snapshot.values.title === 'string' ? snapshot.values.title : ''
         const label = subagentLabelOf(snapshot.values.subagent)
         return { status: 'filled', title, ...(label === '' ? {} : { label }) }

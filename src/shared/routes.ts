@@ -25,6 +25,8 @@ export const ROUTES = {
   list: { path: '/list', method: 'GET', body: 'none' },
   /** 通道的"在不在"专用：没有入参、没有副作用、没有磁盘读。 */
   ping: { path: '/ping', method: 'GET', body: 'none' },
+  /** 只读能力探测（不暴露宿主版本）：启动时与 `/ping` 各问一次，UI 据此隐藏当前宿主永远做不了的动作。 */
+  capabilities: { path: '/capabilities', method: 'GET', body: 'none' },
   /** 可调项：空体读（与 `/detail` 同法，用 POST 表达一个读）；带字段写，写必须进到达序链。 */
   config: { path: '/config', method: 'POST', body: 'config' },
   /** 单条详情（读回收站目录里那条会话自己的日志）。 */

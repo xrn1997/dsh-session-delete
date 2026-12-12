@@ -4,6 +4,7 @@
  */
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { getDefaultClientScene } from '../../../../src/client/scene.js'
 import { zhTranslate } from '../../../../src/client/lib/copy.js'
 import { useProjectionWarm } from '../../../../src/client/features/settings/use-projection-warm.js'
 import type { RemoteOutcome, SessionDeleteRemote } from '../../../../src/client/api/remote.js'
@@ -48,14 +49,23 @@ describe('useProjectionWarm', () => {
     expect(view.result.current.failure).toBeNull()
   })
 
-  it('旧宿主 available:false + unsupported ⇒ 一句「不支持」的 notice，不算失败', async () => {
+  it('宿主 available:false + unsupported ⇒ 一句中性提示、不算失败，并把入口标记为不可用', async () => {
     const view = mount(async () => ok({ available: false, reason: 'unsupported' }))
+    expect(view.result.current.supported).toBeUndefined()
     await act(async () => {
       await view.result.current.run()
     })
     expect(view.result.current.result).toBeNull()
     expect(view.result.current.failure).toBeNull()
     expect(view.result.current.notice).toBe(zhTranslate('maintenance.warm.unsupported'))
+    expect(view.result.current.supported).toBe(false)
+    expect(getDefaultClientScene().capabilities.warm()).toBe(false)
+  })
+
+  it('激活时探测到 warm:false ⇒ 初始就是不可用，入口由面板隐藏', () => {
+    getDefaultClientScene().capabilities.setWarm(false)
+    const view = mount(async () => ok({ available: true, filled: 0, failed: 0 }))
+    expect(view.result.current.supported).toBe(false)
   })
 
   it('读面不可用 available:false + unreadable ⇒ 说的是「读不到语料 / 缓存」，不是「旧版本」', async () => {

@@ -115,6 +115,8 @@ const FILTER_PREVIEW_FIXTURE: FilterPreviewWire = {
  *  组装（那一层是批量接口的判据，住回执自己的家），假件只把它包进成功信封。 */
 const DEFAULTS: SessionDeleteRemote = {
   ping: async () => remoteOk('pong'),
+  // 缺省「有能力」：既有用例都在补暖区里点按钮；要测隐藏就覆盖成 `{ warm: false }`。
+  capabilities: async () => remoteOk({ warm: true }),
   list: async () => remoteOk([]),
   // 缺省测不到：确认框落「无法测量」；用例自己覆盖成具体字节。
   releasePreview: async () => remoteOk({ groups: [] }),
@@ -162,6 +164,7 @@ export function applyDeps(
 export function createFakeRemote(over: Partial<FakeRemote> = {}): FakeRemote {
   const defaults: FakeRemote = {
     ping: vi.fn(async () => DEFAULTS.ping()),
+    capabilities: vi.fn(async () => DEFAULTS.capabilities()),
     list: vi.fn(async () => DEFAULTS.list()),
     releasePreview: vi.fn(async (ids: readonly string[], signal?: AbortSignal) => DEFAULTS.releasePreview(ids, signal)),
     config: vi.fn(async () => DEFAULTS.config()),

@@ -150,6 +150,13 @@ export type ProjectionWarmWire =
   | { available: false; reason: ProjectionWarmUnavailableReason }
   | { available: true; filled: number; failed: number; nextCursor?: string }
 
+/** `/capabilities` 回包：只报本插件用到的宿主能力，不报宿主版本（能力按方法面探测，不按版本猜）。
+ *  旧服务端没有这一段（404），客户端按「未知」处理、保持既有 UI。 */
+export interface CapabilitiesWire {
+  /** 宿主有没有冷日志回写面（`coldSnapshot`）：0.3.x 起恒 false，补暖入口随之隐藏。 */
+  readonly warm: boolean
+}
+
 /** 归档详情里的一个只读子会话（宿主闭包 + 投影）：字段表住 `ARCHIVE_CHILD_VALUE`。 */
 export type ArchiveSubagentWire = z.infer<typeof ARCHIVE_CHILD_VALUE>
 

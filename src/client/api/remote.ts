@@ -14,6 +14,7 @@ import {
   type ArchiveListWire,
   type AttachmentCleanupWire,
   type AttachmentOrphanReportWire,
+  type CapabilitiesWire,
   type FilterPreviewWire,
   type OrphanReportWire,
   type ProjectionCacheCleanupWire,
@@ -70,6 +71,9 @@ export type RemoteOutcome<T> = { ok: true; value: T } | { ok: false; failure: Re
 export interface SessionDeleteRemote {
   /** 探测专用零成本 GET；`signal` 由探测方给——半开连接不能把 `activate` 吊住。 */
   ping(signal?: AbortSignal): Promise<RemoteOutcome<string>>
+  /** 只读能力探测：启动时与 `/ping` 各问一次；服务端没有这一段（旧版本 404）时调用方按「未知」处理。
+   *  `signal` 由探测方给——可选读不能把 `activate` 吊住。 */
+  capabilities(signal?: AbortSignal): Promise<RemoteOutcome<CapabilitiesWire>>
   list(): Promise<RemoteOutcome<TrashEntryLike[]>>
   /** 纯读：确认框打开时现测选中组的「将释放」字节；缺席的 id = 测不到（客户端落「无法测量」）。 */
   releasePreview(ids: readonly string[], signal?: AbortSignal): Promise<RemoteOutcome<ReleasePreviewWire>>
@@ -319,6 +323,8 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
   const slowTimeoutMs = options.timeoutMs ?? SLOW_REQUEST_TIMEOUT_MS
   return {
     ping: (signal) => requestOutcome<string>(ROUTES.ping, {}, WIRE_VALUE_GUARDS.ping, timeoutMs, signal),
+    capabilities: (signal) =>
+      requestOutcome<CapabilitiesWire>(ROUTES.capabilities, {}, WIRE_VALUE_GUARDS.capabilities, timeoutMs, signal),
     // 清单测量工作量随回收站会话数量线性变长，大批量移入后需走慢请求档防 30s 超时。
     list: () => requestOutcome<TrashEntryLike[]>(ROUTES.list, {}, WIRE_VALUE_GUARDS.list, slowTimeoutMs),
     config: () => requestOutcome<SessionDeleteConfigWire>(ROUTES.config, {}, WIRE_VALUE_GUARDS.config, timeoutMs),
@@ -495,6 +501,17 @@ export async function probeChannel(deps: SessionDeleteRemote, options: ProbeOpti
   } catch (error) {
     console.warn('[dsh-session-delete] 取数通道打不通，入口不注册：', error)
     return false
+  }
+}
+
+/** 可选能力探测：`/capabilities` 成功才交回 `warm`；旧服务端 404 / 任何失败都交回 `undefined`（未知），
+ *  不把一次可选读变成激活失败——未知时 UI 保持既有行为，不假装宿主支持或不支持。 */
+export async function probeCapabilities(deps: SessionDeleteRemote): Promise<boolean | undefined> {
+  try {
+    const result = await deps.capabilities(AbortSignal.timeout(PROBE_TIMEOUT_MS))
+    return result.ok ? result.value.warm : undefined
+  } catch {
+    return undefined
   }
 }
 

@@ -126,3 +126,5 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0101`](./0101-value-shapes-use-zod.md) | 生效中 | 线上值形状改用 zod，不再维护自研 schema DSL |
 | [`0102`](./0102-feature-first-client-directories.md) | 生效中 | 浏览器半按功能切目录（取代 0079） |
 | [`0103`](./0103-engineering-gates-and-boundaries.md) | 生效中 | 工程门：一条 gates 入口，判据按「判什么」分家 |
+| [`0104`](./0104-dual-generation-projection-read.md) | 生效中 | 投影读面按两代宿主收口；0.3.x 补暖不可用，窗口盖到 0.4.0 线前 |
+| [`0105`](./0105-capability-driven-warm-entry.md) | 生效中 | 补暖入口按宿主能力隐藏：只读 `/capabilities` 探测一次，未知时保持旧行为 |

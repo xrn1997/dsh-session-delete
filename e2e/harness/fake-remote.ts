@@ -112,6 +112,7 @@ function applyOutcome(action: ApplyAction, id: string): ApplyOutcome {
 
 export const fakeRemote: SessionDeleteRemote = {
   ping: async () => ok('pong'),
+  capabilities: async () => ok({ warm: true }),
   list: async () => ok(trash),
   releasePreview: async (ids) => ok({ groups: ids.map((id) => ({ id, bytes: 2048 })) }),
   // 直接取默认值：截图展示的是默认配置，手抄一份会悄悄漂（本次修的就是一次漂移）。

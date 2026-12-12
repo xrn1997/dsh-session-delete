@@ -54,7 +54,7 @@ export interface LiveSessionsProbe {
   readonly reason?: string
 }
 
-/** live store 的最小方法面判据（同 `projectionCacheOf` 的手法：按方法面判，不按 constructor.name）。 */
+/** live store 的最小方法面判据（同 `projectionReadOf` 的手法：按方法面判，不按 constructor.name）。 */
 export function liveSessionsProbe(ctx: HostCtxLike): LiveSessionsProbe {
   const candidate = ctx.get('sessions') as Partial<LiveSessionsLike> | null | undefined
   // 宿主 `ctx.get` 可能回 null（镜像钉死≠运行时必有），空值判据连同 null 一起写。
@@ -129,22 +129,42 @@ export async function headerOf(host: HostCtxLike, sessionId: string): Promise<{ 
   return snapshot?.header
 }
 
-/** 会话标题的投影缓存读面；可选服务，按 `ctx.get` 读，不进 inject。出处：asar `dsh-api-session-controller/lib/index.js` 的 `projectionsFor`（`cachedSnapshot` 优先、回退 `cachedPredecessorTitle`）。
- *  `title` 与 `subagent` 两个投影行都在同一份 checkpoint 里：`subagent` 行的 `label` 是宿主子智能体面给子会话的显示名。 */
-export interface ProjectionCacheLike {
-  cachedSnapshot(header: unknown, keys?: readonly string[]): { readonly values: Record<string, unknown> } | undefined
-  cachedPredecessorTitle(header: unknown): { readonly values: Record<string, unknown> } | undefined
-  /** 冷读 + 回写面：折完整本日志并刷新记录（写回由宿主自己 fail-soft）。旧宿主没有这一面。 */
-  coldSnapshot?(
-    meta: unknown,
-    inheritedEventCount: number,
-    events: readonly unknown[],
-  ): { readonly values: Record<string, unknown> }
+/** 一块投影读数：本模块只消费 `values`，`meta` / `asOfSeq` / `error` 归宿主面自己保留。 */
+export interface ProjectionBlock {
+  readonly values: Record<string, unknown>
 }
 
-/** 活体会话内存投影读面；可选服务，按 `ctx.get` 读，不进 inject。 */
+/** 0.2.x 的投影缓存服务（`ctx.sessionProjectionCache`）：`cachedSnapshot` 读当前代记录、`cachedPredecessorTitle` 读低代次标题、
+ *  `coldSnapshot` 折冷日志并回写。**0.3.0 起这组方法全部删除**，缓存只提供 `checkpointRowsForHeader`（原始行、不解码），
+ *  上层读面移到 `ctx.sessionProjections.getProjectionsFromCache`——所以这一支只作旧宿主回退（ADR-0104）。 */
+export interface ProjectionCacheLike {
+  cachedSnapshot(header: unknown, keys?: readonly string[]): ProjectionBlock | undefined
+  cachedPredecessorTitle(header: unknown): ProjectionBlock | undefined
+  /** 冷读 + 回写面：折完整本日志并刷新记录（写回由宿主自己 fail-soft）。0.3.0 不再提供（宿主明说 no cache-side cold refold）。 */
+  coldSnapshot?(meta: unknown, inheritedEventCount: number, events: readonly unknown[]): ProjectionBlock
+}
+
+/** 投影注册表（`ctx.sessionProjections`）：0.2.x 只有活体 `snapshot`；0.3.0 起改为 `getProjections`，并新增零 I/O 的
+ *  `getProjectionsFromCache`（按 header 读持久记录，替代缓存服务的两个 `cached*` 面）。成员全按可选声明，版本差异由
+ *  `projectionReadOf` 一处收口。 */
 export interface SessionProjectionsLike {
-  snapshot(session: unknown, keys?: readonly string[]): { readonly values: Record<string, unknown> } | undefined
+  snapshot?(session: unknown, keys?: readonly string[]): ProjectionBlock | undefined
+  getProjections?(session: unknown, keys?: readonly string[]): ProjectionBlock | undefined
+  getProjectionsFromCache?(
+    header: unknown,
+    keys?: readonly string[],
+    options?: { readonly acceptLowerFormatVersion?: boolean },
+  ): ProjectionBlock | undefined
+}
+
+/** 两种宿主代次折成同一组投影动作：活体读、缓存读、predecessor 标题回退，以及旧宿主独有的冷补暖。 */
+export interface ProjectionRead {
+  live(session: unknown, keys?: readonly string[]): ProjectionBlock | undefined
+  cached(header: unknown, keys?: readonly string[]): ProjectionBlock | undefined
+  /** 只回退标题一格：0.3.0 走 `acceptLowerFormatVersion`，0.2.x 走 `cachedPredecessorTitle`。 */
+  predecessorTitle(header: unknown): ProjectionBlock | undefined
+  /** 冷日志折并写回：只有 0.2.x 的缓存服务提供；缺席即补暖不可用。 */
+  cold?(header: unknown, inheritedEventCount: number, events: readonly unknown[]): ProjectionBlock
 }
 
 export const PROJECTION_ROW_KEYS = ['title', 'subagent'] as const
@@ -170,18 +190,17 @@ export function lastPromptAtOf(value: unknown): number | undefined {
 /** 从投影快照取出日志标题。快照这一格缺席时回退 predecessor 标题缓存；`liveFallback`（快照来自活体投影）时
  *  先回看持久化缓存快照——活体投影尚未算出标题不该盖掉盘上已有的那一格。 */
 export function cachedTitleOf(
-  cache: ProjectionCacheLike | undefined,
+  read: ProjectionRead | undefined,
   header: unknown,
-  snapshot: { readonly values: Record<string, unknown> } | undefined,
+  snapshot: ProjectionBlock | undefined,
   liveFallback = false,
 ): string {
   if (snapshot !== undefined && snapshot.values.title !== undefined) {
     const title = snapshot.values.title
     return typeof title === 'string' ? title : ''
   }
-  const cached = liveFallback ? cache?.cachedSnapshot(header, ['title']) : undefined
-  const block =
-    cached !== undefined && cached.values.title !== undefined ? cached : cache?.cachedPredecessorTitle(header)
+  const cached = liveFallback ? read?.cached(header, ['title']) : undefined
+  const block = cached !== undefined && cached.values.title !== undefined ? cached : read?.predecessorTitle(header)
   const title = block?.values.title
   return typeof title === 'string' ? title : ''
 }

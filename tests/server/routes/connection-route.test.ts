@@ -31,6 +31,7 @@ describe('connection exact Fetch 路由 · 注册', () => {
     const expected: Array<[string, 'GET' | 'POST']> = [
       ['/list', 'GET'],
       ['/ping', 'GET'],
+      ['/capabilities', 'GET'],
       ['/config', 'POST'],
       ['/detail', 'POST'],
       ['/apply', 'POST'],

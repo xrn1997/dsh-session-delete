@@ -5,6 +5,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
+import { getDefaultClientScene } from '../../../../src/client/scene.js'
 import type { ApplyOutcome, FilterPreviewWire, OrphanReportWire } from '../../../../src/shared/wire.js'
 import type { ApplyAction } from '../../../../src/shared/routes.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
@@ -232,6 +233,23 @@ describe('面板维护与设置 · 用户场景', () => {
 
     fireEvent.click(within(pane).getByRole('button', { name: '开始补暖' }))
     expect(await within(pane).findByText('已补暖 5 条')).toBeInTheDocument()
+  })
+
+  it('激活探测到宿主没有补暖面 ⇒ 补暖区整块隐藏，投影缓存检查照常', async () => {
+    getDefaultClientScene().capabilities.setWarm(false)
+    const deps = makeDeps({
+      scanProjectionCacheOrphans: vi.fn(async () => remoteOk({ count: 0 })),
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('投影缓存')
+
+    const pane = slotElement('maintenance-projection')
+    expect(within(pane).queryByRole('button', { name: '开始补暖' })).toBeNull()
+    expect(within(pane).queryByText('补暖投影缓存')).toBeNull()
+
+    fireEvent.click(within(pane).getByRole('button', { name: '检查' }))
+    expect(await within(pane).findByText('没有发现')).toBeInTheDocument()
   })
 
   it('可调项：点进维护左栏「可调项」才读一次，修改并保存后回填状态', async () => {

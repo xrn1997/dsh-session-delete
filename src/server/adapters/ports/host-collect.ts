@@ -12,6 +12,7 @@ import {
   subagentLabelOf,
   type HostCtxLike,
   type ProjectionCacheLike,
+  type ProjectionRead,
   type SessionHeaderLike,
   type SessionPersistenceLike,
   type SessionProjectionsLike,
@@ -86,21 +87,58 @@ interface SessionListLike {
   list(signal?: unknown): Promise<unknown>
 }
 
-/** 投影缓存服务的最小方法面判据（按方法面判，不按 `constructor.name` 判）。 */
-export function projectionCacheOf(ctx: HostCtxLike): ProjectionCacheLike | undefined {
-  const cache = ctx.get('sessionProjectionCache') as ProjectionCacheLike | null | undefined
-  // 同 `liveSessionsOf`：镜像钉死≠运行时必有，null 也是缺席的一种。
-  if (cache === undefined || cache === null) return undefined
-  if (typeof cache.cachedSnapshot !== 'function' || typeof cache.cachedPredecessorTitle !== 'function') return undefined
-  return cache
-}
-
-/** 活体投影服务的最小方法面判据：缺席或形状不符时只影响活体会话的实时快照，不失败整批。 */
-function sessionProjectionsOf(ctx: HostCtxLike): SessionProjectionsLike | undefined {
+/**
+ * 宿主投影的**统一读面**（ADR-0104）：0.3.0 起由 `sessionProjections.getProjectionsFromCache` 读持久记录、`getProjections` 读活体；
+ * 0.2.x 由 `sessionProjectionCache.cachedSnapshot` / `cachedPredecessorTitle` 读缓存、`sessionProjections.snapshot` 读活体。
+ * 两代都按方法面判、不按 `constructor.name` 判；null 也是缺席的一种（宿主 `ctx.get` 可能回 null）。
+ * 返回 `undefined` 的条件是**两代缓存读面都没有**：调用方据此走 `cache-missing` 慢路径，不把「没有缓存」当成「没有记录」。
+ */
+export function projectionReadOf(ctx: HostCtxLike): ProjectionRead | undefined {
   const projections = ctx.get('sessionProjections') as SessionProjectionsLike | null | undefined
-  if (projections === undefined || projections === null) return undefined
-  if (typeof projections.snapshot !== 'function') return undefined
-  return projections
+  const cache = ctx.get('sessionProjectionCache') as ProjectionCacheLike | null | undefined
+  const modernRead =
+    projections !== null && projections !== undefined && typeof projections.getProjectionsFromCache === 'function'
+      ? projections.getProjectionsFromCache.bind(projections)
+      : undefined
+  const legacyRead =
+    cache !== null && cache !== undefined && typeof cache.cachedSnapshot === 'function'
+      ? cache.cachedSnapshot.bind(cache)
+      : undefined
+  const legacyPredecessor =
+    cache !== null && cache !== undefined && typeof cache.cachedPredecessorTitle === 'function'
+      ? cache.cachedPredecessorTitle.bind(cache)
+      : undefined
+  const legacyCold =
+    cache !== null && cache !== undefined && typeof cache.coldSnapshot === 'function'
+      ? cache.coldSnapshot.bind(cache)
+      : undefined
+  if (modernRead === undefined && (legacyRead === undefined || legacyPredecessor === undefined)) return undefined
+  const liveRead =
+    projections === null || projections === undefined
+      ? undefined
+      : typeof projections.getProjections === 'function'
+        ? projections.getProjections.bind(projections)
+        : typeof projections.snapshot === 'function'
+          ? projections.snapshot.bind(projections)
+          : undefined
+  return {
+    live: liveRead === undefined ? () => undefined : (session, keys) => liveRead(session, keys),
+    cached:
+      modernRead !== undefined
+        ? (header, keys) => modernRead(header, keys)
+        : legacyRead !== undefined
+          ? (header, keys) => legacyRead(header, keys)
+          : () => undefined,
+    predecessorTitle:
+      modernRead !== undefined
+        ? (header) => modernRead(header, ['title'], { acceptLowerFormatVersion: true })
+        : legacyPredecessor !== undefined
+          ? (header) => legacyPredecessor(header)
+          : () => undefined,
+    ...(legacyCold === undefined
+      ? {}
+      : { cold: (header, inheritedEventCount, events) => legacyCold(header, inheritedEventCount, events) }),
+  }
 }
 
 /** 宿主会话表的一次取数（`ctx.sessionController.list()` 的两种返回形状都折成数组）。服务没挂 / 形状不对 / 抛错 ⇒ 空表——
@@ -145,7 +183,11 @@ interface CollectedSession {
 type SessionCollection =
   | { readonly status: 'corpus-missing' }
   | { readonly status: 'cache-missing' }
-  | { readonly status: 'ready'; readonly collected: Map<string, CollectedSession>; readonly cache: ProjectionCacheLike }
+  | {
+      readonly status: 'ready'
+      readonly collected: Map<string, CollectedSession>
+      readonly projection: ProjectionRead
+    }
 
 /**
  * `cachedSessionRows` 与 `batchSessionSnapshot` 共用的**一次采集**：优先 `sessionPersistence.list()` + 同步
@@ -161,9 +203,9 @@ export async function collectSessionHeaders(
 ): Promise<SessionCollection> {
   const sessionQuery = host.get('sessionQuery') as SessionQueryLike | undefined
   if (typeof sessionQuery?.listSessions !== 'function') return { status: 'corpus-missing' }
-  const cache = projectionCacheOf(host)
-  if (cache === undefined) return { status: 'cache-missing' }
-  if (ids !== undefined && ids.length === 0) return { status: 'ready', collected: new Map(), cache }
+  const projection = projectionReadOf(host)
+  if (projection === undefined) return { status: 'cache-missing' }
+  if (ids !== undefined && ids.length === 0) return { status: 'ready', collected: new Map(), projection }
 
   const wanted = ids === undefined ? undefined : new Set(ids)
   const wantId = (id: string): boolean => wanted === undefined || wanted.has(id)
@@ -262,16 +304,14 @@ export async function collectSessionHeaders(
     }
   }
 
-  return { status: 'ready', collected, cache }
+  return { status: 'ready', collected, projection }
 }
 
 /** 采集面 → 行投影（`cachedSessionRows` 与批快照共用）：逐行投影读只降级该行，不失败整批。 */
 export function projectCollectedRows(
-  host: HostCtxLike,
   collected: ReadonlyMap<string, CollectedSession>,
-  cache: ProjectionCacheLike,
+  projection: ProjectionRead,
 ): CachedSessionRow[] {
-  const projections = sessionProjectionsOf(host)
   const rows: CachedSessionRow[] = []
   for (const [sessionId, item] of collected) {
     const { header, live, sizeBytes } = item
@@ -287,23 +327,21 @@ export function projectCollectedRows(
     /** 只有当「非活体 + 缓存探针这一趟**成功**却回 undefined」才算冷：读抛错是读错误，不是缺席（ADR-0039 同一口径）。 */
     let cold = false
     try {
-      const fromLive = live !== undefined && projections !== undefined
-      const snapshot = fromLive
-        ? projections.snapshot(live, PROJECTION_ROW_KEYS)
-        : cache.cachedSnapshot(header, PROJECTION_ROW_KEYS)
-      // 活体行一律不标冷：`sessionProjections` 是可选服务，它缺席时 `fromLive` 也是 false，但活体
+      const snapshot =
+        live !== undefined ? projection.live(live, PROJECTION_ROW_KEYS) : projection.cached(header, PROJECTION_ROW_KEYS)
+      // 活体行一律不标冷：`sessionProjections` 是可选服务，它缺席时 live 读面回 undefined，但活体
       // 本来就不在读缓存的路上——拿「没读到缓存」标冷会让补读为一本活日志白折一次（ADR-0086 决定 1）。
       if (live === undefined && snapshot === undefined) cold = true
-      title = cachedTitleOf(cache, header, snapshot, live !== undefined && projections !== undefined)
+      title = cachedTitleOf(projection, header, snapshot, live !== undefined)
       if (subagent) label = subagentLabelOf(snapshot?.values.subagent)
     } catch {
       // 单条缓存投影读取异常只降级该行（空标题 / 无 label），不失败整批。
     }
     try {
       const metadata =
-        live !== undefined && projections !== undefined
-          ? projections.snapshot(live, PROJECTION_METADATA_KEYS)
-          : cache.cachedSnapshot(header, PROJECTION_METADATA_KEYS)
+        live !== undefined
+          ? projection.live(live, PROJECTION_METADATA_KEYS)
+          : projection.cached(header, PROJECTION_METADATA_KEYS)
       lastPromptAt = lastPromptAtOf(metadata?.values.sessionListMetadata)
     } catch {
       // 可选的最后提问时间读不出只回落 createdAt，不影响标题与 label。

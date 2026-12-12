@@ -536,3 +536,144 @@ describe('HostColdFillPort.coldFillProjectionRow（单条补暖面）', () => {
     expect(handle.close).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('投影读面的两代桥（ADR-0104）', () => {
+  /** 0.3.0 的窄替身：缓存服务整个缺席，读面只在 `sessionProjections.getProjectionsFromCache`。 */
+  const modern = (
+    read: (
+      header: { id?: string },
+      keys?: readonly string[],
+      options?: { acceptLowerFormatVersion?: boolean },
+    ) => { values: Record<string, unknown> } | undefined,
+  ) => ({ getProjectionsFromCache: read })
+
+  it('缓存服务缺席时用 getProjectionsFromCache 走快路径：标题与 label 仍读得到，不再落 cache-missing', async () => {
+    const port = createHostPort(
+      makeCtx({
+        sessionQuery: { listSessions: async () => [] },
+        sessionPersistence: {
+          stat: async () => undefined,
+          list: async () => [
+            { header: { id: 'session-a', cwd: 'C:/p', createdAt: 1 } },
+            {
+              header: {
+                id: 'session-child',
+                cwd: 'C:/p',
+                createdAt: 2,
+                origin: 'subagent',
+                parentSession: 'session-a',
+              },
+            },
+          ],
+        },
+        sessionStore: { get: () => undefined, liveEntryFor: () => undefined, list: () => [] },
+        sessionProjections: modern((header, keys) => {
+          if (header.id === 'session-child' && keys?.includes('subagent')) {
+            return { values: { subagent: { label: '子任务名' } } }
+          }
+          return keys?.includes('title') && header.id !== undefined
+            ? { values: { title: `标题 ${header.id}` } }
+            : undefined
+        }),
+      }),
+    )
+    const result = await port.cachedSessionRows(undefined, { sizeFailure: 'absent' })
+    if (result.status !== 'ready') throw new Error('应当就绪')
+    const byId = new Map(result.rows.map((row) => [row.sessionId, row]))
+    expect(byId.get('session-a')?.title).toBe('标题 session-a')
+    expect(byId.get('session-child')?.label).toBe('子任务名')
+    expect(byId.get('session-a')?.cold).toBeUndefined()
+  })
+
+  it('活体行走 getProjections，不落到缓存读面', async () => {
+    const cachedRead = vi.fn(() => ({ values: { title: '缓存标题' } }))
+    const liveRead = vi.fn(() => ({ values: { title: '活体标题' } }))
+    const liveSession = { header: { id: 'session-a', cwd: 'C:/p', createdAt: 1 } }
+    const port = createHostPort(
+      makeCtx({
+        sessionQuery: { listSessions: async () => [] },
+        sessionPersistence: {
+          stat: async () => undefined,
+          list: async () => [{ header: { id: 'session-a', cwd: 'C:/p', createdAt: 1 } }],
+        },
+        sessionStore: {
+          get: () => liveSession,
+          liveEntryFor: () => undefined,
+          list: () => [{ id: 'session-a', header: liveSession.header }],
+        },
+        sessionProjections: { ...modern(cachedRead), getProjections: liveRead },
+      }),
+    )
+    const result = await port.cachedSessionRows(['session-a'], { sizeFailure: 'absent' })
+    if (result.status !== 'ready') throw new Error('应当就绪')
+    expect(result.rows[0]?.title).toBe('活体标题')
+    expect(cachedRead).not.toHaveBeenCalled()
+  })
+
+  it('titleOf / labelOf 优先走 getProjectionsFromCache；整条未命中才用 acceptLowerFormatVersion 回退标题', async () => {
+    const port = createHostPort(
+      makeCtx({
+        sessionPersistence: {
+          stat: async () => ({ header: { id: 'session-a', cwd: 'C:/p', createdAt: 1 } }),
+        },
+        sessionProjections: modern((_header, keys, options) => {
+          if (keys?.length === 1 && keys[0] === 'title' && options?.acceptLowerFormatVersion === true) {
+            return { values: { title: '旧代标题' } }
+          }
+          return keys?.includes('subagent') ? { values: { subagent: { label: '子任务名' } } } : undefined
+        }),
+      }),
+    )
+    await expect(port.titleOf('session-a')).resolves.toBe('子任务名')
+    await expect(port.labelOf('session-a')).resolves.toBe('子任务名')
+
+    const predecessorOnly = createHostPort(
+      makeCtx({
+        sessionPersistence: {
+          stat: async () => ({ header: { id: 'session-b', cwd: 'C:/p', createdAt: 1 } }),
+        },
+        sessionProjections: modern((_header, keys, options) =>
+          keys?.length === 1 && keys[0] === 'title' && options?.acceptLowerFormatVersion === true
+            ? { values: { title: '旧代标题' } }
+            : undefined,
+        ),
+      }),
+    )
+    await expect(predecessorOnly.titleOf('session-b')).resolves.toBe('旧代标题')
+  })
+
+  it('warmAvailable 只认 coldSnapshot 的方法面：旧缓存 true，0.3.0 与无缓存 false', async () => {
+    await expect(
+      createHostPort(
+        makeCtx({
+          projectionCache: {
+            cachedSnapshot: () => undefined,
+            cachedPredecessorTitle: () => undefined,
+            coldSnapshot: () => ({ values: {} }),
+          },
+        }),
+      ).warmAvailable(),
+    ).resolves.toBe(true)
+    await expect(
+      createHostPort(makeCtx({ sessionProjections: modern(() => undefined) })).warmAvailable(),
+    ).resolves.toBe(false)
+    await expect(createHostPort(makeCtx()).warmAvailable()).resolves.toBe(false)
+  })
+
+  it('0.3.0 没有冷日志回写面 ⇒ 补暖 unavailable，且一次 open 都不发', async () => {
+    const open = vi.fn(async () => ({
+      header: {},
+      inheritedEventCount: 0,
+      read: async () => ({ events: [] }),
+      close: async () => {},
+    }))
+    const port = createHostPort(
+      makeCtx({
+        sessionPersistence: { stat: async () => undefined, open },
+        sessionProjections: modern(() => undefined),
+      }),
+    )
+    await expect(port.coldFillProjectionRow('session-a')).resolves.toEqual({ status: 'unavailable' })
+    expect(open).not.toHaveBeenCalled()
+  })
+})

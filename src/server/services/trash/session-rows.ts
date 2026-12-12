@@ -100,7 +100,7 @@ export async function projectRowFacts(
 }
 
 /** 一批补暖的落面：`values` 只装折成功的行（标题可为空串——补的是「有记录」）；`failedIds` 交回调用方
- *  走一次批面回退；`unavailable` = 旧宿主没有 `coldSnapshot` 这一面（整批走今日路径，不响亮失败）。
+ *  走一次批面回退；`unavailable` = 宿主没有冷日志回写面（0.3.0 起如此；整批走今日路径，不响亮失败）。
  *  `values` 与 `failedIds` 都按**输入 id 序**落面，不受各条完成先后影响（回包顺序才可钉）。 */
 export interface ColdFillBatch {
   readonly values: ReadonlyMap<string, { readonly title: string; readonly label?: string }>

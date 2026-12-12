@@ -7,6 +7,7 @@
 import { createContext, createElement, useContext, type ReactElement, type ReactNode } from 'react'
 import { createArchiveRevisionScene, type ArchiveRevisionScene } from './state/archive-store.js'
 import { createBatchSelectionScene, type BatchSelectionScene } from './state/batch-selection-store.js'
+import { createCapabilitiesScene, type CapabilitiesScene } from './state/capabilities.js'
 import { createDeleteActionScene, type DeleteActionScene } from './state/delete-action.js'
 import { createHostRowsScene, type HostRowsScene } from './state/host-rows.js'
 import { createMainViewScene, type MainViewScene } from './state/main-view.js'
@@ -23,7 +24,9 @@ export interface ClientScene {
   readonly hostRows: HostRowsScene
   readonly batchSelection: BatchSelectionScene
   readonly deleteAction: DeleteActionScene
-  /** 场景收场：八份现场一起回初值（测试收场只调这一条）。 */
+  /** 宿主能力（激活时探测一次；`undefined` = 未知）。 */
+  readonly capabilities: CapabilitiesScene
+  /** 场景收场：九份现场一起回初值（测试收场只调这一条）。 */
   reset(): void
 }
 
@@ -37,6 +40,7 @@ export function createClientScene(): ClientScene {
     hostRows: createHostRowsScene(),
     batchSelection: createBatchSelectionScene(),
     deleteAction: createDeleteActionScene(),
+    capabilities: createCapabilitiesScene(),
     reset(): void {
       scene.trashRevisions.reset()
       scene.archiveRevisions.reset()
@@ -46,6 +50,7 @@ export function createClientScene(): ClientScene {
       scene.hostRows.reset()
       scene.batchSelection.reset()
       scene.deleteAction.reset()
+      scene.capabilities.reset()
     },
   }
   return scene

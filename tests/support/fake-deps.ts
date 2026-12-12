@@ -127,6 +127,8 @@ export interface FakeHostOptions extends CallLog {
   logs?: Record<string, CorpusLogRead> | undefined
   /** id → 单条补暖结果；缺省 = 旧宿主（`{ status: 'unavailable' }`）。要给失败面就回 `failed`。 */
   coldFill?: ((sessionId: string) => ColdFillResult | Promise<ColdFillResult>) | undefined
+  /** 这台宿主有没有冷日志回写面；缺省 `false`（0.3.x 与「没有补暖面」的旧宿主同义）。 */
+  warmAvailable?: boolean | undefined
 }
 
 /**
@@ -196,6 +198,7 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
       async (sessionId: string): Promise<ColdFillResult> =>
         await (over.coldFill?.(sessionId) ?? { status: 'unavailable' as const }),
     ),
+    warmAvailable: vi.fn(async () => over.warmAvailable ?? false),
     listSessions: vi.fn(
       async (): Promise<CorpusRead<readonly SessionIdentity[]>> =>
         over.corpus === undefined ? { available: false } : { available: true, value: over.corpus },

@@ -36,6 +36,9 @@ export interface HostProjectionPort extends HostProjectionReadPort, HostProjecti
  *  写回是宿主自己的 fail-soft 动作（派生数据），所以不算本插件的写动作；三个读入口（筛选 / 窗口补读 / 维护卡）都要它，故并进核心面。 */
 export interface HostColdFillPort {
   coldFillProjectionRow(sessionId: string): Promise<ColdFillResult>
+  /** 这台宿主有没有冷日志回写面（`coldSnapshot`）：**纯能力判据、零 I/O**，给 `/capabilities` 与 UI 用。
+   *  0.3.0 起恒 `false`（宿主删了 `coldSnapshot`，也没有替代的冷回写面）；旧宿主有这一面才可能是 `true`。 */
+  warmAvailable(): Promise<boolean>
 }
 
 /** 单条补暖的三种落面：`unavailable` = 旧宿主没有这一面；`failed` = 这一本打不开 / 折不出的逐行降级。 */
