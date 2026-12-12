@@ -2,9 +2,12 @@
 import { createRoot } from 'react-dom/client'
 import { TrashPanel } from '../../src/client/features/trash/trash-panel.js'
 import { installClientScene } from '../../src/client/scene.js'
+import { installStyles } from '../../src/client/ui/styles.js'
 import { fakeRemote } from './fake-remote.js'
 
 installClientScene()
+/** 样式只在真实入口的 `apply` 里装（ADR-0106）；台架不走入口，得自己装一次，否则截出来是无样式的界面。 */
+installStyles()
 
 const root = document.getElementById('root')
 if (root === null) throw new Error('台架缺少 #root')
