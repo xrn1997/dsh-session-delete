@@ -116,7 +116,11 @@ const trashDomainSpec = defineDomain({
 interface DomainTableLike {
   entries(): IterableIterator<[string, ManifestRecord]>
   put(key: string, value: ManifestRecord): Promise<void>
-  deleteMany(keys: readonly string[]): Promise<void>
+  /** 单条删：宿主 `KvTable` 从 0.1.7 起就有，是本适配器**唯一**可依赖的删法。 */
+  delete(key: string): Promise<boolean>
+  /** 批量删：宿主 `KvTable.deleteMany` 自 `@deepseek-ai/dsh-storage-domain` 0.2.2-alpha.2 才有；
+   *  更早的代次（含支持面里的 0.2.0-rc.2 / 0.2.1-*）没有这一格，必须探测后逐条 `delete`。 */
+  deleteMany?(keys: readonly string[]): Promise<number>
 }
 interface DomainLike {
   table(name: string): DomainTableLike
@@ -157,10 +161,18 @@ export function createHostStorageManifest(ctx: Context): ManifestPort {
     // 键要留出来：chunk 记录（`chunk-*`）与单条行（键=条目 id）靠键归属。
     readAll: async () => [...(await table()).entries()].map(([key, value]) => ({ key, value })),
     put: async (key, value) => { await (await table()).put(key, value) },
-    // 迁移完清旧键走宿主的一次写槽批量删（一次 fsync）；逐条 delete 会把迁移成本拖回 O(n) 次写。
+    // 迁移完清旧键优先走宿主的一次写槽批量删（一次 fsync）。**旧宿主没有 `deleteMany`**（0.1.7–0.2.1）：
+    // 那里退回逐条 `delete`，多几次写槽，但摘行不会因此失败——这一步失败就会留下目录已走的幽灵清册行，
+    // 之后每次 `/list` 的对账都在同一处炸（真机症状：回收站读不到）。
     deleteMany: async (keys) => {
       if (keys.length === 0) return
-      await (await table()).deleteMany(keys)
+      const handle = await table()
+      if (typeof handle.deleteMany === 'function') {
+        await handle.deleteMany(keys)
+        return
+      }
+      // 逐条删是**兼容路**，不是降级到"没删"：漏掉一条就是目录已走的幽灵清册行，下一次对账会再撞回来。
+      for (const key of keys) await handle.delete(key)
     },
   }
   return manifestOverDomain(adapter)

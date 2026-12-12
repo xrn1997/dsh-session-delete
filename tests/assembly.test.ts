@@ -6,6 +6,7 @@ import * as plugin from '../src/index.js'
 import { createHostPort, projectDirOfCwd, projectKey } from '../src/ports/host-port.js'
 import { createMemberPresence } from '../src/verbs/member-presence.js'
 import { createHostStorageManifest } from '../src/trash/storage-manifest.js'
+import { reconcileTrash } from '../src/trash/reconcile.js'
 import { OFFICIAL_SESSION_DELETE_API_PREFIX, ROUTES } from '../src/shared/wire.js'
 import { unescapeProjectKey } from '../src/shared/project-key.js'
 import { deleteSession } from '../src/verbs/delete-session.js'
@@ -1032,6 +1033,29 @@ function makeStorageEnv(seed: TrashEntry[] = []) {
   }
 }
 
+/**
+ * 只钉**表形状**的夹具：支持面里 `@deepseek-ai/dsh-storage-domain` 有两代 `KvTable`——0.2.2-alpha.2 起有
+ * `deleteMany`，再往前的代次只有单条 `delete`。真机换代先复核这一格（`storage-manifest.ts` 的 `DomainTableLike`）。
+ */
+function makeStorageEnvWithTable(table: {
+  entries(): IterableIterator<[string, unknown]>
+  put(key: string, value: unknown): Promise<void>
+  delete(key: string): Promise<boolean>
+  deleteMany?(keys: readonly string[]): Promise<number>
+}) {
+  const closed: number[] = []
+  const ctx = {
+    storageDomain: {
+      open: async () => ({
+        table: () => table,
+        close: async () => { closed.push(1) },
+      }),
+    },
+    effect: (_fn: unknown) => undefined,
+  }
+  return { ctx, closed }
+}
+
 describe('清单的 storage domain 绑定', () => {
   it('open 的 spec 是官方形状（defineDomain：name/version/tables + domainTable 的 valueSchema），名字过 UNIT_NAME_RE', async () => {
     const env = makeStorageEnv()
@@ -1083,6 +1107,50 @@ describe('清单的 storage domain 绑定', () => {
     const { parse } = must(env.spec.tables.entries, 'spec.tables 里的 entries 域').valueSchema
     expect(parse({ entries: [trashEntry('z')] })).toMatchObject({ entries: [{ id: 'z' }] })
     expect(() => parse({ entries: [{ id: 'z' }] })).toThrow(/sessionId/)
+  })
+
+  // 支持面里的 0.2.0-rc.2 / 0.2.1-* 的 `KvTable` 没有 `deleteMany`（`@deepseek-ai/dsh-storage-domain`
+  // 0.2.2-alpha.2 才有）。直接调它会让摘清册行抛 `(intermediate value).deleteMany is not a function`：
+  // 目录已经搬走、行还挂着，此后每次打开回收站的对账都在这里炸，用户看到的是「回收站读不到」。
+  it('旧宿主表没有 deleteMany ⇒ 摘行退回逐条 delete，不抛', async () => {
+    const rows = new Map<string, unknown>([
+      ['a', trashEntry('a')],
+      ['b', trashEntry('b')],
+    ])
+    const deleted: string[] = []
+    const env = makeStorageEnvWithTable({
+      entries: () => [...rows.entries()][Symbol.iterator](),
+      put: async (key, value) => { rows.set(key, value) },
+      delete: async (key) => { deleted.push(key); return rows.delete(key) },
+    })
+    const m = createHostStorageManifest(env.ctx as never)
+    await expect(m.remove('a')).resolves.toBeUndefined()
+    expect(deleted).toEqual(['a'])
+    expect([...rows.keys()]).toEqual(['b'])
+  })
+
+  // 用户面的那条症状：彻底删除/清空先删目录、再摘清册行；旧宿主上摘行抛错，留下「目录不在、行还在」
+  // 的幽灵行。之后每次 `/list` 对账都要摘它，于是整个读面失败。这条用例钉的就是「对账能收掉幽灵行」。
+  it('旧宿主表没有 deleteMany ⇒ 对账摘幽灵行逐条 delete，/list 不再整档失败', async () => {
+    const rows = new Map<string, unknown>([
+      ['ghost-a', trashEntry('ghost-a')],
+      ['ghost-b', trashEntry('ghost-b')],
+    ])
+    const deleted: string[] = []
+    const env = makeStorageEnvWithTable({
+      entries: () => [...rows.entries()][Symbol.iterator](),
+      put: async (key, value) => { rows.set(key, value) },
+      delete: async (key) => { deleted.push(key); return rows.delete(key) },
+    })
+    const manifest = createHostStorageManifest(env.ctx as never)
+    // 回收站根在，但里面一个目录都没有：清单上的两行全是对账要摘的幽灵行。
+    const fs = {
+      exists: async () => true,
+      listDirs: async () => [],
+    } as never
+    await expect(reconcileTrash({ fs, manifest, home: '/h' })).resolves.toEqual([])
+    expect(deleted.sort()).toEqual(['ghost-a', 'ghost-b'])
+    expect(rows.size).toBe(0)
   })
 
   it('域句柄在插件卸载时被关掉（ctx.effect 的清理），且只开一次域', async () => {
