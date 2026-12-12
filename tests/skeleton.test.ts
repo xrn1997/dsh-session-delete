@@ -42,18 +42,15 @@ const manifest = JSON.parse(
 /** 本插件真跑过的宿主代次（桌面真机，或隔离 home 的 Web 真机）。新增一代先在这里落账，再同步 dshReleases。 */
 const TESTED_HOST_GENERATIONS = ['0.2.0-rc.2', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.2.3-alpha.4']
 
-/** 完整功能的最低宿主代次（2026-10-19 **CLI 台架**实测：四个槽位齐全、激活零错误、ping 通）。
- *  它只决定 `engines.dsh` 的地板——**台架读数不进 `dshReleases`**（那份只收真机跑过的代次）。
- *  2026-11-04 按源码 tag 复核：0.1.7-rc.2 是第一个同时具备 `sidebar.session.row.leading`、
- *  `menu.item`、`row.action` 与 `workspaceRegistry.unarchiveSession` 的代次；0.1.7-rc.1 缺
- *  `leading`，0.1.7-alpha.* 缺 `menu`/`leading`，0.1.6-alpha.* 缺 `menu`，0.1.5 及以前还缺
- *  `row.action`/`unarchiveSession`。exact Fetch 路由不是地板来源：`ConnectionFetchRoute`
- *  自 0.1.3-alpha.2 起形状未变。 */
-const BENCH_VERIFIED_FLOOR = '0.1.7-rc.2'
+/** 本插件的**支持地板**：`engines.dsh` 的下界就是它，取第一代真机跑过的宿主。
+ *  `0.1.7-rc.2` 只是历史事实——它曾是 **CLI 台架**读出的「槽位与服务齐全的最低代次」，
+ *  但台架不证明激活、不证明真实宿主上的行为，也从来不在真机名单里；把台架读数当支持地板，
+ *  会让 0.1.x 用户以为自己在一份被维护的面上。支持面因此由真机首代定义，台架读数只核对功能面。 */
+const SUPPORTED_FLOOR = '0.2.0-rc.2'
 
 /** 宿主要求的唯一声明处。天花板是下一条线的起点——`<0.3.0-0` 才能连 0.3.0 的预发布
  *  一起挡在外面（`<0.3.0` 挡不住）。 */
-const HOST_ENGINE_RANGE = '>=0.1.7-rc.2 <0.3.0-0'
+const HOST_ENGINE_RANGE = '>=0.2.0-rc.2 <0.3.0-0'
 
 /** 从 app.asar 抽出的宿主冻结平台模块表原文——**9 个键**，不是 312 个包名的并集。
  *  这里与 `tsdown.config.ts` 的 `PLATFORM_MODULES` 各自独立记录同一事实：
@@ -136,9 +133,11 @@ describe('宿主要求声明与浏览器半声明', () => {
   // 本插件的唯一声明处因此是顶层 `engines.dsh`——dsh-market 的清单解析也先读它、再退到
   // `dsh.engines.dsh`；两处都写等于给同一件事开了两个家。窗口要盖住真机名单里的每一代，
   // 地板必须正好是台架验过的完整功能下界，并且**只许盖到下一条线为止**。
-  it('engines.dsh 是唯一的宿主要求：窗口盖住全部真机代次、地板对上台架下界、不越过下一条线', () => {
+  it('engines.dsh 是唯一的宿主要求：窗口盖住全部真机代次、地板对上真机首代、不越过下一条线', () => {
     expect(manifest.engines.dsh).toBe(HOST_ENGINE_RANGE)
-    expect(HOST_ENGINE_RANGE.startsWith(`>=${BENCH_VERIFIED_FLOOR} `)).toBe(true)
+    expect(HOST_ENGINE_RANGE.startsWith(`>=${SUPPORTED_FLOOR} `)).toBe(true)
+    // 支持地板必须正好是第一代真机代次：调到 0.1.x 也要红。
+    expect(SUPPORTED_FLOOR).toBe(TESTED_HOST_GENERATIONS[0])
     expect(semver.validRange(HOST_ENGINE_RANGE)).not.toBeNull()
     for (const generation of TESTED_HOST_GENERATIONS) {
       expect(
