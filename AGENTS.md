@@ -89,6 +89,7 @@ pnpm screenshots  # 重拍 docs/screenshots/ 与 screenshots.json 的图（同�
 ## 已知环境坑
 
 - **Windows 沙箱**：`node` 子进程 spawn 一律 `EPERM`（vitest 起 esbuild 会撞）。
+- **只读 home 的沙箱**：`npm pack`（含 `--dry-run`）要向 `~/.npm/_cacache` 写临时文件，`$HOME` 不可写时 `pnpm gates` 会红在 `pack:dry`（`EROFS`）；设 `npm_config_cache=/tmp/npm-cache` 即可，不是包的问题。
 - **浏览器缓存**：`lib/client.js` 无哈希，改浏览器半后必须硬刷新页面。
 - **同版本重装**：pnpm 会静默跳过同版本 tarball，真机换包先 `remove` 再 `add`。
 - **真机镜像**：随宿主分发的 `@deepseek-ai/*` 用 `link:` 指宿主安装目录，不从 npm 安装。
