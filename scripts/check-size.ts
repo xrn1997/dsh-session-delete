@@ -5,15 +5,10 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { check as it, expect, group as describe, report } from './lib/check.ts'
-import { collectFiles } from '../tests/support/corpus.ts'
+import { ROOT, sourceFiles } from './lib/repo.ts'
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const rel = (abs: string): string => abs.slice(ROOT.length).split(/[\\/]/).join('/')
-const SRC_FILES: readonly string[] = collectFiles(join(ROOT, 'src'), /\.(?:ts|tsx)$/)
-  .map(rel)
-  .sort()
+const SRC_FILES = sourceFiles()
 
 const SIZE_LIMIT = 1200
 /** 存量超标文件 → 记档行数。只减不增；拆到线内必须删表项。 */

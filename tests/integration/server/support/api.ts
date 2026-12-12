@@ -7,20 +7,12 @@
  * 是宿主服务，用一份最小的内存域接上——清单的 chunk / 批写 / 对账逻辑因此仍是生产实现。
  */
 import { expect } from 'vitest'
-import {
-  AttachmentsUnavailableError,
-  type AttachmentsPort,
-} from '../../../../src/server/adapters/ports/attachments-port.js'
 import { createFsPort, type FsPort } from '../../../../src/server/adapters/ports/fs-port.js'
-import type { SearchScanPort } from '../../../../src/server/adapters/ports/search-port.js'
 import { DEFAULT_CONFIG, type SessionDeleteConfig } from '../../../../src/server/config.js'
 import type { DeleteDeps } from '../../../../src/server/deps.js'
-import {
-  registerConnectionRoutes,
-  type ConnectionFetchRouteLike,
-  type ConnectionFetchServiceLike,
-} from '../../../../src/server/routes/connection-route.js'
+import { registerConnectionRoutes } from '../../../../src/server/routes/connection-route.js'
 import { createDispatcher } from '../../../../src/server/routes/dispatch.js'
+import { makeConnectionService } from '../../../support/connection.js'
 import { createTrashLedger, type TrashLedger } from '../../../../src/server/services/trash/ledger.js'
 import {
   createStorageManifest,
@@ -33,7 +25,13 @@ import type { TrashEntry } from '../../../../src/server/services/trash/entry.js'
 import { createMemberPresence } from '../../../../src/server/services/verbs/member-move.js'
 import { OFFICIAL_SESSION_DELETE_API_PREFIX, ROUTES, type ApplyAction } from '../../../../src/shared/routes.js'
 import type { ApplyOutcome, AttachmentCleanupWire, TrashRowWire } from '../../../../src/shared/wire.js'
-import { createFakeHost, type FakeHost, type FakeHostOptions } from '../../../support/fake-deps.js'
+import {
+  createFakeHost,
+  unavailableAttachments,
+  unavailableSearchScan,
+  type FakeHost,
+  type FakeHostOptions,
+} from '../../../support/fake-deps.js'
 import { makeHome, removeHome } from './world.js'
 
 /** 请求入口：exact Fetch 适配器只认相对段名 + 已读好的 JSON 体。 */
@@ -92,27 +90,6 @@ function createMemoryDomain(): StorageDomainLike {
   }
 }
 
-/** 附件读面缺席：生产在同一状态下也走"直接读 fs"的 fallback（本套用例不经过该端口）。 */
-const unavailableAttachments: AttachmentsPort = {
-  available: () => false,
-  readImage: async () => {
-    throw new AttachmentsUnavailableError()
-  },
-  readFileStream: async function* () {
-    // 生成器必须有 yield；读调用方在 `available()` 为假时走不到这里（与 fake-deps 同形）。
-    yield new Uint8Array()
-    throw new AttachmentsUnavailableError()
-  },
-}
-
-/** 检索 worker 池不可用：`/search` 会回落主线程同步扫描（本套用例不测检索）。 */
-const unavailableSearchScan: SearchScanPort = {
-  scan: async () => {
-    throw new Error('检索 worker 池不可用（集成用例缺省）')
-  },
-  dispose: () => {},
-}
-
 /** 起一个真盘世界；用完必须 `cleanup()`（临时目录与路由都收掉）。 */
 export async function createWorld(over: WorldOptions = {}): Promise<IntegrationWorld> {
   const home = await makeHome()
@@ -138,17 +115,7 @@ export async function createWorld(over: WorldOptions = {}): Promise<IntegrationW
     searchScan: unavailableSearchScan,
   }
 
-  const routes = new Map<string, ConnectionFetchRouteLike>()
-  const connection: ConnectionFetchServiceLike = {
-    fetch: {
-      register(route) {
-        routes.set(route.path, route)
-        return async () => {
-          routes.delete(route.path)
-        }
-      },
-    },
-  }
+  const { routes, service: connection } = makeConnectionService()
   const dispose = registerConnectionRoutes(connection, createDispatcher(deps))
 
   const request = async (path: string, init: CallInit = {}): Promise<ApiResponse> => {

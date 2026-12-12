@@ -7,8 +7,8 @@
  * ③ **开窗按码点、高亮区间按 UTF-16 码元**：切窗不能切坏代理对（emoji），而 `ranges` 的坐标要在**切好的那一串**上重算，
  *    两套坐标混用就是高亮错位——所以这里从不搬运下标，只重算。
  */
-/** 检索范围唯一名单住 `shared/wire.ts`；纯函数层只投影，不另写一份字面量。 */
-import { SEARCH_SCOPES, type SearchScopeWire } from '../../../shared/wire.js'
+/** 检索范围唯一名单住无 zod 依赖的叶子（worker 入口也吃这一格，不把整层契约拖进线程）。 */
+import { SEARCH_SCOPES, type SearchScopeWire } from '../../../shared/search-scope.js'
 
 /** 一处命中：`[start, end)`，UTF-16 码元下标（JS 字符串下标，客户端可直接 `slice`）。 */
 export type SearchRange = readonly [start: number, end: number]

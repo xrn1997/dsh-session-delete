@@ -15,20 +15,8 @@ export const SESSION_DELETE_API_PREFIX = '/dsh-session-delete-api'
 export const OFFICIAL_SESSION_DELETE_API_PREFIX = `/api${SESSION_DELETE_API_PREFIX}`
 
 /** 请求体线上形状：`none` 无字段、`query` 查询串，其余是 JSON 字段组（字段清单见 {@link BODY_SCHEMAS}）。
- *  Node 半按它决定是否预读 JSON；浏览器半只投影「有 JSON 字段即 POST」的配对事实。 */
-export type RouteBody =
-  | 'none'
-  | 'query'
-  | 'config'
-  | 'entry'
-  | 'apply'
-  | 'releasePreview'
-  | 'sessionId'
-  | 'search'
-  | 'searchPreview'
-  | 'filterPreview'
-  | 'rowTitles'
-  | 'projectionWarm'
+ *  名单从 {@link ROUTES} 的 `body` 格派生，不另写一份字面量；Node 半按它决定是否预读 JSON。 */
+export type RouteBody = (typeof ROUTES)[keyof typeof ROUTES]['body']
 
 /** 段名表（相对前缀）。每项 `{ path, method, body }`：方法与请求体也是线上形状（ADR-0003），
  *  路由记录与浏览器半都从这里派生，不写第二份字面量。写动作统一走一段 `/apply`；

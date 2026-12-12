@@ -15,9 +15,9 @@ import { REQUEST_TIMEOUT_MS, SLOW_REQUEST_TIMEOUT_MS } from '../../../../src/cli
 import {
   registerConnectionRoutes,
   type ConnectionFetchRouteLike,
-  type ConnectionFetchServiceLike,
 } from '../../../../src/server/routes/connection-route.js'
 import { createDispatcher } from '../../../../src/server/routes/dispatch.js'
+import { makeConnectionService } from '../../../support/connection.js'
 import { toWire } from '../../../../src/server/routes/read-models.js'
 import { ROUTE_APPLY_ACTIONS, ROUTE_TABLE, routeOf } from '../../../../src/server/routes/route-table.js'
 import { searchBodyOf, searchPreviewBodyOf } from '../../../../src/server/routes/search.js'
@@ -69,17 +69,7 @@ interface Harness {
 }
 
 function makeHarness(): Harness {
-  const routes = new Map<string, ConnectionFetchRouteLike>()
-  const service: ConnectionFetchServiceLike = {
-    fetch: {
-      register: (route) => {
-        routes.set(route.path, route)
-        return async () => {
-          routes.delete(route.path)
-        }
-      },
-    },
-  }
+  const { routes, service } = makeConnectionService()
   const { deps } = createFakeDeps()
   const dispose = registerConnectionRoutes(service, createDispatcher(deps))
   return { routes, dispose }
@@ -592,17 +582,7 @@ describe('段名契约 · 到达序（写动作串行 / 纯读豁免 / 坏 body 
   /** 带 deps 的适配器：反例要直接拨 fs 与 host 的替身。 */
   function harnessWith(over: Parameters<typeof createFakeDeps>[0] = {}) {
     const made = createFakeDeps(over)
-    const routes = new Map<string, ConnectionFetchRouteLike>()
-    const service: ConnectionFetchServiceLike = {
-      fetch: {
-        register: (route) => {
-          routes.set(route.path, route)
-          return async () => {
-            routes.delete(route.path)
-          }
-        },
-      },
-    }
+    const { routes, service } = makeConnectionService()
     const dispose = registerConnectionRoutes(service, createDispatcher(made.deps))
     return { ...made, routes, dispose }
   }

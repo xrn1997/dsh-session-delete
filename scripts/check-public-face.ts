@@ -8,17 +8,12 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { check as it, expect, group as describe, report } from './lib/check.ts'
 import { CLIENT_DIRS } from '../tests/support/client-layers.ts'
 import { pick } from '../tests/support/fixture.ts'
-import { collectFiles } from '../tests/support/corpus.ts'
+import { ROOT, rel, sourceFiles } from './lib/repo.ts'
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const rel = (abs: string): string => abs.slice(ROOT.length).split(/[\\/]/).join('/')
-const SRC_FILES: readonly string[] = collectFiles(join(ROOT, 'src'), /\.(?:ts|tsx)$/)
-  .map(rel)
-  .sort()
+const SRC_FILES = sourceFiles()
 const SRC_SET = new Set(SRC_FILES)
 
 /** 相对说明符 → 仓内落点；解析不到时回 `null`（调用方当缺陷报，不静默放过）。 */
@@ -33,31 +28,50 @@ function resolveSpecifier(spec: string, importer: string): string | null {
   return hit === undefined ? null : rel(hit)
 }
 
+/** `{ A, type B }` → `['A', 'B']`：re-export 与 import 两边同一口径。 */
+function namesOf(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((name) => name.trim().replace(/\s+/g, ' '))
+    .filter((name) => name !== '')
+    .map((name) => (name.startsWith('type ') ? name.slice(5) : name))
+}
+
 /** 入口的公开面 = 它 re-export 的名字。 */
 function exportedNamesOf(text: string): string[] {
   const names: string[] = []
-  for (const match of text.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}/g)) {
-    for (const raw of pick(match, 1).split(',')) {
-      const name = raw.trim().replace(/\s+/g, ' ')
-      if (name !== '') names.push(name.startsWith('type ') ? name.slice(5) : name)
-    }
-  }
+  for (const match of text.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}/g)) names.push(...namesOf(pick(match, 1)))
   return names
 }
+
+interface SourceImport {
+  readonly names: readonly string[]
+  /** 解析后的仓内落点；解析不到（非相对 / CSS）不入图。 */
+  readonly target: string
+}
+
+/** 每个源码文件只读一次、解析一次；七个模块入口共用这张 import 图（否则每入口重扫全仓）。 */
+const IMPORTS_BY_FILE: ReadonlyMap<string, readonly SourceImport[]> = new Map(
+  SRC_FILES.map((file) => {
+    const text = readFileSync(join(ROOT, file), 'utf8')
+    const imports: SourceImport[] = []
+    for (const match of text.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+(['"])(\.{1,2}\/[^'"]+)\2/g)) {
+      const target = resolveSpecifier(pick(match, 3), file)
+      if (target !== null) imports.push({ names: namesOf(pick(match, 1)), target })
+    }
+    return [file, imports] as const
+  }),
+)
 
 /** 外部（模块目录之外）从该入口 import 过的名字。 */
 function importedNamesFrom(entry: string): Set<string> {
   const names = new Set<string>()
   const dir = `${entry.slice(0, entry.lastIndexOf('/'))}/`
-  for (const file of SRC_FILES) {
+  for (const [file, imports] of IMPORTS_BY_FILE) {
     if (file.startsWith(dir) || file === entry) continue
-    const text = readFileSync(join(ROOT, file), 'utf8')
-    for (const match of text.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+(['"])(\.{1,2}\/[^'"]+)\2/g)) {
-      if (resolveSpecifier(pick(match, 3), file) !== entry) continue
-      for (const raw of pick(match, 1).split(',')) {
-        const name = raw.trim().replace(/\s+/g, ' ')
-        if (name !== '') names.add(name.startsWith('type ') ? name.slice(5) : name)
-      }
+    for (const item of imports) {
+      if (item.target !== entry) continue
+      for (const name of item.names) names.add(name)
     }
   }
   return names

@@ -16,13 +16,12 @@ import { fileSizeText } from '../../lib/format.js'
 import { AttachmentStrip } from '../../ui/attachment-view.js'
 import { Button } from '../../ui/Button.js'
 import { ConfirmDialog } from '../../ui/confirm-dialog.js'
-import { IconWarningOutlineRegular } from '../../ui/icons.js'
 import { Notice } from '../../ui/notice.js'
 import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
-import { BULK_DANGER, CARD, projectLabel } from '../../ui/trash-view.js'
+import { projectLabel } from '../../ui/trash-view.js'
 import { ConfigPane } from './config-settings.js'
 import { FilterMovePane } from './filter-move.js'
-import { MaintenanceFailure } from './maintenance-parts.js'
+import { MaintenanceActionBar, MaintenanceBanner, MaintenanceFailure } from './maintenance-parts.js'
 import { OrphanConfirm } from './orphan-confirm.js'
 import type { MaintenanceDeps, MaintenancePaneId, MaintenancePanelState } from './use-maintenance.js'
 import type { MaintenancePhase, MaintenanceSectionView } from './use-maintenance-section.js'
@@ -131,61 +130,23 @@ function OrphansPane({
           />
         )}
 
-        {notice === null ? null : (
-          <div
-            data-dsh-session-delete="orphan-notice"
-            role="status"
-            style={{ ...CARD, alignItems: 'flex-start', gap: 10, padding: '10px 12px' }}
-          >
-            <span
-              style={{ display: 'inline-flex', flex: 'none', paddingTop: 2, color: 'var(--sd-label-tertiary)' }}
-              aria-hidden="true"
-            >
-              <IconWarningOutlineRegular size={15} />
-            </span>
-            <span
-              style={{
-                flex: '1 1 auto',
-                minWidth: 0,
-                wordBreak: 'break-word',
-                fontSize: 12,
-                lineHeight: '17px',
-                color: 'var(--dsw-alias-label-secondary)',
-              }}
-            >
-              {notice}
-            </span>
-          </div>
-        )}
+        <Notice slot="orphan-notice" message={notice} tone="muted" />
 
         <Notice message={secondaryNotice} />
 
         {hasMatches ? (
           <>
-            <div data-dsh-session-delete="orphan-banner" style={{ ...CARD, alignItems: 'flex-start', gap: 12 }}>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  flex: 'none',
-                  paddingTop: 2,
-                  color: 'var(--dsw-alias-state-warn-primary)',
-                }}
-                aria-hidden="true"
-              >
-                <IconWarningOutlineRegular size={16} />
-              </span>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 auto', minWidth: 0 }}>
-                <div style={{ fontSize: 13, lineHeight: '19px', ...TABULAR_NUMS }}>
-                  {t('trash.orphans.banner', { count: report.totalSessions })}
-                </div>
-                <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
-                  {t('trash.orphans.meta', {
-                    size: fileSizeText(report.totalBytes),
-                    parents: report.missingParents,
-                  })}
-                </div>
+            <MaintenanceBanner slot="orphan-banner">
+              <div style={{ fontSize: 13, lineHeight: '19px', ...TABULAR_NUMS }}>
+                {t('trash.orphans.banner', { count: report.totalSessions })}
               </div>
-            </div>
+              <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
+                {t('trash.orphans.meta', {
+                  size: fileSizeText(report.totalBytes),
+                  parents: report.missingParents,
+                })}
+              </div>
+            </MaintenanceBanner>
 
             {report.groups.length > 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -224,31 +185,14 @@ function OrphansPane({
       </div>
 
       {hasMatches ? (
-        <div data-dsh-session-delete="maintenance-actionbar" className="sd-maint-actionbar">
-          <span
-            style={{
-              flex: '1 1 auto',
-              minWidth: 0,
-              fontSize: 12.5,
-              lineHeight: '18px',
-              color: 'var(--dsw-alias-label-secondary)',
-              ...TABULAR_NUMS,
-            }}
-          >
-            {t('trash.orphans.banner', { count: report.totalSessions })} · {fileSizeText(report.totalBytes)}
-          </span>
-          <Button
-            variant="primary"
-            size="sm"
-            style={BULK_DANGER}
-            disabled={busy}
-            onClick={() => {
-              section.openPreview()
-            }}
-          >
-            {t('trash.orphans.clean')}
-          </Button>
-        </div>
+        <MaintenanceActionBar
+          summary={`${t('trash.orphans.banner', { count: report.totalSessions })} · ${fileSizeText(report.totalBytes)}`}
+          label={t('trash.orphans.clean')}
+          busy={busy}
+          onClick={() => {
+            section.openPreview()
+          }}
+        />
       ) : null}
 
       {confirm && report !== null ? (
@@ -314,29 +258,16 @@ function AttachmentsPane({
 
         {hasMatches ? (
           <>
-            <div data-dsh-session-delete="attachment-banner" style={{ ...CARD, alignItems: 'flex-start', gap: 12 }}>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  flex: 'none',
-                  paddingTop: 2,
-                  color: 'var(--dsw-alias-state-warn-primary)',
-                }}
-                aria-hidden="true"
-              >
-                <IconWarningOutlineRegular size={16} />
-              </span>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 auto', minWidth: 0 }}>
-                <div style={{ fontSize: 13, lineHeight: '19px', ...TABULAR_NUMS }}>
-                  {t('maintenance.attachments.count', { count: report.count })}
-                  {' · '}
-                  {fileSizeText(report.totalBytes)}
-                </div>
-                <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
-                  {t('maintenance.attachments.previewHint')}
-                </div>
+            <MaintenanceBanner slot="attachment-banner">
+              <div style={{ fontSize: 13, lineHeight: '19px', ...TABULAR_NUMS }}>
+                {t('maintenance.attachments.count', { count: report.count })}
+                {' · '}
+                {fileSizeText(report.totalBytes)}
               </div>
-            </div>
+              <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
+                {t('maintenance.attachments.previewHint')}
+              </div>
+            </MaintenanceBanner>
 
             {attachments.length > 0 ? <AttachmentStrip attachments={attachments} t={t} align="start" /> : null}
 
@@ -357,31 +288,14 @@ function AttachmentsPane({
       </div>
 
       {hasMatches ? (
-        <div data-dsh-session-delete="maintenance-actionbar" className="sd-maint-actionbar">
-          <span
-            style={{
-              flex: '1 1 auto',
-              minWidth: 0,
-              fontSize: 12.5,
-              lineHeight: '18px',
-              color: 'var(--dsw-alias-label-secondary)',
-              ...TABULAR_NUMS,
-            }}
-          >
-            {t('maintenance.attachments.count', { count: report.count })} · {fileSizeText(report.totalBytes)}
-          </span>
-          <Button
-            variant="primary"
-            size="sm"
-            style={BULK_DANGER}
-            disabled={busy}
-            onClick={() => {
-              section.openPreview()
-            }}
-          >
-            {t('maintenance.attachments.clean')}
-          </Button>
-        </div>
+        <MaintenanceActionBar
+          summary={`${t('maintenance.attachments.count', { count: report.count })} · ${fileSizeText(report.totalBytes)}`}
+          label={t('maintenance.attachments.clean')}
+          busy={busy}
+          onClick={() => {
+            section.openPreview()
+          }}
+        />
       ) : null}
 
       {confirm && report !== null ? (
@@ -510,38 +424,29 @@ function ProjectionPane({
         <Notice message={notice} tone="success" />
 
         {hasMatches ? (
-          <div data-dsh-session-delete="projection-banner" style={{ ...CARD, alignItems: 'flex-start', gap: 12 }}>
-            <span
-              style={{
-                display: 'inline-flex',
-                flex: 'none',
-                paddingTop: 2,
-                color: 'var(--dsw-alias-state-warn-primary)',
-              }}
-              aria-hidden="true"
-            >
-              <IconWarningOutlineRegular size={16} />
-            </span>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 auto', minWidth: 0 }}>
-              <div style={{ fontSize: 13, lineHeight: '19px', ...TABULAR_NUMS }}>
-                {t('maintenance.projection.found', { count: report.count })}
-              </div>
-              <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
-                {t('maintenance.projection.body')}
-              </div>
+          <MaintenanceBanner
+            slot="projection-banner"
+            action={
+              <Button
+                variant="outline"
+                size="sm"
+                style={{ flex: 'none' }}
+                disabled={busy}
+                onClick={() => {
+                  section.openPreview()
+                }}
+              >
+                {t('maintenance.projection.clean')}
+              </Button>
+            }
+          >
+            <div style={{ fontSize: 13, lineHeight: '19px', ...TABULAR_NUMS }}>
+              {t('maintenance.projection.found', { count: report.count })}
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              style={{ flex: 'none' }}
-              disabled={busy}
-              onClick={() => {
-                section.openPreview()
-              }}
-            >
-              {t('maintenance.projection.clean')}
-            </Button>
-          </div>
+            <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
+              {t('maintenance.projection.body')}
+            </div>
+          </MaintenanceBanner>
         ) : null}
 
         <ProjectionWarmSection warm={warm} t={t} />

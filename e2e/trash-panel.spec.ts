@@ -12,7 +12,7 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('row').filter({ hasText: '会话甲' })).toBeVisible()
 })
 
-test('恢复一条回收站会话：请求一次 apply，成功后那一行从清单消失', async ({ page }) => {
+test('恢复一条回收站会话：动作成功后那一行从清单消失', async ({ page }) => {
   const requests: string[] = []
   page.on('request', (request) => {
     if (request.url().includes('/apply')) requests.push(request.url())

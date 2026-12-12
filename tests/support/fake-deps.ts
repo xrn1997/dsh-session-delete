@@ -451,7 +451,7 @@ export interface FakeDepsOptions extends Omit<FakeHostOptions, 'log' | 'logMetho
 }
 
 /** 缺省检索面：池不可用 ⇒ `scanOne` 落主线程同步扫描，测试不必每条都造 worker。 */
-const unavailableSearchScan: SearchScanPort = {
+export const unavailableSearchScan: SearchScanPort = {
   scan: async () => {
     throw new Error('检索 worker 池不可用（测试缺省）')
   },
@@ -459,7 +459,7 @@ const unavailableSearchScan: SearchScanPort = {
 }
 
 /** 缺省附件读面：服务不在，读调用直接按"不可用"抛——调用方应退回直接 fs，而不是把读取判成 io。 */
-const unavailableAttachments: AttachmentsPort = {
+export const unavailableAttachments: AttachmentsPort = {
   available: () => false,
   readImage: async () => {
     throw new AttachmentsUnavailableError()

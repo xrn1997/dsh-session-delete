@@ -29,7 +29,7 @@ import { SearchPreview, type BodyResultRow, type SearchInputRef } from '../searc
 import { NO_DETAIL_RAIL } from '../detail/index.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
 import { restorePersistOf, useTabSearch } from './use-tab-search.js'
-import { PanelSearchResults } from './panel-search-results.js'
+import { PanelSearchResults, SearchPreviewDetail } from './panel-search-results.js'
 import { PanelToolbar } from './panel-toolbar.js'
 
 /** 回收站相对宿主**数据根**的位置。**不写 `~/.dsh/`**：数据根可以是 `$DSH_HOME` 指的别处；
@@ -463,24 +463,15 @@ export function TrashTabView({
           kind: TRASH_LIST_DOM.kind,
           scrollRef: search.previewScrollRef,
           rail: NO_DETAIL_RAIL,
-          children:
-            search.preview.status === 'ready' && search.preview.preview !== null ? (
-              previewNode(search.selectedRow, search.preview.preview)
-            ) : search.preview.status === 'failed' ? (
-              <p
-                style={{ margin: 0, fontSize: 12, lineHeight: '17px', color: 'var(--dsw-alias-state-error-primary)' }}
-                role="status"
-              >
-                {search.preview.message}
-              </p>
-            ) : (
-              <p
-                style={{ margin: 0, fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}
-                role="status"
-              >
-                {t('search.loading')}
-              </p>
-            ),
+          children: (
+            <SearchPreviewDetail
+              status={search.preview.status}
+              message={search.preview.message}
+              loading={t('search.loading')}
+            >
+              {search.preview.preview === null ? null : previewNode(search.selectedRow, search.preview.preview)}
+            </SearchPreviewDetail>
+          ),
         }
       : {
           kind: TRASH_LIST_DOM.kind,

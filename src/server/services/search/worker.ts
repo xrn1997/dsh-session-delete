@@ -17,28 +17,22 @@ function reply(message: FromWorker): void {
 
 parentPort?.on('message', (message: ScanMessage) => {
   const cancelled = (): boolean => Atomics.load(message.cancel, 0) === CANCEL_REQUESTED
+  const task = message.task
+  const previewIndex = task.previewIndex
   const outcome =
-    'events' in message.task
-      ? message.task.previewIndex === undefined
-        ? scanEvents(message.task, cancelled)
-        : eventsPreviewOutcome(message.task.previewIndex, message.task)
-      : message.task.previewIndex === undefined
-        ? scanRaw(message.task, cancelled)
-        : previewOutcome(message.task.previewIndex, message.task)
+    previewIndex === undefined
+      ? 'events' in task
+        ? scanEvents(task, cancelled)
+        : scanRaw(task, cancelled)
+      : previewOutcome(task, previewIndex)
   reply({ kind: 'scan-result', outcome: cancelled() ? { ...outcome, cancelled: true } : outcome })
 })
 
 reply({ kind: 'ready' })
 
-function previewOutcome(previewIndex: number, task: ScanRawTask): SearchScanOutcome {
-  const read = readPreview({ ...task, previewIndex })
-  return read.ok
-    ? { ok: true, lastHitIndex: -1, hits: [], preview: read.preview }
-    : { ok: false, lastHitIndex: -1, hits: [], previewError: read.reason }
-}
-
-function eventsPreviewOutcome(previewIndex: number, task: ScanEventsTask): SearchScanOutcome {
-  const read = readEventsPreview({ ...task, previewIndex })
+/** 预览成功/失败的信封只写一遍；两档只差读哪一份正文。 */
+function previewOutcome(task: ScanRawTask | ScanEventsTask, previewIndex: number): SearchScanOutcome {
+  const read = 'events' in task ? readEventsPreview({ ...task, previewIndex }) : readPreview({ ...task, previewIndex })
   return read.ok
     ? { ok: true, lastHitIndex: -1, hits: [], preview: read.preview }
     : { ok: false, lastHitIndex: -1, hits: [], previewError: read.reason }

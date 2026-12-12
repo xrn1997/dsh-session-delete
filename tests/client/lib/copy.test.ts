@@ -48,10 +48,13 @@ describe('文案接线', () => {
     expect(ns).toBe('xrn1997-session-delete')
     // 宿主 register 的**对象形式要求两套内置语言都齐**：键集合必须逐字相同，缺一个就是运行期报错。
     expect(Object.keys(dicts.en).sort()).toEqual(Object.keys(dicts.zh).sort())
-    expect(Object.keys(dicts.zh).length).toBeGreaterThan(30)
-    // 宿主那条路给出来的是中文原话（不是键名）。
-    expect(t('trash.title')).toBe('回收站')
-    expect(t('trash.summary', { count: 3, size: '22KB' })).toBe('3 个会话 · 移入时合计 22KB')
+    expect(Object.keys(dicts.zh).length).toBeGreaterThan(0)
+    // 宿主那条路与内置 zh 查到同一句话，且不是回退键名；只钉接线，不钉文案本身。
+    expect(t('trash.title')).toBe(zhTranslate('trash.title'))
+    expect(t('trash.title')).not.toBe('trash.title')
+    expect(t('trash.summary', { count: 3, size: '22KB' })).toBe(
+      zhTranslate('trash.summary', { count: 3, size: '22KB' }),
+    )
   })
 
   it('服务缺席（或老宿主没有 ctx.get）：退回内置 zh，不抛、不进 inject', () => {
@@ -59,13 +62,13 @@ describe('文案接线', () => {
       slots: { inject: vi.fn(), register: vi.fn() },
       effect: vi.fn(),
     }
-    expect(createTranslate(withoutGet)('trash.title')).toBe('回收站')
+    expect(createTranslate(withoutGet)('trash.title')).toBe(zhTranslate('trash.title'))
     // 拿不到服务时**什么都不注册**（注册表里不该出现半个命名空间）。
     expect(withoutGet.effect).not.toHaveBeenCalled()
 
     const withNone = createTranslate(contextWith(undefined))
     expect(withNone).toBe(zhTranslate)
-    expect(withNone('menu.delete')).toBe('移入回收站')
+    expect(withNone('menu.delete')).toBe(zhTranslate('menu.delete'))
   })
 
   // 宿主 `ctx.get` 可以回 null（同一条读法见 main-view.ts）：只判 undefined 会让下一句
@@ -80,7 +83,7 @@ describe('文案接线', () => {
       })
       const ctx = contextWith(service)
 
-      expect(createTranslate(ctx)('trash.title')).toBe('回收站')
+      expect(createTranslate(ctx)('trash.title')).toBe(zhTranslate('trash.title'))
       expect(service.bind).not.toHaveBeenCalled()
       expect(warn).toHaveBeenCalledTimes(1)
     } finally {

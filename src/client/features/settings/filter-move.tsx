@@ -9,12 +9,11 @@ import { fileSizeText } from '../../lib/format.js'
 import { Button } from '../../ui/Button.js'
 import { Checkbox } from '../../ui/Checkbox.js'
 import { ConfirmDialog } from '../../ui/confirm-dialog.js'
-import { IconWarningOutlineRegular } from '../../ui/icons.js'
 import { Notice } from '../../ui/notice.js'
 import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
 import { CARD, displayNameOf, projectLabel } from '../../ui/trash-view.js'
 import { WriteProgressLine } from '../write/index.js'
-import { MaintenanceFailure } from './maintenance-parts.js'
+import { MaintenanceBanner, MaintenanceFailure } from './maintenance-parts.js'
 import type { FilterMoveView } from './use-filter-move.js'
 
 export interface FilterMovePaneProps {
@@ -157,29 +156,7 @@ export function FilterMovePane({ filter, t }: FilterMovePaneProps): ReactElement
         </div>
 
         {filter.corpusMissing ? (
-          <div
-            data-dsh-session-delete="filter-corpus-missing"
-            role="status"
-            style={{ ...CARD, alignItems: 'flex-start', gap: 10, padding: '10px 12px' }}
-          >
-            <span
-              style={{ display: 'inline-flex', flex: 'none', paddingTop: 2, color: 'var(--sd-label-tertiary)' }}
-              aria-hidden="true"
-            >
-              <IconWarningOutlineRegular size={15} />
-            </span>
-            <span
-              style={{
-                flex: '1 1 auto',
-                minWidth: 0,
-                fontSize: 12,
-                lineHeight: '17px',
-                color: 'var(--dsw-alias-label-secondary)',
-              }}
-            >
-              {t('maintenance.filter.corpusMissing')}
-            </span>
-          </div>
+          <Notice slot="filter-corpus-missing" message={t('maintenance.filter.corpusMissing')} tone="muted" />
         ) : null}
 
         {filter.scanFailure === null ? null : (
@@ -196,35 +173,7 @@ export function FilterMovePane({ filter, t }: FilterMovePaneProps): ReactElement
 
         <Notice message={filter.resultNotice} tone="success" />
         {filter.resultFailure === null ? null : (
-          <div
-            data-dsh-session-delete="filter-result-failure"
-            role="status"
-            style={{ ...CARD, alignItems: 'flex-start', gap: 10, padding: '10px 12px' }}
-          >
-            <span
-              style={{
-                display: 'inline-flex',
-                flex: 'none',
-                paddingTop: 2,
-                color: 'var(--dsw-alias-state-error-primary)',
-              }}
-              aria-hidden="true"
-            >
-              <IconWarningOutlineRegular size={15} />
-            </span>
-            <span
-              style={{
-                flex: '1 1 auto',
-                minWidth: 0,
-                wordBreak: 'break-word',
-                fontSize: 12,
-                lineHeight: '17px',
-                color: 'var(--dsw-alias-state-error-primary)',
-              }}
-            >
-              {filter.resultFailure}
-            </span>
-          </div>
+          <Notice slot="filter-result-failure" message={filter.resultFailure} tone="error" />
         )}
 
         {!busy && report !== null && report.totalSessions === 0 ? (
@@ -245,42 +194,29 @@ export function FilterMovePane({ filter, t }: FilterMovePaneProps): ReactElement
 
         {hasMatches ? (
           <>
-            <div data-dsh-session-delete="filter-banner" style={{ ...CARD, alignItems: 'flex-start', gap: 12 }}>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  flex: 'none',
-                  paddingTop: 2,
-                  color: 'var(--dsw-alias-state-warn-primary)',
-                }}
-                aria-hidden="true"
-              >
-                <IconWarningOutlineRegular size={16} />
-              </span>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 auto', minWidth: 0 }}>
-                <div style={{ fontSize: 13, lineHeight: '19px', ...TABULAR_NUMS }}>
-                  {t('maintenance.filter.found', {
-                    count: report.totalSessions,
-                    size: fileSizeText(report.totalBytes),
-                  })}
-                  {report.missingSizeCount > 0
-                    ? t('maintenance.filter.missingSize', { count: report.missingSizeCount })
-                    : ''}
-                </div>
-                <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
-                  {t('maintenance.filter.foundMeta', {
-                    unowned: report.unownedCount,
-                    archived: report.archivedCount,
-                    subagents: report.subagentCount,
-                  })}
-                </div>
-                {filter.ownedCount > 0 ? (
-                  <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--dsw-alias-state-warn-primary)' }}>
-                    {t('maintenance.filter.ownedWarn', { count: filter.ownedCount })}
-                  </div>
-                ) : null}
+            <MaintenanceBanner slot="filter-banner">
+              <div style={{ fontSize: 13, lineHeight: '19px', ...TABULAR_NUMS }}>
+                {t('maintenance.filter.found', {
+                  count: report.totalSessions,
+                  size: fileSizeText(report.totalBytes),
+                })}
+                {report.missingSizeCount > 0
+                  ? t('maintenance.filter.missingSize', { count: report.missingSizeCount })
+                  : ''}
               </div>
-            </div>
+              <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
+                {t('maintenance.filter.foundMeta', {
+                  unowned: report.unownedCount,
+                  archived: report.archivedCount,
+                  subagents: report.subagentCount,
+                })}
+              </div>
+              {filter.ownedCount > 0 ? (
+                <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--dsw-alias-state-warn-primary)' }}>
+                  {t('maintenance.filter.ownedWarn', { count: filter.ownedCount })}
+                </div>
+              ) : null}
+            </MaintenanceBanner>
 
             {report.groups.length > 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

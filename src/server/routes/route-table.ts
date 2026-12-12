@@ -31,25 +31,9 @@ import { loadReleasePreview } from './read-models.js'
 /** 请求体：`json` 才读下来（GET 一律不读；读两遍会把流消费掉）。 */
 export type BodyKind = 'none' | 'json'
 
-/** 段名表那一格 → 分发器要不要预读 JSON；`satisfies` 是闸，缺映射编译错。 */
-const BODY_KIND = {
-  none: 'none',
-  query: 'none',
-  config: 'json',
-  entry: 'json',
-  apply: 'json',
-  releasePreview: 'json',
-  sessionId: 'json',
-  search: 'json',
-  searchPreview: 'json',
-  filterPreview: 'json',
-  rowTitles: 'json',
-  projectionWarm: 'json',
-} as const satisfies Record<RouteBody, BodyKind>
-
 /** 读的是 wire 那一格（`ROUTES.x.body`）：无字段与查询串段不读，带 JSON 字段的段读一次。 */
 export function bodyOf(route: { readonly body: RouteBody }): BodyKind {
-  return BODY_KIND[route.body]
+  return route.body === 'none' || route.body === 'query' ? 'none' : 'json'
 }
 
 /** 到达序：`pure` 不进链；`chained` 进链；函数形式给 `/apply` 用（`count` 是纯读）。 */

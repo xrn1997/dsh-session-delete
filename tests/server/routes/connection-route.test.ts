@@ -7,33 +7,13 @@ import {
   JSON_BODY_MAX_BYTES,
   registerConnectionRoutes,
   type ConnectionFetchRouteLike,
-  type ConnectionFetchServiceLike,
 } from '../../../src/server/routes/connection-route.js'
 import { createDispatcher } from '../../../src/server/routes/dispatch.js'
 import { OFFICIAL_SESSION_DELETE_API_PREFIX, PARAMS } from '../../../src/shared/routes.js'
+import { makeConnectionService, type ConnectionHarness } from '../../support/connection.js'
 import { createFakeDeps } from '../../support/fake-deps.js'
 
-interface Harness {
-  readonly service: ConnectionFetchServiceLike
-  readonly routes: Map<string, ConnectionFetchRouteLike>
-}
-
-function makeService(): Harness {
-  const routes = new Map<string, ConnectionFetchRouteLike>()
-  const service: ConnectionFetchServiceLike = {
-    fetch: {
-      register: (route) => {
-        routes.set(route.path, route)
-        return async () => {
-          routes.delete(route.path)
-        }
-      },
-    },
-  }
-  return { service, routes }
-}
-
-function routeAt(harness: Harness, segment: string): ConnectionFetchRouteLike {
+function routeAt(harness: ConnectionHarness, segment: string): ConnectionFetchRouteLike {
   const route = harness.routes.get(`${OFFICIAL_SESSION_DELETE_API_PREFIX}${segment}`)
   if (route === undefined) throw new Error(`没有注册段 ${segment}`)
   return route
@@ -46,7 +26,7 @@ function urlOf(segment: string): string {
 describe('connection exact Fetch 路由 · 注册', () => {
   it('全部段名都注册在 /api 下，方法与路由表一致，body 一律 buffered', async () => {
     const { deps } = createFakeDeps()
-    const harness = makeService()
+    const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(deps))
     const expected: Array<[string, 'GET' | 'POST']> = [
       ['/list', 'GET'],
@@ -91,7 +71,7 @@ describe('connection exact Fetch 路由 · 注册', () => {
   })
 
   it('用调用方给的分发器：适配器不自己另建一条到达序链（ADR-0033 决定 5）', async () => {
-    const harness = makeService()
+    const harness = makeConnectionService()
     const dispatch = vi.fn(async () => ({ kind: 'json' as const, status: 200, body: { ok: true, value: 'shared' } }))
     const dispose = registerConnectionRoutes(harness.service, dispatch)
     const res = await routeAt(harness, '/ping').fetch(new Request(urlOf('/ping')))
@@ -104,7 +84,7 @@ describe('connection exact Fetch 路由 · 注册', () => {
 describe('connection exact Fetch 路由 · 响应', () => {
   it('GET /ping 回同一个信封', async () => {
     const { deps } = createFakeDeps()
-    const harness = makeService()
+    const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(deps))
     const response = await routeAt(harness, '/ping').fetch(new Request(urlOf('/ping')))
     expect(response.status).toBe(200)
@@ -114,7 +94,7 @@ describe('connection exact Fetch 路由 · 响应', () => {
 
   it('GET /list 走同一份分发器：空清册回 {ok:true,value:[]}', async () => {
     const { deps } = createFakeDeps()
-    const harness = makeService()
+    const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(deps))
     const response = await routeAt(harness, '/list').fetch(new Request(urlOf('/list')))
     expect(response.status).toBe(200)
@@ -126,7 +106,7 @@ describe('connection exact Fetch 路由 · 响应', () => {
 
   it('POST /apply 的空 id 组是请求体 400，不是 200 的操作失败', async () => {
     const { deps } = createFakeDeps()
-    const harness = makeService()
+    const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(deps))
     const response = await routeAt(harness, '/apply').fetch(
       new Request(urlOf('/apply'), {
@@ -145,7 +125,7 @@ describe('connection exact Fetch 路由 · 响应', () => {
 
   it('body 超过 1MiB 是 400，不是把整段读进内存', async () => {
     const { deps } = createFakeDeps()
-    const harness = makeService()
+    const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(deps))
     const response = await routeAt(harness, '/apply').fetch(
       new Request(urlOf('/apply'), {
@@ -165,7 +145,7 @@ describe('connection exact Fetch 路由 · 响应', () => {
     const made = createFakeDeps()
     made.fs.statFile.mockResolvedValue({ size: bytes.length })
     made.fs.readFile.mockResolvedValue(bytes)
-    const harness = makeService()
+    const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(made.deps))
     const id = `sha256:${'a'.repeat(64)}`
     const query = new URLSearchParams({
@@ -193,7 +173,7 @@ describe('connection exact Fetch 路由 · 响应', () => {
     const made = createFakeDeps()
     made.fs.statFile.mockResolvedValue({ size: bytes.length })
     made.fs.readFile.mockResolvedValue(bytes)
-    const harness = makeService()
+    const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(made.deps))
     const query = new URLSearchParams({
       [PARAMS.attachmentId]: `sha256:${'a'.repeat(64)}`,
@@ -213,7 +193,7 @@ describe('connection exact Fetch 路由 · 响应', () => {
   // 钉的是「即使被直接交给 handler，方法闸也不会静默放行」的防御分支。
   it('适配器直调：方法不对是 405（宿主正常路径会先回 404）', async () => {
     const { deps } = createFakeDeps()
-    const harness = makeService()
+    const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(deps))
     const response = await routeAt(harness, '/list').fetch(new Request(urlOf('/list'), { method: 'POST', body: '{}' }))
     expect(response.status).toBe(405)
@@ -239,7 +219,7 @@ describe('connection exact Fetch 路由 · 附件的同源取数闸', () => {
     const made = createFakeDeps()
     made.fs.statFile.mockResolvedValue({ size: bytes.length })
     made.fs.readFile.mockResolvedValue(bytes)
-    const harness = makeService()
+    const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(made.deps))
     return { route: routeAt(harness, '/attachment'), fs: made.fs, dispose }
   }
@@ -311,7 +291,7 @@ describe('connection exact Fetch 路由 · 附件的同源取数闸', () => {
 
   it('闸只挂二进制附件段：/list 不带它（JSON 跨源读不到，不需要同源约束）', async () => {
     const { deps } = createFakeDeps()
-    const harness = makeService()
+    const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(deps))
     const response = await routeAt(harness, '/list').fetch(
       new Request(urlOf('/list'), {

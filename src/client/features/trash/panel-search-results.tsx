@@ -3,9 +3,9 @@
  * 回收站与归档此前各把同一组七格抄一遍。这里只做一次映射，两档都交同一份；检索本身的状态机仍住
  * `use-tab-search.ts`，这里不新增状态。
  */
-import type { ReactElement } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import type { Translate } from '../../lib/copy.js'
-import { SearchResults } from '../search/index.js'
+import { SearchResults, type SearchPreviewState } from '../search/index.js'
 import type { TabSearch } from './use-tab-search.js'
 
 export interface PanelSearchResultsProps<Row> {
@@ -36,5 +36,34 @@ export function PanelSearchResults<Row>({
       listReady={listReady}
       t={t}
     />
+  )
+}
+
+/** 命中预览的右栏状态壳：ready 画预览、failed 画原文、其余画加载。两档只差预览节点本身。 */
+export function SearchPreviewDetail({
+  status,
+  message,
+  loading,
+  children,
+}: {
+  status: SearchPreviewState['status']
+  message: string | null
+  loading: string
+  children: ReactNode
+}): ReactElement {
+  if (status === 'ready' && children !== null) return <>{children}</>
+  const failed = status === 'failed'
+  return (
+    <p
+      style={{
+        margin: 0,
+        fontSize: 12,
+        lineHeight: '17px',
+        color: failed ? 'var(--dsw-alias-state-error-primary)' : 'var(--sd-label-tertiary)',
+      }}
+      role="status"
+    >
+      {failed ? message : loading}
+    </p>
   )
 }

@@ -9,16 +9,11 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { check as it, expect, group as describe, report } from './lib/check.ts'
 import { CLIENT_DIRS, CLIENT_TIERS } from '../tests/support/client-layers.ts'
-import { collectFiles } from '../tests/support/corpus.ts'
+import { ROOT, sourceFiles } from './lib/repo.ts'
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const rel = (abs: string): string => abs.slice(ROOT.length).split(/[\\/]/).join('/')
-const SRC_FILES: readonly string[] = collectFiles(join(ROOT, 'src'), /\.(?:ts|tsx)$/)
-  .map(rel)
-  .sort()
+const SRC_FILES = sourceFiles()
 const SRC_SET = new Set(SRC_FILES)
 
 /** `deps` / `config` / `errors` 是横切的声明面，不是一层；`src/server/index.ts` 是组合根，单独判。 */

@@ -223,7 +223,7 @@ async function scanArchiveOne(
     return { ok: false, reason: 'unreadable' }
   }
   const task: ScanEventsTask = {
-    events: read.events.map((event) => ({ type: event.type, time: event.time, data: event.data })),
+    events: read.events,
     rowId: cell.sessionId,
     groupId: cell.sessionId,
     query,
@@ -427,6 +427,13 @@ export async function runArchiveSearch(deps: CoreDeps, request: SearchRequest): 
 
 /* ── 命中预览：两档共用同一份窗口构造（`src/server/services/search/preview.ts`） ───────────────────── */
 
+/** 预览失败面 → 用户可见错误：worker 远端与主线程回退共用同一条映射。 */
+function throwPreviewFailure(reason: 'bad-index' | 'too-large' | 'unreadable'): never {
+  if (reason === 'bad-index') throw routeError('bad-request', 400, '这个位置不是这次查询的一处命中')
+  if (reason === 'too-large') throw verbError('io', '这条会话的正文超出检索上限，取不出预览')
+  throw verbError('io', '读不出这条会话的日志')
+}
+
 /** 回收站档的命中预览（段名 `/search-preview`）：寻址只认清册行（外部输入进不了文件系统）。 */
 export async function runSearchPreview(
   deps: CoreDeps,
@@ -465,16 +472,12 @@ export async function runSearchPreview(
   }
   if (remote !== undefined) {
     if (remote.preview !== undefined) return remote.preview
-    if (remote.previewError === 'bad-index') throw routeError('bad-request', 400, '这个位置不是这次查询的一处命中')
-    if (remote.previewError === 'too-large') throw verbError('io', '这条会话的正文超出检索上限，取不出预览')
-    throw verbError('io', '读不出这条会话的日志')
+    throwPreviewFailure(remote.previewError ?? 'unreadable')
   }
 
   const local = readPreview(task)
   if (local.ok) return local.preview
-  if (local.reason === 'bad-index') throw routeError('bad-request', 400, '这个位置不是这次查询的一处命中')
-  if (local.reason === 'too-large') throw verbError('io', '这条会话的正文超出检索上限，取不出预览')
-  throw verbError('io', '读不出这条会话的日志')
+  throwPreviewFailure(local.reason)
 }
 
 /** 归档档的命中预览（段名 `/archive-search-preview`）：只认归档集成员（与 `/archive-detail` 同一条寻址边界，ADR-0061）。 */
@@ -495,7 +498,7 @@ export async function runArchivePreview(deps: CoreDeps, request: SearchPreviewRe
     throw verbError('io', `读归档日志失败：${error instanceof Error ? error.message : String(error)}`, error)
   }
   const task: ScanEventsTask & { readonly previewIndex: number } = {
-    events: read.events.map((event) => ({ type: event.type, time: event.time, data: event.data })),
+    events: read.events,
     rowId: request.rowId,
     groupId: request.rowId,
     query,
@@ -511,14 +514,10 @@ export async function runArchivePreview(deps: CoreDeps, request: SearchPreviewRe
   }
   if (remote !== undefined) {
     if (remote.preview !== undefined) return remote.preview
-    if (remote.previewError === 'bad-index') throw routeError('bad-request', 400, '这个位置不是这次查询的一处命中')
-    if (remote.previewError === 'too-large') throw verbError('io', '这条会话的正文超出检索上限，取不出预览')
-    throw verbError('io', '读不出这条会话的日志')
+    throwPreviewFailure(remote.previewError ?? 'unreadable')
   }
 
   const local = readEventsPreview(task)
   if (local.ok) return local.preview
-  if (local.reason === 'bad-index') throw routeError('bad-request', 400, '这个位置不是这次查询的一处命中')
-  if (local.reason === 'too-large') throw verbError('io', '这条会话的正文超出检索上限，取不出预览')
-  throw verbError('io', '读不出这条会话的日志')
+  throwPreviewFailure(local.reason)
 }

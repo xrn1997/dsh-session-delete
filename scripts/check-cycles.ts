@@ -14,21 +14,18 @@ import { check as it, expect, group as describe, report } from './lib/check.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SCRATCH = join(ROOT, '.task-scratch')
-const config = (await createJiti(import.meta.url).import<{ forbidden: unknown[] }>(
-  '../dependency-cruiser.config.mjs',
-)) as { forbidden: unknown[] }
+const config = (await createJiti(import.meta.url).import<{
+  forbidden: unknown[]
+  options: Record<string, unknown>
+}>('../dependency-cruiser.config.mjs')) as { forbidden: unknown[]; options: Record<string, unknown> }
 
-const CRUISE_OPTIONS = {
-  validate: true,
-  ruleSet: { forbidden: config.forbidden },
-  tsPreCompilationDeps: false,
-  tsConfig: { fileName: 'tsconfig.json' },
-  exclude: { path: '^(lib|node_modules|tests|scripts|e2e)/' },
-  doNotFollow: { path: 'node_modules' },
-} as const
+/** 规则与扫描选项都只住 config：正负控验的就是真仓那一套，不另写一份可漂移的选项。 */
+function cruiseOptions(): Record<string, unknown> {
+  return { ...config.options, validate: true, ruleSet: { forbidden: config.forbidden } }
+}
 
 async function violationsIn(dir: string): Promise<number> {
-  const result = await cruise([dir], CRUISE_OPTIONS as never)
+  const result = await cruise([dir], cruiseOptions() as never)
   if (typeof result.output === 'string') throw new Error(`dependency-cruiser 输出不是结构化结果：${result.output}`)
   return result.output.summary.violations.length
 }

@@ -29,7 +29,7 @@ import { Button } from '../../ui/Button.js'
 import { SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
 import { restorePersistOf, useTabSearch } from './use-tab-search.js'
-import { PanelSearchResults } from './panel-search-results.js'
+import { PanelSearchResults, SearchPreviewDetail } from './panel-search-results.js'
 import { PanelToolbar } from './panel-toolbar.js'
 import { Tooltip } from '../../ui/Tooltip.js'
 import { fileSizeText } from '../../lib/format.js'
@@ -468,24 +468,17 @@ export function ArchiveTabView({
           kind: ARCHIVE_LIST_DOM.kind,
           scrollRef: search.previewScrollRef,
           rail: NO_DETAIL_RAIL,
-          children:
-            search.preview.status === 'ready' && search.preview.preview !== null ? (
-              previewNode(search.selectedRow, search.preview.preview, search.rootRow)
-            ) : search.preview.status === 'failed' ? (
-              <p
-                style={{ margin: 0, fontSize: 12, lineHeight: '17px', color: 'var(--dsw-alias-state-error-primary)' }}
-                role="status"
-              >
-                {search.preview.message}
-              </p>
-            ) : (
-              <p
-                style={{ margin: 0, fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}
-                role="status"
-              >
-                {t('search.loading')}
-              </p>
-            ),
+          children: (
+            <SearchPreviewDetail
+              status={search.preview.status}
+              message={search.preview.message}
+              loading={t('search.loading')}
+            >
+              {search.preview.preview === null
+                ? null
+                : previewNode(search.selectedRow, search.preview.preview, search.rootRow)}
+            </SearchPreviewDetail>
+          ),
         }
       : {
           kind: ARCHIVE_LIST_DOM.kind,

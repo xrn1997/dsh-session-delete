@@ -169,17 +169,14 @@ export interface ArchiveDetailWire extends SessionDetailWire {
 
 /* ── 检索（`/search` / `/archive-search` 与两个 preview 段）：两档形状同一份，语料由段名决定 ── */
 
-/** 检索范围名单：**唯一一处**（游标编码 / 解码与客户端选段都投影它，不各写一份字面量）。 */
-export const SEARCH_SCOPES = ['trash', 'archive'] as const
+/** 检索范围名单住无 zod 依赖的叶子模块（worker 只取这一格）；这里继续作为公开面 re-export。 */
+export { SEARCH_SCOPES, type SearchScopeWire } from './search-scope.js'
 
 /** 检索词上限（按**码点**）：请求面与检索框共用这一格，粘贴长文在输入框就收住，不把服务端 400 当提示。 */
 export const SEARCH_QUERY_MAX = 100
 
 /** 一段 `/row-titles` 最多问多少行：服务端上限，也是客户端一块的大小（超限回 400，不静默截断）。 */
 export const ROW_TITLES_MAX_IDS = 200
-
-/** 检索范围：两档的语料与读面各不相同（回收站读清册目录日志、归档读宿主 `readSession`）。 */
-export type SearchScopeWire = (typeof SEARCH_SCOPES)[number]
 
 /** 一处命中 = 一条**命中消息**（同一消息里出现多次算一处）。标题命中**没有消息位置**，不产生预览。 */
 interface SearchHitBaseWire {

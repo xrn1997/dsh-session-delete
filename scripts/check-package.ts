@@ -5,6 +5,7 @@ import semver from 'semver'
 import { createJiti } from 'jiti'
 import { check as it, expect, group as describe, report } from './lib/check.ts'
 import { pick } from '../tests/support/fixture.ts'
+import { collectFiles } from '../tests/support/corpus.ts'
 
 const jiti = createJiti(import.meta.url)
 const configModule = await jiti.import<typeof import('../tsdown.config.ts')>('../tsdown.config.ts')
@@ -117,15 +118,7 @@ describe('插件入口形状', () => {
   })
 })
 
-const localeEn = JSON.parse(readFileSync(fileURLToPath(new URL('../locale/en.json', import.meta.url)), 'utf8')) as {
-  meta: { title: string }
-}
-
 describe('展示元数据与 peer 声明', () => {
-  it('英文标题是 sentence case', () => {
-    expect(localeEn.meta.title).toBe('Session delete')
-  })
-
   it('cordis 不是 peer，react / react-dom 都是 optional peer', () => {
     expect(Object.keys(manifest.peerDependencies)).toEqual(['react', 'react-dom'])
     expect(manifest.peerDependenciesMeta?.react?.optional).toBe(true)
@@ -439,11 +432,6 @@ describe('宿主要求声明与浏览器半声明', () => {
     for (const inlined of ['react-markdown', 'remark-gfm', '@ungap/structured-clone', 'zod', 'zustand']) {
       expect(notice).toContain(inlined)
     }
-    // 声明里只指家、不抄条数：条数随文件头演进（ui.css 的自造清单加过第八、九条，声明还停在七处），
-    // 抄写计数就是第二本账（`AGENTS.md` 的「文档与 ADR」）。正控在前，防判据自身退化成恒真。
-    const COPIED_COUNT = /文件头点名的[一二三四五六七八九十\d]+[处条]/
-    expect(COPIED_COUNT.test('文件头点名的七处'), '判据认不出抄写条数（正控）').toBe(true)
-    expect(COPIED_COUNT.test(notice), '声明抄了会腐烂的条数；条数住各文件头，这里只指家').toBe(false)
   })
 
   it('仓库/主页/工单面指向真实远端（不是编的 URL）', () => {
@@ -458,48 +446,6 @@ describe('浏览器半平台模块表', () => {
   it('只列本插件真正 require 的 React 家族，且都取自那一代冻结表', () => {
     expect([...PLATFORM_MODULES].sort()).toEqual(['react', 'react-dom', 'react/jsx-runtime'])
     for (const name of PLATFORM_MODULES) expect(FROZEN_PLATFORM_MODULES).toContain(name)
-  })
-})
-
-describe('只有真浏览器才看得见的界面判据（jsdom 抓不到，所以钉在源表上）', () => {
-  const css = readFileSync(fileURLToPath(new URL('../src/client/ui/ui.css', import.meta.url)), 'utf8')
-
-  // 只钉**关系与规范**：约束破了才该红，不再逐条比对写法。
-  // 已删的一类反面：逐条断言某个选择器存在、数注释里「自造的第」出现几次、比对组头 inline style 的属性表——
-  // 那些判据落在写法上，改一行 CSS 的排版就红，而真正的失效（声明被整条丢弃）照样漏，正是 ADR-0100
-  // 判定过、ADR-0103 承接的「把 CSS 当快照」那一类。
-
-  it('reduced-motion 下关掉忙碌转圈：前庭敏感的用户不该看到旋转', () => {
-    expect(css).toMatch(/prefers-reduced-motion:\s*reduce[^}]*\.sd-spinner[^}]*animation:\s*none/)
-  })
-
-  it('批量浮条按内容展开：width:max-content + max-width，避免左半屏收缩把按钮挤到第二行', () => {
-    expect(css).toMatch(/\.sd-batch-bar\s*\{[^}]*width:\s*max-content/)
-    expect(css).toMatch(/\.sd-batch-bar\s*\{[^}]*max-width:\s*calc\(100vw - 48px\)/)
-  })
-
-  // 浮层层级次序（确认框压过横幅 / 浮条 / 拖放胶囊）住 `tests/client/ui/styles.test.ts`，这里不重复。
-
-  it('行那条描边复用选中态那枚 token，不新造颜色（2026-10-15 实测）', () => {
-    // 不按字面多行比：源文件的工作树换行可能被本机工具写成 CRLF，钉"选择器 + 那条 outline 用的 token"这一件事就够。
-    // 选中态 token 走本插件的别名层（`--sd-*`），别名解析到的仍是宿主那枚
-    // `--dsw-alias-button-ghost-active-border`（见 ui.css 头注：私有 token 带公开兜底）。
-    expect(css).toMatch(
-      /\.sd-session-row:focus-visible\s*\{\s*outline:\s*0\.5px solid var\(--sd-button-ghost-active-border\)/,
-    )
-  })
-})
-
-describe('主题别名层的落点（`--sd-*`）', () => {
-  const css = readFileSync(fileURLToPath(new URL('../src/client/ui/ui.css', import.meta.url)), 'utf8')
-
-  // 宿主把 `--dsw-alias-*` palette 写在 `body` / `body[data-ds-dark-theme]` 上，主题服务还把快照
-  // 逐条 inline 到 `document.body.style`；别名层若挂 `:root`，引用就在 `html` 上求值——私有 token
-  // 与兜底都还没定义，整条 `var()` 链失效，用到它的字色/边框/底色会被整条丢弃。jsdom 不做层叠，
-  // 单测抓不到，只能钉源码形态（为什么与实测证据见 ui.css 头注）。
-  it('与宿主 palette 同元素：挂 body，不挂 :root', () => {
-    expect(css).toMatch(/(?:^|\n)body\s*\{[^}]*--sd-label-tertiary:/)
-    expect(css).not.toMatch(/:root\s*\{[^}]*--sd-label-tertiary:/)
   })
 })
 
@@ -528,11 +474,7 @@ describe('主题别名层的完整性（`--sd-*`）', () => {
   ])
 
   function clientFiles(dir: string): string[] {
-    return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-      const full = join(dir, entry.name)
-      if (entry.isDirectory()) return clientFiles(full)
-      return /\.(?:tsx?|css)$/.test(entry.name) ? [full] : []
-    })
+    return collectFiles(dir, /\.(?:tsx?|css)$/)
   }
 
   /** 正则捕获组在类型上是可选的；这里的模式都必中，取不到就是测试写法坏了。 */
@@ -620,19 +562,12 @@ describe('浏览器半的解析平台', () => {
 
 /** Node 半的源码：`src/` 下 `client/` 之外的每个 .ts/.tsx。 */
 function nodeHalfSources(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    if (entry.isDirectory()) {
-      return entry.name === 'client' ? [] : nodeHalfSources(join(dir, entry.name))
-    }
-    return /\.tsx?$/.test(entry.name) ? [join(dir, entry.name)] : []
-  })
+  return collectFiles(dir, /\.tsx?$/, ['client'])
 }
 
 /** 某一棵子树下的每个 .ts/.tsx（浏览器半在 `src/client/`，由调用方给根）。 */
 function allSources(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? allSources(join(dir, entry.name)) : /\.tsx?$/.test(entry.name) ? [join(dir, entry.name)] : [],
-  )
+  return collectFiles(dir, /\.tsx?$/)
 }
 
 /** `from '@deepseek-ai/…'` 的 import/export 语句。**不许跨语句**：要求 `from` 之前不含引号

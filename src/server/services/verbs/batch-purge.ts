@@ -7,7 +7,11 @@ import type { RemovalDeps } from '../../deps.js'
 import { bareSessionId } from '../domain/closure.js'
 import type { SubagentMember } from '../../adapters/ports/host-port.js'
 import { sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
-import { planBatchImageAttachmentRemoval, type BatchAttachmentGroup } from '../trash/attachments.js'
+import {
+  planBatchImageAttachmentRemoval,
+  type BatchAttachmentGroup,
+  type BatchAttachmentPlan,
+} from '../trash/attachments.js'
 import {
   executeAttachmentTail,
   executeRemoval,
@@ -41,6 +45,29 @@ export async function applyPurge(deps: RemovalDeps, ids: readonly string[]): Pro
   return await runPurgeBatch(deps, scope, rows, wanted)
 }
 
+/** 槽位落定与条目 tick 的唯一闸：done 与「已处理条数」同义（含失败条），每处收口都走它。 */
+function closeSlot(slots: Map<number, IdSlot>, index: number, slot: IdSlot): void {
+  slots.set(index, slot)
+  writeProgress.advance()
+}
+
+/** 批尾统一收口：一次附件尾 → 合成 per-id 读数 → 逐条信封；purge 与 orphan-clean 同形。 */
+async function finishStatsBatch(
+  action: 'purge' | 'orphan-clean',
+  deps: RemovalDeps,
+  batch: BatchAttachmentPlan,
+  wanted: readonly string[],
+  slots: ReadonlyMap<number, IdSlot>,
+): Promise<StatsOutcome[]> {
+  const tail = await executeAttachmentTail(deps, batch)
+  const readings = synthesizeAttachmentReadings(
+    batch,
+    tail,
+    wanted.map((id, index) => ({ id, verdict: verdictOf(slots.get(index)) })),
+  )
+  return receiptsOf(action, wanted, slots, readings)
+}
+
 /** `applyPurge` 的批驱动核：`rows` 是整批只读一次的清册快照，`scope` 持同批收缩视图（多条共用一个作用域的
  *  用例也走它——作用域的 carried/收缩语义就是在这份视图上长出来的）。执行形态四步（ADR-0070）：
  *  预裁决（`claimAll`，absent 裁决即落定、carried 挂起）→ 逐组计划 → 一次批一扫 → 波次 1 有界并发
@@ -55,11 +82,6 @@ export async function runPurgeBatch(
   /** 整批只算一次「清册里的会话 id 集」：计划 / 挂起扫描都吃它，不再逐组重建（批量面的 n² 就在这里）。 */
   const manifestIds = manifestSessionIds(rows)
   const slots = new Map<number, IdSlot>()
-  /** 槽位落定与条目 tick 的唯一闸：done 与「已处理条数」同义（含失败条），每处收口都走它。 */
-  const closeSlot = (index: number, slot: IdSlot): void => {
-    slots.set(index, slot)
-    writeProgress.advance()
-  }
   // 批首一次问全部 fresh 组的盘上后代：逐组计划不再各扫一遍语料（100 条 = 1 趟而不是 100 趟）。
   // 读失败 / 缺席退回逐组权威读（各自把失败折进自己的信封）；第二波重规划**不复用**这份读数——
   // 实况只在计划那一刻成立，补跑必须按执行后的语料重读（ADR-0070 决定 3）。
@@ -98,7 +120,7 @@ export async function runPurgeBatch(
   for (const [index, claim] of claims.entries()) {
     if (claim.verdict === 'absent') {
       // absent 的判形不依赖实况（原始快照里就认不出）：裁决即落定，照旧当场响亮报 trash-empty。
-      closeSlot(index, { kind: 'failed', error: trashEmpty(claim.id) })
+      closeSlot(slots, index, { kind: 'failed', error: trashEmpty(claim.id) })
       continue
     }
     if (claim.verdict === 'carried') continue // 挂起：第二波按实况裁决
@@ -110,7 +132,7 @@ export async function runPurgeBatch(
       })
     } catch (error) {
       // 计划是执行前的第一道闸：闸拒了也只折进这一条（活体准入 `live` 就从这里出来），下一条照常。
-      closeSlot(index, { kind: 'failed', error })
+      closeSlot(slots, index, { kind: 'failed', error })
     }
   }
   // 一次批一扫的喂食：计划里各组的被删目录 + **挂起条目的原始组行目录与盘上残离子会话目录**——载体失败时
@@ -152,9 +174,9 @@ export async function runPurgeBatch(
   const batch = await planBatchImageAttachmentRemoval(deps, scan)
   const settle = async (index: number, plan: RemovalPlan) => {
     try {
-      closeSlot(index, { kind: 'done', stats: await scope.runGroup(plan) })
+      closeSlot(slots, index, { kind: 'done', stats: await scope.runGroup(plan) })
     } catch (error) {
-      closeSlot(index, { kind: 'failed', error })
+      closeSlot(slots, index, { kind: 'failed', error })
     }
   }
   // 波次 1：fresh 条目有界并发跑；组判据是**计划会碰的目录与归档解锁的会话**——两条计划撞同一目录（共享后代）
@@ -172,16 +194,19 @@ export async function runPurgeBatch(
     if (claim.verdict !== 'carried') continue
     const again = scope.claim(claim.id)
     if (again.verdict === 'carried') {
-      closeSlot(index, { kind: 'carried' })
+      closeSlot(slots, index, { kind: 'carried' })
       continue
     }
     if (again.verdict === 'absent') {
-      closeSlot(index, { kind: 'failed', error: trashEmpty(claim.id) })
+      closeSlot(slots, index, { kind: 'failed', error: trashEmpty(claim.id) })
       continue
     }
     // 扫描期读不出这一组的盘上后代 ⇒ 补跑会删掉没进过候选面的目录：宁可留着重试，也不留孤儿附件。
     if (incompleteIds.has(claim.id)) {
-      closeSlot(index, { kind: 'failed', error: verbError('io', `批级附件扫描读不出这一组的盘上后代：${claim.id}`) })
+      closeSlot(slots, index, {
+        kind: 'failed',
+        error: verbError('io', `批级附件扫描读不出这一组的盘上后代：${claim.id}`),
+      })
       continue
     }
     try {
@@ -198,16 +223,10 @@ export async function runPurgeBatch(
       }
       await settle(index, plan)
     } catch (error) {
-      closeSlot(index, { kind: 'failed', error })
+      closeSlot(slots, index, { kind: 'failed', error })
     }
   }
-  const tail = await executeAttachmentTail(deps, batch)
-  const readings = synthesizeAttachmentReadings(
-    batch,
-    tail,
-    wanted.map((id, index) => ({ id, verdict: verdictOf(slots.get(index)) })),
-  )
-  return receiptsOf('purge', wanted, slots, readings)
+  return finishStatsBatch('purge', deps, batch, wanted, slots)
 }
 
 /**
@@ -238,11 +257,6 @@ export async function runOrphanBatch(
 ): Promise<StatsOutcome[]> {
   const byRoot = new Map(groups.map((group) => [bareSessionId(group.root.sessionId), group]))
   const slots = new Map<number, IdSlot>()
-  /** 槽位落定与条目 tick 的唯一闸（与 `runPurgeBatch` 同口径）：每处收口都走它。 */
-  const closeSlot = (index: number, slot: IdSlot): void => {
-    slots.set(index, slot)
-    writeProgress.advance()
-  }
   const prepared: Array<{
     readonly index: number
     readonly id: string
@@ -260,7 +274,7 @@ export async function runOrphanBatch(
     const bare = bareSessionId(id)
     const group = byRoot.get(bare)
     if (group === undefined) {
-      closeSlot(index, { kind: 'failed', error: verbError('not-found', `不再是可清理的无主子会话：${id}`) })
+      closeSlot(slots, index, { kind: 'failed', error: verbError('not-found', `不再是可清理的无主子会话：${id}`) })
       continue
     }
     if (seenRoots.has(bare)) {
@@ -272,7 +286,7 @@ export async function runOrphanBatch(
       prepared.push({ index, id, bare, plan: await planOrphanGroup(deps, group) })
     } catch (error) {
       // 计划闸拒了也只折进这一条（活体准入 `live` 就从这里出来），下一条照常。
-      closeSlot(index, { kind: 'failed', error })
+      closeSlot(slots, index, { kind: 'failed', error })
     }
   }
   // 一次批一扫的喂食：计划里各组的被删目录 + **同根挂起条目**的成员目录——首条的计划被闸拒掉时它的计划不存在，
@@ -298,41 +312,35 @@ export async function runOrphanBatch(
     ]),
     async (item) => {
       try {
-        closeSlot(item.index, { kind: 'done', stats: await runOrphanGroup(deps, item.plan) })
+        closeSlot(slots, item.index, { kind: 'done', stats: await runOrphanGroup(deps, item.plan) })
         succeededRoots.add(item.bare)
       } catch (error) {
-        closeSlot(item.index, { kind: 'failed', error })
+        closeSlot(slots, item.index, { kind: 'failed', error })
       }
     },
   )
   for (const item of deferred) {
     if (succeededRoots.has(item.bare)) {
-      closeSlot(item.index, { kind: 'carried' })
+      closeSlot(slots, item.index, { kind: 'carried' })
       continue
     }
     try {
       const plan = await planOrphanGroup(deps, item.group)
       const unscanned = plan.attachmentDirs.filter((dir) => !batch.presentDirs.has(dir))
       if (unscanned.length > 0) {
-        closeSlot(item.index, {
+        closeSlot(slots, item.index, {
           kind: 'failed',
           error: verbError('io', `第二波删除目录未进入批级附件扫描面：${unscanned[0]}`),
         })
         continue
       }
-      closeSlot(item.index, { kind: 'done', stats: await runOrphanGroup(deps, plan) })
+      closeSlot(slots, item.index, { kind: 'done', stats: await runOrphanGroup(deps, plan) })
       succeededRoots.add(item.bare)
     } catch (error) {
-      closeSlot(item.index, { kind: 'failed', error })
+      closeSlot(slots, item.index, { kind: 'failed', error })
     }
   }
-  const tail = await executeAttachmentTail(deps, batch)
-  const readings = synthesizeAttachmentReadings(
-    batch,
-    tail,
-    wanted.map((id, index) => ({ id, verdict: verdictOf(slots.get(index)) })),
-  )
-  return receiptsOf('orphan-clean', wanted, slots, readings)
+  return finishStatsBatch('orphan-clean', deps, batch, wanted, slots)
 }
 
 /**
