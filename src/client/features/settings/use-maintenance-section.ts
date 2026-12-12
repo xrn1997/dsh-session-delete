@@ -31,6 +31,8 @@ export interface MaintenanceSectionView<R> {
   readonly phase: MaintenancePhase | null
   /** 段自己给的忙碌（在飞即忙），不再作为 prop 传递。 */
   readonly busy: boolean
+  /** 从未出过读数、没有失败与回执、也不在飞：空态只在这时出现，判据由机器给，各段不各自再算一份。 */
+  readonly idle: boolean
   /** 手动检查（也是失败块的重试）。 */
   scan: () => Promise<void>
   /** 唯一开门：先清旧失败与旧提示再开确认框。 */
@@ -154,6 +156,7 @@ export function useMaintenanceSection<R, C>(config: MaintenanceSectionConfig<R, 
     confirm,
     phase,
     busy: phase !== null,
+    idle: report === null && failure === null && notice === null && secondaryNotice === null && phase === null,
     scan,
     openPreview,
     clean,

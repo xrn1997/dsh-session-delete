@@ -10,6 +10,7 @@ import { CONFIG_LIMITS, type SessionDeleteConfigWire } from '../../../shared/wir
 import { zhTranslate, type CopyKey, type Translate } from '../../lib/copy.js'
 import type { ConfigDeps } from '../../api/remote.js'
 import { Button } from '../../ui/Button.js'
+import { PaneHeader } from './maintenance-parts.js'
 
 type FieldKey = keyof SessionDeleteConfigWire
 /** 三个字段的顺序、文案与单位：键名与线上契约同字，顺序就是表单从上到下的顺序。 */
@@ -108,16 +109,16 @@ function ConfigCard({ config, saveConfig, t }: ConfigCardProps): ReactElement {
 
   if (phase === 'loading') {
     return (
-      <div className="sd-maint-body sd-stable-scroll">
-        <div style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>{t('config.loading')}</div>
+      <div className="sd-maint-body">
+        <div className="sd-maint-note">{t('config.loading')}</div>
       </div>
     )
   }
   if (phase === 'failed') {
     return (
-      <div className="sd-maint-body sd-stable-scroll">
+      <div className="sd-maint-body">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div role="alert" style={{ fontSize: 12, lineHeight: '17px', color: 'var(--dsw-alias-state-error-primary)' }}>
+          <div role="alert" className="sd-maint-note" style={{ color: 'var(--dsw-alias-state-error-primary)' }}>
             {t('config.loadFailed', { message: failure ?? '' })}
           </div>
           <div>
@@ -152,64 +153,51 @@ function ConfigCard({ config, saveConfig, t }: ConfigCardProps): ReactElement {
         event.preventDefault()
         submit()
       }}
-      style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0, overflow: 'hidden' }}
+      style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0 }}
     >
-      <div className="sd-maint-body sd-stable-scroll">
-        <div style={{ maxWidth: 760, width: '100%' }}>
-          {FIELDS.map(({ key, label, unit }) => {
-            const { min, max } = CONFIG_LIMITS[key]
-            const id = `${idPrefix}-${key}`
-            const bad = !parsed.ok && parsed.bad === key
-            return (
-              <div key={key} data-dsh-session-delete={`config-${key}`} className="sd-settings-row">
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-                  <label
-                    htmlFor={id}
-                    style={{ fontSize: 13.5, lineHeight: '19px', fontWeight: 500, cursor: 'pointer' }}
-                  >
-                    {t(label)}
-                  </label>
-                  {bad ? (
-                    <div
-                      role="alert"
-                      style={{ fontSize: 12, lineHeight: '17px', color: 'var(--dsw-alias-state-error-primary)' }}
-                    >
-                      {t('config.invalid', { min, max })}
-                    </div>
-                  ) : null}
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <input
-                    id={id}
-                    className="sd-config-input"
-                    type="number"
-                    inputMode="numeric"
-                    step={1}
-                    min={min}
-                    max={max}
-                    disabled={saving}
-                    value={draft?.[key] ?? ''}
-                    aria-invalid={bad || undefined}
-                    onChange={(event) => {
-                      const next = event.target.value
-                      setDraft((old) => (old === null ? old : { ...old, [key]: next }))
-                      setSaved(false)
-                      setFailure(null)
-                    }}
-                  />
-                  <span style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>{t(unit)}</span>
-                </div>
+      <div className="sd-maint-body">
+        {FIELDS.map(({ key, label, unit }) => {
+          const { min, max } = CONFIG_LIMITS[key]
+          const id = `${idPrefix}-${key}`
+          const bad = !parsed.ok && parsed.bad === key
+          return (
+            <div key={key} data-dsh-session-delete={`config-${key}`} className="sd-settings-row">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                <label htmlFor={id} className="sd-maint-subtitle" style={{ cursor: 'pointer' }}>
+                  {t(label)}
+                </label>
+                {bad ? (
+                  <div role="alert" className="sd-maint-note" style={{ color: 'var(--dsw-alias-state-error-primary)' }}>
+                    {t('config.invalid', { min, max })}
+                  </div>
+                ) : null}
               </div>
-            )
-          })}
-        </div>
+              <input
+                id={id}
+                className="sd-config-input"
+                type="number"
+                inputMode="numeric"
+                step={1}
+                min={min}
+                max={max}
+                disabled={saving}
+                value={draft?.[key] ?? ''}
+                aria-invalid={bad || undefined}
+                onChange={(event) => {
+                  const next = event.target.value
+                  setDraft((old) => (old === null ? old : { ...old, [key]: next }))
+                  setSaved(false)
+                  setFailure(null)
+                }}
+              />
+              <span className="sd-settings-unit">{t(unit)}</span>
+            </div>
+          )
+        })}
       </div>
 
       <div className="sd-maint-actionbar">
-        <span
-          role="status"
-          style={{ flex: '1 1 auto', minWidth: 0, fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}
-        >
+        <span role="status" className="sd-maint-note" style={{ flex: '1 1 auto', minWidth: 0 }}>
           {status}
         </span>
         <Button variant="primary" size="sm" type="submit" disabled={!parsed.ok || !dirty || saving}>
@@ -233,13 +221,10 @@ export function ConfigPane({ deps, t = zhTranslate }: ConfigSettingsProps): Reac
   if (config === undefined || saveConfig === undefined) return null
   return (
     <section data-dsh-session-delete="config-card" className="sd-maint-pane">
-      <div className="sd-maint-head">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 auto', minWidth: 0 }}>
-          <div style={{ fontSize: 15, fontWeight: 600, lineHeight: '21px' }}>{t('config.title')}</div>
-          <div style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>{t('config.hint')}</div>
-        </div>
+      <div className="sd-maint-scroll">
+        <PaneHeader title={t('config.title')} hint={t('config.hint')} />
+        <ConfigCard config={config} saveConfig={saveConfig} t={t} />
       </div>
-      <ConfigCard config={config} saveConfig={saveConfig} t={t} />
     </section>
   )
 }

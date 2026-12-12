@@ -140,6 +140,7 @@
   "maintenance.checkFailed": "检查失败",
   "maintenance.notScanned": "尚未检查",
   "maintenance.none": "没有发现",
+  "maintenance.notScannedHint": "点右上角的「检查」开始。",
   "maintenance.orphans.count": "{count} 个",
   "maintenance.attachments.count": "{count} 个",
   "maintenance.attachments.scanFailed": "检查失败：{message}",

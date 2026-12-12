@@ -140,6 +140,7 @@
   "maintenance.checkFailed": "Check failed",
   "maintenance.notScanned": "Not checked yet",
   "maintenance.none": "Nothing found",
+  "maintenance.notScannedHint": "Use Check at the top right to start.",
   "maintenance.orphans.count": "{count} item(s)",
   "maintenance.attachments.count": "{count} item(s)",
   "maintenance.attachments.scanFailed": "Check failed: {message}",

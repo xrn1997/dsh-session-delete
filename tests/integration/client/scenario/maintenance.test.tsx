@@ -235,6 +235,27 @@ describe('面板维护与设置 · 用户场景', () => {
     expect(await within(pane).findByText('已补暖 5 条')).toBeInTheDocument()
   })
 
+  it('维护段空态：未检查时只提示怎么开始，查出结果后空态收起、清理动作落在底部操作条', async () => {
+    const deps = makeDeps({
+      scanProjectionCacheOrphans: vi.fn(async () => remoteOk({ count: 2 })),
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('投影缓存')
+
+    const pane = slotElement('maintenance-projection')
+    expect(within(pane).getByText('点右上角的「检查」开始。')).toBeInTheDocument()
+    expect(document.querySelector('[data-dsh-session-delete="maintenance-actionbar"]')).toBeNull()
+
+    fireEvent.click(within(pane).getByRole('button', { name: '检查' }))
+    expect(await within(pane).findByText('发现 2 条没有对应会话的投影缓存记录')).toBeInTheDocument()
+    expect(within(pane).queryByText('点右上角的「检查」开始。')).toBeNull()
+
+    // 清理动作从横幅移到常驻底部操作条：查出结果后唯一入口在这里。
+    const actionbar = slotElement('maintenance-actionbar')
+    expect(within(actionbar).getByRole('button', { name: '清理这些记录' })).toBeInTheDocument()
+  })
+
   it('激活探测到宿主没有补暖面 ⇒ 补暖区整块隐藏，投影缓存检查照常', async () => {
     getDefaultClientScene().capabilities.setWarm(false)
     const deps = makeDeps({

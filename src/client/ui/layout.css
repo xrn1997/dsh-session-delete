@@ -586,10 +586,22 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
  * 「维护」档的两栏平铺工作区（参考 dsh-novel 设置页：左导航 + 满高右区 + 底端操作条）：
  * 全部预览（按条件匹配清单 / 孤儿会话分组 / 孤儿附件缩略图）直接内联铺在右侧滚动区里，
  * 不再塞进小弹窗；外框用发丝线切分、底色落回宿主页面。
+ *
+ * 两栏网格住内层 `.sd-maint-frame`：容器查询只匹配容器的**后代**，外壳自己换不了栏。
+ * 右区整块是一个滚动容器、头与操作条 sticky 钉住：三段同处一个滚动容器才共用同一条右边缘；
+ * 拆成「头 / 滚动正文 / 操作条」三个兄弟时，正文要留滚动条槽而另两段不留，右侧会差出一条滚动条宽。
  */
 .sd-maint-shell {
   container-type: inline-size;
   flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.sd-maint-frame {
+  flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   display: grid;
   grid-template-columns: 216px minmax(0, 1fr);
@@ -685,42 +697,214 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
 }
 
 .sd-maint-pane {
-  display: flex;
-  flex-direction: column;
+  /* 正文列的量宽：头、正文与操作条共用同一个数。三段的右内边距按它倒算（`max(20px, 100% - 量宽 - 20px)`），
+   * 内容右缘因此落在同一条线上，又不必给每段再套一层限宽容器；发丝线与 sticky 底色仍铺满整栏。
+   * 量宽随栏宽长到 1280 封顶（下限仍是 720），宽屏最大化时清单与缩略图廊吃满右缘空位；
+   * 成段文字不跟量宽走，另按 `--maint-prose` 限宽保住行长。 */
+  --maint-measure: clamp(720px, calc(100% - 40px), 1280px);
+  --maint-prose: 720px;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+/* 头与操作条的 sticky 包含块：必须是一层撑满内容高的内层。直接挂在滚动容器上时，包含块是容器的内容盒
+ * （高度等于视口高），`bottom: 0` 的操作条会被夹在首屏内容里、跟着内容滚走，钉不住底。 */
+.sd-maint-scroll {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  min-width: 0;
 }
 
 .sd-maint-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   flex: none;
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 14px 0 12px 20px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  padding: 14px max(20px, calc(100% - var(--maint-measure) - 20px)) 12px 20px;
+  background: var(--dsw-alias-bg-base);
+}
+
+.sd-maint-headtext {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .sd-maint-body {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 14px 4px 16px 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  padding: 14px max(20px, calc(100% - var(--maint-measure) - 20px)) 16px 20px;
 }
 
 .sd-maint-actionbar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   flex: none;
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 10px 0 4px 20px;
+  padding: 10px max(20px, calc(100% - var(--maint-measure) - 20px)) 10px 20px;
+  background: var(--dsw-alias-bg-base);
+}
+
+/* 头与操作条的分隔线跟着内容列走：通栏的线会伸进右侧留白，和正文里那些止于列宽的线对不上。 */
+.sd-maint-head::after,
+.sd-maint-actionbar::before {
+  content: "";
+  position: absolute;
+  left: 20px;
+  right: max(20px, calc(100% - var(--maint-measure) - 20px));
+  height: 0.5px;
+  background: var(--dsw-alias-border-l2);
+  pointer-events: none;
+}
+
+.sd-maint-head::after {
+  bottom: 0;
+}
+
+.sd-maint-actionbar::before {
+  top: 0;
+}
+
+/* 操作条汇总：吃满剩余宽度、次要色、数字等宽（原先是各段各抄一份的内联样式）。 */
+.sd-maint-actionbar-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* 维护段字阶：字号、行高与次要色收在这里，各段不再逐处手写内联字面量。 */
+.sd-maint-title {
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+}
+
+.sd-maint-subtitle {
+  font-size: 13.5px;
+  line-height: 19px;
+  font-weight: 500;
+}
+
+.sd-maint-lead {
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.sd-maint-row-title {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.sd-maint-row-text {
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.sd-maint-field-label {
+  font-size: 12.5px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.sd-maint-label {
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 500;
+  color: var(--sd-label-tertiary);
+}
+
+.sd-maint-prose {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.sd-maint-note {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--sd-label-tertiary);
+}
+
+.sd-maint-meta {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sd-label-tertiary);
+}
+
+.sd-maint-row-meta {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--sd-label-tertiary);
+}
+
+/* 成段文字不随量宽走：栏再宽，正文、说明与注释的行长也停在 `--maint-prose`。
+ * 只管块级段落；操作条与失败卡里靠 `span.sd-maint-note` 的 flex 撑开剩余宽度、把按钮顶到内容右缘，
+ * 给它们封宽按钮就停在半途。 */
+.sd-maint-prose,
+p.sd-maint-note,
+div.sd-maint-note,
+.sd-maint-meta {
+  max-width: var(--maint-prose);
+}
+
+/* 状态读数与动作同处一组、彼此居中：它们是同一侧的一对，各自去贴标题首行会错开半行。 */
+.sd-maint-headside {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sd-maint-status {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--sd-label-tertiary);
+  white-space: nowrap;
+}
+
+/* 补暖这类次级段：前面有内容才画分隔线——紧贴头部那条线时会出现双线。 */
+.sd-maint-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
   border-top: 0.5px solid var(--dsw-alias-border-l2);
-  background: transparent;
+  padding-top: 14px;
+}
+
+.sd-maint-body > .sd-maint-sub:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+/* 还没检查的空态：正文区不留白，说清「怎么开始」。 */
+.sd-maint-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 40px 0;
+  text-align: center;
+  color: var(--sd-label-tertiary);
 }
 
 .sd-maint-filter-grid {
@@ -742,17 +926,26 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   background: var(--sd-interactive-bg-hover);
 }
 
+/* 可调项一行：标签 / 输入 / 单位三列。各行是独立网格，单位列给下限三行的输入框才对得齐
+ * （单位词长短不一，「条」与「字节」会让右列各算各的宽）。 */
 .sd-settings-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 12px 24px;
+  gap: 12px 8px;
   padding: 14px 0;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
 }
 
+.sd-settings-unit {
+  min-width: 3.5em;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--sd-label-tertiary);
+}
+
 @container (max-width: 760px) {
-  .sd-maint-shell {
+  .sd-maint-frame {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
@@ -783,11 +976,16 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   .sd-maint-head,
   .sd-maint-body,
   .sd-maint-actionbar {
-    padding-left: 0;
+    padding-inline: 0;
   }
 
-  .sd-maint-filter-grid,
-  .sd-settings-row {
+  .sd-maint-head::after,
+  .sd-maint-actionbar::before {
+    left: 0;
+    right: 0;
+  }
+
+  .sd-maint-filter-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

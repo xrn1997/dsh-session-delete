@@ -21,7 +21,14 @@ import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
 import { projectLabel } from '../../ui/trash-view.js'
 import { ConfigPane } from './config-settings.js'
 import { FilterMovePane } from './filter-move.js'
-import { MaintenanceActionBar, MaintenanceBanner, MaintenanceFailure } from './maintenance-parts.js'
+import {
+  MaintenanceActionBar,
+  MaintenanceBanner,
+  MaintenanceEmpty,
+  MaintenanceFailure,
+  MaintenancePane,
+  PaneHeader,
+} from './maintenance-parts.js'
 import { OrphanConfirm } from './orphan-confirm.js'
 import type { MaintenanceDeps, MaintenancePaneId, MaintenancePanelState } from './use-maintenance.js'
 import type { MaintenancePhase, MaintenanceSectionView } from './use-maintenance-section.js'
@@ -47,48 +54,41 @@ function statusText(input: {
   return input.t(input.countKey, { count: input.count })
 }
 
-/** 孤儿三段共用的右区头：标题 + 说明 + 状态 + 检查按钮。 */
-function PaneHeader({
+/** 孤儿三段共用的头部装配：状态读数与「检查」按钮都由段自己的状态机给。 */
+function ScanHeader({
   title,
   hint,
   count,
   countKey,
   section,
-  onScan,
   t,
 }: {
   title: string
   hint: string
   count: number | null
   countKey: MaintenanceCountKey
-  section: Pick<MaintenanceSectionView<unknown>, 'busy' | 'phase' | 'failure'>
-  onScan: () => void
+  section: Pick<MaintenanceSectionView<unknown>, 'busy' | 'phase' | 'failure' | 'scan'>
   t: Translate
 }): ReactElement {
-  const status = statusText({ phase: section.phase, failure: section.failure, count, countKey, t })
   return (
-    <div className="sd-maint-head">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 auto', minWidth: 0 }}>
-        <div style={{ fontSize: 15, lineHeight: '21px', fontWeight: 600 }}>{title}</div>
-        <div style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>{hint}</div>
-      </div>
-      <span
-        data-dsh-session-delete="maintenance-status"
-        style={{
-          flex: 'none',
-          paddingTop: 4,
-          fontSize: 12,
-          lineHeight: '17px',
-          color: 'var(--sd-label-tertiary)',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {status}
-      </span>
-      <Button variant="outline" size="sm" style={{ flex: 'none' }} disabled={section.busy} onClick={onScan}>
-        {t('maintenance.scan')}
-      </Button>
-    </div>
+    <PaneHeader
+      title={title}
+      hint={hint}
+      status={statusText({ phase: section.phase, failure: section.failure, count, countKey, t })}
+      action={
+        <Button
+          variant="outline"
+          size="sm"
+          style={{ flex: 'none' }}
+          disabled={section.busy}
+          onClick={() => {
+            void section.scan()
+          }}
+        >
+          {t('maintenance.scan')}
+        </Button>
+      }
+    />
   )
 }
 
@@ -101,111 +101,115 @@ function OrphansPane({
   deps: OneShotDeps
   t: Translate
 }): ReactElement {
-  const { report, failure, notice, secondaryNotice, confirm, busy } = section
+  const { report, failure, notice, secondaryNotice, idle, confirm, busy } = section
   const hasMatches = !busy && report !== null && report.totalSessions > 0
   return (
-    <section data-dsh-session-delete="maintenance-orphans" className="sd-maint-pane">
-      <PaneHeader
-        title={t('maintenance.orphans.title')}
-        hint={t('maintenance.orphans.hint')}
-        count={report?.totalSessions ?? null}
-        countKey="maintenance.orphans.count"
-        section={section}
-        onScan={() => {
-          void section.scan()
-        }}
-        t={t}
-      />
-
-      <div className="sd-maint-body sd-stable-scroll">
-        {failure === null ? null : (
-          <MaintenanceFailure
-            slot="orphan-failure"
-            message={failure}
+    <MaintenancePane
+      slot="maintenance-orphans"
+      header={
+        <ScanHeader
+          title={t('maintenance.orphans.title')}
+          hint={t('maintenance.orphans.hint')}
+          count={report?.totalSessions ?? null}
+          countKey="maintenance.orphans.count"
+          section={section}
+          t={t}
+        />
+      }
+      action={
+        hasMatches ? (
+          <MaintenanceActionBar
+            summary={`${t('maintenance.orphans.count', { count: report.totalSessions })} · ${fileSizeText(report.totalBytes)}`}
+            label={t('trash.orphans.clean')}
             busy={busy}
-            t={t}
-            onRetry={() => {
-              void section.scan()
+            danger
+            onClick={() => {
+              section.openPreview()
             }}
           />
-        )}
-
-        <Notice slot="orphan-notice" message={notice} tone="muted" />
-
-        <Notice message={secondaryNotice} />
-
-        {hasMatches ? (
-          <>
-            <MaintenanceBanner slot="orphan-banner">
-              <div style={{ fontSize: 13, lineHeight: '19px', ...TABULAR_NUMS }}>
-                {t('trash.orphans.banner', { count: report.totalSessions })}
-              </div>
-              <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
-                {t('trash.orphans.meta', {
-                  size: fileSizeText(report.totalBytes),
-                  parents: report.missingParents,
-                })}
-              </div>
-            </MaintenanceBanner>
-
-            {report.groups.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div style={{ fontSize: 12, lineHeight: '17px', fontWeight: 500, color: 'var(--sd-label-tertiary)' }}>
-                  {t('maintenance.filter.groupsHeading')}
-                </div>
-                <div style={{ borderTop: '0.5px solid var(--dsw-alias-border-l2)' }}>
-                  {report.groups.map((group) => {
-                    const text = t('trash.orphans.group', {
-                      project: projectLabel(group.projectDir, t),
-                      count: group.sessions,
-                      size: fileSizeText(group.bytes),
-                    })
-                    return (
-                      <div
-                        key={group.projectDir}
-                        data-dsh-session-delete="orphan-group-row"
-                        title={text}
-                        className="sd-maint-preview-row"
-                        style={{ fontSize: 12.5, lineHeight: '18px' }}
-                      >
-                        <span style={{ ...ELLIPSIS, minWidth: 0, flex: '1 1 auto' }}>{text}</span>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            ) : null}
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, lineHeight: '17px' }}>
-              <p style={{ margin: 0, color: 'var(--dsw-alias-label-secondary)' }}>{t('trash.orphans.body')}</p>
-              <p style={{ margin: 0, color: 'var(--sd-label-tertiary)' }}>{t('trash.orphans.cacheNote')}</p>
-            </div>
-          </>
-        ) : null}
-      </div>
-
-      {hasMatches ? (
-        <MaintenanceActionBar
-          summary={`${t('trash.orphans.banner', { count: report.totalSessions })} · ${fileSizeText(report.totalBytes)}`}
-          label={t('trash.orphans.clean')}
-          busy={busy}
-          onClick={() => {
-            section.openPreview()
-          }}
-        />
-      ) : null}
-
-      {confirm && report !== null ? (
-        <OrphanConfirm
-          deps={deps}
-          report={report}
+        ) : undefined
+      }
+      confirm={
+        confirm && report !== null ? (
+          <OrphanConfirm
+            deps={deps}
+            report={report}
+            busy={busy}
+            t={t}
+            onCancel={() => section.cancel()}
+            onConfirm={() => void section.clean()}
+          />
+        ) : undefined
+      }
+    >
+      {failure === null ? null : (
+        <MaintenanceFailure
+          slot="orphan-failure"
+          message={failure}
           busy={busy}
           t={t}
-          onCancel={() => section.cancel()}
-          onConfirm={() => void section.clean()}
+          onRetry={() => {
+            void section.scan()
+          }}
         />
+      )}
+
+      <Notice slot="orphan-notice" message={notice} tone="muted" />
+
+      <Notice message={secondaryNotice} />
+
+      {idle ? <MaintenanceEmpty message={t('maintenance.notScannedHint')} /> : null}
+
+      {hasMatches ? (
+        <>
+          <MaintenanceBanner slot="orphan-banner">
+            <div className="sd-maint-lead" style={TABULAR_NUMS}>
+              {t('trash.orphans.banner', { count: report.totalSessions })}
+            </div>
+            <div className="sd-maint-meta">
+              {t('trash.orphans.meta', {
+                size: fileSizeText(report.totalBytes),
+                parents: report.missingParents,
+              })}
+            </div>
+          </MaintenanceBanner>
+
+          {report.groups.length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="sd-maint-label">{t('maintenance.filter.groupsHeading')}</div>
+              <div style={{ borderTop: '0.5px solid var(--dsw-alias-border-l2)' }}>
+                {report.groups.map((group) => {
+                  const text = t('trash.orphans.group', {
+                    project: projectLabel(group.projectDir, t),
+                    count: group.sessions,
+                    size: fileSizeText(group.bytes),
+                  })
+                  return (
+                    <div
+                      key={group.projectDir}
+                      data-dsh-session-delete="orphan-group-row"
+                      title={text}
+                      className="sd-maint-preview-row sd-maint-row-text"
+                    >
+                      <span style={{ ...ELLIPSIS, minWidth: 0, flex: '1 1 auto' }}>{text}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <p className="sd-maint-prose" style={{ margin: 0 }}>
+              {t('trash.orphans.body')}
+            </p>
+            <p className="sd-maint-note" style={{ margin: 0 }}>
+              {t('trash.orphans.cacheNote')}
+            </p>
+          </div>
+        </>
       ) : null}
-    </section>
+    </MaintenancePane>
   )
 }
 
@@ -216,7 +220,7 @@ function AttachmentsPane({
   section: MaintenanceSectionView<AttachmentOrphanReportWire>
   t: Translate
 }): ReactElement {
-  const { report, failure, notice, confirm, busy } = section
+  const { report, failure, notice, idle, confirm, busy } = section
   const hasMatches = !busy && report !== null && report.count > 0
   const attachments =
     report === null
@@ -228,122 +232,111 @@ function AttachmentsPane({
         }))
 
   return (
-    <section data-dsh-session-delete="maintenance-attachments" className="sd-maint-pane">
-      <PaneHeader
-        title={t('maintenance.attachments.title')}
-        hint={t('maintenance.attachments.hint')}
-        count={report?.count ?? null}
-        countKey="maintenance.attachments.count"
-        section={section}
-        onScan={() => {
-          void section.scan()
-        }}
-        t={t}
-      />
-
-      <div className="sd-maint-body sd-stable-scroll">
-        {failure === null ? null : (
-          <MaintenanceFailure
-            slot="attachment-failure"
-            message={failure}
+    <MaintenancePane
+      slot="maintenance-attachments"
+      header={
+        <ScanHeader
+          title={t('maintenance.attachments.title')}
+          hint={t('maintenance.attachments.hint')}
+          count={report?.count ?? null}
+          countKey="maintenance.attachments.count"
+          section={section}
+          t={t}
+        />
+      }
+      action={
+        hasMatches ? (
+          <MaintenanceActionBar
+            summary={`${t('maintenance.attachments.count', { count: report.count })} · ${fileSizeText(report.totalBytes)}`}
+            label={t('maintenance.attachments.clean')}
             busy={busy}
-            t={t}
-            onRetry={() => {
-              void section.scan()
+            danger
+            onClick={() => {
+              section.openPreview()
             }}
           />
-        )}
-
-        <Notice message={notice} />
-
-        {hasMatches ? (
-          <>
-            <MaintenanceBanner slot="attachment-banner">
-              <div style={{ fontSize: 13, lineHeight: '19px', ...TABULAR_NUMS }}>
-                {t('maintenance.attachments.count', { count: report.count })}
-                {' · '}
-                {fileSizeText(report.totalBytes)}
-              </div>
-              <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
-                {t('maintenance.attachments.previewHint')}
-              </div>
-            </MaintenanceBanner>
-
-            {attachments.length > 0 ? <AttachmentStrip attachments={attachments} t={t} align="start" /> : null}
-
+        ) : undefined
+      }
+      confirm={
+        confirm && report !== null ? (
+          <ConfirmDialog
+            title={t('maintenance.attachments.confirm', { count: report.count })}
+            closeLabel={t('common.close')}
+            cancelLabel={t('common.cancel')}
+            confirmLabel={t('maintenance.attachments.clean')}
+            busy={busy}
+            busyLabel={t('progress.working')}
+            onCancel={() => section.cancel()}
+            onConfirm={() => void section.clean()}
+            danger
+          >
+            <p>{t('maintenance.attachments.body')}</p>
             {report.items.length < report.count ? (
-              <p style={{ margin: 0, fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>
+              <p className="sd-maint-note">
                 {t('maintenance.attachments.previewTruncated', {
                   shown: report.items.length,
                   total: report.count,
                 })}
               </p>
             ) : null}
-
-            <p style={{ margin: 0, fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>
-              {t('maintenance.attachments.body')}
-            </p>
-          </>
-        ) : null}
-      </div>
-
-      {hasMatches ? (
-        <MaintenanceActionBar
-          summary={`${t('maintenance.attachments.count', { count: report.count })} · ${fileSizeText(report.totalBytes)}`}
-          label={t('maintenance.attachments.clean')}
+          </ConfirmDialog>
+        ) : undefined
+      }
+    >
+      {failure === null ? null : (
+        <MaintenanceFailure
+          slot="attachment-failure"
+          message={failure}
           busy={busy}
-          onClick={() => {
-            section.openPreview()
+          t={t}
+          onRetry={() => {
+            void section.scan()
           }}
         />
-      ) : null}
+      )}
 
-      {confirm && report !== null ? (
-        <ConfirmDialog
-          title={t('maintenance.attachments.confirm', { count: report.count })}
-          closeLabel={t('common.close')}
-          cancelLabel={t('common.cancel')}
-          confirmLabel={t('maintenance.attachments.clean')}
-          busy={busy}
-          busyLabel={t('progress.working')}
-          onCancel={() => section.cancel()}
-          onConfirm={() => void section.clean()}
-          danger
-        >
-          <p>{t('maintenance.attachments.body')}</p>
+      <Notice message={notice} />
+
+      {idle ? <MaintenanceEmpty message={t('maintenance.notScannedHint')} /> : null}
+
+      {hasMatches ? (
+        <>
+          <MaintenanceBanner slot="attachment-banner">
+            <div className="sd-maint-lead" style={TABULAR_NUMS}>
+              {t('maintenance.attachments.count', { count: report.count })}
+              {' · '}
+              {fileSizeText(report.totalBytes)}
+            </div>
+            <div className="sd-maint-meta">{t('maintenance.attachments.previewHint')}</div>
+          </MaintenanceBanner>
+
+          {attachments.length > 0 ? <AttachmentStrip attachments={attachments} t={t} align="start" /> : null}
+
           {report.items.length < report.count ? (
-            <p style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>
+            <p className="sd-maint-note" style={{ margin: 0 }}>
               {t('maintenance.attachments.previewTruncated', {
                 shown: report.items.length,
                 total: report.count,
               })}
             </p>
           ) : null}
-        </ConfirmDialog>
+
+          <p className="sd-maint-note" style={{ margin: 0 }}>
+            {t('maintenance.attachments.body')}
+          </p>
+        </>
       ) : null}
-    </section>
+    </MaintenancePane>
   )
 }
 
 function ProjectionWarmSection({ warm, t }: { warm: ProjectionWarmView; t: Translate }): ReactElement {
   return (
-    <section
-      data-dsh-session-delete="maintenance-warm"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-        minWidth: 0,
-        borderTop: '0.5px solid var(--dsw-alias-border-l2)',
-        paddingTop: 14,
-      }}
-    >
+    <section data-dsh-session-delete="maintenance-warm" className="sd-maint-sub">
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 auto', minWidth: 0 }}>
-          <div style={{ fontSize: 13.5, lineHeight: '19px', fontWeight: 500 }}>{t('maintenance.warm.title')}</div>
-          <div style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>
-            {t('maintenance.warm.hint')}
-          </div>
+        <div className="sd-maint-headtext">
+          <div className="sd-maint-subtitle">{t('maintenance.warm.title')}</div>
+          <div className="sd-maint-note">{t('maintenance.warm.hint')}</div>
         </div>
         <Button
           variant="outline"
@@ -369,15 +362,13 @@ function ProjectionWarmSection({ warm, t }: { warm: ProjectionWarmView; t: Trans
         />
       )}
       {warm.result === null ? null : (
-        <div data-dsh-session-delete="maintenance-warm-result" style={{ fontSize: 13, lineHeight: '19px' }}>
+        <div data-dsh-session-delete="maintenance-warm-result" className="sd-maint-lead">
           {t('maintenance.warm.result', { filled: warm.result.filled })}
           {warm.result.failed > 0 ? ` · ${t('maintenance.warm.failed', { failed: warm.result.failed })}` : ''}
         </div>
       )}
       {warm.notice === null ? null : <Notice message={warm.notice} />}
-      <div style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>
-        {t('maintenance.warm.note')}
-      </div>
+      <div className="sd-maint-note">{t('maintenance.warm.note')}</div>
     </section>
   )
 }
@@ -391,82 +382,79 @@ function ProjectionPane({
   warm: ProjectionWarmView
   t: Translate
 }): ReactElement {
-  const { report, failure, notice, confirm, busy } = section
+  const { report, failure, notice, idle, confirm, busy } = section
   const hasMatches = !busy && report !== null && report.count > 0
 
   return (
-    <section data-dsh-session-delete="maintenance-projection" className="sd-maint-pane">
-      <PaneHeader
-        title={t('maintenance.projection.title')}
-        hint={t('maintenance.projection.hint')}
-        count={report?.count ?? null}
-        countKey="maintenance.projection.count"
-        section={section}
-        onScan={() => {
-          void section.scan()
-        }}
-        t={t}
-      />
-
-      <div className="sd-maint-body sd-stable-scroll">
-        {failure === null ? null : (
-          <MaintenanceFailure
-            slot="projection-failure"
-            message={failure}
+    <MaintenancePane
+      slot="maintenance-projection"
+      header={
+        <ScanHeader
+          title={t('maintenance.projection.title')}
+          hint={t('maintenance.projection.hint')}
+          count={report?.count ?? null}
+          countKey="maintenance.projection.count"
+          section={section}
+          t={t}
+        />
+      }
+      action={
+        hasMatches ? (
+          <MaintenanceActionBar
+            summary={t('maintenance.projection.count', { count: report.count })}
+            label={t('maintenance.projection.clean')}
             busy={busy}
-            t={t}
-            onRetry={() => {
-              void section.scan()
+            danger
+            onClick={() => {
+              section.openPreview()
             }}
           />
-        )}
-
-        <Notice message={notice} tone="success" />
-
-        {hasMatches ? (
-          <MaintenanceBanner
-            slot="projection-banner"
-            action={
-              <Button
-                variant="outline"
-                size="sm"
-                style={{ flex: 'none' }}
-                disabled={busy}
-                onClick={() => {
-                  section.openPreview()
-                }}
-              >
-                {t('maintenance.projection.clean')}
-              </Button>
-            }
+        ) : undefined
+      }
+      confirm={
+        confirm && report !== null ? (
+          <ConfirmDialog
+            title={t('maintenance.projection.confirm', { count: report.count })}
+            closeLabel={t('common.close')}
+            cancelLabel={t('common.cancel')}
+            confirmLabel={t('maintenance.projection.clean')}
+            busy={busy}
+            busyLabel={t('progress.working')}
+            onCancel={() => section.cancel()}
+            onConfirm={() => void section.clean()}
           >
-            <div style={{ fontSize: 13, lineHeight: '19px', ...TABULAR_NUMS }}>
-              {t('maintenance.projection.found', { count: report.count })}
-            </div>
-            <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
-              {t('maintenance.projection.body')}
-            </div>
-          </MaintenanceBanner>
-        ) : null}
-
-        {warm.supported === false ? null : <ProjectionWarmSection warm={warm} t={t} />}
-      </div>
-
-      {confirm && report !== null ? (
-        <ConfirmDialog
-          title={t('maintenance.projection.confirm', { count: report.count })}
-          closeLabel={t('common.close')}
-          cancelLabel={t('common.cancel')}
-          confirmLabel={t('maintenance.projection.clean')}
+            <p>{t('maintenance.projection.body')}</p>
+          </ConfirmDialog>
+        ) : undefined
+      }
+    >
+      {failure === null ? null : (
+        <MaintenanceFailure
+          slot="projection-failure"
+          message={failure}
           busy={busy}
-          busyLabel={t('progress.working')}
-          onCancel={() => section.cancel()}
-          onConfirm={() => void section.clean()}
-        >
-          <p>{t('maintenance.projection.body')}</p>
-        </ConfirmDialog>
+          t={t}
+          onRetry={() => {
+            void section.scan()
+          }}
+        />
+      )}
+
+      <Notice message={notice} tone="success" />
+
+      {idle ? <MaintenanceEmpty message={t('maintenance.notScannedHint')} /> : null}
+
+      {hasMatches ? (
+        <MaintenanceBanner slot="projection-banner">
+          <div className="sd-maint-lead" style={TABULAR_NUMS}>
+            {t('maintenance.projection.found', { count: report.count })}
+          </div>
+          <div className="sd-maint-meta">{t('maintenance.projection.body')}</div>
+        </MaintenanceBanner>
       ) : null}
-    </section>
+
+      {warm.supported === false ? null : <ProjectionWarmSection warm={warm} t={t} />}
+    </MaintenancePane>
   )
 }
 
@@ -535,32 +523,35 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
 
   return (
     <div data-dsh-session-delete="maintenance-view" className="sd-maint-shell">
-      <nav className="sd-maint-nav" aria-label={t('maintenance.nav.label')}>
-        {navItems.map((item) => {
-          const current = item.id === active?.id
-          return (
-            <button
-              key={item.id}
-              type="button"
-              data-dsh-session-delete={`maintenance-nav-${item.id}`}
-              className={item.sepBefore === true ? 'sd-maint-navitem has-group-sep' : 'sd-maint-navitem'}
-              aria-current={current ? 'true' : undefined}
-              onClick={() => {
-                state.setActivePane(item.id)
-              }}
-            >
-              <span style={ELLIPSIS}>{item.label}</span>
-              {item.count !== null || item.hasError ? (
-                <span className="sd-maint-navmeta">
-                  {item.hasError ? <span className="sd-maint-navdot" aria-hidden="true" /> : null}
-                  {item.count === null ? null : <span className="sd-maint-navcount">{item.count}</span>}
-                </span>
-              ) : null}
-            </button>
-          )
-        })}
-      </nav>
-      {active?.pane ?? null}
+      {/* 网格住这一层：容器查询匹配不到容器自身，窄档换栏只能落在外壳的内层。 */}
+      <div className="sd-maint-frame">
+        <nav className="sd-maint-nav" aria-label={t('maintenance.nav.label')}>
+          {navItems.map((item) => {
+            const current = item.id === active?.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-dsh-session-delete={`maintenance-nav-${item.id}`}
+                className={item.sepBefore === true ? 'sd-maint-navitem has-group-sep' : 'sd-maint-navitem'}
+                aria-current={current ? 'true' : undefined}
+                onClick={() => {
+                  state.setActivePane(item.id)
+                }}
+              >
+                <span style={ELLIPSIS}>{item.label}</span>
+                {item.count !== null || item.hasError ? (
+                  <span className="sd-maint-navmeta">
+                    {item.hasError ? <span className="sd-maint-navdot" aria-hidden="true" /> : null}
+                    {item.count === null ? null : <span className="sd-maint-navcount">{item.count}</span>}
+                  </span>
+                ) : null}
+              </button>
+            )
+          })}
+        </nav>
+        {active?.pane ?? null}
+      </div>
     </div>
   )
 }
