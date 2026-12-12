@@ -3,7 +3,7 @@
  * 组件：`undo-toast.tsx` 只做组件，写入座位与取数编排只依赖本 module。实例由 `ClientScene` 聚合。
  */
 import { getDefaultClientScene, useClientScene } from '../scene.js'
-import { createStore } from '../core/value-store.js'
+import { createStore } from './value-store.js'
 
 /** 批量移入回收站部分失败时的摘要：随撤销横幅同屏展示。 */
 export interface UndoPartialFailure {
@@ -168,7 +168,7 @@ export function clearUndoFailure(): void {
   getDefaultClientScene().undo.clearFailure()
 }
 
-/** 提示停留时长。**6 秒** 定死在本行（比 Toast 默认的 3 秒长）——`docs/ui-spec.md` §2 ③ 只指到这里，不抄这个数。 */
+/** 提示停留时长。**6 秒** 定死在本行（比 Toast 默认的 3 秒长）——别处只引用本行，不抄这个数。 */
 export const UNDO_HOLD_MS = 6000
 
 export function ownsNotice(current: UndoNotice): boolean {

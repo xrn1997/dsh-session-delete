@@ -1,1 +1,1 @@
-![Trash panel illustration: session rows grouped by project in the left column (restore and delete-forever buttons at each row's right), session info, the "Work steps" bar and a conversation preview in the right column, and the page's only solid red "Empty trash…" button in the footer](preview.svg)
+![Text-free illustration of the Trash panel: three tabs for Trash, Archive, and Maintenance above a grouped session list on the left, and session details, work steps, and a conversation preview on the right, with a red empty-trash button in the footer](preview.svg)

@@ -9,7 +9,7 @@
  * 行失败原文等）。也**不提供重试按钮**：一条贡献崩了通常是这一代宿主契约变了，原样重渲染只会再崩
  * 一次；刷新页面 / HMR 换代才是恢复路径。文案由注册处按 `t` 给（见 `copy.ts`）。
  *
- * 场景实例**不**在这里进子树：包装件住 `src/client/host/guard.tsx`，边界保持通用（`ui/` 是库，不 import 上层）。
+ * 场景实例**不**在这里进子树：包装件住 `src/client/features/host/guard.tsx`，边界保持通用（`ui/` 是库，不 import 上层）。
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 

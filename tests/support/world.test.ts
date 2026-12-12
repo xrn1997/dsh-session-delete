@@ -1,18 +1,27 @@
 import zlib from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { normalizeParentIds } from '../../src/ports/host-port.js'
-import { makeEntryId } from '../../src/trash/entry.js'
+import { normalizeParentIds } from '../../src/server/adapters/ports/host-port.js'
+import { makeEntryId } from '../../src/server/services/trash/entry.js'
 import { createFakeHost } from './fake-deps.js'
 import { createLogWorld, expectSteps, failureOf, holdCalls, trashEntry } from './world.js'
 
 describe('条目记录', () => {
   it('缺省就是一条最安静的条目；over 逐格覆盖', () => {
     expect(trashEntry('e1')).toEqual({
-      id: 'e1', sessionId: 'e1', projectDir: '--p--', workspaceId: 'ws-1',
-      wasArchived: false, deletedAt: 1, title: '', sizeBytes: 0,
+      id: 'e1',
+      sessionId: 'e1',
+      projectDir: '--p--',
+      workspaceId: 'ws-1',
+      wasArchived: false,
+      deletedAt: 1,
+      title: '',
+      sizeBytes: 0,
     })
-    expect(trashEntry('e1', { sessionId: 'session-a', sizeBytes: 7 }))
-      .toMatchObject({ id: 'e1', sessionId: 'session-a', sizeBytes: 7 })
+    expect(trashEntry('e1', { sessionId: 'session-a', sizeBytes: 7 })).toMatchObject({
+      id: 'e1',
+      sessionId: 'session-a',
+      sizeBytes: 7,
+    })
   })
 })
 
@@ -66,8 +75,9 @@ describe('父 id 清单归一判据（生产与假件共用一份）', () => {
     expect(input).toEqual(['session-b', '', 'session-a', 'session-b', ''])
     // 顺序稳定：同一份输入多次求值、以及去掉重复项后，键序都不变。
     expect(normalizeParentIds(input)).toEqual(normalizeParentIds(input))
-    expect(normalizeParentIds(['session-b', 'session-a', 'session-b']))
-      .toEqual(normalizeParentIds(['session-b', 'session-a']))
+    expect(normalizeParentIds(['session-b', 'session-a', 'session-b'])).toEqual(
+      normalizeParentIds(['session-b', 'session-a']),
+    )
     // 边界：全是空 id / 空表都归一成空表（`membersFor` 据此在问宿主之前返回）。
     expect(normalizeParentIds(['', ''])).toEqual([])
     expect(normalizeParentIds([])).toEqual([])
@@ -134,8 +144,9 @@ describe('假 fs 的路径树世界', () => {
     // 一条**清册里没有**、但 seedDirs 显式声明在回收站根下的目录：对账以盘为准 ⇒ 必须被重建成行。
     const DELETED_AT = Date.UTC(2026, 9, 16, 2, 0, 0)
     const id = makeEntryId(DELETED_AT, 'session-drift')
-    const log = zlib.zstdCompressSync(Buffer.from(
-      `${JSON.stringify({ type: 'session', version: 4, id: 'session-drift', cwd: 'C:/p' })}\n`, 'utf8'))
+    const log = zlib.zstdCompressSync(
+      Buffer.from(`${JSON.stringify({ type: 'session', version: 4, id: 'session-drift', cwd: 'C:/p' })}\n`, 'utf8'),
+    )
     const world = createLogWorld({
       logMethods: [],
       fs: {

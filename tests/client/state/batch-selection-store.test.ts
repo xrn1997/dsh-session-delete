@@ -20,8 +20,6 @@ import {
   useSelection,
 } from '../../../src/client/state/batch-selection-store.js'
 
-
-
 const ids = (): string[] => getPicks().map((item) => item.sessionId)
 
 describe('选中集', () => {
@@ -65,15 +63,12 @@ describe('选中集', () => {
     shrinkPicksToFailures(['b'], ['a', 'b'])
     expect(ids()).toEqual(['b', 'c'])
     // c 的锚点不受影响（只有被剔除成功的锚点才清空）。
-    toggleRangePick(
+    toggleRangePick({ sessionId: 'd', title: 'D' }, [
+      { sessionId: 'a', title: 'A' },
+      { sessionId: 'b', title: 'B' },
+      { sessionId: 'c', title: 'C' },
       { sessionId: 'd', title: 'D' },
-      [
-        { sessionId: 'a', title: 'A' },
-        { sessionId: 'b', title: 'B' },
-        { sessionId: 'c', title: 'C' },
-        { sessionId: 'd', title: 'D' },
-      ],
-    )
+    ])
     expect(ids()).toEqual(['b', 'c', 'd'])
   })
 
@@ -156,8 +151,10 @@ describe('清空与追加', () => {
 })
 
 describe('范围勾选（Shift+点）', () => {
-  const item = (sessionId: string): { sessionId: string; title: string } =>
-    ({ sessionId, title: sessionId.toUpperCase() })
+  const item = (sessionId: string): { sessionId: string; title: string } => ({
+    sessionId,
+    title: sessionId.toUpperCase(),
+  })
   const rows = ['a', 'b', 'c', 'd'].map(item)
 
   it('toggleRange 勾上锚点到目标整段：原勾选在前、新条目按 rows 序接后', () => {

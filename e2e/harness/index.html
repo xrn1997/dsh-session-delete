@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>dsh-session-delete e2e harness</title>
+    <style>
+      html,
+      body,
+      #root {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        background: #fff;
+        color: #111;
+        font: 14px/1.5 system-ui, sans-serif;
+      }
+      /* 宿主主题 token 的最小亮色镜像：台架不启动 DSH，缺了它们组件会整条丢弃颜色与边框。 */
+      :root {
+        --dsw-alias-bg-base: #ffffff;
+        --dsw-alias-bg-layer-1: #ffffff;
+        --dsw-alias-bg-layer-2: #f5f6f8;
+        --dsw-alias-bg-overlay: rgba(17, 24, 39, 0.45);
+        --dsw-alias-bg-mask-1: rgba(17, 24, 39, 0.08);
+        --dsw-alias-bg-skeleton: #eceef2;
+        --dsw-alias-border-l1: #f0f1f3;
+        --dsw-alias-border-l2: #e5e7eb;
+        --dsw-alias-border-l3: #d5d9e0;
+        --dsw-alias-border-l4: #c7ccd5;
+        --dsw-alias-brand-primary: #4d6bfe;
+        --dsw-alias-button-primary-fill: #4d6bfe;
+        --dsw-alias-button-primary-hover: #3f5ae0;
+        --dsw-alias-button-ghost-active-fill: #eef1ff;
+        --dsw-alias-button-ghost-active-border: #d7defe;
+        --dsw-alias-interactive-bg-hover: #f4f5f7;
+        --dsw-alias-interactive-bg-active: #eceef2;
+        --dsw-alias-interactive-bg-hover-danger: #fdecec;
+        --dsw-alias-label-primary: #111827;
+        --dsw-alias-label-secondary: #4b5563;
+        --dsw-alias-label-tertiary: #6b7280;
+        --dsw-alias-label-caption: #6b7280;
+        --dsw-alias-label-primary-foreground: #ffffff;
+        --dsw-alias-label-on-color: #ffffff;
+        --dsw-alias-link: #4d6bfe;
+        --dsw-alias-menu-icon: #4b5563;
+        --dsw-alias-state-error-primary: #dc2626;
+        --dsw-alias-state-success-primary: #16a34a;
+        --dsw-alias-state-warn-primary: #d97706;
+        --dsw-alias-state-warn-label: #92400e;
+        --dsw-alias-state-business-primary: #4d6bfe;
+        --dsw-alias-markdown-code-block: #f3f4f6;
+        --dsw-alias-markdown-inline-code: #f3f4f6;
+        --dsw-alias-scrollbar-bg-l1: #f3f4f6;
+        --dsw-alias-scrollbar-bg-l2: #e5e7eb;
+        --dsw-alias-scrollbar-hover-l2: #d1d5db;
+        --dsw-alias-toast-bg: #111827;
+        --dsw-alias-toast-label: #ffffff;
+        --dsw-alias-tooltip-bg: #111827;
+        --dsw-specific-sidebar-fill: #f7f8fa;
+        --dsw-specific-bubble: #f0f2ff;
+        --dsw-static-deepseek-400: #4d6bfe;
+        --dsw-static-neutral-bluish-00: #ffffff;
+        --dsw-radius-xs: 4px;
+        --dsw-radius-sm: 6px;
+        --dsw-radius-md: 8px;
+        --dsw-radius-lg: 12px;
+        --dsw-radius-xl: 16px;
+        --dsw-radius-panel: 12px;
+        --dsw-shadow-lv3: 0 8px 24px rgba(17, 24, 39, 0.12);
+        --dsw-elevation-prominent: 0 8px 24px rgba(17, 24, 39, 0.12);
+        --dsw-mask-blur: blur(8px);
+        --dsw-focus-ring-color: #4d6bfe;
+        --dsw-focus-ring-width: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

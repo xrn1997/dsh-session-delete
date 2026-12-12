@@ -20,14 +20,28 @@ export function installWidthObserver(): WidthObserver {
     constructor(callback: (entries: Array<{ target: Element }>) => void) {
       this.notify = (width: number) => {
         for (const el of this.elements) {
-          el.getBoundingClientRect = () => ({ width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0, toJSON: () => ({}) })
+          el.getBoundingClientRect = () => ({
+            width,
+            height: 0,
+            top: 0,
+            left: 0,
+            right: width,
+            bottom: 0,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          })
         }
         for (const el of this.elements) callback([{ target: el }])
       }
       observers.push({ notify: this.notify, elements: this.elements })
     }
-    observe(el: Element): void { this.elements.add(el) }
-    unobserve(el: Element): void { this.elements.delete(el) }
+    observe(el: Element): void {
+      this.elements.add(el)
+    }
+    unobserve(el: Element): void {
+      this.elements.delete(el)
+    }
     disconnect(): void {
       this.elements.clear()
       const at = observers.findIndex((o) => o.elements === this.elements)
@@ -36,8 +50,12 @@ export function installWidthObserver(): WidthObserver {
   }
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   return {
-    pump: (width) => { for (const observer of [...observers]) observer.notify(width) },
+    pump: (width) => {
+      for (const observer of [...observers]) observer.notify(width)
+    },
     active: () => observers.length,
-    restore: () => { vi.unstubAllGlobals() },
+    restore: () => {
+      vi.unstubAllGlobals()
+    },
   }
 }

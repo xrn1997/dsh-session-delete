@@ -5,28 +5,34 @@
  */
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
-import {
-  invalidateArchive,
-  resetArchiveStore,
-  useArchiveRevision,
-} from '../../../src/client/state/archive-store.js'
+import { invalidateArchive, resetArchiveStore, useArchiveRevision } from '../../../src/client/state/archive-store.js'
 
 describe('归档档失效台（archive-store）', () => {
-  beforeEach(() => { resetArchiveStore() })
+  beforeEach(() => {
+    resetArchiveStore()
+  })
 
   it('invalidateArchive 逐次递增修订；订阅者收到通告', () => {
     const { result } = renderHook(() => useArchiveRevision())
     expect(result.current).toBe(0)
-    act(() => { invalidateArchive() })
+    act(() => {
+      invalidateArchive()
+    })
     expect(result.current).toBe(1)
-    act(() => { invalidateArchive() })
+    act(() => {
+      invalidateArchive()
+    })
     expect(result.current).toBe(2)
   })
 
   it('resetArchiveStore 归零（测试收场专用）', () => {
     const { result } = renderHook(() => useArchiveRevision())
-    act(() => { invalidateArchive() })
-    act(() => { resetArchiveStore() })
+    act(() => {
+      invalidateArchive()
+    })
+    act(() => {
+      resetArchiveStore()
+    })
     expect(result.current).toBe(0)
   })
 })

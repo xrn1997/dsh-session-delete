@@ -1,59 +1,107 @@
-# dsh-session-delete — 给 agent 的工作须知
+# dsh-session-delete — Agent 与贡献者工作须知
 
-DSH 的「会话删除」插件。这份文件只回答三件事：先读哪份、哪些门必须过、哪些红线跨所有改动。架构细节、构建步骤、裁决理由都不在这里。双半产物：Node 半（Cordis 插件 + `/dsh-session-delete-api`，`src/{api,domain,log,ports,remote,shared,trash,verbs}` 与 `config.ts` / `deps.ts` / `errors.ts` / `index.ts`）与浏览器半（左侧栏回收站面板、行菜单、批量浮条、插件设置页的可调项 + 维护卡，`src/client`）。
+本仓是单包双半的 DSH 会话回收站插件：Node / Cordis 后端、React 浏览器端与共享契约。**代码、测试与 `package.json` 是事实源**；文档与它们冲突时改文档。
 
-## 先读哪份
+## 0. 权威与规则写法
 
-| 你要回答的问题 | 读 |
+**优先级** `[人工]`：代码 / 测试 / `package.json` > `ARCHITECTURE.md`（结构与不变量）> 本文件（流程）> `README.md`、`CHANGELOG.md`（投影）。冲突时改低优先级那份。ADR 不在链上：它记 why 与决策当时的事实，现行事实以代码与 `ARCHITECTURE.md` 为准。
+
+**规则写法** `[人工]`：一条规则一行、祈使句；约束类规则标 `[门]` 或 `[人工]`；**写规则不写位置**——落点、符号与数值都住事实源（结构与契约落点去 `ARCHITECTURE.md`，局部口径去代码头注与测试，why 去 ADR），本文件只留规则、必须调用的 API 名与可执行命令。
+
+**文档预算** `[门]`：常驻文档的行数与字符数预算由门守；超限先删重复、再压缩，提额理由写进提交。
+
+## 1. 去哪读
+
+| 想知道 | 去哪读 |
 | --- | --- |
-| 用户怎么装、怎么用、数据在哪 | `README.md` |
-| 这个词在本仓指什么 | `CONTEXT.md` |
-| 系统分成哪几块、某条语义归谁 | `docs/architecture.md`（§4 是唯一主人清单） |
-| 界面现在长什么样、有哪些状态与层级 | `docs/ui-spec.md` |
-| 怎么构建、怎么验、怎么发版、有哪些环境坑 | `docs/development.md` |
-| 怎么提交、PR、发版边界 | `CONTRIBUTING.md` |
-| 每个版本改了什么、升级注意 | `CHANGELOG.md` |
-| 当初为什么这么定、否掉了什么 | `docs/adr/`（索引 `docs/adr/README.md`；规范 `docs/adr/ADR-FORMAT.md`） |
-| 文档该放哪、什么时候更新/归档 | `docs/AGENTS.md` |
-| issue / 标签 / 领域文档约定 | `docs/agents/*` |
+| 命令与门入口 | `package.json` 的 `scripts` |
+| 兼容窗口与真机账本 | `package.json` |
+| 结构、依赖方向、不变量、术语、契约落点 | `ARCHITECTURE.md` |
+| 决策的 why 与被否方案 | `docs/adr/`（先看导读） |
+| 流程、门与环境约束 | 本文件 |
+| 读数与局部口径 | 测试与代码注释 |
+| 用户可见变化 | `CHANGELOG.md` |
+| 用法与安装 | `README.md` |
 
-**一条事实只住一个家**：动手前先在 `docs/architecture.md` §4 找到主人；同一判据不要在第二处再写一遍。代码与测试是最终真相；文档与代码冲突时，改文档。文档分层与生命周期见 `docs/AGENTS.md`；进行中的计划住 GitHub Issues 或本机 `.superpowers/`，不入库。根 `AGENTS.md` 预算 ≤ 8,000 字符。
+动手前查 `docs/adr/`；翻案写取代篇。命名新概念前查 `ARCHITECTURE.md` 的「术语」一节。
 
-## 必须过的门
+## 2. 构建与门
 
-1. **`pnpm gates` 是门的总入口**（typecheck / lint / test / build / pack，任一红即红）；`pnpm typecheck` 与 `pnpm test` 仍必须同批跑，各自确认退出码。`tsc` 管类型形状，**`any` 归 ESLint**——`tsc` 从不拒绝显式 `any`。
-2. **客户端半改动先在有可见浏览器的隔离 home 验过**：条目激活失败 = 宿主进程死（`web boot: N entry did not activate`），不是 warn、不是静默 pending。走法见 `docs/development.md` 的「真机验证」。
-3. **Node 半改动必须重启宿主**；浏览器半走宿主 HMR。
-4. **发版前跑 `pnpm gates`**，退出码看过；CI 与发版工作流共用同一条命令，不另抄步骤清单。
+- 唯一门入口 `[门]`：`pnpm gates`；脚本清单以 `package.json` 为准，本文件不抄全表。
+- 退出码 `[人工]`：跑门看退出码，别被管道吞掉；跑门与提交分两条命令。
+- 构建顺序 `[门]`：先出 JS，再出类型声明；`pnpm build` 已封装。
+- 工具分工 `[门]`（ADR-0103）：`tsc` 管类型形状；ESLint 管 `any` / 悬浮 Promise / 非空断言 / 边界；biome 管排版；值依赖环归 `dependency-cruiser`；结构、公开面、规模与包形归门里的脚本。
+- 扩展名 `[门]`：`src/**` 相对 import 写 `.js`、不写 `.ts`；`scripts/**` 写 `.ts`（Node 直跑剥离类型）。
+- 产物与生效 `[人工]`：构建产物不入库；`link:` 安装前先 build；Node 半改动重启宿主，浏览器半 HMR（未刷新则硬刷新）。
+- 性能基线 `[人工]`：带 `DSH_PERF=1` 跑 `pnpm perf`，只做同机前后对比；worker 由门冒烟。
 
-## 硬约束
+## 3. 硬约束
 
-- **改通道先改契约**：段名 / 动作 / 方法 / 请求形状 / 失败码 / 信封住 `src/shared/wire.ts`（段名表每项 `{ path, method, body }`，两半只投影）；`/apply` 成功值形状住 `src/shared/apply-values.ts`（schema 由 `src/shared/value-schema.ts` 的 DSL 声明，wire 只派生类型与判形）；纯度 / 读面 / body 预读 / 字段闸 / 同源取数闸声明住 `src/api/route-table.ts`（`bodyOf` 只投影 wire 那一格，字段闸由 `defineRoute` 从段名表派生、分发边界只过一次）。加一个新段名：**声明层**改 `wire.ts` 与 `route-table.ts` 两处，端到端还要加客户端的对应方法、过两张见证表并更新架构文档。请求本身不对用 4xx，操作失败回 200 + 信封；浏览器半把信封解析成唯一落地面 `RemoteOutcome`（ADR-0053）。通道只走宿主 `connection` 的 exact Fetch 路由（`/api/dsh-session-delete-api/*`，鉴权归宿主 `/api`）；支持面是 web UI 与桌面端，没有自建前缀 / fallback（ADR-0033）。
-- **移入回收站 / 恢复不碰归档**：回收站与归档是两套状态；移入回收站必须把 session 和它的 agent handle 一起摘掉，恢复走冷 resume（ADR-0008）。`unarchive` 是用户显式动作，不是移入回收站 / 恢复的副作用（ADR-0060）。
-- **附件红线**：附件只随永久删除清 `.dsh` 内独占图片副本——不碰源文件、不碰普通文件、共享引用保留；剩余引用源读不出就跳过。判据住 `src/trash/attachments.ts`（ADR-0020）。孤儿会话、孤儿附件与孤儿投影缓存的检查/清理都是**手动**：只在插件设置页的维护卡里触发（ADR-0021 / ADR-0062）；永久删除逐条带走被删会话的缓存。
-- **浏览器半不许 import 任何宿主客户端包**（type-only 也不留）；跨插件一律 `import type`；宿主类型面用本地窄镜像，不装宿主类型包、不做 `declare module` 增强。
-- **客户端条目注册只在 `src/client/index.tsx`**（唯一例外：会话菜单两行的双轨注册与 `contextMenu.icon` 两个 key 归 `src/client/host/context-menu-actions.tsx` 的 `installSessionMenus`，由 `index.tsx` 调一次；ADR-0059）：槽位只挂官方已声明的；可选服务走 `ctx.get`，不进条目的 `inject`（条目 pending = 宿主进程死）；可能迟到的服务用 `ctx.inject([...])` 的 scoped 等待切过去。
-- **`src/client` 的子目录只有两种形态**：模块（`src/` 内的外部代码只 import `<dir>/index.ts`；测试可直接钉内部文件）与库（逐个文件可用）；两者都服从层序（值 import 只许向下，同层不横连，`scene.ts` 是唯一 hub）。测试按源目录镜像（`tests/client/<dir>/`）。新开子目录先在 `tests/support/client-layers.ts` 的 `CLIENT_DIRS` / `CLIENT_TIERS` 登记（文档表由文档门对账）——Node 半的层间方向也在同一份依赖门里。
-- **宿主要求只在顶层 `engines.dsh`**；`@deepseek-ai/dsh*` peer 保持零条。窗口值与真机名单的事实源是 `package.json`；README 与徽章是投影（文档门校验窗口 / 名单 / 徽章三句），`tests/skeleton.test.ts` 双向钉住 `package.json` 与实测代次。
-- **对外注册名带插件专属前缀**（路由前缀、locale 命名空间、插件 key、`data-dsh-session-delete`、工具 / 服务名）：宿主对重名直接抛错，不是显示难看，是整个面挂掉。
-- **`lib/` 是构建产物且不入库**：先 `pnpm build`；`files` 是精确清单，构建每新多出一个要发布的产物就同步加进去。运行时数据不在仓库：回收站、清册与会话本体都在 `$DSH_HOME`（缺省 `~/.dsh`）下，且**回收站必须与 `sessions/` 同卷**。
+- **不变量** `[人工]`：动写路径（移入 / 恢复 / 永久删除 / 附件）前逐条核对 `ARCHITECTURE.md`「不变量」一节的 I1–I8；任何改动不得破坏。
+- **改通道先改契约** `[人工]`：增改 HTTP 段先改共享契约（段名、信封、值形状，I5），再改两端；只走宿主 `connection` 的 exact Fetch 路由，不建自建前缀或 fallback（ADR-0033）。契约测试由门守 `[门]`。
+- **浏览器半激活** `[人工]`：条目顶层 `inject` 只写宿主必给的 `slots`；可选服务走 `ctx.get(...)`，迟到服务走 `ctx.inject([...])`；激活失败会拖死宿主。改动先在有可见浏览器的隔离 home 验激活。
+- **注册落点** `[人工]`：条目注册只在一处；唯一例外是会话菜单双轨注册与 `contextMenu.icon`（ADR-0059，落点见 `ARCHITECTURE.md`「浏览器半」一节）。
+- **宿主类型边界**：浏览器半零宿主包 import（含 type-only）、Node 半只用 `import type` `[门]`；宿主类型面用本地窄镜像，不装宿主类型包、不做 `declare module` `[人工]`。
+- **客户端目录登记** `[门]`：新开浏览器端子目录先在登记单源里登记形态与层序，再同步 `ARCHITECTURE.md`「浏览器半」一节。
+- **前缀与清单** `[门]`：对外注册名带插件专属前缀（I6）；宿主声明只写顶层字段，宿主 peer 零条；真机账本只列实测代次。
 
-## 实现前先验
+## 4. 编码与测试
 
-- 宿主公开面以 `src/ports/host-port.ts`、`src/client/index.tsx` 与 `docs/architecture.md` §4 为准；不要从历史日志或旧 ADR 的路径抄成员面与槽位名。
-- 改动前先看 `docs/adr/` 有没有相关裁决；翻案按 `docs/adr/ADR-FORMAT.md` 落字，别在正文里层层打补丁。
-- 命名新概念前先查 `CONTEXT.md`：自造同义词会让同一概念长出第二份抄本。
+- 内聚与栈 `[人工]`：优先直白代码，同类逻辑 3 次以上再抽层；单业务文件别写成大坨，硬线由门守。值形状用 `zod`（ADR-0101）；跨槽位状态用 `zustand` vanilla，每 `ClientScene` 一份实例（ADR-0067）；样式用原生 `.css`；格式化用 `biome`。
+- 公开面 barrel：对外契约面只 re-export 与类型别名 `[人工]`；新增 barrel 须有真实消费者 `[门]`；写动作入口只有一个。
+- 测试布局 `[人工]`：单一 vitest 配置（node + client jsdom 双 project）；`tests/` 镜像源码目录，跨模块集成住 `tests/integration/`，浏览器主流程住 `e2e/`。主力是路由分发 + 真临时目录、完整 Feature UI（只在网络边界拦请求）的集成测试；纯函数 / 解析器 / 状态机补单测；夹具取位走支持层的取值助手（越界即抛，不静默兜底）。
+- e2e 运行 `[人工]`：`pnpm test:e2e`；默认 Playwright Chromium（首次 `pnpm exec playwright install chromium`），`PLAYWRIGHT_CHANNEL=msedge` 复用系统 Edge；CI 不跑本层。
+- 界面测试边界 `[人工]`：只判用户可见后果与语义契约（role / 可访问名 / `data-*` 钩子），不判类名、CSS 文本、DOM 包裹层与截图；界面焕新不该让测试红，只有行为、安全或可及性变化才改测试。核心流程住 `e2e/` 与集成场景层：移入→撤销、恢复、彻底删除（含取消与清空）、归档解除 / 移入、维护五项、检索跳转、批量部分失败、空 / 错 / 忙态。
+- 元测试 `[人工]`：不写只钉注释 / 文案 / 文档字面量 / CSS 规则存在性的元测试（ADR-0103）；不给薄 hook、转发组件写 1:1 镜像测试；薄 hook 的镜像用例随模块合并上移或删掉。
 
-## Agent skills
+## 5. 真机验证
 
-### Issue tracker
+1. **隔离 home 启动**：`DSH_HOME=<临时目录> dsh --profile <名> --from-default-profile web --no-open --port 0`；确认页面加载、槽位注册、控制台零 error/warn。
+2. **移入与热恢复**：移入回收站 → 恢复 → 直接发消息；确认送达并得到回复（重启后才恢复说明 agent handle 未摘干净）。
+3. **附件生命周期**：带图会话走「移入 → 恢复 → 再移入 → 彻底删除」；确认附件库里独占对象消失、源文件仍在、共享引用另一条仍可看图。
+4. **维护档全流程**：按条件移入 / 孤儿会话 / 孤儿附件 / 投影缓存逐项走「挂载不发请求 → 检查出报告 → 内联预览 → 清理 → 重查归零」；补暖在旧宿主只出「不支持」。可调项另走「切进时读一次当前值 → 各旋钮可读写」。
+5. **LAN / 反代鉴权**：绑具体 LAN IP 从另一台机器打开；无 cookie 打 exact 路由回 401；跨站点附件请求回 403 + 失败信封。
+6. **界面保真**：reduced-motion 关动画、批量浮条不换行、键盘焦点描边与主题别名挂 `body` 随页面目测；这些是 CSS 级事实，不做文本门（ADR-0103）。
 
-工单与 spec 住本仓 GitHub Issues（`gh` CLI）。见 `docs/agents/issue-tracker.md`。
+冒烟日志里带 token 的 URL 是活凭据，验完立即删除文件。
 
-### Triage labels
+## 6. 宿主换代复核
 
-五个规范 triage 角色沿用默认标签串。见 `docs/agents/triage-labels.md`。
+- **通道**：核对宿主连接契约与宿主 `/api` 的 owner / 鉴权行为（ADR-0033）。
+- **清册**：跑宿主存储域的真实冒烟，核对解析契约（ADR-0042）。
+- **React 两代**：peer 窗口以 `package.json` 为准；`inert` 必须走统一的 `inertProps`，直接写 `inert=""` 在 React 19 上静默失效（ADR-0080）。
+- **槽位 / 主题 / DOM 锚点**：核对槽位头注、主题 token 头注（宿主 `Theme.listTokens`）、行键的 `session:` 前缀与侧栏面板的 `<button>` 行结构；契约落点见 `ARCHITECTURE.md`「浏览器半」一节。
+- **清单落账**：真机账本与支持地板住 `package.json`（ADR-0046、ADR-0095）。
 
-### Domain docs
+## 7. 提交与协作
 
-单上下文：仓根 `CONTEXT.md` 是词表，决策住 `docs/adr/`。见 `docs/agents/domain.md`。
+- **提交格式** `[人工]`：conventional commits `type(scope): 描述`（`type` ∈ `feat` / `fix` / `refactor` / `docs` / `test` / `chore` / `build` / `perf`；跨模块逗号并列）；中文动词前置、不写句号；一提交只做一类改动，正文讲为什么。
+- **过程工件与工单** `[人工]`：计划、审查草稿、采样脚本只在本机，不入库；工单走 GitHub Issues（`gh` CLI），标签用仓库既有的分类；外部 PR 不作功能请求。
+- **发版权限** `[人工]`：版本号、tag 与 `npm publish` 由维护者执行。
+
+## 8. 发版
+
+1. 跑 `pnpm gates`，退出码 0；对照 `package.json` 人工对齐 `README.md` 的兼容窗口、真机名单与徽章。
+2. UI 有改动时 `pnpm screenshots` 重拍截图，并同步详情页预览图与详情文档；截图清单与目录的一致性由包形门校验；截图与预览图随版本提交——它们是 UI 的视觉记录。
+3. 在 `CHANGELOG.md` 追加本版（新增 / 变更 / 修复 / 升级注意）；条目与版本号在同一次发版提交里写。
+4. 提升 `package.json` 版本 → 提交 → 推送 annotated tag `Vx.y.z`（先于 npm；release 工作流构建并挂 Release 资产）。
+5. `npm publish`（`prepack` 跑构建）；新增随包产物同步进 `package.json` 的发布清单。
+
+## 9. 文档与 ADR
+
+- **常驻文档 4 份** `[人工]`：`README.md`（用户投影）、`ARCHITECTURE.md`（结构）、`AGENTS.md`（流程）、`CHANGELOG.md`（发布日志）；随包资产与 `docs/adr/` 不计入。
+- **一条事实只住一个家** `[人工]`：以「去哪读」表为准；其他文档只链接；投影处标「事实源：X」。
+- **现在时** `[人工]`：现行文档只写现在时；ADR 记决策当时，正文与锚点都不回改。
+- **文档卫生** `[人工]`：现行文档点名仓内路径必须真实存在、不写行号、不抄会腐烂的计数；改名或删除时同批改，或改指还活着的家。
+- **README 链接** `[人工]`：不随包发布的文档用 GitHub 绝对地址；随包资产用相对路径（包内没有的文件，npm 页面的相对路径会落空）。
+- **新文档** `[人工]`：不新增常驻文档。
+
+## 10. 已知环境坑
+
+- **Windows 受限沙箱**：`node` 子进程 spawn 一律 `EPERM`（vitest 起 esbuild 会撞）。
+- **只读 home 的沙箱**：打包预检要向 npm 缓存目录写临时文件，`$HOME` 不可写时门会红在打包预检（`EROFS`）；把 `npm_config_cache` 指到可写目录即可，不是包的问题。
+- **浏览器缓存**：浏览器半产物无哈希，改完必须硬刷新页面。
+- **同版本重装**：pnpm 会静默跳过同版本 tarball，真机换包先 `remove` 再 `add`。
+- **真机镜像**：随宿主分发的包用 `link:` 指宿主安装目录，不从 npm 安装。
+- **多帧日志**：会话日志是多帧 zstd，Node 原生 API 只给第一帧（读法住日志服务的头注）。
+- **换行符**：入库由仓库属性固定 LF，打包读工作树；随包文本出现 CR 会被门拦截。

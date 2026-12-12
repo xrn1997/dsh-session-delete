@@ -9,8 +9,9 @@
  * 必须是个数（缺省 0——"读不到就不说那半句"由调用方判，不在这里冒充）。
  */
 import { vi } from 'vitest'
-import type { RemoteOutcome } from '../../../src/client/core/remote.js'
-import type { ApplyAction, ApplyOutcome, ApplyValueByAction } from '../../../src/shared/wire.js'
+import type { RemoteOutcome } from '../../../src/client/api/remote.js'
+import type { ApplyOutcome, ApplyValueByAction } from '../../../src/shared/wire.js'
+import type { ApplyAction } from '../../../src/shared/routes.js'
 import { failed, NEUTRAL_VALUE, ok } from './outcomes.js'
 import { remoteOk } from './fake-remote.js'
 
@@ -24,16 +25,18 @@ export function fakeApply(over: Partial<Record<ApplyAction, SingleAction>> = {})
     for (const id of ids) {
       try {
         // 值由假实现自己保证与动作对得上（`over` 的签名就要求它交回那个动作的成功值）。
-        const value = await run(id) as ApplyValueByAction[ApplyAction]
+        const value = (await run(id)) as ApplyValueByAction[ApplyAction]
         receipts.push(ok(action, id, value))
       } catch (error) {
         const code = (error as { code?: unknown }).code
-        receipts.push(failed(
-          action,
-          id,
-          error instanceof Error ? error.message : String(error),
-          typeof code === 'string' ? code : undefined,
-        ))
+        receipts.push(
+          failed(
+            action,
+            id,
+            error instanceof Error ? error.message : String(error),
+            typeof code === 'string' ? code : undefined,
+          ),
+        )
       }
     }
     return remoteOk(receipts)

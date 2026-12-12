@@ -3,7 +3,7 @@
  *  跨插件不能 import，宿主换代先复核算法；原始 id 拼路径只在常见 id 上同形，含 `~`、空格或非 ASCII
  *  就会指向一个不存在的目录。
  *  口径与宿主逐字一致：空串抛、整段 `.`/`..` 特判、安全字符原样、其余（含字面 `~`）编成 `~XXXX`；
- *  按 UTF-16 码元处理。**唯一调用点归 `src/trash/entry.ts`**；反解只给对账重建与投影缓存目录名保护。 */
+ *  按 UTF-16 码元处理。**唯一调用点归 `src/server/services/trash/entry.ts`**；反解只给对账重建与投影缓存目录名保护。 */
 export function encodeSessionSegment(raw: string): string {
   if (raw.length === 0) throw new Error('会话目录段不能为空：宿主 encodeSegment 对空串直接抛')
   if (raw === '.') return '~002E'

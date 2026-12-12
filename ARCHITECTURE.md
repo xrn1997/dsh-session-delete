@@ -1,0 +1,140 @@
+# 架构
+
+本文件是**结构、依赖方向、不变量与术语**的唯一规则家。它不写：流程与门（`AGENTS.md`）、决策的 why（`docs/adr/`）、用户用法（`README.md`）、路由与值形状的原文（`src/shared/`）。代码与测试是最终真相；与本文冲突时改本文。
+
+本文的边界不是约定：「Node 半与依赖方向」与「浏览器半」两节的分层由 ESLint 的 `boundaries/dependencies` 判，值依赖环由 `dependency-cruiser` 判；客户端目录形态与层序的单源是 `tests/support/client-layers.ts`。
+
+## 1. 双半与契约
+
+```
+浏览器半（宿主前端）                    HTTP / JSON                Node 半（宿主进程）
+src/client                      ───────────────────▶    src/server
+  槽位界面 / 面板 / 详情          exact Fetch 路由           routes / services / adapters
+  只有视图与可丢弃投影            插件专属前缀（I6）
+             ▲
+             └─ 契约：src/shared/routes.ts（段名 / 方法 / 请求体 schema）
+                      src/shared/wire.ts（信封 / 失败码 / 响应判形）
+                      src/shared/apply-values.ts（zod 值形状）
+```
+
+- **通道唯一**：宿主 `connection` 的 exact Fetch 路由，全部段名注册在插件专属前缀下（前缀值住 `src/shared/routes.ts`）；Host / Origin / 浏览器认证归宿主 `/api`。没有自建前缀，没有 fallback。
+- **落地面唯一**：请求体不合法 → 400 + 信封；操作失败 → 200 + 失败信封（形状住 `src/shared/wire.ts`）；浏览器半先解信封再看状态，只消费 `RemoteOutcome`。
+- **附件字节段**挂同源取数闸（`Sec-Fetch-Site` 与 Host 对齐），拒收回 403 + 失败信封。
+- **两半隔离**：唯一相交面是 `src/shared/`（完整规则见 I8）。
+- **契约原文只在事实源**：段名与方法住 `src/shared/routes.ts`，`/apply` 动作集住 `src/shared/apply-actions.ts`，信封与值形状住 `src/shared/wire.ts` / `apply-values.ts`；本文只写语义。
+
+## 2. Node 半与依赖方向
+
+```
+src/server/index.ts                组合根：装配 deps、注册 exact Fetch 路由（唯一组合根）
+src/server/{config,deps,errors}.ts 横切声明面：配置归一、能力切片、路由错误
+src/server/routes/                 段名表、dispatch、字段闸、读模型、连接适配器
+src/server/services/               业务域：verbs / search / trash / log / domain
+src/server/adapters/ports/         外部边界：宿主端口窄镜像、fs、附件、检索、路径
+src/shared/                        两端契约（零 Node / DOM 依赖）
+```
+
+允许的 import 方向（唯一判据是 `eslint.config.ts`；下表是 `NODE_LAYERS` 的摘要）：
+
+| from | 允许 import |
+| --- | --- |
+| `server/routes` | routes、verbs、trash、ports、shared |
+| `server/services/verbs` | verbs、trash、log、search、ports、domain、shared |
+| `server/services/trash` | trash、log、ports、domain、shared |
+| `server/services/search` | search、trash、log、ports、domain、shared |
+| `server/services/log` | log、ports |
+| `server/adapters/ports` | ports、domain、shared |
+| `server/services/domain` | 无（零仓内依赖） |
+| `shared` | shared |
+
+- **方向只向下**；组合根 `index.ts` 单独按文件类别判单向。横切三件 `config/deps/errors` 可被 routes / verbs / trash 读，自身只读 shared / ports / trash 与彼此。`services/domain` 零仓内依赖：它一旦 import 谁，说明那条语义该搬去别的层。
+- **能力切片**：`deps.ts` 的 `CoreDeps` 是组合根装一次的能力切片（fs / host / ledger / home / presence / config / searchScan）；各动词只拿自己用得到的几格。
+- **数据根**：`$DSH_HOME`（缺省 `~/.dsh`）；回收站目录与 `sessions/` 的卷约束见 I7。
+- **清册**：宿主 storage 域里的内部索引；外部真相是 `session-trash/` 目录，两者由对账拉平。
+- **失败语义**：`ENOENT` / `ENOTDIR` 才算缺席；`EACCES` / `EIO` 等读错误响亮失败、零写入。
+- **配置只有一个家**：`src/server/config.ts` 的默认值、归一与 Standard Schema；归一后作为 `CoreDeps.config` 注入。
+
+## 3. 浏览器半
+
+```
+src/client/index.tsx    注册入口（通道探测通过后以一张贡献表注册槽位）
+src/client/scene.ts     场景 hub：跨槽位现场的实例集合（每个 ClientScene 一份）
+src/client/lib/         [库] 文案 / 格式 / 插件 id / 宿主上下文窄镜像
+src/client/api/         [库] HTTP 客户端（唯一落地面 RemoteOutcome，通道错误原文固定中文）
+src/client/ui/          [库] 无业务基础控件 + .css 样式
+src/client/state/       [库] 场景内的跨组件状态（zustand vanilla，每场景一份实例）
+src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入：
+                        write → batch → host → detail / search / settings → trash（唯一汇点）
+```
+
+- **层序只向下，同层不横连**：`detail` / `search` / `settings` 同级互不 import；`features/trash`（面板）是唯一汇点。目录形态与层序的单源是 `tests/support/client-layers.ts`；改目录先改它，再同步本表。
+- **`module` 形态只经 `index.ts`**：`features/*` 外部只 import 它的 `index.ts`；`library` 目录逐文件可用。
+- **场景 hub 唯一**：`scene.ts` 是唯一跨功能 hub；未安装即抛错，不懒建第二份实例。
+- **注册只在一处**：条目注册只在 `index.tsx`；唯一例外是会话菜单双轨注册与 `contextMenu.icon`，住 `features/host/context-menu-actions.tsx`（ADR-0059）。探测不过时不注册任何入口。
+- **宿主隔离**：零 `@deepseek-ai/*` import（含 type-only，I8）；React 由宿主模块表提供，其余 npm 依赖构建期内联。
+- **宿主结构契约**：槽位注册与 `contextMenu.icon` 的口径住注册入口的头注；主题 token 以宿主 `Theme.listTokens` 为准，口径住样式头注；会话行键带 `session:` 前缀，侧栏面板行是 `<button>`。宿主换代时逐条核对这些契约。
+- **样式归属**：四份 CSS 由 `src/client/ui/styles.ts` 的 `installStyles` 在激活的 `ctx.effect` 里装、摘（ADR-0106）；工厂零副作用，不用宿主 `meta().stylesheets`（支持窗口下界早于该通道）。
+- **网络边界只有一个 adapter**：组件只消费落地面与场景；首帧快照跨面板挂载保留；写动作按「写身份」认领进度段的 k/N。
+
+## 4. 核心契约（按流程）
+
+只写触发、契约与不变量：段名与动作名不抄在这里（事实源见「双半与契约」一节），步骤细节以测试为准。
+
+**移入回收站（可恢复）**
+菜单 / 批量 / 拖放触发写动作 → 活体准入（任一在跑整组拒绝、零副作用）→ 组计划 → 写清册行 + 目录 rename 进 `session-trash/` → 摘 agent handle → 通告宿主 → 撤销即恢复。I1–I3。
+
+**恢复（冷 resume）**
+写动作 → 目录 rename 回 `sessions/` → 冷 resume → 通告 + 重开。归档位是宿主的；解除归档不是移入 / 恢复的副作用（旧条目迁移例外见 I1）。I1、I2。
+
+**永久删除（不可恢复）**
+确认框打开时现测将释放的字节 → 用户确认 → 永久删除 / 清空 / 孤儿清理三者之一 → 计划（含盘上后代与组）→ 执行器删目录、缓存与独占附件副本 → 回执。I3、I4。
+
+**归档档**
+读宿主归档集与投影；冷行按窗口补读标题；解除归档是显式动作；归档里移入回收站与回收站同一语义。I1。
+
+**检索**
+两档共用分页 / 预算 / 游标扫描：回收站读清册目录日志，归档读宿主会话事件流；worker 逐帧解 zstd 并响应取消；结果按命中消息合并到会话行。检索是只读面，不建索引。
+
+**维护与可调项（全手动）**
+按条件移入 / 孤儿会话 / 孤儿附件 / 投影缓存 / 可调项都只在主面板「维护」档手动触发；挂载与切进「维护」档不发请求、没有定时器（切进「可调项」时读一次当前值）；清理前先检查并内联预览，确认后才执行。I4。
+
+## 5. 不变量（I1–I8）
+
+1. **I1 归档解耦**：移入 / 恢复不碰归档；解除归档不是它们的副作用（旧条目迁移例外见 `src/server/services/verbs/restore-session.ts`）。
+2. **I2 活体摘除**：移入必须同时摘 session 与 agent handle；恢复走冷 resume，不靠重启宿主。
+3. **I3 附件独占**：附件只随永久删除 / 孤儿清理清 `.dsh` 内独占图片副本；源文件、普通文件、共享引用不碰；剩余引用源读不出就跳过整次删除。
+4. **I4 手动维护**：孤儿会话 / 孤儿附件 / 孤儿投影缓存只在维护档手动触发；永久删除逐条带走被删会话的缓存；零定时器。
+5. **I5 契约单源**：段名 / 方法 / 请求体 schema 只住 `routes.ts`；信封 / 失败码 / 判形只住 `wire.ts`；值形状只住 zod schema。
+6. **I6 前缀**：对外注册名一律带插件专属前缀（路由前缀 / locale 命名空间 / 插件 key / DOM 标记 / 服务名）。
+7. **I7 同卷与产物**：回收站与 `sessions/` 同卷（整目录 rename）；`lib/` 是构建产物且不入库。
+8. **I8 两半隔离**：浏览器半不 import 宿主客户端包（type-only 也不留）；两半只在 `src/shared/` 相交；跨插件一律 `import type`。
+
+## 6. 结构判据（门）
+
+- **分层与层序**：ESLint `boundaries/dependencies` 判；客户端单源 `tests/support/client-layers.ts`，Node 单源 `eslint.config.ts` 的 `NODE_LAYERS`。
+- **值依赖无环**：`dependency-cruiser`（`pnpm check:cycles`）。
+- **目录成员、入口公开面、文件规模**：`scripts/check-layers.ts`、`scripts/check-public-face.ts`、`scripts/check-size.ts`。
+- **包形与发布面**：`scripts/check-package.ts`。
+- **测试布局、命令与真机验证**：见 `AGENTS.md` 的「构建与门」「编码与测试」「真机验证」三节；本文不重复。
+
+## 7. 术语（canonical，含禁用词）
+
+命名新概念先查本节；没有合适词就先在这里加一条（canonical + 禁用同义词），再写代码。
+
+- **移入回收站**：可恢复动作；禁用「删除」「trash」指它。**永久删除**：不可恢复动作；界面文案可说「彻底删除」。
+- **条目 / 清册 / 对账**：回收站一行 / 宿主 storage 域内的索引 / 把索引与 `session-trash/` 目录拉平。条目 id = `<UTC 时刻>-<会话目录段>`（`src/server/services/trash/entry.ts` 的 `makeEntryId`），回收站目录名就是它。
+- **数据根（home）**：`$DSH_HOME`（环境变量，空白视为未设 > `~/.dsh`）；唯一实现 `src/server/adapters/ports/home.ts` 的 `resolveHome`，只镜像宿主解析器的后两级（显式配置级对插件不可得，后果见其头注）。禁用「数据目录」。
+- **会话 / 附件 / 附件库 / 附件引用**：宿主持久化的一条对话 / 消息里指向附件库的内容寻址对象 / `$DSH_HOME/attachments/v1` 下的内容寻址对象库（图片与普通文件分目录，布局以宿主为准）/ 会话消息 `content[]` 里指向附件库的 `image`、`file` block，`attachmentId` 是唯一寻址依据。本插件只删独占图片副本。
+- **组 / 组根 / 会话闭包**：一次移入带进来的父与在册孩子；接得住孩子的只有组根；闭包按 `origin:"subagent"` 判组员。
+- **盘上后代 / 无主子会话**：跟着父被移入却没进回收站、仍在 `sessions/` 的后代；父不在语料也不在清册的子会话（维护档「孤儿会话」手动清）。
+- **活体 / 活体准入**：宿主内存里 attach 着的会话；写前问活动，任一有就整组拒绝。
+- **冷行 / 补暖**：宿主投影缓存里没有当前代记录的派生标记；按游标交宿主单条补暖面。
+- **同源取数闸 / 信封 / 落地面**：附件字节段的浏览器同源判据 / `{ok,value|error}` / 浏览器半唯一解包结果。
+- **可调项**：profile patch 层给本插件的旋钮；键、默认值与上限见 `src/server/config.ts`。
+- **场景 / 写身份 / 首帧快照**：跨槽位现场集合 / 判定进度属于哪一趟写的键 / 跨挂载保留的上一次读数。
+- **范围勾选 / 拖放移入回收站**：Shift+点把锚点到目标整段并入勾选 / 会话行拖到侧栏入口松手即移入（可恢复，靠撤销横幅兜底）。
+- **检索 / 命中 / 命中预览**：按标题与用户&助手正文找会话的只读面 / 一处命中按命中消息算 / 命中消息的前邻-命中-后邻三格窗口。
+- **按条件筛选预览**：维护档里按 id 前缀 / 标题 / 来源范围先算命中与聚合读数，确认后才分块移入。
+- **归档档 / 解除归档**：宿主归档集的只读档 / 解除归档是显式写动作（动作名以 `src/shared/apply-actions.ts` 为准）；禁用「恢复」指解除归档。
+- **维护档**：主面板第三档；禁用「设置页」（插件设置页入口已取消，ADR-0099）。
+- **端口 / 适配器 / 动词**：宿主能力的本地窄镜像 / 端口在宿主侧的实现边界 / 按写动作切分的业务域（动作名以 `src/shared/apply-actions.ts` 为准）。

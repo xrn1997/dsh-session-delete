@@ -24,9 +24,7 @@ describe('inertProps', () => {
       warnSpy.mockRestore()
     })
 
-    const { getByTestId, rerender } = render(
-      createElement('div', { 'data-testid': 'box', ...inertProps(true) }),
-    )
+    const { getByTestId, rerender } = render(createElement('div', { 'data-testid': 'box', ...inertProps(true) }))
     expect(getByTestId('box').hasAttribute('inert')).toBe(true)
 
     rerender(createElement('div', { 'data-testid': 'box', ...inertProps(false) }))

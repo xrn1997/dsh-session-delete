@@ -23,7 +23,6 @@ import { useLayoutEffect, useRef, type ReactElement, type ReactNode, type RefObj
 import { createPortal } from 'react-dom'
 import { IconCloseOutlineRegular } from './icons.js'
 import { isTopLayer } from './top-layer.js'
-import './styles.js'
 
 const FOCUSABLE =
   'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]'
@@ -72,13 +71,7 @@ function useModalLayer(dialog: RefObject<HTMLDivElement | null>, open: boolean, 
     const initial = initialFocusOf(element)
     if (!element.contains(doc.activeElement)) focusWithoutRing(initial)
     const keydown = (event: KeyboardEvent): void => {
-      if (
-        !isTopLayer(element) ||
-        event.defaultPrevented ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.metaKey
-      ) {
+      if (!isTopLayer(element) || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) {
         return
       }
       if (event.key === 'Escape' && !event.shiftKey) {

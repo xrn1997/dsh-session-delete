@@ -17,7 +17,21 @@
  */
 
 /** 随包二进制：CR 是数据，不参与换行判据。 */
-const BINARY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.bmp', '.woff', '.woff2', '.ttf', '.otf', '.zip', '.gz'])
+const BINARY_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.ico',
+  '.bmp',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.otf',
+  '.zip',
+  '.gz',
+])
 
 const extOf = (path: string): string => {
   const base = path.slice(path.lastIndexOf('/') + 1)
@@ -32,10 +46,7 @@ const extOf = (path: string): string => {
  * @param paths 包内相对路径，POSIX 写法
  * @returns 不一致的说明；空数组即通过
  */
-export function checkEndings(
-  read: (path: string) => string | undefined,
-  paths: readonly string[],
-): string[] {
+export function checkEndings(read: (path: string) => string | undefined, paths: readonly string[]): string[] {
   const notices: string[] = []
   for (const path of paths) {
     if (BINARY_EXTENSIONS.has(extOf(path))) continue
@@ -44,7 +55,9 @@ export function checkEndings(
     const crlf = (text.match(/\r\n/g) ?? []).length
     const loneCr = (text.match(/\r(?!\n)/g) ?? []).length
     if (crlf > 0 || loneCr > 0) {
-      notices.push(`包内文本带 CR：${path}（CRLF=${crlf} 孤立 CR=${loneCr}）——工作树换行没归一，两条发布渠道会按构建机分叉`)
+      notices.push(
+        `包内文本带 CR：${path}（CRLF=${crlf} 孤立 CR=${loneCr}）——工作树换行没归一，两条发布渠道会按构建机分叉`,
+      )
     }
   }
   return notices

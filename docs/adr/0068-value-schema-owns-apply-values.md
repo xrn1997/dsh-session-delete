@@ -1,6 +1,6 @@
 # `/apply` 成功值由本地 schema 声明一次，wire 只派生类型与判形
 
-Status: accepted
+Status: superseded by 0101
 
 ADR-0003 把线上形状收进 `wire.ts` 后，`/apply` 的成功值仍是「接口 + 手写判形」两份；清册行、聚合回执与数字三族各写一遍，字段一改两处漂。这里把成功值形状收进 `src/shared/apply-values.ts` 的三族 schema，`wire.ts` 从 schema 派生类型与判形，线上形状仍只有一个家。
 

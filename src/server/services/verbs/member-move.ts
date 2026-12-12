@@ -1,0 +1,300 @@
+/**
+ * 成员移动：把一条（或一组）会话目录从原项目搬进回收站、再搬回去，以及围绕这一次移动的三件事——
+ * 瞬态占用重试、按组的回滚 journal、离场 / 归位通告。
+ *
+ * 四件事为什么同一个文件：它们只服务「移动一次」这一个动作，顺序与失败面互相咬合（重试决定搬没搬成、
+ * journal 决定怎么退回去、通告决定宿主列表怎么跟上）。拆成四个文件时，改一处顺序要同时翻四处。
+ */
+
+import { isSessionDeleteCodeError } from '../../../shared/wire.js'
+import { type HostPresencePort } from '../../adapters/ports/host-port.js'
+import { type PresenceCapability } from '../../adapters/ports/presence-port.js'
+import { rollbackReason, type VerbError, verbError, withRollbackFailures } from '../../errors.js'
+
+const RETRYABLE_RENAME_CODES: ReadonlySet<string> = new Set(['EPERM', 'EBUSY', 'EACCES'])
+
+/** 重试间隔（毫秒）：第 n 个间隔对应第 n 次重试。导出给测试与 ADR 引用的读数，不在调用点另抄一份。 */
+export const MOVE_DIR_RETRY_DELAYS_MS = [50, 150] as const
+
+export interface MoveDirectoryOptions {
+  /** 覆盖重试间隔（测试用）；缺省 {@link MOVE_DIR_RETRY_DELAYS_MS}。 */
+  readonly delaysMs?: readonly number[]
+  /** 覆盖等待实现（测试用，免得真睡）；缺省 `setTimeout`。 */
+  readonly sleep?: (ms: number) => Promise<void>
+}
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
+
+function isRetryableRenameError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null | undefined)?.code
+  return typeof code === 'string' && RETRYABLE_RENAME_CODES.has(code)
+}
+
+/** 搬目录：瞬态占用按固定小步数重试；判据错误与非瞬态码一次都不重试。 */
+export async function moveDirectoryWithRetry(
+  rename: (from: string, to: string) => Promise<void>,
+  from: string,
+  to: string,
+  options: MoveDirectoryOptions = {},
+): Promise<void> {
+  const delays = options.delaysMs ?? MOVE_DIR_RETRY_DELAYS_MS
+  const sleep = options.sleep ?? defaultSleep
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(from, to)
+      return
+    } catch (error) {
+      const delay = delays[attempt]
+      if (delay === undefined || !isRetryableRenameError(error)) throw error
+      await sleep(delay)
+    }
+  }
+}
+
+export interface GroupMove<M, R> {
+  /** 组根：先跑，`move` 收到的 `rootResult` 是 `undefined`。 */
+  readonly root: M
+  /** 跟随者：按序跑，每个都拿到根结果（彼此看不到对方的结果）。 */
+  readonly followers: readonly M[]
+  /** 属性声明：`move` 会被解构出来按序调用（实现不读 `this`），方法简写会带隐式 `this: GroupMove`。 */
+  move: (member: M, rootResult: R | undefined) => Promise<{ journal: Journal; result: R }>
+}
+
+export async function moveGroup<M, R>({ root, followers, move }: GroupMove<M, R>): Promise<R> {
+  const journals: Journal[] = []
+  const run = async (member: M, rootResult: R | undefined): Promise<R> => {
+    const prepared = await move(member, rootResult)
+    await prepared.journal.run()
+    journals.push(prepared.journal)
+    return prepared.result
+  }
+  try {
+    const rootResult = await run(root, undefined)
+    for (const follower of followers) await run(follower, rootResult)
+    return rootResult
+  } catch (error) {
+    // `rollbackJournals` 永远抛出（原错误或带 `rollbackFailures` 的它）；`return` 只是让控制流收口。
+    return await rollbackJournals(journals, error)
+  }
+}
+
+/** 一步反向动作的结果：`restored` 只回答 `key` 所指那件写是否回到原样；同一步里的附属写失败仍进 `failures`。 */
+export interface StepUndo {
+  readonly restored: boolean
+  readonly failures: readonly string[]
+}
+
+/** 一步的领域键。`restored(key)` 用它点名要核的那件写；收成联合，手滑写错键在编译期就报。 */
+export type JournalStepKey = 'read' | 'workspace' | 'dir' | 'archive' | 'manifest'
+
+/** 一次 undo 的汇总：失败串仍按原样合并；`restored(key)` 给动词判「成员归位 / 已移除」用。 */
+export interface JournalUndo {
+  readonly failures: readonly string[]
+  restored(key: JournalStepKey): boolean
+}
+
+export interface JournalStep {
+  /** 稳定的领域键，给 `restored(key)` 用。 */
+  readonly key: JournalStepKey
+  /** 这一步在做什么。失败原文按「`<label>：<原错误>`」拼。 */
+  readonly label: string
+  /** 做这一步。抛什么都由 journal 折成 `sessiondelete/io`（除非它自己已经是一个动词码）。 */
+  run(): Promise<void>
+  /** 反向动作。**`run` 成功之后**才会被登记；返回这一步退没退成与原因。 */
+  undo?(): Promise<StepUndo>
+  /** 这一步**自己**失败时也跑 `undo`：给"可能已经半做完"的非原子步骤用（取消归档是唯一的例子）。 */
+  readonly undoOnFailure?: boolean
+}
+
+export interface Journal {
+  /** 按顺序跑完。中途失败 ⇒ 已做成的按相反顺序退回，然后把原错误（带 `rollbackFailures`）抛出去。 */
+  run(): Promise<void>
+  /** 把**已经做成**的步骤按相反顺序退回去（整组回滚用：组里后面那个成员搬不动时叫这一句）。 */
+  undo(): Promise<JournalUndo>
+}
+
+/** 已经把某个前缀做成了的 journal——`undo()` 就退那一个前缀。 */
+export function createJournal(steps: readonly JournalStep[]): Journal {
+  const done: JournalStep[] = []
+
+  const undoAll = async (alsoFailing?: JournalStep): Promise<JournalUndo> => {
+    const failures: string[] = []
+    const restored = new Map<string, boolean>()
+    const runUndo = async (step: JournalStep): Promise<void> => {
+      if (step.undo === undefined) return
+      const result = await step.undo()
+      failures.push(...result.failures)
+      restored.set(step.key, result.restored)
+    }
+    if (alsoFailing?.undo !== undefined) await runUndo(alsoFailing)
+    for (const step of [...done].reverse()) await runUndo(step)
+    return {
+      failures,
+      restored: (key) => restored.get(key) ?? false,
+    }
+  }
+
+  return {
+    async run(): Promise<void> {
+      for (const step of steps) {
+        try {
+          await step.run()
+        } catch (error) {
+          const undo = await undoAll(step.undoOnFailure === true ? step : undefined)
+          const base = journalFailure(step, error)
+          throw undo.failures.length > 0 ? withRollbackFailures(base, undo.failures) : base
+        }
+        done.push(step)
+      }
+    },
+    undo(): Promise<JournalUndo> {
+      return undoAll()
+    },
+  }
+}
+
+/** 跑一步反向动作并把它自己的失败收成一条原因（不抛：这些失败由调用方汇总成 `rollbackFailures`）。 */
+export async function attempt(label: string, run: () => Promise<unknown>): Promise<readonly string[]> {
+  try {
+    await run()
+    return []
+  } catch (error) {
+    return [rollbackReason(label, error)]
+  }
+}
+
+/** 一步反向动作的完整结果：主写是否回到原样 + 失败串。附属写失败只进 `failures`，不推翻 `restored`。 */
+export async function stepUndo(label: string, run: () => Promise<unknown>): Promise<StepUndo> {
+  const failures = await attempt(label, run)
+  return { restored: failures.length === 0, failures }
+}
+
+/**
+ * **组级回滚**：把已经做成的成员按相反顺序退回；某一步退不干净时把失败并进原错误的
+ * `details.rollbackFailures`，绝不让原错误独走。移入回收站与恢复两个按组走的动词共用这一处。
+ */
+export async function rollbackJournals(journals: readonly Journal[], error: unknown): Promise<never> {
+  const failures: string[] = []
+  for (const journal of [...journals].reverse()) {
+    const undo = await journal.undo()
+    failures.push(...undo.failures)
+  }
+  if (failures.length > 0) throw withRollbackFailures(error, failures)
+  throw error
+}
+
+/**
+ * 这一步的失败形状：已经是动词码（`verbError` 的输出）就原样带，否则折成 `sessiondelete/io`。
+ * 原文用 `String(error)` 而不是 `.message`——既有措辞就是这么拼的，换一种拼法上屏原文会跟着变。
+ */
+function journalFailure(step: JournalStep, error: unknown): VerbError {
+  if (isSessionDeleteCodeError(error)) return error as VerbError
+  return verbError('io', `${step.label}：${String(error)}`, error)
+}
+
+/** 批量通告每多少条让出一拍：既让客户端有机会提交渲染，也不把一个几万条的通告做成一个超长任务。 */
+export const ANNOUNCE_REMOVED_CHUNK = 1000
+
+/** 本模块实际用到的三条宿主能力；`Pick` 是闸：端口多出第四条时这里不会被动跟着变宽。 */
+export type MemberPresenceHost = Pick<HostPresencePort, 'evictLive' | 'announceRemoved' | 'announceRestored'>
+
+/** 本仓**唯一**盖 `PresenceCapability` 品牌的地方：品牌是类型层的（unique symbol 不导出），手拼同样三件满足不了那个面
+ *  （`tests/server/deps.test.ts` 钉住）；`announceRestored` 直接交宿主那一手，不再包转调。 */
+export function createMemberPresence(host: MemberPresenceHost): PresenceCapability {
+  const impl: Pick<
+    PresenceCapability,
+    'memberGone' | 'evictOnly' | 'announceRemovedMany' | 'memberBack' | 'announceRestored'
+  > = {
+    async memberGone(sessionId, facts = { backInTrash: true }) {
+      if (!facts.backInTrash) return
+      const eviction = await host.evictLive(sessionId)
+      if (eviction !== 'unknown') await host.announceRemoved(sessionId)
+    },
+    async evictOnly(sessionId, facts = { backInTrash: true }) {
+      // 语义与 `memberGone` 的「摘活体」半格完全一致：`backInTrash:false` 时什么都不做，交回 unknown 让调用方别记通告。
+      if (!facts.backInTrash) return 'unknown'
+      return await host.evictLive(sessionId)
+    },
+    async announceRemovedMany(sessionIds) {
+      let sent = 0
+      for (const sessionId of sessionIds) {
+        await host.announceRemoved(sessionId)
+        sent += 1
+        if (sent % ANNOUNCE_REMOVED_CHUNK === 0) {
+          // 让出一拍（宏任务）：让客户端把刚才那批 store 变更提交成一帧，别攒成一个秒级长任务。
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 0)
+          })
+        }
+      }
+    },
+    async memberBack(sessionId, facts) {
+      if (!facts.diskBack || !facts.workspaceBack) return
+      await host.announceRestored([sessionId])
+    },
+    announceRestored: host.announceRestored,
+  }
+  // 盖章：三条方法先按结构类型（`Pick<PresenceCapability, …>`）逐字校验，`as` 只补品牌这一格。
+  return impl as PresenceCapability
+}
+
+/** 一次 undo 之后要发哪一条通告：`leave` = 成员已不在可见面，`return` = 已回到原可见状态。 */
+export type PresenceAnnounce =
+  | { readonly kind: 'leave'; readonly backInTrash: boolean }
+  | { readonly kind: 'return'; readonly diskBack: boolean; readonly workspaceBack: boolean }
+
+/** 动词给工厂的那一格：哪个成员、run 成不成功要不要补离场、undo 之后按逐步结果发哪一条。 */
+export interface PresenceTail {
+  readonly sessionId: string
+  /** `run()` 成功后补离场通告（删除用）。省略 = run 不动在场（恢复的 run 本来就不该发东西）。
+   *  `'leave-deferred'` = 只摘活体、把该通告的 id 记进 {@link goneSink}，由批尾一次发（ADR-0088）。 */
+  readonly onDone?: 'leave' | 'leave-deferred'
+  /** 延迟通告的收集处（`onDone: 'leave-deferred'` 时给；回滚会把本成员从中撤掉）。 */
+  readonly goneSink?: Set<string>
+  /** 这个成员在不在宿主客户端的可见面里（未归档 + 有工作区归属）。缺省 true（单条/旧行为）。
+   *  无归属的冷会话与已归档会话从不上客户端侧栏（按工作区分组、归档即隐藏），给它们发 removed 只会让宿主
+   *  客户端逐条重建整表（ADR-0088）；刚摘掉的**活体**例外：它可能以「运行中」出现在客户端，必须通告。 */
+  readonly announceVisible?: boolean
+  /** `undo()` 完成后按逐步结果发通告。 */
+  onUndone(undo: JournalUndo): PresenceAnnounce
+}
+
+/**
+ * 给一次成员移动的 journal 补上「在场那条尾巴」：run 完全成功之后离场，undo 之后按事实归位或离场。
+ * `memberGone` 的早退与 `memberBack` 的两件齐备真值表归 `createMemberPresence`；这里只把事实原样递过去。
+ */
+export function withPresenceTail(presence: PresenceCapability, journal: Journal, tail: PresenceTail): Journal {
+  const announce = async (undo: JournalUndo): Promise<void> => {
+    const fact = tail.onUndone(undo)
+    if (fact.kind === 'leave') {
+      await presence.memberGone(tail.sessionId, { backInTrash: fact.backInTrash })
+      return
+    }
+    await presence.memberBack(tail.sessionId, { diskBack: fact.diskBack, workspaceBack: fact.workspaceBack })
+  }
+  return {
+    async run(): Promise<void> {
+      await journal.run()
+      if (tail.onDone === 'leave') {
+        await presence.memberGone(tail.sessionId)
+        return
+      }
+      if (tail.onDone === 'leave-deferred') {
+        const outcome = await presence.evictOnly(tail.sessionId)
+        if (outcome === 'unknown') return
+        // 活体一律通告；客户端列表里没有的那一行跳过（通告只换一次整表重建）。
+        if (outcome === 'evicted' || tail.announceVisible !== false) tail.goneSink?.add(tail.sessionId)
+      }
+    },
+    async undo(): Promise<JournalUndo> {
+      const undo = await journal.undo()
+      // 回滚回来的成员不能再出现在批尾的 removed 名单里。
+      tail.goneSink?.delete(tail.sessionId)
+      await announce(undo)
+      return undo
+    },
+  }
+}

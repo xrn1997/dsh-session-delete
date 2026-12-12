@@ -5,7 +5,7 @@
  * **现场本身不碰写链**——它只持有一个可实例化的请求槽。归 state 的依据与其余现场相同：
  * 可实例化、可复位、跨槽位共享同一实例（ADR-0067）。
  */
-import { createStore } from '../core/value-store.js'
+import { createStore } from './value-store.js'
 import { getDefaultClientScene, useClientScene } from '../scene.js'
 import type { PickItem } from './batch-selection-store.js'
 

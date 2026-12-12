@@ -14,7 +14,6 @@
  * `danger` / `separatorBefore` / `disabled` / `icon` / `children` / `onSelect` 都在用，保留。
  */
 import type { ReactElement, ReactNode } from 'react'
-import './styles.js'
 
 export interface MenuItemButtonProps {
   /** 可见的行标签。 */

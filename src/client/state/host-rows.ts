@@ -6,7 +6,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import type { PickItem } from './batch-selection-store.js'
 import { getDefaultClientScene, useClientScene } from '../scene.js'
-import { createLazyStore } from '../core/value-store.js'
+import { createLazyStore } from './value-store.js'
 
 export interface HostRowInfo {
   /** 槽位宿主投影的标题；守卫只读登记，不读 DOM 文本。 */
@@ -134,7 +134,9 @@ export function createHostRowsScene(): HostRowsScene {
     useRegistration(sessionId: string, info: HostRowInfo): void {
       useEffect(() => {
         registerRow(sessionId)
-        return () => { unregisterRow(sessionId) }
+        return () => {
+          unregisterRow(sessionId)
+        }
       }, [sessionId])
       const { title, live } = info
       useEffect(() => {

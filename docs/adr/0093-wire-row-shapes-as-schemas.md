@@ -1,6 +1,6 @@
 # 线上行形状为什么用 schema 声明
 
-Status: accepted
+Status: superseded by 0101
 
 线上每个行形状过去写两遍：`wire.ts` 的 interface 一次、手写 guard 一次；字段表一漂就得两处同步。决定：行形状（清单行 / 归档行 / 归档子会话 / 归档列表）改为 `value-schema.ts` 的 DSL 声明，`Infer` 出类型、`check` 出判形；带跨分支排除的联合仍手写。
 
