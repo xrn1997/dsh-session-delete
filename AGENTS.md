@@ -48,7 +48,7 @@ pnpm screenshots  # 重拍 docs/screenshots/ 与 screenshots.json 的图（同�
 
 - **内聚与已选技术栈**：优先写直白代码，同类逻辑出现 3 次以上再抽通用层；单业务文件建议 150–400 行（硬线 1,200 行由 `scripts/check-size.ts` 守）。已选定标准库：线上值形状用 `zod`（ADR-0101）、跨槽位状态用 `zustand` vanilla（每 `ClientScene` 一份实例，不建全局单例，ADR-0067）、样式用原生 `.css`、格式化用 `biome`。
 - **公开面 barrel**：`src/shared/wire.ts`、`src/server/adapters/ports/host-port.ts`、`src/server/services/verbs/permanent-removal.ts`、`src/server/services/trash/{attachments,detail}.ts`、`src/client/features/*/index.ts` 是稳定公开入口（只 re-export 不放业务逻辑；`src/server/services/verbs/batch.ts` 为 `/apply` 入口并承载分派与进度）；新增 barrel 须有真实外部消费者，由 `scripts/check-public-face.ts` 或类型/包装门兜底。
-- **测试目录与重心**：单一 `vitest.config.ts`（`node` + `client` jsdom 双 project）。测试统一放在镜像 `src/` 的 `tests/` 下（`tests/server/**`、`tests/shared/**`、`tests/client/**`），跨模块集成与场景放 `tests/integration/{server,client}/`，Playwright 端到端放 `e2e/`（`vitest` 只收集 `tests/`，不扫 `src/`）。以路由分发 + 真临时目录、完整 Feature UI（仅在网络边界拦请求）的集成测试为主力，纯函数/解析器/状态机补单测；夹具取位走 `tests/support/fixture.ts` 的 `must` / `pick`（越界即抛），不写只钉注释/文案/文档字面量的元测试（ADR-0103）。
+- **测试目录与重心**：单一 `vitest.config.ts`（`node` + `client` jsdom 双 project）。测试统一放在镜像 `src/` 的 `tests/` 下（`tests/server/**`、`tests/shared/**`、`tests/client/**`），跨模块集成与场景放 `tests/integration/{server,client}/`，Playwright 端到端放 `e2e/`（`vitest` 只收集 `tests/`，不扫 `src/`）。以路由分发 + 真临时目录、完整 Feature UI（仅在网络边界拦请求）的集成测试为主力，纯函数/解析器/状态机补单测；夹具取位走 `tests/support/fixture.ts` 的 `must` / `pick`（越界即抛），不写只钉注释/文案/文档字面量的元测试（ADR-0103）；也不给薄 hook、转发组件写 1:1 镜像测试——`tests/**/use-*.test.*` 里对薄 hook 的镜像用例是存量，合并对应模块时随之上移成 Feature 场景或删掉，判据只落在输入输出与屏幕可见结果上。
 
 ## 真机验证
 

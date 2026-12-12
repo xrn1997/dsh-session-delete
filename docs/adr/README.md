@@ -4,6 +4,21 @@
 
 写作、编号与取代规则见 [`ADR-FORMAT.md`](./ADR-FORMAT.md)。当前结构与数据流见根 `ARCHITECTURE.md`，不在这里重复；本索引只回答「当初为什么这么定、被否掉的是什么」。
 
+## 改什么，先读哪几篇
+
+全部篇目是决策账本，不是必读清单。动下面这几块之前先看对应的地基，其余篇目是它们在具体场景上的延伸。
+
+| 要动的地方 | 先读 |
+| --- | --- |
+| 通道 / 路由 / 鉴权 | [`0033`](./0033-connection-fetch-route-and-host-auth.md)（exact Fetch 路由）、[`0053`](./0053-client-channel-single-outcome.md)（落地面只有一种）、[`0090`](./0090-body-gate-at-dispatch.md)（字段闸在分发边界） |
+| 回收站 / 清册 / 目录搬移 | [`0008`](./0008-trash-independent-of-archive.md)（与归档解耦）、[`0012`](./0012-trash-ledger-owns-reconcile.md)（账本拥有对账）、[`0042`](./0042-storage-record-schema-promises-parse-only.md)（schema 只承诺 parse）、[`0039`](./0039-path-absence-is-enoent-not-read-error.md)（缺席只认 ENOENT / ENOTDIR） |
+| 永久删除 / 附件 | [`0020`](./0020-attachment-lifecycle.md)（只清独占副本）、[`0041`](./0041-attachment-recheck-before-delete.md)（执行前复核引用）、[`0040`](./0040-failed-purge-restores-archive-state.md)（失败要把归档态放回） |
+| 批量与写链 | [`0013`](./0013-write-settlement-by-action.md)（按 action 收尾）、[`0070`](./0070-batch-scan-and-bounded-concurrency.md)（批级扫描与并发）、[`0083`](./0083-batch-write-corpus-reads.md)（语料读收成批级一次） |
+| 浏览器半状态 / 面板 | [`0067`](./0067-scene-installed-instance-only.md)（场景只认安装的那一份）、[`0102`](./0102-feature-first-client-directories.md)（按功能切目录）、[`0099`](./0099-two-track-families-for-panel-tabs.md)（维护面收口主面板） |
+| 依赖 / 构建 / 门 | [`0103`](./0103-engineering-gates-and-boundaries.md)（门的分工）、[`0101`](./0101-value-shapes-use-zod.md)（值形状用 zod）、[`0080`](./0080-react-support-follows-two-generations.md)（React 两代）、[`0095`](./0095-support-floor-0-2-0-rc-2.md)（支持地板） |
+
+导读只指地基，篇目状态与取代关系以编号表为准。完整的编号表如下。
+
 | 篇 | 状态 | 管什么 |
 | --- | --- | --- |
 | [`0001`](./0001-group-membership-has-one-home.md) | 生效中 | 组语义只有一个家：`src/trash/groups.ts` |
