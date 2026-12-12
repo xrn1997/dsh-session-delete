@@ -1,7 +1,7 @@
 /**
  * 两档共用的**栏外壳**：详情栏（滚动容器 + 贴右缘的提问轨）与清单栏（滚动容器）。几何只有一个来源：
  * 右缘是正文列宽的函数（`DETAIL_TEXT_MAX_WIDTH`）、轨宽住 `RAIL_WIDTH`；样式表再抄一份列宽或轨宽
- * 就是第二份事实，迟早漂开（样式表不许抄第二份，改它要连带过 `scripts/check-package.ts` 的界面保真判据）。
+ * 就是第二份事实，迟早漂开（样式表不许抄第二份，改它要连带过 `ui.css` 文件头的逐属性核对）。
  */
 import type { CSSProperties, ReactNode, RefObject } from 'react'
 import type { Translate } from '../../lib/copy.js'

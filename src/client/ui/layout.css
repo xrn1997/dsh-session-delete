@@ -2,7 +2,7 @@
  * 清单行 / 行内动作 / 工作步骤开关的**本插件自造规则**（不在抄本对照表里）。
  *
  * 为什么不并进 `ui.css`：那份是照宿主 `dsh-client-ui-primitives` 明文逐字抄的对照表，
- * `scripts/check-package.ts` 的界面保真判据（来源表见 `ui.css` 文件头）要求它与官方逐属性一致（差异只允许文件头列出的那几处）。
+ * 要求与官方逐属性一致（来源表见 `ui.css` 文件头，差异只允许文件头列出的那几处）。
  * 把自造规则混进去会把那次核对弄脏——同 `forms.css` 文件头给的理由。
  *
  * 为什么非要有个 CSS 文件：`trash-view.ts` 的 `ROW` 是 inline style，而 inline style 表达不了

@@ -446,52 +446,16 @@ describe('浏览器半平台模块表', () => {
   })
 })
 
-describe('抄本表点名的自造差异（界面保真复核门：除 ui.css 文件头点名的那些外一律与官方明文逐属性一致）', () => {
+describe('只有真浏览器才看得见的界面判据（jsdom 抓不到，所以钉在源表上）', () => {
   const css = readFileSync(fileURLToPath(new URL('../src/client/ui/ui.css', import.meta.url)), 'utf8')
 
-  it('文件头点名的十条自造规则真在表里（声明与实现对上）', () => {
-    expect(css).toContain('.sd-resizing {')
-    // 2026-10-16 补的第二条：清单行是 role="row" 的可聚焦 div，键盘焦点必须有可见描边
-    expect(css).toContain('.sd-session-row:focus-visible {')
-    // 2026-10-17 补的第三条：官方那颗 iconButton 只有常态与 hover，勾选开关要按下/禁用两档
-    expect(css).toContain(".sd-rowaction-button[aria-pressed='true'] {")
-    // 第四条：宿主没有"浮条"这件控件
-    expect(css).toContain('.sd-batch-bar {')
-    // 第五条：宿主行自己的选中态归宿主，批量选择要有整行底色；状态点/归档行的兜底不能与行首重复
-    expect(css).toContain('[data-row-key^="session:"]:has([data-dsh-session-delete="batch-pick"][data-checked="true"])')
-    expect(css).toContain('[data-seat="leading"]) .sd-batch-pick-action')
-    // 第六条：宿主行首 16×20 格里那层 inline-flex 包装
-    expect(css).toContain('.sd-batch-pick-leading {')
-    // 第七条：撤销横幅在飞时那颗动作要有禁用档（Toast 的 action 自带 color，UA 默认置灰不生效）
-    expect(css).toContain('.sd-toast-action:disabled {')
-    // 第八条：忙碌主按钮的转圈（宿主没有 spinner 这件控件）；reduced-motion 下必须关掉动画
-    expect(css).toContain('.sd-spinner {')
+  // 只钉**关系与规范**：约束破了才该红，不再逐条比对写法。
+  // 已删的一类反面：逐条断言某个选择器存在、数注释里「自造的第」出现几次、比对组头 inline style 的属性表——
+  // 那些判据落在写法上，改一行 CSS 的排版就红，而真正的失效（声明被整条丢弃）照样漏，正是 ADR-0100
+  // 判定过、ADR-0103 承接的「把 CSS 当快照」那一类。
+
+  it('reduced-motion 下关掉忙碌转圈：前庭敏感的用户不该看到旋转', () => {
     expect(css).toMatch(/prefers-reduced-motion:\s*reduce[^}]*\.sd-spinner[^}]*animation:\s*none/)
-    // 第九条：忙碌确认框的关闭钮保留焦点，但视觉与辅助技术都声明不可关闭
-    expect(css).toContain('.sd-modal-close[aria-disabled="true"] {')
-    // 第十条：横幅的显式关闭钮（官方 Toast 只有句尾行内动作）
-    expect(css).toContain('.sd-toast-close {')
-    expect(/十处不是抄本/.test(css)).toBe(true)
-    // 组头 reset 是文件头点名的例外，七项必须全在**组头那一块**的 inline 样式里（不能只 reset text-align）。
-    // 组头的 DOM 现在只由 `session-list.tsx` 拼一次（两档共用），所以钉那一处的配方。
-    const list = readFileSync(
-      fileURLToPath(new URL('../src/client/features/trash/session-list.tsx', import.meta.url)),
-      'utf8',
-    )
-    const headStyle = /const GROUP_HEAD: CSSProperties = \{([^}]*)\}/.exec(list)?.[1] ?? ''
-    expect(headStyle, '没找到组头的 inline style').not.toBe('')
-    for (const prop of [
-      "background: 'none'",
-      "border: 'none'",
-      'padding: 0',
-      "font: 'inherit'",
-      "textAlign: 'start'",
-      "'1 1 auto'",
-      'gap: 6',
-    ]) {
-      expect(headStyle, `组头 reset 缺 ${prop}`).toContain(prop)
-    }
-    expect(css.split('本插件自造的第').length - 1).toBe(10)
   })
 
   it('批量浮条按内容展开：width:max-content + max-width，避免左半屏收缩把按钮挤到第二行', () => {
@@ -499,16 +463,7 @@ describe('抄本表点名的自造差异（界面保真复核门：除 ui.css �
     expect(css).toMatch(/\.sd-batch-bar\s*\{[^}]*max-width:\s*calc\(100vw - 48px\)/)
   })
 
-  it('批量浮条压在确认框下面：浮条的 z-index 必须小于模态根（否则会盖住确认按钮）', () => {
-    const zIndexOf = (selector: string): number => {
-      const start = css.indexOf(`${selector} {`)
-      expect(start).toBeGreaterThanOrEqual(0)
-      const match = /z-index:\s*(\d+)/.exec(css.slice(start))
-      if (match === null) throw new Error(`${selector} 没有 z-index`)
-      return Number(match[1])
-    }
-    expect(zIndexOf('.sd-batch-bar')).toBeLessThan(zIndexOf('.sd-modal-root'))
-  })
+  // 浮层层级次序（确认框压过横幅 / 浮条 / 拖放胶囊）住 `tests/client/ui/styles.test.ts`，这里不重复。
 
   it('行那条描边复用选中态那枚 token，不新造颜色（2026-10-15 实测）', () => {
     // 不按字面多行比：源文件的工作树换行可能被本机工具写成 CRLF，钉"选择器 + 那条 outline 用的 token"这一件事就够。
