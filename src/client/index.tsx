@@ -27,7 +27,7 @@ import { PLUGIN_ID } from './lib/plugin.js'
 import { createHttpRemote, probeCapabilities, probeChannel, type SessionDeleteRemote } from './api/remote.js'
 import { TrashPanelIcon, TrashPanel } from './features/trash/index.js'
 import { installClientScene, type ClientScene } from './scene.js'
-import { installPointerModality } from './ui/styles.js'
+import { installPointerModality, installStyles } from './ui/styles.js'
 
 export const name = '@xrn1997/dsh-session-delete/client'
 
@@ -191,6 +191,12 @@ async function activate(client: ClientContextLike): Promise<void> {
   scene.capabilities.setWarm(await probeCapabilities(deps))
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- 同上一行：`disposed` 的闭包写入 TS 看不见。
   if (disposed) return
+  // 样式归这次激活的 effect：条目卸载 / HMR 换代时由清理函数摘掉；探测不过时不装（没有 UI 要它）。
+  if (typeof client.effect === 'function') {
+    client.effect(() => installStyles(), 'session-delete: styles')
+  } else {
+    installStyles()
+  }
   // 文案：宿主 locale 服务在就注册字典并绑命名空间，不在就降级到内置 zh（见 `copy.ts` 头注）。
   const t = createTranslate(client)
 

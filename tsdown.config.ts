@@ -31,9 +31,10 @@ const isPlatformModule = (spec: string): boolean => PLATFORM_MODULES.includes(sp
  * `.css` → 「一段字符串」的构建插件（只有浏览器半挂它）。
  *
  * 为什么要它：本插件的控件样式住在 `src/client/ui/ui.css`（可读、可 review 的真 CSS），而浏览器半
- * 的产物是**单文件 CJS 闭包工厂**，没有 CSS 资产通道——样式必须在运行时以 `<style>` 文本注入
- * （宿主的模块表会在工厂物化时认领这些 `<style>`，见 `src/client/ui/styles.ts` 头注）。这个插件就是
- * 把文件内容变成 `export default "<文本>"` 的那一步，`ui/styles.ts` 导入它即可。
+ * 的产物是**单文件 CJS 闭包工厂**，没有 CSS 资产通道——样式文本跟着 bundle 走，由 `apply` 的 effect
+ * 在运行时挂成 `<style>` 并负责摘除（见 `src/client/ui/styles.ts` 头注；为什么不用宿主的
+ * `meta().stylesheets` 也住那里）。这个插件就是把文件内容变成 `export default "<文本>"` 的那一步，
+ * `ui/styles.ts` 导入它即可。
  *
  * **为什么走"改 id"而不是直接 `load`**：tsdown 自带一道 `tsdown:css-guard`（`transform`，`order:'post'`，
  * 按 id 正则 `/\.(css|less|…)$/` 命中即抛「请装 @tsdown/css」）。`transform` 永远排在 `load` 之后，

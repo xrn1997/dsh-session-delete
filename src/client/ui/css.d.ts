@@ -1,5 +1,5 @@
 /**
- * `.css` 在**浏览器半**的构建里被当成「一段字符串」导入（`ui.css` → `ui/styles.ts` 注入 `<style>`）。
+ * `.css` 在**浏览器半**的构建里被当成「一段字符串」导入（`ui.css` → `ui/styles.ts` 在 apply 的 effect 里注入 `<style>`）。
  * 这份声明只服务于类型检查：运行时由 `tsdown.config.ts` 的 `dsh-session-delete-css-text` 插件
  * 把文件内容变成 `export default "<CSS 文本>"`。
  *

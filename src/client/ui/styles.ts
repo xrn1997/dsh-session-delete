@@ -1,19 +1,16 @@
 /**
- * 本插件控件的样式装载：把 `ui.css` / `markdown.css` / `forms.css` / `layout.css` 的文本挂成一个 `<style>`，
- * **每个 ui 组件 import 本模块**（副作用导入），所以「组件在屏幕上」必然等于「样式在场」。
+ * 本插件控件的样式装载：把 `ui.css` / `markdown.css` / `forms.css` / `layout.css` 的文本挂成一个 `<style>`。
  *
- * 为什么是往 DOM 里注 `<style>`、而不是构建期抽成 `.css` 资产：
- * 宿主对客户端插件的样式**本来就有这条一等公民通道**——浏览器半的模块表在**工厂物化**
- * （factory materialization）时会把插件自己注入的 `<style>` 认领归档（真产物原文：*"Claim and
- * inventory the `<style>` tags a factory injected during materialization: preset-emitted tags arrive
- * pre-tagged with `data-plugin`; any untagged tag is claimed for the materializing plugin (HMR
- * bookkeeping)"*），卸载与换代时由它统一摘掉。这就是官方给插件 UI 的处方
- * （`references/ui-plugin.md`：「Component-local styles can render as React elements so unmounting
- * removes them」）。
+ * **装载点归 `apply` 的 effect，不归模块作用域**：宿主从 `dsh-v0.1.0-rc.7` 的 `dsh-client-modules`
+ * 重构起就不再认领「工厂物化期间注入的 `<style>`」；0.2.2-rc.2 起官方样式通道是客户端注册对象上的
+ * `meta: () => ({ stylesheets })`，由 `dsh-client-ui-renderer` 的 `DocumentStyles` 建标签并负责卸载、
+ * 换代。本仓支持窗口下界 `0.2.0-rc.2` 早于这条通道（用 `meta` 的产物在那些宿主上**不会装样式**），
+ * 所以走宿主给插件作者的处方：资源在 `apply` 里用 `ctx.effect` 注册并返回清理函数
+ * （`references/ui-plugin.md`：「Register styles, timers, listeners and other resources inside
+ * `apply` with `ctx.effect`/`ctx.on` and return their cleanup functions」）。工厂保持零副作用。
  *
- * 因此装载点选在**模块作用域**而不是 `apply()` 里：模块作用域正好落在物化那一刻，能进宿主的认领表；
- * 挂在 `apply` 里就晚了一拍。反复装载由 `data-dsh-session-delete` 标记挡住（同一插件在同一文档里
- * 是单例，模块也只物化一次，这一层是给 HMR 换代留下的保险）。
+ * 生命周期：每次激活建一个新的标签并摘掉同标记的旧标签；清理只摘自己那一枚。HMR 换代先释放旧
+ * fiber（清理跑过）再执行新模块，所以新 CSS 会顶掉旧的，不需要为样式专门硬刷新。
  *
  * **不发布任何全局状态**：官方的 `pointerModality` 会往 `document.documentElement` 写
  * `data-input-modality` 属性，那是宿主自己那份 primitives 的职责（它已经在跑），我们只在本文件里
@@ -24,15 +21,19 @@ import formsCss from './forms.css'
 import layoutCss from './layout.css'
 import markdownCss from './markdown.css'
 
-/** 认领标记：既是宿主 HMR 的归档线索，也是「已经装过」的幂等判据。 */
+/** 本插件样式表的识别标记：同标记的旧表在新一次激活时被替换，清理只负责自己那一枚。 */
 const STYLE_MARKER = 'dsh-session-delete'
 
-function install(): void {
-  if (typeof document === 'undefined') return
+/**
+ * 装一份样式表，返回只摘这一枚的清理函数。重复激活时先摘掉同标记的旧表（HMR 换代或旧版本残留），
+ * 再挂新的——这样 CSS 文本总是当前模块这一份，而不是被幂等标记挡在旧文本上。
+ */
+export function installStyles(): () => void {
+  if (typeof document === 'undefined') return () => undefined
   const head = document.head
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- lib.dom 把 document.head 钉成非空，但运行时（早期文档/异常环境）可能为 null；这是「镜像钉死≠运行时必有」。
-  if (head === null) return
-  if (head.querySelector(`style[data-dsh-session-delete="${STYLE_MARKER}"]`) !== null) return
+  if (head === null) return () => undefined
+  for (const stale of head.querySelectorAll(`style[data-dsh-session-delete="${STYLE_MARKER}"]`)) stale.remove()
   const element = document.createElement('style')
   element.setAttribute('data-dsh-session-delete', STYLE_MARKER)
   // `markdown.css` 与控件那几份**分开写、一起装**：`markdown.css` 是我们给会话正文排的字阶（吃宿主
@@ -42,9 +43,10 @@ function install(): void {
   // 条数不钉在这里）——四份的来源与核对方式不同，装运可以同一趟。
   element.textContent = `${css}\n${markdownCss}\n${formsCss}\n${layoutCss}`
   head.appendChild(element)
+  return () => {
+    element.remove()
+  }
 }
-
-install()
 
 /**
  * 输入模态：最近一次输入是**指针**还是**键盘**。
@@ -56,8 +58,8 @@ install()
  * 两个写入者抢同一个属性。
  *
  * 监听器归 `apply` 的 effect（`src/client/index.tsx` 的 `installPointerModality`）：用户在
- * 卸载 / HMR 换代时要把它们摘掉，模块作用域装上就没人负责收了。样式本身仍是模块作用域——
- * 宿主在工厂物化时认领 `<style>` 并在条目卸载时统一摘除，这是它给插件 UI 的正式通道。
+ * 卸载 / HMR 换代时要把它们摘掉，模块作用域装上就没人负责收了。样式同理，走 `installStyles`
+ * 的 effect（见文件头）。
  */
 let pointerModality = false
 

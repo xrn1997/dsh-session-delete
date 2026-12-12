@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 /**
- * 指针模态监听器的生命周期：`apply` 的 effect 装上它们，卸载 / HMR 换代时摘掉。
+ * 指针模态监听器与样式装载的生命周期：两件资源都归 `apply` 的 effect，卸载 / HMR 换代时摘掉。
  *
- * 这里只钉监听器本身（装上能切换、摘除后不再响应）；`src/client/index.tsx` 把
- * `installPointerModality` 挂进 effect 的那一行是装配代码，不在这里重复渲染整条入口。
+ * 这里只钉监听器与 `<style>` 标签本身（装上能切换、摘除后不再响应；标签只留当前一枚）；
+ * `src/client/index.tsx` 把它们挂进 effect 的那一行是装配代码，不在这里重复渲染整条入口。
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { installPointerModality, isPointerModality } from '../../../src/client/ui/styles.js'
+import { installPointerModality, installStyles, isPointerModality } from '../../../src/client/ui/styles.js'
 
 describe('指针模态监听器', () => {
   it('装上后指针置真、键盘置假；摘除后不再响应', () => {
@@ -21,6 +21,39 @@ describe('指针模态监听器', () => {
     dispose()
     window.dispatchEvent(new Event('pointerdown'))
     expect(isPointerModality()).toBe(false)
+  })
+})
+
+const styleTags = (): NodeListOf<HTMLStyleElement> =>
+  document.head.querySelectorAll<HTMLStyleElement>('style[data-dsh-session-delete="dsh-session-delete"]')
+
+afterEach(() => {
+  for (const tag of styleTags()) tag.remove()
+})
+
+describe('installStyles', () => {
+  it('装一枚带标记的 <style>，清理函数摘掉它', () => {
+    expect(styleTags()).toHaveLength(0)
+    const dispose = installStyles()
+    expect(styleTags()).toHaveLength(1)
+    dispose()
+    expect(styleTags()).toHaveLength(0)
+  })
+
+  it('重复激活：新表顶掉旧表，旧清理不会误摘新表', () => {
+    const disposeFirst = installStyles()
+    const first = styleTags()[0]
+    const disposeSecond = installStyles()
+    expect(styleTags()).toHaveLength(1)
+    const second = styleTags()[0]
+    expect(second).not.toBe(first)
+
+    // 旧 fiber 的清理晚到：它只认自己那一枚，新表仍在。
+    disposeFirst()
+    expect(styleTags()).toHaveLength(1)
+    expect(styleTags()[0]).toBe(second)
+    disposeSecond()
+    expect(styleTags()).toHaveLength(0)
   })
 })
 

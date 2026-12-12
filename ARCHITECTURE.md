@@ -73,6 +73,7 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 - **注册只在一处**：条目注册只在 `index.tsx`；唯一例外是会话菜单双轨注册与 `contextMenu.icon`，住 `features/host/context-menu-actions.tsx`（ADR-0059）。探测不过时不注册任何入口。
 - **宿主隔离**：零 `@deepseek-ai/*` import（含 type-only，I8）；React 由宿主模块表提供，其余 npm 依赖构建期内联。
 - **宿主结构契约**：槽位注册与 `contextMenu.icon` 的口径住注册入口的头注；主题 token 以宿主 `Theme.listTokens` 为准，口径住样式头注；会话行键带 `session:` 前缀，侧栏面板行是 `<button>`。宿主换代时逐条核对这些契约。
+- **样式归属**：四份 CSS 由 `src/client/ui/styles.ts` 的 `installStyles` 在激活的 `ctx.effect` 里装、摘（ADR-0106）；工厂零副作用，不用宿主 `meta().stylesheets`（支持窗口下界早于该通道）。
 - **网络边界只有一个 adapter**：组件只消费落地面与场景；首帧快照跨面板挂载保留；写动作按「写身份」认领进度段的 k/N。
 
 ## 4. 核心契约（按流程）

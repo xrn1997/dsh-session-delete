@@ -8,8 +8,6 @@ import { memo, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Translate } from '../../lib/copy.js'
-// `.sd-md` 那张表由 `ui/styles.ts` 随模块物化注进 `<style>`，所以走副作用导入，不指望调用方也 import 了什么。
-import '../../ui/styles.js'
 
 /** 锚文本保留，URL 只进 `title`——不产生任何可跳转的东西。 */
 const AnchorAsText = ({ href, children }: { href?: string; children?: ReactNode }) => (

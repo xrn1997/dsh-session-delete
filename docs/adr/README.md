@@ -128,3 +128,4 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0103`](./0103-engineering-gates-and-boundaries.md) | 生效中 | 工程门：一条 gates 入口，判据按「判什么」分家 |
 | [`0104`](./0104-dual-generation-projection-read.md) | 生效中 | 投影读面按两代宿主收口；0.3.x 补暖不可用，窗口盖到 0.4.0 线前 |
 | [`0105`](./0105-capability-driven-warm-entry.md) | 生效中 | 补暖入口按宿主能力隐藏：只读 `/capabilities` 探测一次，未知时保持旧行为 |
+| [`0106`](./0106-styles-owned-by-apply-effect.md) | 生效中 | 样式由 `apply` 的 effect 装载与摘除；工厂零副作用，不用宿主 `meta().stylesheets` |

@@ -32,7 +32,6 @@ import {
 import { createPortal } from 'react-dom'
 import { clampInline, fitBlock } from './anchor-fit.js'
 import { isPointerModality } from './styles.js'
-import './styles.js'
 
 export type TooltipSide = 'right' | 'bottom' | 'top'
 

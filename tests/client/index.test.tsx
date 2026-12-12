@@ -563,6 +563,14 @@ describe('apply 的装配面', () => {
     expect(getDefaultClientScene().capabilities.warm()).toBe(false)
   })
 
+  it('样式随激活装、随卸载摘：入口 effect 拥有 style 标签（工厂零副作用）', async () => {
+    const env = await bootstrap()
+    const selector = 'style[data-dsh-session-delete="dsh-session-delete"]'
+    expect(document.head.querySelectorAll(selector)).toHaveLength(1)
+    await env.disposeAll()
+    expect(document.head.querySelectorAll(selector)).toHaveLength(0)
+  })
+
   it('探测走 GET /ping（不碰清单）；删除与撤销各发一次 POST /apply', async () => {
     const apply = vi.fn(async (action: ApplyAction, ids: readonly string[]) => ({
       ok: true as const,

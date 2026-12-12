@@ -35,7 +35,6 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { IconCheckCircleOutlineRegular, IconCloseOutlineRegular } from './icons.js'
-import './styles.js'
 
 /** 不指定时全不透明的停留时长。 */
 const DEFAULT_HOLD_MS = 3000

@@ -10,7 +10,6 @@
  * ——19 把 `ref` 也算普通 prop，但 `forwardRef` 没有移除，官方实现同形。
  */
 import { forwardRef, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from 'react'
-import './styles.js'
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   /** 视觉族；缺省 `ghost`。 */

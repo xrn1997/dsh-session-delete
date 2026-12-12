@@ -23,7 +23,6 @@ import { useLayoutEffect, useRef, type ReactElement, type ReactNode, type RefObj
 import { createPortal } from 'react-dom'
 import { IconCloseOutlineRegular } from './icons.js'
 import { isTopLayer } from './top-layer.js'
-import './styles.js'
 
 const FOCUSABLE =
   'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]'
