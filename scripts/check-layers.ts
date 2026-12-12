@@ -3,7 +3,7 @@
  *
  * 分工（ADR-0103）：
  * - 层间方向 / 两半相交 / 入口单向 / 模块入口 → ESLint `boundaries/dependencies`（`eslint.config.ts`）；
- * - 值依赖环 → `dependency-cruiser`（`dependency-cruiser.config.mjs`，`tsPreCompilationDeps:false`）；
+ * - 值依赖环 → `dependency-cruiser`（`dependency-cruiser.config.ts`，`tsPreCompilationDeps:false`）；
  * - 入口公开面 → `scripts/check-public-face.ts`；文件规模 → `scripts/check-size.ts`。
  * 本文件只留路径形状判据：成员关系、客户端目录登记、相对 import 的扩展名写法。
  */

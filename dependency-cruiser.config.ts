@@ -1,3 +1,5 @@
+import type { IConfiguration } from 'dependency-cruiser'
+
 /**
  * 值依赖环门（成熟工具）：`dependency-cruiser` 的 `no-circular`。
  *
@@ -23,4 +25,4 @@ export default {
     tsConfig: { fileName: 'tsconfig.json' },
     exclude: { path: '^(lib|node_modules|tests|scripts|e2e)/' },
   },
-}
+} satisfies IConfiguration

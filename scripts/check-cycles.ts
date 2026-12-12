@@ -1,7 +1,7 @@
 /**
  * 值依赖环门（`dependency-cruiser` 的 `no-circular`）：真仓扫描 + 正负控夹具。
  *
- * 规则住 `dependency-cruiser.config.mjs`（`tsPreCompilationDeps: false` 排除 type-only 边）。
+ * 规则住 `dependency-cruiser.config.ts`（`tsPreCompilationDeps: false` 排除 type-only 边）。
  * 正负控用仓内 `.task-scratch/` 的临时夹具（gitignored）：值环必须红，type-only 环必须放行——
  * 这样规则哪天被放宽、或 `tsPreCompilationDeps` 被改回 true，门会自己先红。
  */
@@ -17,7 +17,7 @@ const SCRATCH = join(ROOT, '.task-scratch')
 const config = (await createJiti(import.meta.url).import<{
   forbidden: unknown[]
   options: Record<string, unknown>
-}>('../dependency-cruiser.config.mjs')) as { forbidden: unknown[]; options: Record<string, unknown> }
+}>('../dependency-cruiser.config.ts')) as { forbidden: unknown[]; options: Record<string, unknown> }
 
 /** 规则与扫描选项都只住 config：正负控验的就是真仓那一套，不另写一份可漂移的选项。 */
 function cruiseOptions(): Record<string, unknown> {

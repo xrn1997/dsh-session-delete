@@ -271,7 +271,7 @@ export default tseslint.config(
       'tsdown.config.ts',
       'vitest.config.ts',
       'eslint.config.ts',
-      'dependency-cruiser.config.mjs',
+      'dependency-cruiser.config.ts',
       'playwright.config.ts',
       'playwright.screenshots.config.ts',
       'e2e/harness/vite.config.ts',

@@ -21,6 +21,7 @@
     "tsdown.config.ts",
     "vitest.config.ts",
     "eslint.config.ts",
+    "dependency-cruiser.config.ts",
     "playwright.config.ts",
     "playwright.screenshots.config.ts"
   ]
