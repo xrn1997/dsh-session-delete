@@ -55,9 +55,9 @@ jobs:
           mkdir -p dist
           pnpm pack --pack-destination dist
           expected=$(node -p "const p = require('./package.json'); p.name.replace('@', '').replace('/', '-') + '-' + p.version + '.tgz'")
-          # 钉版本 URL 写的就是这个文件名（README「安装」）；scoped 包名到文件名的改名规则变了这里先红。
+          # Release 资产文件名就是这个（README「安装」按它下载）；scoped 包名到文件名的改名规则变了这里先红。
           test -f "dist/$expected" || { echo "dist/ has no $expected"; exit 1; }
-          # 稳定别名给 releases/latest/download 用；README 只记钉版本 URL，别名 URL 不在 README 列出。
+          # 稳定别名给 releases/latest/download 用；README 只指钉版本资产，不列别名 URL。
           cp "dist/$expected" dist/dsh-session-delete.tgz
           echo "TGZ=dist/$expected" >> "$GITHUB_ENV"
 

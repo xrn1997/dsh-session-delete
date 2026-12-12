@@ -1,6 +1,7 @@
 /**
  * 文件规模棘轮：单个源码文件的行数是「拆哪个文件」的触发条件，不是风格判据。
- * 规范里的 150–400 行是建议；这里只守 1200 行的硬线，存量超标记档、只减不增。
+ * 150–400 行是拆文件的建议区间（不是判据）；这里只守 1200 行的硬线，存量超标记档、只减不增。
+ * 常驻文档另守 `AGENTS.md` §0 的预算：行数与字符数上限，超限先删重复、再压缩。
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -47,6 +48,70 @@ const lineCountOf = (file: string): number => {
   const text = readFileSync(join(ROOT, file), 'utf8')
   return text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
 }
+
+/** 字符数按 Unicode 码点数：中文算 1 个字符，不按 UTF-8 字节（`wc -c` 会把预算读成三倍）。 */
+const charCountOf = (file: string): number => [...readFileSync(join(ROOT, file), 'utf8')].length
+
+interface DocSize {
+  readonly lines: number
+  readonly chars: number
+}
+
+interface DocBudget {
+  readonly lines?: number
+  readonly chars?: number
+}
+
+/** 常驻文档预算（`AGENTS.md` §0）：超限先删重复、再压缩，不靠提额。 */
+const DOC_BUDGETS: Readonly<Record<string, DocBudget>> = {
+  'ARCHITECTURE.md': { lines: 200 },
+  'AGENTS.md': { chars: 8000 },
+  'README.md': { lines: 220, chars: 8000 },
+  'CHANGELOG.md': { lines: 600, chars: 26000 },
+}
+
+function docBudgetProblems(
+  docs: Readonly<Record<string, DocSize>>,
+  budgets: Readonly<Record<string, DocBudget>>,
+): string[] {
+  const problems: string[] = []
+  for (const [file, budget] of Object.entries(budgets)) {
+    const size = docs[file]
+    if (size === undefined) {
+      problems.push(`${file}: 预算指向的文档不存在`)
+      continue
+    }
+    if (budget.lines !== undefined && size.lines > budget.lines) {
+      problems.push(`${file}: ${size.lines} 行 > 预算 ${budget.lines} 行`)
+    }
+    if (budget.chars !== undefined && size.chars > budget.chars) {
+      problems.push(`${file}: ${size.chars} 字符 > 预算 ${budget.chars} 字符`)
+    }
+  }
+  return problems
+}
+
+describe('文件规模门 · 常驻文档预算', () => {
+  it('真仓：常驻文档在预算内', () => {
+    const docs: Record<string, DocSize> = {}
+    for (const file of Object.keys(DOC_BUDGETS)) docs[file] = { lines: lineCountOf(file), chars: charCountOf(file) }
+    const problems = docBudgetProblems(docs, DOC_BUDGETS)
+    expect(problems, problems.join('\n')).toEqual([])
+  })
+
+  it('判据认得出超限与缺文件（负例）', () => {
+    const problems = docBudgetProblems(
+      { 'ARCHITECTURE.md': { lines: 201, chars: 10 }, 'AGENTS.md': { lines: 10, chars: 8001 } },
+      { 'ARCHITECTURE.md': { lines: 200 }, 'AGENTS.md': { chars: 8000 }, 'GONE.md': { lines: 1 } },
+    ).join('\n')
+    expect(problems).toContain('ARCHITECTURE.md: 201 行 > 预算 200 行')
+    expect(problems).toContain('AGENTS.md: 8001 字符 > 预算 8000 字符')
+    expect(problems).toContain('GONE.md: 预算指向的文档不存在')
+    expect(
+      docBudgetProblems({ 'ARCHITECTURE.md': { lines: 200, chars: 1 } }, { 'ARCHITECTURE.md': { lines: 200 } }),
+    ).toEqual([])
+  })
+})
 
 describe('文件规模门 · 单个源码文件的行数', () => {
   it('真仓：白名单之外都在上限内，白名单只减不增', () => {

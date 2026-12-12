@@ -186,7 +186,9 @@ describe('回收站面板 · 两栏与下钻', () => {
     // 两颗动作住在行里（图标按钮，无文字），且点击它们不许把"选中"改掉（选中是点行，不是点按钮）
     const actions = within(row).getAllByRole('button')
     expect(actions).toHaveLength(2)
-    expect(actions.map((button) => button.className)).toEqual(['sd-icon-btn', 'sd-icon-btn sd-icon-btn-danger'])
+    // 判语义不判皮肤：第一颗恢复、第二颗彻底删除。
+    expect(must(actions[0], '恢复按钮')).toHaveAccessibleName(/^恢复/)
+    expect(must(actions[1], '彻底删除按钮')).toHaveAccessibleName(/^彻底删除/)
     expect(row).toHaveAttribute('aria-selected', 'true') // 宽档自动选中就是这一条
     expect(container.querySelector('[data-dsh-session-delete="trash-list"]')).toBeInTheDocument()
     expect(container.querySelector('[data-dsh-session-delete="trash-detail"]')).toBeInTheDocument()
@@ -652,9 +654,9 @@ describe('回收站面板 · 子会话详情', () => {
     openSubagents()
     fireEvent.click(screen.getByText('孩子会话'))
     expect(await screen.findByText('孩子的正文')).toBeInTheDocument()
-    // 清单选中仍是父行（aria-selected 钉在父行的 id 上）
-    const parentRow = document.getElementById('sd-trash-a')
-    expect(parentRow?.getAttribute('aria-selected')).toBe('true')
+    // 清单选中仍是父行
+    const parentRow = screen.getByRole('row', { name: /code-review/ })
+    expect(parentRow).toHaveAttribute('aria-selected', 'true')
     fireEvent.click(screen.getByRole('button', { name: '← 返回父会话' }))
     expect(await screen.findByText('先看改动')).toBeInTheDocument()
   })
@@ -825,7 +827,7 @@ describe('归档档（平级分段）', () => {
     expect(screen.getByText('宿主的会话查询服务不可用，归档清单读不出来。')).toBeInTheDocument()
     expect(screen.queryByText('没有已归档的会话')).not.toBeInTheDocument()
     // 语料不可见与空表 / 读失败同档：清单没有行，工具行连容器都不画。
-    expect(container.querySelector('.sd-toolbar')).toBeNull()
+    expect(container.querySelector('[data-dsh-session-delete="archive-toolbar"]')).toBeNull()
     expect(screen.queryByRole('searchbox')).toBeNull()
     // 重试：换成可用后走 ready（空态）。
     must(deps.archiveList, 'archiveList 假件应在场').mockResolvedValue({

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Session delete",
-    "description": "Choose “Move to trash” from a session row's ⋯ menu to move it to Trash in the sidebar, where it can be restored at any time; permanent deletion is a separate, confirmed action. Running sessions cannot be moved to the trash and Trash never expires; all data stays on this machine.",
+    "description": "Choose “Move to trash” from a session row's ⋯ menu to move it to Trash in the sidebar, where it can be restored at any time; permanent deletion is a separate, confirmed action that cannot be undone. Running sessions cannot be moved to the trash, and Trash never expires. It makes no model requests and all data stays on this machine; turning the plugin off hides the entries but leaves the trash data on disk, and re-enabling it shows them again.",
     "detail": "docs/DETAIL.md"
   }
 }

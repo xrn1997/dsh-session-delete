@@ -380,15 +380,31 @@ describe('宿主要求声明与浏览器半声明', () => {
     }
   })
 
-  it('插件卡片图标随宿主主题换色：两档颜色取自 label-primary', () => {
+  it('插件卡片图标符合 artwork 规范：36×36、无 style/text/字体', () => {
     const icon = readFileSync(fileURLToPath(new URL('../icon.svg', import.meta.url)), 'utf8')
-    // 宿主 ThemePresenter 把解析后的主题写到根节点 color-scheme，SVG 图片内部的媒体查询据此切换
-    expect(icon).toContain('@media (prefers-color-scheme: dark)')
-    expect(icon).toContain('stroke: #0f1115')
-    expect(icon).toContain('stroke: #f9fafb')
+    // 注释里会提到规则本身，判据只看真正的 SVG 标记。
+    const markup = icon.replace(/<!--[\s\S]*?-->/g, '')
+    expect(markup).toContain('width="36"')
+    expect(markup).toContain('height="36"')
+    expect(markup).toContain('viewBox="0 0 36 36"')
+    for (const forbidden of ['<style', '<text', 'font-family', '<script', '<foreignObject', '<image']) {
+      expect(markup, `图标不应包含 ${forbidden}`).not.toContain(forbidden)
+    }
   })
 
-  // 图标形状、图标集、控件实现与控件 / Markdown 样式逐字派生自 DeepSeek Harness 的 MIT 客户端包
+  it('详情页预览图符合 artwork 规范：640×300、无 style/text/字体', () => {
+    const preview = readFileSync(fileURLToPath(new URL('../docs/preview.svg', import.meta.url)), 'utf8')
+    const markup = preview.replace(/<!--[\s\S]*?-->/g, '')
+    expect(markup).toContain('width="640"')
+    expect(markup).toContain('height="300"')
+    expect(markup).toContain('viewBox="0 0 640 300"')
+    for (const forbidden of ['<style', '<text', 'font-family', '<script', '<foreignObject', '<image']) {
+      expect(markup, `预览图不应包含 ${forbidden}`).not.toContain(forbidden)
+    }
+    expect(manifest.files).toContain('docs/preview.svg')
+  })
+
+  // 图标集、控件实现与控件 / Markdown 样式逐字派生自 DeepSeek Harness 的 MIT 客户端包
   // （各文件头注），`lib/client.js` 还内联了 react-markdown / remark-gfm 闭包（MIT / ISC）。两类
   // 第三方代码都要求版权与许可声明随副本分发：这份声明必须真的进包，并点名「从哪来、落到哪」，
   // 否则 npm 上的副本就是缺声明的副本。
@@ -406,7 +422,6 @@ describe('宿主要求声明与浏览器半声明', () => {
       expect(notice).toContain(source)
     }
     for (const copied of [
-      'icon.svg',
       'src/client/ui/icons.tsx',
       'src/client/ui/Button.tsx',
       'src/client/ui/Modal.tsx',

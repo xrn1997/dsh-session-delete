@@ -2,7 +2,9 @@
 
 本目录按编号收录全部 ADR：不设篇数上限，也没有归档目录。被取代的篇目不搬走，原地标 `Status: superseded by NNNN`、正文保留原样——它记的是当时的取舍与被否方案，供回查；结论以取代篇为准。
 
-写作、编号与取代规则见 [`ADR-FORMAT.md`](./ADR-FORMAT.md)。当前结构与数据流见根 `ARCHITECTURE.md`，不在这里重复；本索引只回答「当初为什么这么定、被否掉的是什么」。
+ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬走，正文与锚点都不回改（见 `ADR-FORMAT.md`）；现行路径以 `ARCHITECTURE.md`、`AGENTS.md` 与代码为准。
+
+索引负责三件事：每篇的编号、状态与一句话职责（编号表），按改动面从哪读起（导读），以及入口链接。why 正文与被否方案在篇目里，不在这里重复；写作、编号与取代规则见 [`ADR-FORMAT.md`](./ADR-FORMAT.md)。
 
 ## 改什么，先读哪几篇
 
@@ -21,12 +23,12 @@
 
 | 篇 | 状态 | 管什么 |
 | --- | --- | --- |
-| [`0001`](./0001-group-membership-has-one-home.md) | 生效中 | 组语义只有一个家：`src/trash/groups.ts` |
+| [`0001`](./0001-group-membership-has-one-home.md) | 生效中 | 组语义只有一个家：`src/server/services/trash/groups.ts` |
 | [`0002`](./0002-batch-and-journal-own-the-request.md) | 生效中 | 「这一批」与「一次移动」各有自己的 module |
 | [`0003`](./0003-wire-owns-the-online-shape.md) | 被 0068 取代 | 线上形状的家是 `src/shared/wire.ts`，投影显式写一遍 |
 | [`0004`](./0004-route-table-is-one-record.md) | 生效中 | 路由表是一条记录，`dispatch` 读它 |
-| [`0005`](./0005-member-presence-has-one-home.md) | 被 0019 取代 | 成员离场 / 归位通告只有一个家：`src/verbs/member-presence.ts` |
-| [`0006`](./0006-permanent-removal-plan.md) | 被 0027 取代 | 永久删除的计划与执行只有一个家：`src/verbs/permanent-removal.ts` |
+| [`0005`](./0005-member-presence-has-one-home.md) | 被 0019 取代 | 成员离场 / 归位通告收进一个家（现为 `src/server/deps.ts` 的 `CoreDeps.presence`） |
+| [`0006`](./0006-permanent-removal-plan.md) | 被 0027 取代 | 永久删除的计划与执行只有一个家：`src/server/services/verbs/permanent-removal.ts` |
 | [`0007`](./0007-host-port-roles-and-corpus-absence.md) | 被 0019 取代 | 宿主端口按角色切成三片：身份、在场、语料（缺席显式成 `CorpusRead`） |
 | [`0008`](./0008-trash-independent-of-archive.md) | 生效中 | 回收站与归档解耦：删除完整摘除活体，恢复走冷 resume |
 | [`0009`](./0009-plugin-prefix-route-instead-of-remote.md) | 被 0033 取代 | 通道走插件专属前缀路由，不挂官方 `remote.<namespace>` |

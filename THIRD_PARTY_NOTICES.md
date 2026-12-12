@@ -1,19 +1,18 @@
 # Third-Party Notices
 
-本包整体以 [Apache-2.0](LICENSE) 发布。下列文件**逐字派生**自 DeepSeek Harness
+本包整体以 [Apache-2.0](LICENSE) 发布。下列文件**派生**自 DeepSeek Harness
 （`deepseek-ai/deepseek-harness`）中以 **MIT** 许可发布的客户端包，继续受 MIT 约束；本文件保留其
-版权与许可声明，并记录来源、落点与改写。另有一部分构建期依赖被内联进 `lib/client.js`，各自的
-许可证见第 2 节。
+版权与许可声明，并记录来源、落点与改写。`icon.svg` 为本插件原创，不在下列派生副本之列。另有一部分构建期
+依赖被内联进 `lib/client.js`，各自的许可证见第 2 节。
 
-抄录代次：`@deepseek-ai/dsh-client-ui-primitives@0.2.0-rc.2`（`ui.css` 与 `icon.svg` 的文件头
-记录）；`ui-conversation` / `ui-workspace` 两张样式表按同一代宿主产物抄录，具体出处见 `ui.css`
+抄录代次：`@deepseek-ai/dsh-client-ui-primitives@0.2.0-rc.2`（`ui.css` 的文件头记录）；
+`ui-conversation` / `ui-workspace` 两张样式表按同一代宿主产物抄录，具体出处见 `ui.css`
 头注。各副本的有意差异以文件头注为准。
 
 ## 1. 来源与落点
 
 | 上游包（MIT） | 上游产物 | 本包中的副本 | 改写 |
 | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-client-ui-primitives` | `IconTrashOutlineRegular` 的图标形状 | `icon.svg` | 颜色分浅/深两档写死（`#0f1115` / `#f9fafb`，取自宿主 `--dsw-alias-label-primary`），由 SVG 内部的 `prefers-color-scheme` 切换（图片形式的 SVG 不继承 `currentColor`）；不带 `aria-hidden`（可及名由承载它的宿主卡片提供） |
 | `@deepseek-ai/dsh-client-ui-primitives` | 图标集的明文产物（恢复箭头除外） | `src/client/ui/icons.tsx` | 只保留本插件用到的图标；官方字形几何、`viewBox`、`strokeWidth` 不动；只暴露 `size`；唯一自绘的 `IconRestoreOutlineRegular` 不声称派生自官方图标集（其 ↩ 字形为本插件自绘，见文件头注） |
 | `@deepseek-ai/dsh-client-ui-primitives` | `Button` / `Modal` / `Tooltip` / `Toast` / `MenuItemButton` / `Checkbox` 的明文实现，以及 `top-layer.ts` / `format.ts` | `src/client/ui/Button.tsx`、`src/client/ui/Modal.tsx`、`src/client/ui/Tooltip.tsx`、`src/client/ui/Toast.tsx`、`src/client/ui/MenuItemButton.tsx`、`src/client/ui/Checkbox.tsx`、`src/client/ui/top-layer.ts`、`src/client/lib/format.ts` | 只收本插件用到的变体与行为；组件 API 收窄；文件头注点名与官方的差异 |
 | `@deepseek-ai/dsh-client-ui-primitives` | `Button` / `Modal` / `Tooltip` / `Toast` / `Menu` / `Checkbox` / `DisclosureRow` 的 CSS Module 明文 | `src/client/ui/ui.css` | 类名加 `sd-` 前缀；`@keyframes` 改名；配色与几何走 `--sd-*` 别名层（解析到宿主 `--dsw-*` token）；只收用到的变体；文件头点名的本插件自造差异 |

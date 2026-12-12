@@ -1,119 +1,92 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300">
   <!--
-    Illustration for the plugin detail page (`docs/DETAIL.md` links it as a Markdown image).
+    Text-free feature illustration for `docs/DETAIL.md` and `docs/DETAIL.zh.md`.
 
-    Both palettes live in the table below: light is the default, dark is a whole-table override
-    under `prefers-color-scheme`. The host ThemePresenter writes the resolved theme to
-    `documentElement.style.colorScheme`, which is what the media query sees when this file is
-    loaded as an `<img>` (same mechanism as `icon.svg`). Never inline a literal color in an
-    element here: the illustration would stay a light block in dark mode. Dark values follow the
-    host's dark alias palette (bg-base / bg-layer / border / label-primary·secondary·tertiary /
-    caption / state-error-primary); panel and strokes are slightly tuned for the illustration.
-    Brand and danger stay the same in both modes so accents remain legible.
+    Delivery rules: 640×300, one example, at least 32 canvas units from the edges,
+    and no <style>, <text>, fonts, scripts, animation, <image>, or <foreignObject>.
+    The palette is fixed rather than theme-switched: the light panel and the blue /
+    red accents stay legible on both light and dark host backgrounds.
   -->
-  <style>
-    text{font-family:'Segoe UI','Helvetica Neue',Arial,'WenQuanYi Zen Hei',sans-serif}
-    .page{fill:#F5F6FC}
-    .panel{fill:#FFFFFF;stroke:#E6EBF7}
-    .rule{stroke:#EDF1F9}
-    .row{fill:#FFFFFF}
-    .sel{fill:#EEF2FF}
-    .bubble{fill:#E8EDFF}
-    .chip{fill:#F5F6FC}
-    .icon-hit{fill:#F5F6FC}
-    .icon{stroke:#7A859E}
-    .ink1{fill:#1F2A44}
-    .ink2{fill:#38425A}
-    .ink3{fill:#7A859E}
-    .ink4{fill:#ACB5CF}
-    .stroke4{stroke:#ACB5CF}
-    .brand{fill:#4D6BFE}
-    .danger{fill:#E5484D}
-    .on-danger{fill:#FFFFFF}
-    @media (prefers-color-scheme: dark){
-      .page{fill:#151517}
-      .panel{fill:#1E1E20;stroke:#33363B}
-      .rule{stroke:#2F3237}
-      .row{fill:#1E1E20}
-      .sel{fill:#353638}
-      .bubble{fill:#2C2C2E}
-      .chip{fill:#232325}
-      .icon-hit{fill:#26272B}
-      .icon{stroke:#ADB2B8}
-      .ink1{fill:#F9FAFB}
-      .ink2{fill:#CFD3D6}
-      .ink3{fill:#ADB2B8}
-      .ink4{fill:#81858C}
-      .stroke4{stroke:#81858C}
-      .danger{fill:#F25A5A}
-    }
-  </style>
-  <rect class="page" width="640" height="300"/>
-  <!-- Trash panel -->
-  <rect class="panel" x="28" y="22" width="584" height="256" rx="14"/>
-  <!-- Header: Trash | Archive -->
-  <text class="ink1" x="48" y="50" font-size="13" font-weight="600">Trash 12</text>
-  <rect class="brand" x="46" y="57" width="58" height="3" rx="1.5"/>
-  <text class="ink4" x="118" y="50" font-size="13">Archive 3</text>
-  <line class="rule" x1="44" y1="68" x2="248" y2="68"/>
-  <!-- Left: session rows grouped by project -->
-  <path class="ink4" d="M47 78h6l2 2h7v8H47z"/>
-  <text class="ink3" x="65" y="88" font-size="11">product-site</text>
-  <rect class="sel" x="40" y="94" width="210" height="26" rx="8"/>
-  <text class="ink1" x="52" y="111" font-size="12">Design review</text>
-  <rect class="row" x="40" y="124" width="210" height="26" rx="8"/>
-  <text class="ink2" x="52" y="141" font-size="12">Landing page copy</text>
-  <path class="ink4" d="M47 160h6l2 2h7v8H47z"/>
-  <text class="ink3" x="65" y="170" font-size="11">cli-tooling</text>
-  <rect class="row" x="40" y="176" width="210" height="26" rx="8"/>
-  <text class="ink2" x="52" y="193" font-size="12">Release script triage</text>
-  <rect class="row" x="40" y="206" width="210" height="26" rx="8"/>
-  <text class="ink2" x="52" y="223" font-size="12">Copy localization</text>
-  <!-- Row actions: restore / delete forever -->
-  <g class="icon" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-    <circle class="icon-hit" cx="206" cy="107" r="8" stroke="none"/>
-    <path d="M210 106h-5.6q-2.6 0-2.6 2.8"/>
-    <path d="M200.2 107.2l1.6 1.8 1.6-1.8"/>
-    <circle class="icon-hit" cx="228" cy="107" r="8" stroke="none"/>
-    <path d="M225 105.5h6M226.4 105.5v-.8h3.2v.8M225.8 105.5l.5 4h3.4l.5-4"/>
-    <circle class="icon-hit" cx="206" cy="137" r="8" stroke="none"/>
-    <path d="M210 136h-5.6q-2.6 0-2.6 2.8"/>
-    <path d="M200.2 137.2l1.6 1.8 1.6-1.8"/>
-    <circle class="icon-hit" cx="228" cy="137" r="8" stroke="none"/>
-    <path d="M225 135.5h6M226.4 135.5v-.8h3.2v.8M225.8 135.5l.5 4h3.4l.5-4"/>
-    <circle class="icon-hit" cx="206" cy="189" r="8" stroke="none"/>
-    <path d="M210 188h-5.6q-2.6 0-2.6 2.8"/>
-    <path d="M200.2 189.2l1.6 1.8 1.6-1.8"/>
-    <circle class="icon-hit" cx="228" cy="189" r="8" stroke="none"/>
-    <path d="M225 187.5h6M226.4 187.5v-.8h3.2v.8M225.8 187.5l.5 4h3.4l.5-4"/>
-    <circle class="icon-hit" cx="206" cy="219" r="8" stroke="none"/>
-    <path d="M210 218h-5.6q-2.6 0-2.6 2.8"/>
-    <path d="M200.2 219.2l1.6 1.8 1.6-1.8"/>
-    <circle class="icon-hit" cx="228" cy="219" r="8" stroke="none"/>
-    <path d="M225 217.5h6M226.4 217.5v-.8h3.2v.8M225.8 217.5l.5 4h3.4l.5-4"/>
+  <rect x="32" y="32" width="576" height="236" rx="16" fill="#F7F8FC" stroke="#DCE3EF" stroke-width="1.5"/>
+
+  <!-- Three tabs: trash (active), archive, maintenance -->
+  <rect x="48" y="48" width="72" height="28" rx="14" fill="#4D6BFE"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M79 58h10M82 58v-2h4v2M80.5 58l.6 8h6.8l.6-8M83 61v3M86 61v3"/>
   </g>
-  <!-- Column divider -->
-  <line class="rule" x1="262" y1="22" x2="262" y2="278"/>
-  <!-- Right: session info and work steps -->
-  <text class="ink1" x="284" y="52" font-size="15" font-weight="600">Design review</text>
-  <text class="ink3" x="284" y="80" font-size="11">Project</text>
-  <text class="ink2" x="352" y="80" font-size="11">product-site</text>
-  <text class="ink3" x="284" y="100" font-size="11">Model</text>
-  <text class="ink2" x="352" y="100" font-size="11">DeepSeek-V3</text>
-  <text class="ink3" x="284" y="120" font-size="11">Created</text>
-  <text class="ink2" x="352" y="120" font-size="11">Nov 8, 14:02</text>
-  <text class="ink3" x="284" y="140" font-size="11">Trash dir</text>
-  <text class="ink2" x="352" y="140" font-size="11">~/.dsh/session-trash</text>
-  <!-- Work steps bar -->
-  <rect class="chip" x="284" y="154" width="306" height="26" rx="6"/>
-  <text class="ink2" x="298" y="171" font-size="11">Work steps · 3</text>
-  <path class="stroke4" d="M568 164l4 4 4-4" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Conversation preview -->
-  <rect class="bubble" x="284" y="192" width="200" height="22" rx="7"/>
-  <text class="ink2" x="296" y="207" font-size="10.5">Fix the release script</text>
-  <rect class="chip" x="284" y="222" width="306" height="20" rx="7"/>
-  <text class="ink3" x="296" y="236" font-size="10">Updated three settings, added rollback notes…</text>
-  <!-- Footer: the page's only solid red button -->
-  <rect class="danger" x="486" y="244" width="104" height="28" rx="8"/>
-  <text class="on-danger" x="538" y="262" font-size="11" text-anchor="middle">Empty trash…</text>
+  <rect x="128" y="48" width="72" height="28" rx="14" fill="#EEF1F8"/>
+  <g fill="none" stroke="#7A859E" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="158" y="56" width="12" height="10" rx="1.5"/>
+    <path d="M158 59h12M162 59v-3h4v3"/>
+  </g>
+  <rect x="208" y="48" width="88" height="28" rx="14" fill="#EEF1F8"/>
+  <g fill="none" stroke="#7A859E" stroke-width="1.5" stroke-linecap="round">
+    <circle cx="252" cy="62" r="4"/>
+    <path d="M252 55v2M252 67v2M245 62h2M259 62h2M247 57l1.4 1.4M255.6 65.6l1.4 1.4M257 57l-1.4 1.4M248.4 65.6l-1.4 1.4"/>
+  </g>
+
+  <line x1="48" y1="88" x2="592" y2="88" stroke="#E6EBF4" stroke-width="1"/>
+  <line x1="304" y1="88" x2="304" y2="264" stroke="#E6EBF4" stroke-width="1"/>
+
+  <!-- Left: search, grouped session rows, row actions -->
+  <rect x="48" y="100" width="196" height="24" rx="8" fill="#FFFFFF" stroke="#DCE3EF"/>
+  <circle cx="60" cy="112" r="4.5" fill="none" stroke="#9AA4B8" stroke-width="1.3"/>
+  <path d="M63.5 115.5l3 3" fill="none" stroke="#9AA4B8" stroke-width="1.3" stroke-linecap="round"/>
+  <rect x="74" y="109" width="80" height="6" rx="3" fill="#C9D2E2"/>
+  <path d="M254 108v8M251 113l3 3 3-3" fill="none" stroke="#9AA4B8" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M274 116v-8M271 111l3-3 3 3" fill="none" stroke="#9AA4B8" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <path d="M50 136h8l3 3h9v9H50z" fill="#C9D2E2"/>
+  <rect x="48" y="150" width="248" height="26" rx="8" fill="#E9EEFF"/>
+  <rect x="60" y="159" width="104" height="6" rx="3" fill="#5B6B8C"/>
+  <rect x="60" y="169" width="52" height="4" rx="2" fill="#A9B6CE"/>
+  <g fill="none" stroke="#5B6B8C" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M273 159h-6a4 4 0 0 0 0 8h4"/>
+    <path d="M267 161l2-2 2 2"/>
+    <path d="M283 158h8M285 158v-1.5h4v1.5M284.5 158l.6 7h5.8l.6-7M287 161v3M290 161v3"/>
+  </g>
+
+  <rect x="48" y="180" width="248" height="26" rx="8" fill="#FFFFFF" stroke="#EDF1F8"/>
+  <rect x="60" y="189" width="86" height="6" rx="3" fill="#8E9AB2"/>
+  <g fill="none" stroke="#7A859E" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M273 189h-6a4 4 0 0 0 0 8h4"/>
+    <path d="M267 191l2-2 2 2"/>
+    <path d="M283 188h8M285 188v-1.5h4v1.5M284.5 188l.6 7h5.8l.6-7M287 191v3M290 191v3"/>
+  </g>
+
+  <path d="M50 216h8l3 3h9v9H50z" fill="#C9D2E2"/>
+  <rect x="48" y="230" width="248" height="26" rx="8" fill="#FFFFFF" stroke="#EDF1F8"/>
+  <rect x="60" y="239" width="118" height="6" rx="3" fill="#8E9AB2"/>
+  <g fill="none" stroke="#7A859E" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M273 239h-6a4 4 0 0 0 0 8h4"/>
+    <path d="M267 241l2-2 2 2"/>
+    <path d="M283 238h8M285 238v-1.5h4v1.5M284.5 238l.6 7h5.8l.6-7M287 241v3M290 241v3"/>
+  </g>
+
+  <rect x="48" y="262" width="176" height="4" rx="2" fill="#C9D2E2"/>
+
+  <!-- Right: session info, work steps, conversation preview, danger action -->
+  <rect x="320" y="100" width="150" height="10" rx="5" fill="#3B465C"/>
+  <rect x="320" y="124" width="36" height="5" rx="2.5" fill="#C9D2E2"/>
+  <rect x="380" y="124" width="92" height="5" rx="2.5" fill="#8E9AB2"/>
+  <rect x="320" y="140" width="36" height="5" rx="2.5" fill="#C9D2E2"/>
+  <rect x="380" y="140" width="70" height="5" rx="2.5" fill="#8E9AB2"/>
+  <rect x="320" y="156" width="36" height="5" rx="2.5" fill="#C9D2E2"/>
+  <rect x="380" y="156" width="110" height="5" rx="2.5" fill="#8E9AB2"/>
+
+  <rect x="320" y="176" width="272" height="26" rx="8" fill="#EEF1F8"/>
+  <path d="M334 186l3 3 3-3" fill="none" stroke="#7A859E" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="350" y="186" width="70" height="6" rx="3" fill="#8E9AB2"/>
+  <path d="M576 186l3 3 3-3" fill="none" stroke="#7A859E" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="320" y="210" width="190" height="22" rx="8" fill="#E9EEFF"/>
+  <rect x="332" y="217" width="120" height="6" rx="3" fill="#8E9AB2"/>
+  <rect x="320" y="238" width="150" height="20" rx="8" fill="#EEF1F8"/>
+  <rect x="332" y="245" width="90" height="5" rx="2.5" fill="#A9B6CE"/>
+
+  <rect x="480" y="236" width="112" height="26" rx="13" fill="#E5484D"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M492 245h10M495 245v-2h4v2M493.5 245l.6 8h6.8l.6-8M496 248v3M499 248v3"/>
+  </g>
+  <rect x="512" y="246" width="64" height="6" rx="3" fill="#FFFFFF"/>
 </svg>
