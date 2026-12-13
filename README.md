@@ -175,14 +175,14 @@ _可调项：孤儿附件预览条数、附件单次响应上限与附件引用�
 
 ## 文档
 
-- [AGENTS.md](https://github.com/xrn1997/dsh-session-delete/blob/main/AGENTS.md)：开发、门、真机验证与发版
-- [ARCHITECTURE.md](https://github.com/xrn1997/dsh-session-delete/blob/main/ARCHITECTURE.md)：结构、依赖方向与不变量
-- [CHANGELOG.md](https://github.com/xrn1997/dsh-session-delete/blob/main/CHANGELOG.md)：已发布变化与升级注意
-- [docs/adr/README.md](https://github.com/xrn1997/dsh-session-delete/blob/main/docs/adr/README.md)：决策记录与取舍
+- [AGENTS.md](AGENTS.md)：开发、门、真机验证与发版
+- [ARCHITECTURE.md](ARCHITECTURE.md)：结构、依赖方向与不变量
+- [CHANGELOG.md](CHANGELOG.md)：已发布变化与升级注意
+- [docs/adr/README.md](docs/adr/README.md)：决策记录与取舍
 
 ## 贡献与许可
 
-欢迎提交 Issue 与 PR，参与前请先阅读 [AGENTS.md](https://github.com/xrn1997/dsh-session-delete/blob/main/AGENTS.md)。
+欢迎提交 Issue 与 PR，参与前请先阅读 [AGENTS.md](AGENTS.md)。
 
 - 主体代码基于 [Apache-2.0](LICENSE) 协议开源。
 - 部分 UI 与 Markdown 渲染控件派生自 DeepSeek Harness（MIT 协议），内联第三方依赖许可声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
