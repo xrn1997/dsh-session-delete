@@ -1,6 +1,6 @@
 # 会话菜单注册为什么从组合根分出去
 
-Status: accepted
+Status: superseded by 0109
 
 客户端条目注册仍只有 `src/client/index.tsx` 一张贡献表 + 一个注册循环；唯一例外是会话菜单那两行与 `contextMenu.icon` 的两个 key，归 `src/client/host/context-menu-actions.tsx` 的 `installSessionMenus`，由 `index.tsx` 调一次。例外只到「菜单这一项贡献什么」，不把勾选行的 live 读法也塞进菜单模块（后者住 `src/client/host/session-live.ts`）。
 

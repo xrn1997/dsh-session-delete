@@ -118,8 +118,8 @@ export interface FakeHostOptions extends CallLog {
   projectionCache?: readonly string[] | undefined
   /** 投影缓存读面是否可用；`false` = 存储域取不到（`CorpusRead` 的显式缺席）。 */
   projectionCacheAvailable?: boolean | undefined
-  /** `dropProjectionCache` 的替身：缺省按名单长度成功；数字 = 只给 `removed`（`failed: 0`）；
-   *  要模拟部分失败就给 `{ removed, failed }`，要模拟整批失败就给一个抛错的函数。 */
+  /** `dropProjectionCache` 的替身：缺省按名单长度成功；数字 = 只给 `removed`；
+   *  要模拟整批失败就给一个抛错的函数（整批失败由抛错表达，回执里没有部分失败）。 */
   dropProjectionCache?:
     | ((ids: readonly string[]) => number | ProjectionCacheDropResult | Promise<number | ProjectionCacheDropResult>)
     | undefined
@@ -247,9 +247,9 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
     ),
     dropProjectionCache: vi.fn(async (ids: readonly string[]): Promise<ProjectionCacheDropResult> => {
       record('dropProjectionCache', [ids])
-      if (over.dropProjectionCache === undefined) return { removed: ids.length, failed: 0 }
+      if (over.dropProjectionCache === undefined) return { removed: ids.length }
       const raw = await over.dropProjectionCache(ids)
-      return typeof raw === 'number' ? { removed: raw, failed: 0 } : raw
+      return typeof raw === 'number' ? { removed: raw } : raw
     }),
     readSession: vi.fn(async (sessionId: string) => {
       const read = over.logs?.[sessionId]

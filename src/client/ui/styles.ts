@@ -4,8 +4,7 @@
  * **装载点归 `apply` 的 effect，不归模块作用域**：宿主从 `dsh-v0.1.0-rc.7` 的 `dsh-client-modules`
  * 重构起就不再认领「工厂物化期间注入的 `<style>`」；0.2.2-rc.2 起官方样式通道是客户端注册对象上的
  * `meta: () => ({ stylesheets })`，由 `dsh-client-ui-renderer` 的 `DocumentStyles` 建标签并负责卸载、
- * 换代。本仓支持窗口下界 `0.2.0-rc.2` 早于这条通道（用 `meta` 的产物在那些宿主上**不会装样式**），
- * 所以走宿主给插件作者的处方：资源在 `apply` 里用 `ctx.effect` 注册并返回清理函数
+ * 换代。本插件沿用 ADR-0106 的生命周期管理方式，资源在 `apply` 里用 `ctx.effect` 注册并返回清理函数
  * （`references/ui-plugin.md`：「Register styles, timers, listeners and other resources inside
  * `apply` with `ctx.effect`/`ctx.on` and return their cleanup functions」）。工厂保持零副作用。
  *

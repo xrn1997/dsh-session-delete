@@ -424,13 +424,20 @@ describe('HostProjectionPort（session_projcache 的键集与删除面）', () =
   it('缓存服务缺席但域已打开 ⇒ 仍读得到（服务不是读面的前提）', async () => {
     const port = createHostPort(
       makeCtx({
-        storageDomain: projectionFacility({ keys: () => ['session-a'][Symbol.iterator](), delete: async () => true }),
+        storageDomain: projectionFacility({ keys: () => ['session-a'][Symbol.iterator](), deleteMany: async () => 1 }),
       }),
     )
     await expect(port.projectionCacheIds()).resolves.toEqual({ available: true, value: ['session-a'] })
   })
 
-  it('键集原样来自 sessions 表；删除优先走 deleteMany 且按名单去重', async () => {
+  it('表上没有批量删除面 ⇒ 整片不可用（读写同一个域句柄，形状不对就不装作读得到）', async () => {
+    const port = createHostPort(
+      makeCtx({ storageDomain: projectionFacility({ keys: () => ['session-a'][Symbol.iterator]() }) }),
+    )
+    await expect(port.projectionCacheIds()).resolves.toEqual({ available: false })
+  })
+
+  it('键集原样来自 sessions 表；删除使用 deleteMany 且按名单去重', async () => {
     const deleteMany = vi.fn(async (ids: readonly string[]) => ids.length)
     const deleteOne = vi.fn(async () => true)
     const port = createHostPort(
@@ -443,14 +450,14 @@ describe('HostProjectionPort（session_projcache 的键集与删除面）', () =
       }),
     )
     await expect(port.projectionCacheIds()).resolves.toEqual({ available: true, value: ['session-a', 'b'] })
-    await expect(port.dropProjectionCache(['session-a', 'session-a', 'b'])).resolves.toEqual({ removed: 2, failed: 0 })
+    await expect(port.dropProjectionCache(['session-a', 'session-a', 'b'])).resolves.toEqual({ removed: 2 })
     expect(deleteMany).toHaveBeenCalledWith(['session-a', 'b'])
     expect(deleteOne).not.toHaveBeenCalled()
   })
 
   it('取不到表时 drop 抛错（调用方决定 warning 还是回执），空名单不发宿主调用', async () => {
     const port = createHostPort(makeCtx())
-    await expect(port.dropProjectionCache([])).resolves.toEqual({ removed: 0, failed: 0 })
+    await expect(port.dropProjectionCache([])).resolves.toEqual({ removed: 0 })
     await expect(port.dropProjectionCache(['a'])).rejects.toThrow(/session_projcache/)
   })
 })

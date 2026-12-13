@@ -212,9 +212,7 @@ export function cachedTitleOf(
  *  （同名域第二次 `open` 会抛 `already-open`）。 */
 export interface ProjectionCacheTableLike {
   keys(): IterableIterator<string>
-  delete(key: string): Promise<boolean>
-  /** 批量删：一个写槽；旧宿主没有就逐条 `delete`。 */
-  deleteMany?(keys: readonly string[]): Promise<number>
+  deleteMany(keys: readonly string[]): Promise<number>
 }
 
 export interface ProjectionCacheDomainLike {
@@ -248,7 +246,7 @@ export function projectionCacheTableOf(host: HostCtxLike): ProjectionCacheTableL
   } catch {
     return undefined
   }
-  if (typeof table?.keys !== 'function' || typeof table.delete !== 'function') return undefined
+  if (typeof table?.keys !== 'function' || typeof table.deleteMany !== 'function') return undefined
   return table
 }
 

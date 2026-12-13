@@ -17,7 +17,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | 永久删除 / 附件 | [`0020`](./0020-attachment-lifecycle.md)（只清独占副本）、[`0041`](./0041-attachment-recheck-before-delete.md)（执行前复核引用）、[`0040`](./0040-failed-purge-restores-archive-state.md)（失败要把归档态放回） |
 | 批量与写链 | [`0013`](./0013-write-settlement-by-action.md)（按 action 收尾）、[`0070`](./0070-batch-scan-and-bounded-concurrency.md)（批级扫描与并发）、[`0083`](./0083-batch-write-corpus-reads.md)（语料读收成批级一次） |
 | 浏览器半状态 / 面板 | [`0067`](./0067-scene-installed-instance-only.md)（场景只认安装的那一份）、[`0102`](./0102-feature-first-client-directories.md)（按功能切目录）、[`0099`](./0099-two-track-families-for-panel-tabs.md)（维护面收口主面板） |
-| 依赖 / 构建 / 门 | [`0103`](./0103-engineering-gates-and-boundaries.md)（门的分工）、[`0101`](./0101-value-shapes-use-zod.md)（值形状用 zod）、[`0080`](./0080-react-support-follows-two-generations.md)（React 两代）、[`0095`](./0095-support-floor-0-2-0-rc-2.md)（支持地板） |
+| 依赖 / 构建 / 门 | [`0103`](./0103-engineering-gates-and-boundaries.md)（门的分工）、[`0101`](./0101-value-shapes-use-zod.md)（值形状用 zod）、[`0080`](./0080-react-support-follows-two-generations.md)（React 两代）、[`0108`](./0108-support-floor-0-2-2-rc-2.md)（支持地板） |
 
 导读只指地基，篇目状态与取代关系以编号表为准。完整的编号表如下。
 
@@ -81,7 +81,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0056`](./0056-gate-run-discriminated-union.md) | 生效中 | 写闸的落地面用判别联合，不用 `undefined` 兼职「没跑」 |
 | [`0057`](./0057-load-older-button-returns.md) | 生效中 | 「加载更早」为什么回到工具栏、滚到顶为什么不再自动补页 |
 | [`0058`](./0058-subagent-display-name-is-label.md) | 生效中 | 子会话的回收站显示名按 `subagent` label 起，与工作中同名 |
-| [`0059`](./0059-session-menu-registration-exception.md) | 生效中 | 会话菜单注册为什么从组合根分出去 |
+| [`0059`](./0059-session-menu-registration-exception.md) | 被 0109 取代 | 会话菜单注册为什么从组合根分出去 |
 | [`0060`](./0060-archive-tab-in-trash-panel.md) | 生效中 | 回收站面板承载归档档：只读展示 + 显式解除归档 + 删除进回收站 |
 | [`0061`](./0061-archive-detail-reads-archived-root-closure.md) | 生效中 | 归档详情为什么允许只读已归档根的子会话闭包 |
 | [`0062`](./0062-permanent-removal-drops-projection-cache.md) | 生效中 | 永久删除为什么逐会话带走投影缓存、存量为什么只由维护卡手动清 |
@@ -117,7 +117,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0092`](./0092-panel-search-assembly-line.md) | 生效中 | 面板检索态为什么收进「档」的装配线 |
 | [`0093`](./0093-wire-row-shapes-as-schemas.md) | 被 0101 取代 | 线上行形状为什么用 schema 声明 |
 | [`0094`](./0094-trash-list-snapshot-bytes-and-release-preview.md) | 生效中 | 回收站列表为什么只出「移入时合计」，实测字节为什么只在确认时算 |
-| [`0095`](./0095-support-floor-0-2-0-rc-2.md) | 生效中 | 支持地板为什么抬到 0.2.0-rc.2，0.1.x 为什么直接移出支持面 |
+| [`0095`](./0095-support-floor-0-2-0-rc-2.md) | 被 0108 取代 | 支持地板为什么抬到 0.2.0-rc.2，0.1.x 为什么直接移出支持面 |
 | [`0096`](./0096-search-scan-port-is-required.md) | 生效中 | 检索扫描端口为什么从可选改为必填 |
 | [`0097`](./0097-preview-reuses-scan-job.md) | 生效中 | 命中预览为什么复用扫描任务的模式，而不是新开一类 worker 消息 |
 | [`0098`](./0098-archive-scan-events-task.md) | 生效中 | 归档检索为什么把事件流当任务载荷，而不是另开一条 worker 通道 |
@@ -130,3 +130,5 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0105`](./0105-capability-driven-warm-entry.md) | 生效中 | 补暖入口按宿主能力隐藏：只读 `/capabilities` 探测一次，未知时保持旧行为 |
 | [`0106`](./0106-styles-owned-by-apply-effect.md) | 生效中 | 样式由 `apply` 的 effect 装载与摘除；工厂零副作用，不用宿主 `meta().stylesheets` |
 | [`0107`](./0107-failure-text-codes-over-the-wire.md) | 生效中 | 失败文案过线只带码与参数，句子住浏览器半（取代 0009 边界与 0033 决定 3 的固定中文映射） |
+| [`0108`](./0108-support-floor-0-2-2-rc-2.md) | 生效中 | 将 DSH 支持地板提高到 0.2.2-rc.2（取代 0095） |
+| [`0109`](./0109-session-menu-actions-only.md) | 生效中 | 会话菜单只注册数据动作与图标（取代 0059） |

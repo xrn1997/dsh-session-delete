@@ -116,7 +116,7 @@ export function BatchPickButton({
   useHostRowRegistration(sessionId, { title, live })
   if (!selecting) return null
   const name = title === '' ? t('common.untitled') : title
-  // Tooltip 注入 ref，普通函数组件接不住 ⇒ 套一层 span（`delete-menu-item.tsx` 同款）。
+  // Tooltip 注入 ref，普通函数组件接不住 ⇒ 套一层 span。
   return (
     <Tooltip label={t('menu.live')} side="right" portal disabled={!live}>
       <span className="sd-batch-pick-action">

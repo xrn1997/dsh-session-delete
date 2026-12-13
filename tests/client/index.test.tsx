@@ -1,9 +1,9 @@
 // 浏览器半入口（`apply` 的装配面）——**之前零覆盖的那一块**
 //
 // 这一层用**假的 `ctx`**（只给槽位注册表）与**假的 `fetch`**（我们自己的前缀路由）跑真的 `apply`，
-// 再把注册表里的贡献按**真宿主的形状**装起来（`Scene`：菜单槽的行渲染在一个假 `Menu` 里，
-// overlay 槽的贡献全挂上）。钉住四件事：
-// 1. **取数通道的探测是注册的前提**：探测通过才九次 `slots.inject`（槽位名、插件专属 id、order、
+// 再把注册表里的贡献按**真宿主的形状**装起来（`Scene`：会话菜单动作用支持层的 `SessionMenu` 走生产
+// `createSessionMenuContribution(...).resolve`，overlay 槽的贡献全挂上）。钉住四件事：
+// 1. **取数通道的探测是注册的前提**：探测通过才七次 `slots.inject`（槽位名、插件专属 id、order、
 //    以及 `main` 的 key 与 `sidebar.panellist` 的 id 同字）；探测不过 ⇒ 零注册、零抛错、`apply` 正常返回；
 // 2. **deps 装配**：HTTP 回的是我们的信封（`{ ok: true, value }` / `{ ok: false, error }`，与官方
 //    unary 面同形），浏览器半把它解析成 `RemoteOutcome`；《remote.test.ts》钉形状，这里钉**端到端的
@@ -13,12 +13,13 @@
 //    `main` 的同字 key 出面板本体。两条**必须同一拍注册**：官方 `ctx.layout.selectPanel` 逐字
 //    `if (panelId !== null && !this.hasMainPanel(panelId)) throw new Error(...)`，只有行没有面板时
 //    点一下就是运行期抛错；
-// 4. **菜单收起的门**：`open === false` ⇒ 槽位行子树不渲染（真产物 `Menu` 逐字如此）。移入请求的宿主必须脱离
-//    这棵子树，否则按下「移入回收站」的那一帧它就被连坐卸载——那条请求就再也发不出去。
+// 4. **菜单动作不寄生在行子树上**：`resolve` 只把移入现场写进 `state/delete-action.ts`，请求由 overlay 上的
+//    动作宿主发出；宿主收起菜单、动作那一行卸载，都带不走这条请求。
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { type ComponentType, type ReactElement, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apply, inject as requiredServices } from '../../src/client/index.js'
+import { SessionMenu } from './support/session-menu.js'
 import { getDefaultClientScene } from '../../src/client/scene.js'
 import type { ApplyOutcome } from '../../src/shared/wire.js'
 import type { ApplyAction } from '../../src/shared/routes.js'
@@ -55,8 +56,6 @@ const PANEL_ID = '@xrn1997/dsh-session-delete.trash'
 type SlotComponent = (props: Record<string, unknown>) => ReactElement
 type Props = Record<string, unknown>
 type RowState = { byId?: Record<string, { running?: boolean; title?: string } | undefined> }
-type Select = (state: RowState) => boolean
-type FakeUseSessions = (select: Select) => boolean
 
 interface Registration {
   name: string
@@ -241,7 +240,6 @@ async function bootstrap(
         const before = registered.length
         contribute()
         const added = registered.slice(before)
-        // 真宿主的 `slots.inject` 返回摘除函数；legacy → 数据动作的切换要靠它。
         // 按**行对象**摘，不按注册时的下标：先摘一条会让后面那条的下标前移。
         return () => {
           for (const row of added) {
@@ -310,37 +308,12 @@ async function bootstrap(
 
 /**
  * 把 `apply` 注册出来的贡献按**真宿主的形状**装起来：
- *
- * - 菜单槽的行渲染在一个假 `Menu` 里，**忠实复刻真产物的那条门**：真 `Menu` 的渲染是
- *   `const list = open && jsxs(MenuSurface, { … children: [items.map(renderEntry), children] })`
- *   （asar @22074291 逐字），`open === false` 时槽位行（`children`）**根本不渲染**——行连同它的
- *   子树一起卸载。**替身原来缺的正是这条落差**（假 hook 只把 `open=false` 记进局部变量，行还在），
- *   所以「先关菜单、再执行删除」在旧实现上看起来通过，真机上却可能请求发不出去。
+ * 菜单动作执行后，宿主卸载菜单，overlay 继续处理请求。
  * - overlay 槽的**全部**贡献都挂上（宿主就是这样渲染 `shell.overlay` 的）。
  */
-function Scene({
-  registered,
-  rowProps = {},
-  onMenuClose,
-}: {
-  registered: Registration[]
-  rowProps?: Props
-  onMenuClose?: (open: boolean) => void
-}) {
+function Scene({ registered, rowProps = {} }: { registered: Registration[]; rowProps?: Props }) {
   const [open, setOpen] = useState(true)
-  // 真宿主的菜单槽是 list：官方菜单行 + 我们的两行**全部**渲染（不是只渲染第一条），并且按 order 排。
-  const menus = registered
-    .filter((row) => row.name === MENU_SLOT)
-    .sort((left, right) => (left.order ?? 0) - (right.order ?? 0))
   const overlays = registered.filter((row) => row.name === OVERLAY_SLOT)
-  const useMenuOpenState = (): readonly [boolean, (next: boolean) => void] =>
-    [
-      open,
-      (next: boolean) => {
-        onMenuClose?.(next)
-        setOpen(next)
-      },
-    ] as const
   // 行首 16px 格：真宿主只投 `sessionId`，标题由 root hook 读（这里给同形的假 hook）
   const leading = registered.find((row) => row.name === LEADING_SLOT)
   const PickLeading = leading?.component as SlotComponent | undefined
@@ -369,21 +342,7 @@ function Scene({
         </div>
       </div>
       <div data-slot="fake-menu">
-        {open
-          ? menus.map((entry) => {
-              const MenuRow = entry.component as SlotComponent
-              return (
-                <MenuRow
-                  key={entry.id}
-                  {...(entry.inject?.() ?? {})}
-                  sessionId="session-a"
-                  displayTitle="/code-review"
-                  useMenuOpenState={useMenuOpenState}
-                  {...rowProps}
-                />
-              )
-            })
-          : null}
+        {open ? <SessionMenu sessionId="session-a" title="/code-review" close={() => setOpen(false)} /> : null}
       </div>
       {overlays.map((entry) => {
         const Overlay = entry.component as SlotComponent
@@ -394,13 +353,11 @@ function Scene({
 }
 
 describe('apply 的装配面', () => {
-  it('取数通道可用时：菜单槽两行、行首格与行尾排各一次、overlay 槽三次（提示 + 单删动作 + 浮条）、面板行与中央面板各一次；不再注册 plugins.bundle.config；面板 id 与 main 的 key 同字', async () => {
+  it('取数通道可用时：行首格与行尾排各一次、overlay 槽三次（提示 + 单删动作 + 浮条）、面板行与中央面板各一次；不再注册 plugins.bundle.config；面板 id 与 main 的 key 同字', async () => {
     const { injected, registered } = await bootstrap()
     // 同一个槽位 key 多次 `slots.inject` 是官方写法本身（宿主对 `conversation.chat.node`
     // 就连写十几次 inject，每次一个贡献），overlay 上的三样东西各是各的贡献。
     expect(injected).toEqual([
-      MENU_SLOT,
-      MENU_SLOT,
       LEADING_SLOT,
       ROW_ACTION_SLOT,
       OVERLAY_SLOT,
@@ -410,8 +367,6 @@ describe('apply 的装配面', () => {
       MAIN_SLOT,
     ])
     expect(registered.map((row) => row.id)).toEqual([
-      '@xrn1997/dsh-session-delete.delete',
-      '@xrn1997/dsh-session-delete.batch-select',
       '@xrn1997/dsh-session-delete.batch-pick-leading',
       '@xrn1997/dsh-session-delete.batch-pick',
       '@xrn1997/dsh-session-delete.undo-toast',
@@ -433,14 +388,8 @@ describe('apply 的装配面', () => {
     const label = panelRow?.label
     expect(typeof label).toBe('function')
     expect(typeof label === 'function' ? label() : label).toBe('回收站')
-    // 菜单行落在官方菜单行（pin 100 / rename 200 / fork 300 / archive 400 / session-id 450）之后：多选 850 在删除 900
-    // 之前；行首那一格由状态点优先占用（无状态点才轮到我们），行尾那颗落在宿主自己的
-    // archive(100) / pin(200) 之后；面板行落在官方两个面板行（plugins 0 / schedules）与第三方
-    // 「小说」（20）之后。
-    expect(registered[0]?.order).toBe(900)
-    expect(registered[1]?.order).toBe(850)
-    expect(registered[2]?.order).toBe(300)
-    expect(registered[3]?.order).toBe(300)
+    expect(registered[0]?.order).toBe(300)
+    expect(registered[1]?.order).toBe(300)
     expect(panelRow?.order).toBe(900)
     // 维护与可调项已迁入回收站主面板，不再占用宿主插件详情页 `plugins.bundle.config` 槽位。
     expect(registered.find((row) => row.name === 'plugins.bundle.config')).toBeUndefined()
@@ -459,10 +408,7 @@ describe('apply 的装配面', () => {
       target: string
       order: number
       observe?: (target: { sessionId: string; displayTitle: string }) => readonly unknown[]
-      resolve: (target: {
-        sessionId: string
-        displayTitle: string
-      }) => readonly Record<string, unknown>[] | Promise<readonly Record<string, unknown>[]>
+      resolve: (target: { sessionId: string; displayTitle: string }) => readonly Record<string, unknown>[]
     }
     const contributions: Contribution[] = []
     const contextMenus = {
@@ -499,7 +445,7 @@ describe('apply 的装配面', () => {
     expect(contribution.order).toBe(700)
     expect(contribution.observe?.({ sessionId: 'session-a', displayTitle: '/code-review' })).toEqual([sessions.list])
 
-    const actions = await contribution.resolve({ sessionId: 'session-a', displayTitle: '/code-review' })
+    const actions = contribution.resolve({ sessionId: 'session-a', displayTitle: '/code-review' })
     expect(actions.map((action) => action['id'])).toEqual(['batch-select', 'delete'])
     const batchIcon: unknown = actions[0]?.['icon']
     expect(actions[0]).toMatchObject({
@@ -518,19 +464,17 @@ describe('apply 的装配面', () => {
     })
 
     running = true
-    const live = await contribution.resolve({ sessionId: 'session-a', displayTitle: '/code-review' })
+    const live = contribution.resolve({ sessionId: 'session-a', displayTitle: '/code-review' })
     expect(live[1]).toMatchObject({ label: '移入回收站（运行中）', disabled: true })
   })
 
-  it('ctx.get 抛错按服务缺席处理：legacy 菜单行照注册，拖不垮其余座位', async () => {
+  it('ctx.get 抛错按服务缺席处理：跳过菜单，拖不垮其余座位', async () => {
     // `ctx.get` 在动态包沙箱 / 换代宿主上可能抛（`copy.ts` / `main-view.ts` 早就按这条兜）。
     // 它跑在任何槽位注册之前：这里若把异常放出去，整个客户端条目会零注册（页面里插件直接消失）。
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       const { injected, registered } = await bootstrap(rawRemote(), 'up', undefined, { getThrows: true })
       expect(injected).toEqual([
-        MENU_SLOT,
-        MENU_SLOT,
         LEADING_SLOT,
         ROW_ACTION_SLOT,
         OVERLAY_SLOT,
@@ -539,16 +483,16 @@ describe('apply 的装配面', () => {
         PANEL_SLOT,
         MAIN_SLOT,
       ])
-      expect(registered.filter((row) => row.name === MENU_SLOT)).toHaveLength(2)
+      expect(registered.filter((row) => row.name === MENU_SLOT)).toHaveLength(0)
       expect(warn).toHaveBeenCalled()
     } finally {
       warn.mockRestore()
     }
   })
 
-  it('contextMenus 迟到：先 legacy 两行，服务就绪后切数据动作并摘掉 legacy 行', async () => {
+  it('contextMenus 迟到：服务就绪后注册数据动作', async () => {
     const { injected, registered, provideContextMenus } = await bootstrap()
-    expect(registered.filter((row) => row.name === MENU_SLOT)).toHaveLength(2)
+    expect(registered.filter((row) => row.name === MENU_SLOT)).toHaveLength(0)
 
     const register = vi.fn(() => () => undefined)
     provideContextMenus({ register })
@@ -777,60 +721,6 @@ describe('deps 装配：信封的失败支落到界面上的后果', () => {
     // 展开前 `outcome.value` 是 `{ ok, value }`，拿 `.id` 会得到 undefined——撤销会去打 restore(undefined)。
     fireEvent.click(screen.getByRole('button', { name: '撤销' }))
     await waitFor(() => expect(apply).toHaveBeenCalledWith('restore', ['a']))
-  })
-})
-
-describe('live selector（MenuRow 的 props 桥）', () => {
-  const evaluate =
-    (state: RowState): FakeUseSessions =>
-    (select) =>
-      select(state)
-
-  it('取的是 state.byId[id].running === true，形状不对一律不算在跑', async () => {
-    const selectors: Select[] = []
-    const useSessions: FakeUseSessions = (select) => {
-      selectors.push(select)
-      return false
-    }
-    const { seat } = await bootstrap()
-    const { Component, props } = seat(MENU_SLOT)
-    render(<Component {...props} sessionId="session-a" displayTitle="t" useSessions={useSessions} />)
-
-    expect(selectors.length).toBeGreaterThan(0)
-    const select = selectors[0] as Select
-    expect(select({ byId: { 'session-a': { running: true } } })).toBe(true)
-    expect(select({ byId: { 'session-a': { running: false } } })).toBe(false)
-    // 别的会话在跑不算这一行在跑；`byId` 缺失 / 整个 state 缺失都不算。
-    expect(select({ byId: { 'session-b': { running: true } } })).toBe(false)
-    expect(select({ byId: {} })).toBe(false)
-    expect(select({})).toBe(false)
-  })
-
-  it('running 的会话那一行置灰，不 running 的不置灰', async () => {
-    const { seat } = await bootstrap()
-    const { Component, props } = seat(MENU_SLOT)
-    const row = { ...props, sessionId: 'session-a', displayTitle: 't' }
-
-    const { unmount } = render(
-      <Component {...row} useSessions={evaluate({ byId: { 'session-a': { running: true } } })} />,
-    )
-    expect(screen.getByRole('menuitem', { name: '移入回收站' })).toBeDisabled()
-    unmount()
-
-    render(<Component {...row} useSessions={evaluate({ byId: { 'session-a': { running: false } } })} />)
-    expect(screen.getByRole('menuitem', { name: '移入回收站' })).not.toBeDisabled()
-  })
-})
-
-describe('菜单收起 = 行子树卸载（真 Menu 的那条门）', () => {
-  it('按下这一行：菜单 owner 收到「收起」（不是自己偷偷留着菜单）', async () => {
-    const { registered } = await bootstrap()
-    const closes: boolean[] = []
-    render(<Scene registered={registered} onMenuClose={(next) => closes.push(next)} />)
-
-    fireEvent.click(screen.getByRole('menuitem', { name: '移入回收站' }))
-
-    expect(closes).toEqual([false])
   })
 })
 

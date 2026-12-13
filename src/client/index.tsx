@@ -1,8 +1,6 @@
 /**
  * 浏览器半入口：**一张贡献表 + 一个注册循环**注册全部槽位贡献，注册前先探取数通道。
- * 槽位出处（宿主产物 asar 偏移，换代先复核）：菜单行 `sidebar.workspaces.session.menu.item` @46391872
- * （数据面投影 @46271806；`menuOpenState` hook 工厂 @46195835；官方菜单行 @46392466 起；
- * 0.2.2 起内置动作改住 `ctx.contextMenus`，此槽位只剩 legacy React 扩展位）；
+ * 会话菜单由 ctx.contextMenus 提供数据动作。其余槽位出处（宿主产物 asar 偏移）：
  * 浮层 `shell.overlay` @21206189（槽位说明原文 "a toast stack or a status pill all belong here"）；面板行 `sidebar.panellist` @44796980（`ctx.slots.subscribe` 叫醒 @44795361，
  * 行渲染 @44783481）与 `main` @21185725（同字 key、成对注册，selectPanel 只校验已注册 @21199710）；
  * 维护与可调项均住回收站主面板的平级档位，不再占用插件详情页 `plugins.bundle.config` 槽位。
@@ -34,7 +32,7 @@ export const name = '@xrn1997/dsh-session-delete/client'
 
 /** 只列**宿主公开面保证存在**的成员（`slots` 是冻结平台模块表里的静态键）。取数通道、`locale`、
  *  `contextMenus` 都不在这里：它们走 `ctx.get` 可选读，写进 `inject` 等于这一代缺它就不激活
- *  ⇒ 宿主进程死。`contextMenus` 迟到时按 `ctx.inject` scoped 等待切过去，旧宿主没有就留 legacy 槽位。 */
+ *  ⇒ 宿主进程死。contextMenus 迟到时用 ctx.inject 等待。 */
 export const inject = ['slots']
 
 /** 会话行首 16px 格（无状态点时归第三方装饰）；批量移入回收站的主勾选框落这里，多选模式内可见。 */
@@ -73,8 +71,6 @@ function PickRow({
   const live = useSessionLive(useSessions, sessionId)
   return <BatchPickButton sessionId={sessionId} title={displayTitle} live={live} t={t} />
 }
-
-/* ── 槽位贡献表：一行 = 一个注册。菜单两行与两个 icon 有双轨协商，归 `context-menu-actions.tsx`。 ── */
 
 /** 每种注入面允许的组件 Props：组件放错组会在编译期报错；宿主额外派发的字段只窄镜像、不拥有。 */
 type TComponent = ComponentType<ComponentProps<typeof PickLeadingRow>> | ComponentType<ComponentProps<typeof PickRow>>
@@ -208,7 +204,6 @@ async function activate(client: ClientContextLike): Promise<void> {
   // 失败文案与界面文案用同一个 `t`：错误句也要跟着宿主语言走（见 `lib/failure.ts` 头注）。
   installFailureTranslator(t)
 
-  // 菜单两行有双轨协商（数据动作 / legacy + 迟到切换），归 context-menu-actions。
   installSessionMenus(client, t)
   // 归档旁路观察：可选服务 `workspaces`（窄镜像、缺席安静降级）——归档档实时反映宿主侧变化，不轮询。
   // `effect` 与 activation 守卫同一判据：老宿主没有这一格时不许把注册后面的一整串打掉。

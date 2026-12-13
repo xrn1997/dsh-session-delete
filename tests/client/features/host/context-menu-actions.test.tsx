@@ -36,13 +36,13 @@ function DeleteActionProbe() {
 }
 
 describe('0.2.2 contextMenus 数据动作', () => {
-  it('贡献 order 700，返回 afterContent 的多选与删除两行', async () => {
+  it('贡献 order 700，返回 afterContent 的多选与删除两行', () => {
     const b = bench()
     expect(b.contribution.target).toBe('session')
     expect(b.contribution.order).toBe(700)
     expect(b.contribution.observe?.(TARGET)).toEqual([b.sessionList])
 
-    const actions = await b.contribution.resolve(TARGET)
+    const actions = b.contribution.resolve(TARGET)
     expect(actions.map((action) => action.id)).toEqual(['batch-select', 'delete'])
     expect(actions[0]).toMatchObject({
       label: '多选',
@@ -61,14 +61,14 @@ describe('0.2.2 contextMenus 数据动作', () => {
 
   it('多选动作按当前模式切换文案，run 进入/退出模式', async () => {
     const b = bench()
-    const first = await b.contribution.resolve(TARGET)
+    const first = b.contribution.resolve(TARGET)
     expect(first[0]?.label).toBe('多选')
     const firstAction = first[0]
     if (firstAction === undefined) throw new Error('缺少多选动作')
 
     await firstAction.run()
     expect(isSelecting()).toBe(true)
-    const second = await b.contribution.resolve(TARGET)
+    const second = b.contribution.resolve(TARGET)
     expect(second[0]?.label).toBe('退出多选')
     const secondAction = second[0]
     if (secondAction === undefined) throw new Error('缺少退出多选动作')
@@ -77,9 +77,9 @@ describe('0.2.2 contextMenus 数据动作', () => {
     expect(isSelecting()).toBe(false)
   })
 
-  it('删除动作 run 发布即删动作；运行中改文案并置灰', async () => {
+  it('删除动作 run 发布即删动作；运行中改文案并置灰', () => {
     const b = bench()
-    const actions = await b.contribution.resolve(TARGET)
+    const actions = b.contribution.resolve(TARGET)
     const deleteAction = actions[1]
     if (deleteAction === undefined) throw new Error('缺少删除动作')
     render(<DeleteActionProbe />)
@@ -89,18 +89,18 @@ describe('0.2.2 contextMenus 数据动作', () => {
     expect(screen.getByTestId('request')).toHaveTextContent('session-a')
 
     b.setRunning(true)
-    const live = await b.contribution.resolve(TARGET)
+    const live = b.contribution.resolve(TARGET)
     expect(live[1]).toMatchObject({ label: '移入回收站（运行中）', disabled: true })
   })
 
-  it('缺 sessions 服务时不 observe，删除保持可用', async () => {
+  it('缺 sessions 服务时不 observe，删除保持可用', () => {
     const b = bench({ sessions: false })
     expect(b.contribution.observe?.(TARGET)).toBeUndefined()
-    const actions = await b.contribution.resolve(TARGET)
+    const actions = b.contribution.resolve(TARGET)
     expect(actions[1]).toMatchObject({ label: '移入回收站', disabled: false })
   })
 
-  it('resolve 里抛错：吞成「这两行这次不出现」，原文进 console，不把整张菜单打空', async () => {
+  it('resolve 里抛错：吞成「这两行这次不出现」，原文进 console，不把整张菜单打空', () => {
     const warn = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const b = bench()
     // 让读取阶段抛：目标是线上投影的活对象，字段 getter 抛错是真实存在的失败形态。
@@ -110,14 +110,14 @@ describe('0.2.2 contextMenus 数据动作', () => {
       },
       displayTitle: 'x',
     }
-    await expect(Promise.resolve(b.contribution.resolve(hostile))).resolves.toEqual([])
+    expect(b.contribution.resolve(hostile)).toEqual([])
     expect(warn.mock.calls.some((call) => String(call[0]).includes('会话菜单动作解析失败'))).toBe(true)
     warn.mockRestore()
   })
 })
 
 describe('菜单装配 · effect 可缺', () => {
-  it('老宿主缺 effect：数据贡献照常注册，legacy 两行不装（告警一句）', () => {
+  it('测试上下文缺 effect：数据贡献照常注册（告警一句）', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       const registered: unknown[] = []
@@ -139,7 +139,7 @@ describe('菜单装配 · effect 可缺', () => {
       } as unknown as ClientContextLike
       installSessionMenus(client, zhTranslate)
       expect(registered).toHaveLength(1)
-      // 数据装配成功就不再走 legacy 槽位：只有两枚 `contextMenu.icon` 贡献经 slots 挂上去。
+      // 只有两枚 `contextMenu.icon` 贡献经 slots 挂上去。
       expect(injected).toEqual(['contextMenu.icon', 'contextMenu.icon'])
       expect(warn).toHaveBeenCalledTimes(1)
     } finally {
@@ -147,7 +147,7 @@ describe('菜单装配 · effect 可缺', () => {
     }
   })
 
-  it('effect 在执行回调前抛错：不调用 menus.register 并回退 legacy 菜单行', () => {
+  it('effect 在执行回调前抛错：不调用 menus.register 且不注册图标', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       const register = vi.fn(() => () => undefined)
@@ -167,13 +167,13 @@ describe('菜单装配 · effect 可缺', () => {
       }
       installSessionMenus(client, zhTranslate)
       expect(register).not.toHaveBeenCalled()
-      expect(injected).toEqual(['sidebar.workspaces.session.menu.item', 'sidebar.workspaces.session.menu.item'])
+      expect(injected).toEqual([])
     } finally {
       warn.mockRestore()
     }
   })
 
-  it('effect 执行回调后抛错：立刻摘除已注册的数据动作并回退 legacy，不双轨并存', () => {
+  it('effect 执行回调后抛错：立刻摘除已注册的数据动作且不注册图标', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       const unregister = vi.fn()
@@ -196,7 +196,35 @@ describe('菜单装配 · effect 可缺', () => {
       installSessionMenus(client, zhTranslate)
       expect(register).toHaveBeenCalledTimes(1)
       expect(unregister).toHaveBeenCalledTimes(1)
-      expect(injected).toEqual(['sidebar.workspaces.session.menu.item', 'sidebar.workspaces.session.menu.item'])
+      expect(injected).toEqual([])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
+
+describe('菜单装配 · contextMenus 形状不符', () => {
+  it('服务在场但没有 register：告警一次、零贡献、不再等迟到服务', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const injected: string[] = []
+      let waited = false
+      const client = {
+        slots: {
+          inject: (name: string) => {
+            injected.push(name)
+          },
+          register: () => undefined,
+        },
+        get: () => ({}),
+        inject: () => {
+          waited = true
+        },
+      } as unknown as ClientContextLike
+      installSessionMenus(client, zhTranslate)
+      expect(injected).toEqual([])
+      expect(waited).toBe(false)
+      expect(warn).toHaveBeenCalledTimes(1)
     } finally {
       warn.mockRestore()
     }

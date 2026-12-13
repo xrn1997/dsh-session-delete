@@ -19,14 +19,13 @@ export interface HostProjectionReadPort {
   projectionCacheIds(): Promise<CorpusRead<readonly string[]>>
 }
 
-/** 投影缓存的删除回执：真正删掉的条数与**逐条删除时**失败的条数（批量删除失败整体抛，不折回执）。 */
+/** 投影缓存的删除回执：真正删掉的条数。整批写链失败原样抛给调用方，不折回执。 */
 export interface ProjectionCacheDropResult {
   readonly removed: number
-  readonly failed: number
 }
 
 export interface HostProjectionWritePort {
-  /** 从 `session_projcache` 域删掉这些会话的记录。批量写链抛错 ⇒ 原样抛；旧宿主逐条 `delete` 时单条失败收进 `failed`、继续删其余条。 */
+  /** 批量删除 session_projcache 记录，写入失败原样抛出。 */
   dropProjectionCache(sessionIds: readonly string[]): Promise<ProjectionCacheDropResult>
 }
 

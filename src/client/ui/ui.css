@@ -3,7 +3,7 @@
  *
  * 出处：逐条抄自 `@deepseek-ai/dsh-client-ui-primitives@0.2.0-rc.2` 随包发布的明文 CSS
  * （`lib/Button.module.css`、`Modal.module.css`、`Tooltip.module.css`、
- * `Toast.module.css`、`Menu.module.css`；2026-10-15 又加两张：`lib/Checkbox.module.css`、
+ * `Toast.module.css`；2026-10-15 又加两张：`lib/Checkbox.module.css`、
  * `lib/DisclosureRow.module.css`，以及 `dsh-client-ui-conversation` 里的
  * `ConversationRoot.module.css` 的 `.widthHandle` 那一族——宿主自己那根可拖的宽度把手；
  * 2026-10-17 又加一张，也是首张来自 ui-primitives 之外的包：`dsh-client-ui-workspace` 的
@@ -23,7 +23,7 @@
  *
  * 只收本插件真正用到的部分：Button 的 `primary`/`ghost`/`outline` 三档与 `md`/`sm` 两号
  * （没有 `toolbar` 变体、没有 `lg`）、Modal 的全部骨架、Tooltip 的三个方位、
- * Toast 全部、Menu 行的全部（含 danger 态与 separator）、Checkbox 的全部、DisclosureRow 的
+ * Toast 全部、Checkbox 的全部、DisclosureRow 的
  * 折叠头那一半（没有 `data-state` 那档状态点）、宽度把手的视觉与光标。**没抄进来的就是本插件不用的**，
  * 不预先铺开——宿主那套里还有几十个变体与控件，抄全了等于把它的表面积整个搬进来。
  *
@@ -90,7 +90,6 @@ body {
   --sd-label-primary-foreground: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-base));
   --sd-border-l3: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2));
   --sd-border-l4: var(--dsw-alias-border-l4, var(--dsw-alias-border-l2));
-  --sd-menu-icon: var(--dsw-alias-menu-icon, var(--dsw-alias-label-secondary));
   --sd-link: var(--dsw-alias-link, var(--dsw-alias-brand-primary));
   --sd-interactive-bg-hover: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2));
   --sd-interactive-bg-active: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-bg-layer-2));
@@ -542,94 +541,6 @@ body {
   .sd-toast {
     animation: sd-toast-fade 1000ms ease var(--dsh-toast-hold, 3000ms) forwards;
   }
-}
-
-/* ────────────────────────── 菜单行 ────────────────────────── */
-
-.sd-menu-item-wrap {
-  position: relative;
-}
-
-/* 菜单格：紧凑文字、图标与选中间距。 */
-.sd-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 34px;
-  padding: 6px 8px;
-  border: none;
-  border-radius: var(--sd-radius-md);
-  background: transparent;
-  cursor: pointer;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--dsw-alias-label-primary);
-  text-align: left;
-}
-
-.sd-menu-item:hover:not(:disabled) {
-  background: var(--sd-interactive-bg-hover);
-}
-
-/* 方向键移动的是真焦点 ⇒ 键盘所在的那一行拿指针同款填充；填充就是这一行的焦点呈现，
-   浏览器默认的 ring 再叠一层就重了。 */
-.sd-menu-item:focus-visible:not(:disabled) {
-  background: var(--sd-interactive-bg-hover);
-  outline: none;
-}
-
-.sd-menu-item:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.sd-menu-item-icon {
-  display: inline-flex;
-  flex: none;
-  width: 14px;
-  height: 14px;
-  align-items: center;
-  justify-content: center;
-  color: var(--sd-menu-icon);
-}
-
-.sd-menu-item-icon svg {
-  width: 14px;
-  height: 14px;
-}
-
-.sd-menu-item-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 破坏性行：error 字/图标 + danger 悬停底。 */
-.sd-menu-item-danger {
-  color: var(--dsw-alias-state-error-primary);
-}
-
-.sd-menu-item-danger .sd-menu-item-icon {
-  color: var(--dsw-alias-state-error-primary);
-}
-
-.sd-menu-item-danger:hover:not(:disabled) {
-  background: var(--sd-interactive-bg-hover-danger);
-}
-
-.sd-menu-item-danger:focus-visible:not(:disabled) {
-  background: var(--sd-interactive-bg-hover-danger);
-  outline: none;
-}
-
-/* 分隔格：发丝线上下的间距。取 l2 而不是 l1——l1 在这个表面上几乎看不见。 */
-.sd-menu-separator {
-  height: 0.5px;
-  margin: 3px 2px;
-  background: var(--dsw-alias-border-l2);
 }
 
 /* ────────────────────────── Checkbox ────────────────────────── */

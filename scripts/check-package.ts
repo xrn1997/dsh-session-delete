@@ -56,29 +56,16 @@ const manifest = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json'
   xrn1997: { dshReleases: Record<string, string> }
 }
 
-/** 本插件真跑过的宿主代次（桌面真机，或隔离 home 的 Web 真机）。新增一代先在这里落账，再同步 dshReleases。 */
-const TESTED_HOST_GENERATIONS = [
-  '0.2.0-rc.2',
-  '0.2.1-rc.1',
-  '0.2.1-rc.2',
-  '0.2.1-rc.3',
-  '0.2.1-rc.5',
-  '0.2.2-rc.1',
-  '0.2.2-rc.2',
-  '0.2.2-rc.3',
-  '0.2.2-rc.5',
-  '0.2.3-alpha.4',
-  '0.3.0-rc.1',
-]
+/** **窗口内**真跑过的宿主代次（桌面真机，或隔离 home 的 Web 真机；窗口外的实测记录留在 CHANGELOG 与 ADR）。
+ *  新增一代先在这里落账，再同步 dshReleases。 */
+const TESTED_HOST_GENERATIONS = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.2.3-alpha.4', '0.3.0-rc.1']
 
-/** 本插件的**支持地板**：`engines.dsh` 的下界就是它，取第一代真机跑过的宿主（ADR-0095）。
- *  `0.1.7-rc.2` 只是历史事实——它曾是第一个槽位与 `unarchiveSession` 齐全的代次，但不再进
- *  常量、也不再是兼容承诺；台架读数只核对功能面，不定义支持面。 */
-const SUPPORTED_FLOOR = '0.2.0-rc.2'
+/** 支持地板取窗口内最早的实测宿主（ADR-0108）。 */
+const SUPPORTED_FLOOR = '0.2.2-rc.2'
 
 /** 宿主要求的唯一声明处。天花板是下一条线的起点——`<0.4.0-0` 才能连 0.4.0 的预发布
  *  一起挡在外面（`<0.4.0` 挡不住）。0.3.0 线自 ADR-0104 起在窗口内。 */
-const HOST_ENGINE_RANGE = '>=0.2.0-rc.2 <0.4.0-0'
+const HOST_ENGINE_RANGE = `>=${SUPPORTED_FLOOR} <0.4.0-0`
 
 /** 从 app.asar 抽出的宿主冻结平台模块表原文——**9 个键**，不是 312 个包名的并集。
  *  这里与 `tsdown.config.ts` 的 `PLATFORM_MODULES` 各自独立记录同一事实：
@@ -146,11 +133,10 @@ describe('宿主要求声明与浏览器半声明', () => {
   // peerDependencies 被忽略**；没有它才逐条比对 `@deepseek-ai/dsh` / `@deepseek-ai/dsh-*` 的 peer。
   // 本插件的唯一声明处因此是顶层 `engines.dsh`——dsh-market 的清单解析也先读它、再退到
   // `dsh.engines.dsh`；两处都写等于给同一件事开了两个家。窗口要盖住真机名单里的每一代，
-  // 地板必须正好是台架验过的完整功能下界，并且**只许盖到下一条线为止**。
-  it('engines.dsh 是唯一的宿主要求：窗口盖住全部真机代次、支持地板对上真机首代、不越过下一条线', () => {
+  // 下界必须经过真机验证，并且**只许盖到下一条线为止**。
+  it('engines.dsh 是唯一的宿主要求：窗口盖住窗口内全部真机代次、支持地板对上真机首代、不越过下一条线', () => {
     expect(manifest.engines.dsh).toBe(HOST_ENGINE_RANGE)
-    expect(HOST_ENGINE_RANGE.startsWith(`>=${SUPPORTED_FLOOR} `)).toBe(true)
-    // 支持地板必须正好是第一代真机代次：调到 0.1.x 也要红。
+    expect(semver.satisfies('0.2.2-rc.1', HOST_ENGINE_RANGE, { includePrerelease: true })).toBe(false)
     expect(SUPPORTED_FLOOR).toBe(TESTED_HOST_GENERATIONS[0])
     expect(semver.validRange(HOST_ENGINE_RANGE)).not.toBeNull()
     for (const generation of TESTED_HOST_GENERATIONS) {
@@ -190,7 +176,7 @@ describe('宿主要求声明与浏览器半声明', () => {
   // 宿主浏览器半 `arriveGraphRow` 逐字 `for (const packageName of row.inject) { const dependency =
   // this.graphRows.get(packageName); if (dependency !== void 0) await this.arriveDependency(...) }`
   // ——名字取不到就静默跳过。locale 先到（客户端半要读 `locale` 服务）；0.2.2+ 的 context-menu
-  // 先到（数据动作要读 `contextMenus` 服务），旧宿主取不到这个名字也不会挡激活。
+  // 先到（数据动作要读 `contextMenus` 服务）。
   it('dsh.client.inject 只列 web 组合花名册里真实存在的 client 包（locale + context-menu）', () => {
     expect(manifest.dsh.client.inject).toEqual([
       '@deepseek-ai/dsh-client-locale',
@@ -270,7 +256,7 @@ describe('宿主要求声明与浏览器半声明', () => {
   //
   // React 家族只在**区间包含**这一层放宽：宿主窗口跨 React 18 / 19 两代（0.2.3-alpha.2 起 Web 与桌面
   // 外壳换成 19），peer 声明的是"宿主平台表交来的那份 React 可以落在哪几代"，dev 只能装一代——最新
-  // 那代（19），18 那一支由桌面真机名单背书（0.2.0-rc.2 … 0.2.2-rc.5），19 那一支由
+  // 那代（19），18 那一支由桌面真机名单背书（0.2.2-rc.2 … 0.2.2-rc.5），19 那一支由
   // 0.2.3-alpha.4 的 Web 真机验背书。
   it('每条 peer 若在 devDependencies 里镜像，dev 区间必须是 peer 区间的子集', () => {
     for (const [dep, range] of Object.entries(manifest.peerDependencies)) {
@@ -456,7 +442,6 @@ describe('宿主要求声明与浏览器半声明', () => {
       'src/client/ui/Modal.tsx',
       'src/client/ui/Tooltip.tsx',
       'src/client/ui/Toast.tsx',
-      'src/client/ui/MenuItemButton.tsx',
       'src/client/ui/Checkbox.tsx',
       'src/client/ui/top-layer.ts',
       'src/client/lib/format.ts',
@@ -575,7 +560,7 @@ describe('浏览器半纯度门', () => {
     expect(gateClientImport('react-dom')).toBeNull()
     // 非 @deepseek-ai 的 npm 依赖由 alwaysBundle inline 进 bundle，不产生 require ⇒ 门不拦
     expect(gateClientImport('zod')).toBeNull()
-    expect(gateClientImport('./delete-menu-item.js')).toBeNull()
+    expect(gateClientImport('./copy.js')).toBeNull()
   })
 })
 

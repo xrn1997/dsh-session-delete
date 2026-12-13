@@ -367,9 +367,7 @@ const trashDomainSpec = defineDomain({
 interface DomainTableLike {
   entries(): IterableIterator<[string, ManifestRecord]>
   put(key: string, value: ManifestRecord): Promise<void>
-  delete(key: string): Promise<boolean>
-  /** 0.2.2 起宿主才有这一面（一次写槽的批量删）；更早的宿主只有逐条 `delete`。 */
-  deleteMany?(keys: readonly string[]): Promise<unknown>
+  deleteMany(keys: readonly string[]): Promise<unknown>
 }
 interface DomainLike {
   table(name: string): DomainTableLike
@@ -429,16 +427,8 @@ export function createHostStorageManifest(ctx: Context): ManifestPort {
     put: async (key, value) => {
       await (await table()).put(key, value)
     },
-    // 0.2.2+ 走宿主的一次写槽批量删（一次 fsync）；更早的宿主没有 `deleteMany`，逐条 `delete`
-    // 保住撤销 / 恢复 / 永久删除——单次摘除的删量很小，正确性优先于那几条 fsync。
     deleteMany: async (keys) => {
-      if (keys.length === 0) return
-      const handle = await table()
-      if (typeof handle.deleteMany === 'function') {
-        await handle.deleteMany(keys)
-        return
-      }
-      for (const key of keys) await handle.delete(key)
+      if (keys.length > 0) await (await table()).deleteMany(keys)
     },
   }
   return createStorageManifest(adapter)

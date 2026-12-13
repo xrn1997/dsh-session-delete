@@ -1,7 +1,8 @@
 /**
  * 会话菜单「移入回收站」的**用户场景层**：从「点菜单那一行」写到「屏幕上剩什么、请求发了什么、主视图怎么了」。
  *
- * 这一条链横跨三个座位：会话菜单行（`DeleteMenuItem`）只发请求 → `DeleteActionHost` 在 overlay 上认领并跑写链
+ * 这一条链横跨三个座位：会话菜单动作（支持层 `SessionMenu`，走生产的 `createSessionMenuContribution`）只写移入现场
+ * → `DeleteActionHost` 在 overlay 上认领并跑写链
  * → `UndoToast` 读通知台出横幅 → 「撤销」走外部恢复座位 → 恢复成功后**主视图重开**（`main-view.ts`）。
  * 判据只有 ARIA 角色、可见文本、越过 seam 的 `/apply` 入参与主视图两个动作（`clearMain` / `openSession`），
  * 不钉 controller / hook / 行上 `data-*`。
@@ -10,7 +11,6 @@
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { DeleteMenuItem } from '../../../../src/client/features/batch/index.js'
 import { DeleteActionHost, UndoToast } from '../../../../src/client/features/write/index.js'
 import { bindMainView } from '../../../../src/client/state/main-view.js'
 import type { RemoteOutcome } from '../../../../src/client/api/remote.js'
@@ -18,6 +18,7 @@ import type { ApplyAction } from '../../../../src/shared/routes.js'
 import type { ApplyOutcome } from '../../../../src/shared/wire.js'
 import { createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
 import { failed, ok, trashRow } from '../../../client/support/outcomes.js'
+import { SessionMenu } from '../../../client/support/session-menu.js'
 
 /** 主视图窄替身：只有「当前选中 / 我记得的会话清单 / 关主视图 / 开会话」四格，与 `main-view.ts` 读的成员同名。 */
 interface MainViewBench {
@@ -88,7 +89,7 @@ function makeDeps(over: Partial<FakeRemote> = {}): FakeRemote {
 function renderFlow(deps: FakeRemote, sessionId = 'session-a', title = '会话甲'): void {
   render(
     <>
-      <DeleteMenuItem sessionId={sessionId} title={title} />
+      <SessionMenu sessionId={sessionId} title={title} />
       <DeleteActionHost deps={deps} />
       <UndoToast deps={deps} />
     </>,

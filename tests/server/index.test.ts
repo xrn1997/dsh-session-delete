@@ -633,7 +633,7 @@ describe('宿主服务层端口的接线', () => {
  * 清单的 storage domain 绑定（createHostStorageManifest）
  * ------------------------------------------------------------------ */
 
-function makeStorageEnv(seed: TrashEntry[] = [], options: { withDeleteMany?: boolean } = {}) {
+function makeStorageEnv(seed: TrashEntry[] = []) {
   const rows = new Map<string, unknown>(seed.map((e) => [e.id, e] as const))
   const calls: string[] = []
   let closed = 0
@@ -651,19 +651,10 @@ function makeStorageEnv(seed: TrashEntry[] = [], options: { withDeleteMany?: boo
     put: async (key: string, value: unknown) => {
       rows.set(key, value)
     },
-    ...(options.withDeleteMany === false
-      ? {
-          delete: async (key: string) => {
-            calls.push(`delete(${key})`)
-            return rows.delete(key)
-          },
-        }
-      : {
-          deleteMany: async (keys: readonly string[]) => {
-            calls.push(`deleteMany(${keys.join(',')})`)
-            for (const key of keys) rows.delete(key)
-          },
-        }),
+    deleteMany: async (keys: readonly string[]) => {
+      calls.push(`deleteMany(${keys.join(',')})`)
+      for (const key of keys) rows.delete(key)
+    },
   }
   let spec: unknown
   let setup: (() => unknown) | undefined
@@ -731,14 +722,12 @@ describe('清单的 storage domain 绑定', () => {
     expect(env.rows.get('d') as TrashEntry | undefined).toMatchObject({ id: 'd', deletedAt: 400 })
   })
 
-  // 0.2.2 之前宿主的域表没有 `deleteMany`；适配器必须逐条 `delete`，否则撤销 / 恢复 / 永久删除
-  // 会在「摘清册条目」这一步抛 TypeError（真机 0.2.0 / 0.2.1 复现）。
-  it('旧宿主没有 deleteMany：适配器逐条 delete，remove 仍能摘掉条目', async () => {
-    const env = makeStorageEnv([trashEntry('a'), trashEntry('b')], { withDeleteMany: false })
+  it('remove 通过 deleteMany 摘掉指定条目', async () => {
+    const env = makeStorageEnv([trashEntry('a'), trashEntry('b')])
     const m = createHostStorageManifest(env.ctx as never)
     await m.remove('a')
     expect([...env.rows.keys()]).toEqual(['b'])
-    expect(env.calls).toContain('delete(a)')
+    expect(env.calls).toContain('deleteMany(a)')
   })
 
   // 打开失败**不许缓存成永久 rejected**：storage 域被别的持有者占着是瞬态（重启、卸载竞态），

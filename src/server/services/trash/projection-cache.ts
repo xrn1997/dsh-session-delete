@@ -111,7 +111,7 @@ export async function reportProjectionCacheOrphans(
 
 /**
  * 维护卡的聚合清理：用路由交来的 **raw 清册行** + 目录名保护，**不先对账、不改写清册**——`ledger.list()` 会摘掉幽灵行，让报告保护住的缓存反被删掉（ADR-0062）。
- * 删除失败不抛成顶层失败：批量写链抛错回 `{ removed: 0, failed: 名单条数 }`；旧宿主逐条删除的部分失败由端口回真实 `{ removed, failed }`。界面清完自动重查。
+ * 删除失败不抛成顶层失败：端口整批抛错时折成 `{ removed: 0, failed: 名单条数 }`。界面清完自动重查。
  */
 export async function cleanProjectionCacheOrphans(
   deps: RemovalDeps,
@@ -121,10 +121,7 @@ export async function cleanProjectionCacheOrphans(
   if (ids.length === 0) return { removed: 0, failed: 0 }
   try {
     const receipt = await deps.host.dropProjectionCache(ids)
-    if (receipt.failed > 0) {
-      console.warn(`[dsh-session-delete] 投影缓存清理部分失败：已清 ${receipt.removed} 条、未清 ${receipt.failed} 条`)
-    }
-    return receipt
+    return { removed: receipt.removed, failed: 0 }
   } catch (error) {
     console.warn(`[dsh-session-delete] 投影缓存清理失败：${ids.length} 条`, error)
     return { removed: 0, failed: ids.length }
@@ -155,12 +152,7 @@ export async function dropDeletedSessionsCache(
   }
   const shapes = [...shapeSet]
   try {
-    const receipt = await deps.host.dropProjectionCache(shapes)
-    if (receipt.failed > 0) {
-      console.warn(
-        `[dsh-session-delete] 投影缓存清理部分失败（${sessionIds.length} 条会话已删除）：未清 ${receipt.failed} 条`,
-      )
-    }
+    await deps.host.dropProjectionCache(shapes)
   } catch (error) {
     console.warn(`[dsh-session-delete] 投影缓存清理失败（${sessionIds.length} 条会话已删除）`, error)
   }

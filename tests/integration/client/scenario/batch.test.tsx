@@ -1,13 +1,14 @@
 /**
  * 侧栏批量移入回收站的**用户场景层**：「会话菜单 → 多选 → 点行勾选 → 浮条执行 → 撤销横幅 → 撤销整批」。
  *
- * 现场是三个生产件：会话菜单里的多选入口（`BatchSelectMenuItem`）、宿主行上的勾选控件（`BatchPickButton` +
+ * 现场是生产件加一枚支持层入口：会话菜单里的多选入口（支持层 `SessionMenu`，直接走生产的
+ * `createSessionMenuContribution`）、宿主行上的勾选控件（`BatchPickButton` +
  * 真宿主行替身 `data-row-key`）、浮条与撤销横幅（`BatchBar` / `UndoToast`）。判据只有 ARIA 角色、可见文本、
  * 越过 seam 的那一次 `/apply`（delete / restore 的入参与顺序）；不钉 store 内部、不钉计数问句的节奏。
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BatchSelectMenuItem, BatchPickButton, BatchBar } from '../../../../src/client/features/batch/index.js'
+import { BatchPickButton, BatchBar } from '../../../../src/client/features/batch/index.js'
 import { UndoToast } from '../../../../src/client/features/write/index.js'
 import type { RemoteOutcome } from '../../../../src/client/api/remote.js'
 import type { ApplyAction } from '../../../../src/shared/routes.js'
@@ -15,6 +16,7 @@ import type { ApplyOutcome } from '../../../../src/shared/wire.js'
 import { createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
 import { countOutcomes, failed, ok, trashRow } from '../../../client/support/outcomes.js'
 import { fakeHostRow, type FakeHostRow } from '../../../client/support/dom-rows.js'
+import { SessionMenu } from '../../../client/support/session-menu.js'
 
 const rows: HTMLElement[] = []
 
@@ -33,7 +35,7 @@ function hostRow(sessionId: string, title: string): FakeHostRow {
 function renderFlow(deps: FakeRemote): void {
   render(
     <>
-      <BatchSelectMenuItem />
+      <SessionMenu sessionId="s1" title="会话一" />
       <BatchBar deps={deps} />
       <UndoToast deps={deps} />
       <BatchPickButton sessionId="s1" title="会话一" />

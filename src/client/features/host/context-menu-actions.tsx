@@ -1,23 +1,25 @@
 /**
- * 会话菜单的两个面：0.2.2+ 的数据动作**定义**，以及旧宿主的 legacy 槽位行 + 双轨协商。
- * 条目注册的唯一落点仍是 `index.tsx`；**例外是会话菜单这两行**（`ARCHITECTURE.md` §3 的双轨注册），
- * 由 `installSessionMenus` 注册。0.2.2 把内置动作迁到 contextMenus，legacy 行固定排在 Archive 之前，
- * 所以这两行也注册成 afterContent、order 700 以恢复 0.2.1 的顺序：Archive → 多选 → 移入回收站。
- * 数据动作没有 `disabledReason`（MenuActionView 没透传），运行中禁用改 label；legacy 路径保留 tooltip。
+ * 会话菜单的**注册例外**（ADR-0109）：本文件是唯一从组合根之外注册贡献的地方，`installSessionMenus`
+ * 只由 `src/client/index.tsx` 的 `apply` 调一次。
+ *
+ * 贡献两样东西：`contextMenus` 的数据动作，以及两枚 `contextMenu.icon` 图标的 key。
+ * 数据动作 order 700、两行都 `afterContent`，落在宿主内置 Archive(600) 之后（多选那行另带 `separatorBefore`）；
+ * 图标 key 带插件专属前缀（I6）。数据动作没有 `disabledReason`（宿主 `MenuActionView` 没透传），
+ * 所以「会话在跑」用 label 改文案 + `disabled` 表达。
+ *
+ * 服务取法同其余可选服务：`ctx.get` 读、读失败按缺席处理（一次 `console.warn`）；只有**缺席**才挂
+ * `ctx.inject` 等一次迟到——服务在场但形状不符告警一次就收手，免得同一份畸形服务被再读一遍。
+ * 跳过菜单不影响其余槽位。
  */
-import type { ComponentProps, ComponentType } from 'react'
-import { BatchSelectMenuItem, DeleteMenuItem } from '../batch/index.js'
+import type { ComponentType } from 'react'
 import { enterSelection, exitSelection, isSelecting } from '../../state/batch-selection-store.js'
 import type { ClientContextLike } from '../../lib/context.js'
 import { requestDelete } from '../../state/delete-action.js'
-import { PLUGIN_ID, PLUGIN_KEY_PREFIX } from '../../lib/plugin.js'
+import { PLUGIN_KEY_PREFIX } from '../../lib/plugin.js'
 import type { Translate } from '../../lib/copy.js'
-import { runningOf, useSessionLive, type SessionsStateLike, type UseSessions } from './session-live.js'
+import { runningOf, type SessionsStateLike } from './session-live.js'
 import { withErrorBoundary } from './guard.js'
 import { IconCheckOutlineRegular, IconTrashOutlineRegular } from '../../ui/icons.js'
-
-/** legacy 菜单槽：只在 contextMenus 不可用时注册（0.2.2+ 的内置动作已迁到数据动作）。 */
-export const SESSION_MENU_SLOT = 'sidebar.workspaces.session.menu.item'
 
 interface MenuTarget {
   readonly sessionId: string
@@ -49,7 +51,7 @@ export interface MenuContributionLike {
   target: 'session'
   order: number
   observe?: (target: MenuTarget) => readonly ObservableSnapshotLike<unknown>[]
-  resolve: (target: MenuTarget) => readonly MenuActionLike[] | Promise<readonly MenuActionLike[]>
+  resolve: (target: MenuTarget) => readonly MenuActionLike[]
 }
 
 export interface ContextMenusLike {
@@ -122,70 +124,14 @@ export function createSessionMenuContribution(
   }
 }
 
-/* ── legacy 槽位行 + 双轨协商 ─────────────────────────────────────────────
- * 两条路径只能留一条：数据动作可用时 legacy 两行根本不注册；不可用时先注册，再等 `contextMenus` 迟到
- * （旧宿主没有这个服务时回调永不到来，legacy 留着）。 */
-
-/** 菜单槽注入的 `useMenuOpenState`：官方 `menuOpenStateFactory` 交回一对开合状态（asar @46195835）。 */
-export type UseMenuOpenState = () => readonly [boolean, (open: boolean) => void]
-
-interface MenuRowProps {
-  sessionId: string
-  displayTitle: string
-  useSessions?: UseSessions
-  useMenuOpenState?: UseMenuOpenState
-}
-
-/** 槽位 hook 缺失时的兜底：什么都不关（同样恒等身份）。 */
-const NEVER_MENU_OPEN_STATE: UseMenuOpenState = () => [false, () => undefined]
-
-function DeleteRow({ sessionId, displayTitle, useSessions, useMenuOpenState, t }: MenuRowProps & { t: Translate }) {
-  const live = useSessionLive(useSessions, sessionId)
-  // 菜单收不收是 owner（本槽位的宿主菜单）的决定：按下这一行时先发请求、再让 owner 收菜单。
-  const useMenuState = typeof useMenuOpenState === 'function' ? useMenuOpenState : NEVER_MENU_OPEN_STATE
-  const [, setMenuOpen] = useMenuState()
-  return (
-    <DeleteMenuItem
-      sessionId={sessionId}
-      title={displayTitle}
-      live={live}
-      // 多选入口排在这一行前面并带发丝线；「移入回收站」行不再重复画一条。
-      separatorBefore={false}
-      t={t}
-      dismissMenu={() => setMenuOpen(false)}
-    />
-  )
-}
-
-function SelectRow({ useMenuOpenState, t }: { useMenuOpenState?: UseMenuOpenState; t: Translate }) {
-  const useMenuState = typeof useMenuOpenState === 'function' ? useMenuOpenState : NEVER_MENU_OPEN_STATE
-  const [, setMenuOpen] = useMenuState()
-  return <BatchSelectMenuItem dismissMenu={() => setMenuOpen(false)} t={t} />
-}
-
-/** legacy 两行各自的完整 Props：注册时只注入 `t`，其余由宿主菜单槽派发。 */
-type LegacyRowComponent =
-  | ComponentType<ComponentProps<typeof DeleteRow>>
-  | ComponentType<ComponentProps<typeof SelectRow>>
-
-/** legacy 两行的注册表。**数组顺序 = 注册顺序**（宿主渲染时按 order 排，不靠注册顺序）。 */
-const LEGACY_ROWS: readonly {
-  readonly suffix: string
-  readonly order: number
-  readonly component: LegacyRowComponent
-}[] = [
-  { suffix: 'delete', order: 900, component: DeleteRow },
-  { suffix: 'batch-select', order: 850, component: SelectRow },
-]
-
-/** 注册菜单两行：数据动作可用就走数据动作（+ 两个 icon key），否则注册 legacy 行并等 `contextMenus` 迟到。 */
 export function installSessionMenus(client: ClientContextLike, t: Translate): void {
-  const registerData = (target: ClientContextLike): boolean => {
+  /** `absent`：服务缺席，调用方还要等它迟到；`registered` / `unusable` 都已落定，不再等。 */
+  const registerData = (target: ClientContextLike): 'registered' | 'absent' | 'unusable' => {
     /**
      * 可选服务的读面：`ctx.get` 在动态包沙箱 / 换代宿主上可能对未放行的成员抛错
      * （`copy.ts` 的 `detectLocaleService` 与 `main-view.ts` 的 `uiWorkspaceOf` 同一条判据）。
      * 这里跑在**任何槽位注册之前**，读失败若往上抛，整个客户端条目会零注册——一个可选服务
-     * 读不到只该退回 legacy，不该把其余座位一起拖没。
+     * 读不到只该跳过菜单，不该把其余座位一起拖没。
      */
     const readOptional = (name: 'contextMenus' | 'sessions'): unknown => {
       try {
@@ -196,7 +142,12 @@ export function installSessionMenus(client: ClientContextLike, t: Translate): vo
       }
     }
     const menus = readOptional('contextMenus') as ContextMenusLike | null | undefined
-    if (menus === null || menus === undefined || typeof menus.register !== 'function') return false
+    // 缺席是正常形态（迟到会经 `ctx.inject` 回来）；只有「服务在场但形状不对」才值得出声——此时没有回退面了。
+    if (menus === null || menus === undefined) return 'absent'
+    if (typeof menus.register !== 'function') {
+      console.warn('[dsh-session-delete] contextMenus 形状不符（缺 register），跳过会话菜单：', menus)
+      return 'unusable'
+    }
     const sessions = readOptional('sessions') as SessionsServiceLike | null | undefined
     let unregister: (() => void) | undefined
     try {
@@ -217,8 +168,8 @@ export function installSessionMenus(client: ClientContextLike, t: Translate): vo
           /* 清理失败不覆盖原异常 */
         }
       }
-      console.warn('[dsh-session-delete] context menu 注册失败，回退 legacy 菜单行：', error)
-      return false
+      console.warn('[dsh-session-delete] context menu 注册失败：', error)
+      return 'unusable'
     }
     try {
       target.slots.inject('contextMenu.icon', () =>
@@ -236,52 +187,18 @@ export function installSessionMenus(client: ClientContextLike, t: Translate): vo
     } catch (error) {
       console.warn('[dsh-session-delete] context menu 图标注册失败：', error)
     }
-    return true
+    return 'registered'
   }
 
-  const registerLegacy = (target: ClientContextLike): Array<() => void> => {
-    const disposers: Array<() => void> = []
-    for (const row of LEGACY_ROWS) {
-      // 与贡献表的注册处同一条：legacy 行也是一条独立贡献，崩了只收起这一行。
-      const guard = withErrorBoundary(row.component as ComponentType<never>, t('common.renderFailed'))
-      const dispose = target.slots.inject(SESSION_MENU_SLOT, () =>
-        target.slots.register(
-          { name: SESSION_MENU_SLOT, id: `${PLUGIN_ID}.${row.suffix}`, order: row.order, inject: () => ({ t }) },
-          guard,
-        ),
-      )
-      if (typeof dispose === 'function') {
-        disposers.push(dispose as () => void)
-      } else {
-        // 宿主不交回 disposer 时这两行摘不掉：迟到切换成功后菜单会并存两组，是受约束偏离，先出声再记账。
-        console.warn(
-          '[dsh-session-delete] 槽位注册没有交回 disposer：legacy 菜单行卸载时摘不掉，可能与数据动作双轨并存',
-        )
-      }
-    }
-    return disposers
-  }
-
-  if (registerData(client)) return
-  const legacy = registerLegacy(client)
-  let legacyDisposed = false
+  if (registerData(client) !== 'absent') return
   try {
     // 先问 `in`：读成员本身也可能抛——动态包沙箱的 ctx 是只放行白名单动词的 Proxy（`has` 老实回 false）；直接调用保持 `this`。
     if ('inject' in client) {
       client.inject(['contextMenus'], (child) => {
-        if (!registerData(child)) return
-        if (legacyDisposed) return
-        legacyDisposed = true
-        for (const dispose of legacy) {
-          try {
-            dispose()
-          } catch (error) {
-            console.warn('[dsh-session-delete] legacy 菜单行摘除失败：', error)
-          }
-        }
+        registerData(child)
       })
     }
   } catch (error) {
-    console.warn('[dsh-session-delete] 等待 contextMenus 就绪失败，legacy 菜单行保留：', error)
+    console.warn('[dsh-session-delete] 等待 contextMenus 就绪失败：', error)
   }
 }

@@ -388,27 +388,15 @@ export function createHostPort(ctx: unknown): HostPort {
       }
     },
 
-    /** 删投影缓存记录：经 storage domain 的写链，内存与盘一起更新。批量写链失败原样抛；旧宿主逐条 `delete` 时单条失败收进 `failed`、
-     *  继续删其余条——回执始终是这一趟的真实后果，永久删除的收尾自己吞成 warning。 */
+    /** 通过存储域批量删除投影缓存；写入失败原样抛给调用方。 */
     async dropProjectionCache(sessionIds) {
-      if (sessionIds.length === 0) return { removed: 0, failed: 0 }
+      if (sessionIds.length === 0) return { removed: 0 }
       const table = projectionCacheTableOf(host)
-      if (table === undefined) throw new Error('session-delete: 宿主的 session_projcache 存储域不可用')
+      if (table === undefined) {
+        throw new Error('session-delete: 宿主的 session_projcache 存储域（批量删除面）不可用')
+      }
       const unique = [...new Set(sessionIds)]
-      if (typeof table.deleteMany === 'function') {
-        const removed = await table.deleteMany(unique)
-        return { removed, failed: 0 }
-      }
-      let removed = 0
-      let failed = 0
-      for (const id of unique) {
-        try {
-          if (await table.delete(id)) removed += 1
-        } catch {
-          failed += 1
-        }
-      }
-      return { removed, failed }
+      return { removed: await table.deleteMany(unique) }
     },
 
     /** 整本读：`sessionQuery.readSession`（replay 校验、不 make live）。header 只投影折叠消费的三格；事件流原样交回，
