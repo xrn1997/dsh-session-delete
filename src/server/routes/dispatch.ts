@@ -1,6 +1,7 @@
 /** /dsh-session-delete-api 的分发核心：只负责路由记录的执行。
  *  传输适配器只有 `connection-route.ts` 一个（ADR-0033）；这里收已解析的请求，做查表 → 按段注入窄面 → 跑处理。
  *  请求本身不对用 4xx；操作失败回 200 + 信封；`chained` 请求串行执行。 */
+import { createProgressScope } from '../services/verbs/write-progress.js'
 import { SESSION_DELETE_API_PREFIX } from '../../shared/routes.js'
 import { FS_CORE_METHODS, FS_REMOVAL_METHODS, fsSlice } from '../adapters/ports/fs-port.js'
 import { routeError } from '../errors.js'
@@ -10,6 +11,7 @@ import {
   type BinaryResponse,
   type JsonBody,
   type Purity,
+  type RouteContext,
   type RouteRead,
   type RouteSlice,
   type RouteSpec,
@@ -105,6 +107,7 @@ export type Dispatch = (input: ApiInput) => Promise<ApiResult>
 /** 路由执行器：查段 → 方法闸 → 读面 → 处理；返回归一结果。组合根只建一次。 */
 export function createDispatcher(deps: DeleteDeps): Dispatch {
   const slices = slicesOf(deps)
+  const withProgress = createProgressScope()
   /** 到达序串行链：`tail` 永不 reject（任务失败留在交回给请求的那个 promise 上），一次失败不卡死链。 */
   let tail: Promise<void> = Promise.resolve()
   const throughChain = <T>(task: () => Promise<T>): Promise<T> => {
@@ -123,13 +126,14 @@ export function createDispatcher(deps: DeleteDeps): Dispatch {
     const body = spec.parse === undefined ? input.body : spec.parse(input.body)
     // body 由适配器读好再进来：`apply` 的纯读判断与处理共用这一份（流不能被消费两遍）。
     const rowDeps = depsFor(spec, slices)
+    const signal = input.signal ?? NEVER_ABORTED
     const task = (): Promise<unknown> => {
       if (spec.response === 'binary') return spec.run(rowDeps, input.search)
-      // 只有读面交得出去的行才建这一面；`none` 行的 run 签名里没有它。
-      if (spec.read === 'none') return spec.run(rowDeps, body)
+      const context: RouteContext = { signal }
+      if (spec.read === 'none') return spec.run(rowDeps, body, context)
       let rowsPromise: ReturnType<RouteRead['rows']> | undefined
       const read: RouteRead = {
-        signal: input.signal ?? NEVER_ABORTED,
+        signal,
         rows() {
           rowsPromise ??= spec.read === 'list' ? deps.ledger.list() : deps.ledger.raw()
           return rowsPromise
@@ -137,7 +141,7 @@ export function createDispatcher(deps: DeleteDeps): Dispatch {
       }
       return spec.run(rowDeps, body, read)
     }
-    const result = await (isPure(spec.purity, body) ? task() : throughChain(task))
+    const result = await withProgress(() => (isPure(spec.purity, body) ? task() : throughChain(task)))
     if (spec.response === 'binary') return { kind: 'binary', body: result as BinaryResponse }
     return { kind: 'json', status: 200, body: { ok: true, value: result } }
   }

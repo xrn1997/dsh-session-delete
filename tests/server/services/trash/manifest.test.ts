@@ -212,4 +212,15 @@ describe('清单 · 批内缓冲（beginBatch）', () => {
     expect(world.deletes).toEqual([])
     expect((await m.list()).map((e) => e.id)).toEqual(['a'])
   })
+
+  it('反例 C5：同一 id 跨单条记录与 chunk 重复出现时，remove 一次性删干净全部副本不僵尸复活', async () => {
+    const row = entry('dup')
+    const world = memoryDomain([
+      { key: 'dup', value: row },
+      { key: `${MANIFEST_CHUNK_KEY_PREFIX}old`, value: { entries: [row, entry('keep')] } },
+    ])
+    const m = createStorageManifest(world.domain)
+    await m.remove('dup')
+    expect((await m.list()).map((e) => e.id)).toEqual(['keep'])
+  })
 })

@@ -4,7 +4,7 @@
  */
 import type { ReactElement } from 'react'
 import { zhTranslate, type Translate } from '../../lib/copy.js'
-import { enterSelection, exitSelection, useSelection } from '../../state/batch-selection-store.js'
+import { enterSelection, exitSelection, useIsSelecting } from '../../state/batch-selection-store.js'
 import { IconCheckOutlineRegular } from '../../ui/icons.js'
 import { MenuItemButton } from '../../ui/MenuItemButton.js'
 
@@ -14,7 +14,7 @@ export interface BatchSelectMenuItemProps {
 }
 
 export function BatchSelectMenuItem({ dismissMenu, t = zhTranslate }: BatchSelectMenuItemProps): ReactElement {
-  const selecting = useSelection().selecting
+  const selecting = useIsSelecting()
   return (
     <MenuItemButton
       separatorBefore

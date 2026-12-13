@@ -85,7 +85,26 @@ export function parseEntryId(id: string): { deletedAt: number; sessionDirName: s
   ) {
     throw new Error(`bad entry id: ${id}`)
   }
-  return { deletedAt: Date.UTC(+y, +mo - 1, +d, +h, +mi, +s), sessionDirName }
+  const year = +y
+  const month = +mo
+  const day = +d
+  const hour = +h
+  const minute = +mi
+  const second = +s
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+    throw new Error(`bad entry id: ${id}`)
+  }
+  const deletedAt = Date.UTC(year, month - 1, day, hour, minute, second)
+  const check = new Date(deletedAt)
+  if (
+    !Number.isFinite(deletedAt) ||
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() + 1 !== month ||
+    check.getUTCDate() !== day
+  ) {
+    throw new Error(`bad entry id: ${id}`)
+  }
+  return { deletedAt, sessionDirName }
 }
 
 /** 路径里的每一段都必须是**单段**：这一层不信宿主的 `header.id` 与清册，破坏性动词直接删目录；`/`、`\`、`.`、`..` 与 NUL 都能把递归删除带出界。 */

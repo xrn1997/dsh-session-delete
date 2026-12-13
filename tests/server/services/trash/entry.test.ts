@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { makeEntryId, parseEntryId, sessionDirOf, trashDirOf } from '../../../../src/server/services/trash/entry.js'
 import type { TrashEntry } from '../../../../src/server/services/trash/entry.js'
+import { forAll } from '../../../support/prng.js'
 
 const HOME = 'C:/Users/x/.dsh'
 
@@ -18,10 +19,27 @@ describe('条目命名', () => {
     expect(parseEntryId(id).sessionDirName).toBe('02b60f41-c2dd-4595-b76f-528e40ae044e')
   })
 
-  it('不是本函数产出的 id 一律抛错，不返回半截结果', () => {
-    for (const bad of ['', 'nope', '20260930T130500Z', '2026-09-30T13:05:00Z-session-abc']) {
+  it('不是本函数产出的 id 或非法日历日期一律抛错，不返回半截/溢出结果', () => {
+    for (const bad of [
+      '',
+      'nope',
+      '20260930T130500Z',
+      '2026-09-30T13:05:00Z-session-abc',
+      '20269999T999999Z-session-abc',
+      '20260230T120000Z-session-abc',
+      '20260001T000000Z-session-abc',
+    ]) {
       expect(() => parseEntryId(bad)).toThrow(/bad entry id/)
     }
+  })
+
+  it('makeEntryId / parseEntryId 随机秒级时间戳往返恒等（属性测试）', () => {
+    forAll(0xe174, 80, (rng) => {
+      const sec = rng.int(946_684_800, 4_102_444_800) // 2000..2100
+      const seg = `session-${rng.string('abcdefghijklmnopqrstuvwxyz0123456789_-', 4, 24)}`
+      const id = makeEntryId(sec * 1000, seg)
+      expect(parseEntryId(id)).toEqual({ deletedAt: sec * 1000, sessionDirName: seg })
+    })
   })
 
   it('路径：本体在 sessions/<项目>/<目录段>，回收站在 session-trash/<id>', () => {

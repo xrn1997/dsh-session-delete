@@ -1,9 +1,8 @@
 /** 现代宿主的 exact Fetch 路由适配器：段名注册到 `connection.fetch.register`，Host/Origin/认证由宿主 `/api` bridge 做（ADR-0033）。
  *  路径必须带 `/api` 前缀（宿主 `assertFetchRoute` 校验）；`request.url` 已被 bridge 重写，只取 pathname / searchParams。
  *  本适配器不重复宿主鉴权；声明了 `fetchGate` 的段（`/attachment`）再判一次同源取数。4xx 与 200 信封在这里落地。 */
-import { toRemoteFailure } from '../errors.js'
+import { failureText, routeError, toRemoteFailure } from '../errors.js'
 import { OFFICIAL_SESSION_DELETE_API_PREFIX } from '../../shared/routes.js'
-import { routeError } from '../errors.js'
 import { ROUTE_TABLE, type BinaryResponse, type JsonBody } from './route-table.js'
 import type { ApiResult, Dispatch } from './dispatch.js'
 
@@ -69,7 +68,7 @@ function failureResult(error: unknown, status?: number): ApiResult {
  * `Host` 依赖宿主 bridge 保留原始请求头（它只改写 `request.url`）。
  */
 function isSameOriginFetch(request: Request): boolean {
-  const site = request.headers.get('sec-fetch-site')
+  const site = request.headers.get('sec-fetch-site')?.trim().toLowerCase() ?? null
   // Fetch Metadata 是浏览器写的可信标签：same-origin 直接放行，不押在 Host 是否被中间层保留上。
   if (site === 'same-origin') return true
   if (site === 'same-site' || site === 'cross-site') return false
@@ -93,10 +92,19 @@ function isSameOriginFetch(request: Request): boolean {
   return true
 }
 
-/** 按来源的协议解析 `Host`，两侧都过 WHATWG 归一（默认端口、大小写）后比 authority。 */
+/** 按来源的协议解析 `Host`，拒绝带 userinfo / 路径 / 查询串的畸形头，再按 WHATWG 归一比 authority。 */
 function isSameAuthority(source: URL, host: string): boolean {
+  if (/[@/?#\s]/u.test(host)) return false
   try {
-    return new URL(`${source.protocol}//${host}`).host === source.host
+    const parsed = new URL(`${source.protocol}//${host}`)
+    return (
+      parsed.username === '' &&
+      parsed.password === '' &&
+      parsed.pathname === '/' &&
+      parsed.search === '' &&
+      parsed.hash === '' &&
+      parsed.host === source.host
+    )
   } catch {
     return false
   }
@@ -145,10 +153,17 @@ async function readRequestJson(request: Request): Promise<JsonBody> {
   return parseJsonBody(Buffer.concat(chunks).toString('utf8'))
 }
 
+function toBodyInit(buf: Buffer): Uint8Array<ArrayBuffer> {
+  // 绝大多数 Node Buffer 底层是普通 ArrayBuffer，可直接切片零拷贝包装成 BodyInit；只有 SharedArrayBuffer 才退回复制。
+  if (buf.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+  }
+  return new Uint8Array(buf)
+}
+
 function toResponse(result: ApiResult): Response {
   if (result.kind === 'binary') {
-    // Buffer 不是 `BodyInit`，显式拷进 `Uint8Array`；附件已被 20 MiB 上限约束。
-    return new Response(new Uint8Array(result.body.body), {
+    return new Response(toBodyInit(result.body.body), {
       status: 200,
       headers: binaryHeaders(result.body),
     })
@@ -191,8 +206,12 @@ export function registerConnectionRoutes(service: ConnectionFetchServiceLike, di
           requestBody: 'buffered',
           fetch: async (request) => {
             if (spec.fetchGate === 'same-origin' && !isSameOriginFetch(request)) {
-              // 请求本身不被接受 ⇒ 403 + 失败信封；不与「操作失败 200 + 信封」混用。
-              return toResponse(failureResult(routeError('bad-request', 403, '附件只允许同源页面读取')))
+              // 请求本身不被接受 ⇒ 403 + 失败信封（走多语言 untrusted-origin 码）；不与「操作失败 200 + 信封」混用。
+              return toResponse(
+                failureResult(
+                  routeError('bad-request', 403, '附件只允许同源页面读取', failureText('untrusted-origin')),
+                ),
+              )
             }
             try {
               const body = spec.body === 'json' ? await readRequestJson(request) : null

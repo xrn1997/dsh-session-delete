@@ -3,6 +3,7 @@
  * 一次同步长块。判据：一页只扫有界条数并交游标续扫（回收站 40、归档 8），不在一趟请求里扫完整场。
  */
 import zlib from 'node:zlib'
+import { searchBodyOf } from '../../../../src/server/routes/search.js'
 import { describe, expect, it } from 'vitest'
 import {
   runArchiveSearch,
@@ -56,7 +57,7 @@ describe('issue #12 · 检索一趟只扫有界条数', () => {
     expect(first.scanned).toBe(SEARCH_PAGE_SESSIONS)
     expect(first.cursor).not.toBeNull()
 
-    const second = await runSearch(deps, { query: QUERY, cursor: first.cursor ?? undefined }, rows)
+    const second = await runSearch(deps, searchBodyOf({ query: QUERY, cursor: first.cursor ?? undefined }), rows)
     // 续页从游标点接着扫：整场已扫满，游标收口。
     expect(second.scanned).toBe(45)
     expect(second.cursor).toBeNull()
@@ -84,11 +85,11 @@ describe('issue #12 · 检索一趟只扫有界条数', () => {
     expect(first.scanned).toBe(SEARCH_ARCHIVE_PAGE_SESSIONS)
     expect(first.cursor).not.toBeNull()
 
-    const second = await runArchiveSearch(deps, { query: QUERY, cursor: first.cursor ?? undefined })
+    const second = await runArchiveSearch(deps, searchBodyOf({ query: QUERY, cursor: first.cursor ?? undefined }))
     expect(second.scanned).toBe(16)
     expect(second.cursor).not.toBeNull()
 
-    const third = await runArchiveSearch(deps, { query: QUERY, cursor: second.cursor ?? undefined })
+    const third = await runArchiveSearch(deps, searchBodyOf({ query: QUERY, cursor: second.cursor ?? undefined }))
     expect(third.scanned).toBe(20)
     expect(third.cursor).toBeNull()
   })

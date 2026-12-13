@@ -3,7 +3,7 @@
  * 移入回收站/撤销不戳这里——那条链由 `useArchiveQuery` 直接订阅 `useTrashRevision()`；消费者只有它。
  * 修订台的胶水与回收站档共用 `revision-store.ts` 的 `createRevisionScene`，但两档各持一份实例。
  */
-import { getDefaultClientScene, useClientScene } from '../scene.js'
+import { getDefaultClientScene, useClientScene } from './scene-context.js'
 import { createRevisionScene, type RevisionScene } from './revision-store.js'
 
 export type ArchiveRevisionScene = RevisionScene

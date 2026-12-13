@@ -40,4 +40,24 @@ describe('ADR-0070 · 父+子同批的闭包与幂等', () => {
     expect(movesOf('session-kid')).toBe(1)
     expect(movesOf('session-grand')).toBe(1)
   })
+
+  it('反例 C4：单条删除已在回收站里的会话如实报 not-found（不伪装成幂等空值）；批量跨块仍按 bareSessionId 判幂等', async () => {
+    const existing = {
+      id: '20260930T130500Z-session-already',
+      sessionId: 'session-already',
+      projectDir: '--p--',
+      workspaceId: '',
+      wasArchived: false,
+      deletedAt: NOW,
+      title: '已在回收站',
+      sizeBytes: 0,
+    }
+    const { deps } = createFakeDeps({ now: NOW, seed: [existing], fs: { exists: false, size: 0 } })
+    const single = await applyActions(deps, 'delete', ['session-already'])
+    expect(single[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/not-found' } })
+
+    const batch = await applyActions(deps, 'delete', ['already', 'session-missing'])
+    expect(batch[0]).toEqual({ id: 'already', action: 'delete', ok: true, value: null })
+    expect(batch[1]).toMatchObject({ ok: false, error: { code: 'sessiondelete/not-found' } })
+  })
 })

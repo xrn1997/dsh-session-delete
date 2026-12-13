@@ -71,8 +71,13 @@ export interface SubagentMember {
  * 与 `tests/support/fake-deps.ts` 的假 adapter 是同一件事——两边调同一个函数，改口径时生产与假件一起红。
  */
 export function normalizeParentIds(parentIds: readonly string[]): string[] {
+  const seen = new Set<string>()
   const wanted: string[] = []
-  for (const id of parentIds) if (id.length > 0 && !wanted.includes(id)) wanted.push(id)
+  for (const id of parentIds) {
+    if (id.length === 0 || seen.has(id)) continue
+    seen.add(id)
+    wanted.push(id)
+  }
   return wanted
 }
 /** 宿主 `projectKey(cwd)` 的逐字镜像：编码与解码配对住在 `src/shared/project-key.ts`（字母表只有一份）；`projectDirOf` 与回收站对账重建共用。 */

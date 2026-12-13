@@ -6,33 +6,12 @@
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { type TrashDetailAttachmentWire } from '../../shared/wire.js'
-import { isRemoteResult } from '../../shared/wire-envelope.js'
-import { PARAMS, ROUTES } from '../../shared/routes.js'
-import { apiPath } from '../api/api-base.js'
+import { attachmentUrl, fetchAttachment } from '../api/attachment.js'
 import type { Translate } from '../lib/copy.js'
-import { localizedFailure } from '../lib/failure.js'
 import { Button } from './Button.js'
 import { Modal } from './Modal.js'
 import { fileSizeText } from '../lib/format.js'
 import { IconWarningOutlineRegular } from './icons.js'
-
-/** 取数地址只从校验过的 id 与 kind 派生：不接受路径与任意查询串，故不存在「读任意文件」的入口。 */
-export function attachmentUrl(a: TrashDetailAttachmentWire): string {
-  const query = new URLSearchParams({
-    [PARAMS.attachmentId]: a.attachmentId,
-    [PARAMS.attachmentKind]: a.kind,
-    [PARAMS.attachmentBytes]: String(a.bytes),
-  })
-  if (a.kind === 'image') {
-    if (a.mediaType !== undefined) query.set(PARAMS.attachmentMediaType, a.mediaType)
-    if (a.width !== undefined) query.set(PARAMS.attachmentWidth, String(a.width))
-    if (a.height !== undefined) query.set(PARAMS.attachmentHeight, String(a.height))
-  }
-  if (a.kind === 'file' && a.name !== undefined && a.name !== '') {
-    query.set(PARAMS.attachmentName, a.name)
-  }
-  return apiPath(`${ROUTES.attachment.path}?${query.toString()}`)
-}
 
 /** 空串与缺席同义：宿主侧的 `name` 是可选建议名，空串不是名字（兜底文案与"不带 name 查询"都看它）。 */
 function nameOf(a: TrashDetailAttachmentWire): string | undefined {
@@ -98,40 +77,17 @@ function Unavailable({ attachment, t }: { attachment: TrashDetailAttachmentWire;
   )
 }
 
-/**
- * 保存附件：图片收 `image/*`，普通文件收服务端固定的 `application/octet-stream`；两者都先校验响应，
- * 200 + JSON 失败信封按服务端原文上屏，不落成".json 假文件"或零字节文件。
- */
 async function downloadAttachment(
   attachment: TrashDetailAttachmentWire,
   t: Translate,
   signal: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(attachmentUrl(attachment), { signal })
-  const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? ''
-  const binary = attachment.kind === 'file' ? type === 'application/octet-stream' : type.startsWith('image/')
-  if (!response.ok || !binary) {
-    let message = response.ok ? t('detail.attachment.unavailable') : `HTTP ${String(response.status)}`
-    if (type === 'application/json') {
-      try {
-        const body: unknown = await response.json()
-        // 判形住 `shared/wire-envelope.ts`（I5：信封只在一处认）：这条路径不走 remote.ts，
-        // 所以本地化得在这里再做一次，别让保存失败停在中文原文上。
-        if (isRemoteResult(body) && !body.ok && body.error.message !== '') message = localizedFailure(body.error)
-      } catch {
-        // 保留状态码 / 不可用文案。
-      }
-    }
-    throw new Error(message)
-  }
-  const blob = await response.blob()
+  const { blob, type, disposition } = await fetchAttachment(attachment, t, signal)
   if (signal.aborted) return
   let name = nameOf(attachment) ?? `attachment-${attachment.attachmentId.slice(7, 15)}`
   if (attachment.kind === 'file') {
     // 服务端清洗后的中文名在 `filename*=UTF-8''…` 里；解开它，别退回日志里的建议名。
-    const encoded = /^attachment; filename\*=UTF-8''(.+)$/iu.exec(
-      response.headers.get('content-disposition') ?? '',
-    )?.[1]
+    const encoded = /^attachment; filename\*=UTF-8''(.+)$/iu.exec(disposition)?.[1]
     if (encoded !== undefined) {
       try {
         name = decodeURIComponent(encoded)

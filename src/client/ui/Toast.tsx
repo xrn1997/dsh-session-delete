@@ -143,8 +143,14 @@ export function Toast({
       back.focus()
     }
   }, [])
-  /** 横幅挂同一个容器：读屏能按「通知」这个区域找回来（指南「统一容器 + 区域名」）。 */
+  /** 横幅挂同一个容器：读屏能按「通知」这个区域找回来（指南「统一容器 + 区域名」）；最后一条退场后移出 DOM，不留空地标。 */
   const region = useMemo(() => (regionLabel === undefined ? undefined : ensureRegion(regionLabel)), [regionLabel])
+  useEffect(() => {
+    if (region === undefined) return
+    return () => {
+      if (region.childElementCount === 0 && region.isConnected) region.remove()
+    }
+  }, [region])
   return createPortal(
     <div
       ref={root}

@@ -1,4 +1,5 @@
 import { bareSessionId, orphanRootsOf } from '../domain/closure.js'
+import { mapLimit } from '../domain/map-limit.js'
 import type { SessionIdentity } from '../../adapters/ports/host-port.js'
 import type { TrashEntry } from '../trash/entry.js'
 import type { OrphanReportWire } from '../../../shared/wire.js'
@@ -30,7 +31,7 @@ export interface OrphanGroup {
 interface RawGroup {
   readonly root: SessionIdentity
   readonly parentSessionId: string
-  readonly members: readonly SessionIdentity[]
+  readonly members: readonly [SessionIdentity, ...SessionIdentity[]]
 }
 
 /**
@@ -74,28 +75,21 @@ export async function loadOrphanGroups(
   )
   const wanted = roots === undefined ? undefined : new Set(roots.map((root) => bareSessionId(root)))
   const groups = wanted === undefined ? all : all.filter((group) => wanted.has(bareSessionId(group.root.sessionId)))
-  const out: OrphanGroup[] = []
-  for (const group of groups) {
-    const members: OrphanMember[] = []
-    for (const member of group.members) {
+  const out: OrphanGroup[] = await mapLimit(groups, 8, async (group): Promise<OrphanGroup> => {
+    const measuredList = await mapLimit(group.members, 8, async (member): Promise<OrphanMember> => {
       const measured = await measureMemberDir(deps, member, 'absent')
-      members.push({
+      return {
         sessionId: member.sessionId,
         projectDir: member.projectDir,
         bytes: measured?.bytes ?? 0,
-      })
-    }
-    const root = members[0]
-    // 组定义写明 `members` 含根自己 ⇒ 必非空；缺了是上游构造坏了，走失败通道（宁炸不猜），不拿第一成员硬当根。
+      }
+    })
+    const [root, ...rest] = measuredList
     if (root === undefined) {
-      throw verbErrorText(
-        'io',
-        failureText('operation-failed', { cause: group.parentSessionId }),
-        `无主子会话组没有成员（父 ${group.parentSessionId}）`,
-      )
+      throw new Error(`orphan group unexpectedly empty for parent ${group.parentSessionId}`)
     }
-    out.push({ root, parentSessionId: group.parentSessionId, members })
-  }
+    return { root, parentSessionId: group.parentSessionId, members: [root, ...rest] }
+  })
   return out
 }
 

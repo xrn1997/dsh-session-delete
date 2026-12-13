@@ -18,7 +18,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { type ComponentType, type ReactElement, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apply } from '../../src/client/index.js'
+import { apply, inject as requiredServices } from '../../src/client/index.js'
 import { getDefaultClientScene } from '../../src/client/scene.js'
 import type { ApplyOutcome } from '../../src/shared/wire.js'
 import type { ApplyAction } from '../../src/shared/routes.js'
@@ -895,4 +895,8 @@ describe('中央面板（`main` 的占用者）', () => {
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.config.path}`,
     ])
   })
+})
+
+it('浏览器入口只要求宿主提供 slots', () => {
+  expect(requiredServices).toEqual(['slots'])
 })

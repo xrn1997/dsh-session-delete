@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { forAll } from '../../../support/prng.js'
 import {
   decodeCursor,
   encodeCursor,
@@ -39,6 +40,19 @@ describe('findRanges', () => {
   it('空查询与无命中都回空数组', () => {
     expect(findRanges('abc', '')).toEqual([])
     expect(findRanges('abc', 'z')).toEqual([])
+  })
+
+  it('反例 C7：孤立代理项与 İ 慢路径、快路径结果始终一致（不劈开 emoji 代理对）', () => {
+    expect(findRanges('a😀\ud83d', '\ud83d')).toEqual([[3, 4]])
+    expect(findRanges('İa😀\ud83d', '\ud83d')).toEqual([[4, 5]])
+    forAll(0xf19d, 80, (rng) => {
+      const tokens = ['a', 'A', 'b', '😀', '\ud83d', '\ude00', '中', ' ']
+      const base = Array.from({ length: rng.int(1, 20) }, () => rng.pick(tokens)).join('')
+      const query = Array.from({ length: rng.int(1, 3) }, () => rng.pick(tokens)).join('')
+      const fast = findRanges(base, query)
+      const slow = findRanges(`İ${base}`, query).map(([s, e]) => [s - 1, e - 1])
+      expect(fast).toEqual(slow)
+    })
   })
 })
 

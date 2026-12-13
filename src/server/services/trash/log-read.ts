@@ -6,7 +6,7 @@
  * 由调用方给；**读不出怎么落地**（跳过 / 抛 4xx / 放弃这个名字）留给他们。
  */
 import type { FsPort } from '../../adapters/ports/fs-port.js'
-import { MAX_SESSION_LOG_BYTES, pickSessionLog, readWholeSessionLog } from '../log/session-log.js'
+import { MAX_SESSION_LOG_BYTES, pickSessionLog } from '../log/session-log.js'
 import { trashDirOf, type TrashEntry } from './entry.js'
 
 /** 三态结果：`unreadable` 与 `too-large` 是两条不同的用户可见事实（一个「坏了」、一个「太大」），不折成一条。 */
@@ -44,18 +44,17 @@ export async function readTrashLog(
   }
   if (logName === undefined) return { ok: false, reason: 'unreadable' }
   const logPath = `${dir}/${logName}`
+  const limit = Math.min(maxBytes, MAX_SESSION_LOG_BYTES)
   let size: number
   try {
     size = (await deps.fs.statFile(logPath)).size
   } catch (cause) {
     return { ok: false, reason: 'unreadable', cause }
   }
-  if (size > maxBytes) return { ok: false, reason: 'too-large' }
-  const read = await readWholeSessionLog(deps.fs, logPath)
-  if (!read.ok) {
-    return read.kind === 'too-large'
-      ? { ok: false, reason: 'too-large' }
-      : { ok: false, reason: 'unreadable', ...(read.cause === undefined ? {} : { cause: read.cause }) }
+  if (size > limit) return { ok: false, reason: 'too-large' }
+  try {
+    return { ok: true, raw: await deps.fs.readFile(logPath) }
+  } catch (cause) {
+    return { ok: false, reason: 'unreadable', cause }
   }
-  return { ok: true, raw: read.raw }
 }

@@ -9,7 +9,7 @@
  */
 import { writeDetail } from './detail-ledger.js'
 import type { TrashDetailLike, TrashEntryLike } from '../api/remote.js'
-import { getDefaultClientScene } from '../scene.js'
+import { getDefaultClientScene } from './scene-context.js'
 
 /** 快照的形状：只搬清册/详情线上已有的只读事实，不带时间戳或"读了几次"这类读数。 */
 export interface TrashSnapshot {
@@ -82,7 +82,15 @@ export function createTrashSnapshotScene(): TrashSnapshotScene {
       if (snapshot !== null) snapshot = { ...snapshot, details }
     },
     writeSucceeded(entryIds: readonly string[]): void {
-      for (const id of entryIds) scene.rowGone(id)
+      let next: Map<string, TrashDetailLike> | null = null
+      for (const id of entryIds) {
+        if (!details.has(id)) continue
+        next ??= new Map(details)
+        next.delete(id)
+      }
+      if (next === null) return
+      details = next
+      if (snapshot !== null) snapshot = { ...snapshot, details }
     },
     reloadFailed(): void {
       snapshot = null

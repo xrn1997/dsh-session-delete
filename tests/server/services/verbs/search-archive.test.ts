@@ -12,7 +12,7 @@ import {
   SEARCH_ARCHIVE_PAGE_SESSIONS,
   SEARCH_MAX_TEXT_CHARS,
 } from '../../../../src/server/services/verbs/search.js'
-import type { SearchPreviewRequest, SearchRequest } from '../../../../src/server/routes/search.js'
+import { searchBodyOf, type SearchPreviewRequest, type SearchRequest } from '../../../../src/server/routes/search.js'
 import type { CorpusLogRead, SessionIdentity } from '../../../../src/server/adapters/ports/host-port.js'
 import { encodeCursor, hashQuery } from '../../../../src/server/services/trash/search-text.js'
 import { failureOf } from '../../../support/world.js'
@@ -59,11 +59,8 @@ function worldOf(over: WorldOptions) {
   return { deps, host }
 }
 
-const request = (over: Partial<SearchRequest> = {}): SearchRequest => ({
-  query: '附件',
-  cursor: undefined,
-  ...over,
-})
+const request = (over: { query?: string; cursor?: string | undefined } = {}): SearchRequest =>
+  searchBodyOf({ query: '附件', ...over })
 
 const previewRequest = (over: Partial<SearchPreviewRequest> = {}): SearchPreviewRequest => ({
   query: '附件',
@@ -240,8 +237,14 @@ describe('runSearch · 归档档', () => {
 
   it('游标跨档（回收站游标带到归档档）回 400', async () => {
     const { deps } = worldOf({ archived: ['s1'], corpus: [identity('s1')], titles: {}, logs: { s1: logOf([]) } })
-    const foreign =
-      'eyJ2IjoxLCJzY29wZSI6InRyYXNoIiwicXVlcnlIYXNoIjoiZGVhZGJlZWYiLCJyb3dJZCI6InIxIiwibWVzc2FnZUluZGV4IjowfQ'
+    const foreign = encodeCursor({
+      v: 1,
+      scope: 'trash',
+      queryHash: hashQuery('附件'),
+      rowId: 'r1',
+      messageIndex: 0,
+      total: 1,
+    })
     const failure = await failureOf(runArchiveSearch(deps, request({ cursor: foreign })))
     expect(failure.code).toBe('sessiondelete/bad-request')
   })

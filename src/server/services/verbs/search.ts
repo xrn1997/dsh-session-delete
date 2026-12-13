@@ -26,9 +26,15 @@ import { scanRaw } from '../search/scan.js'
 import { scanEvents } from '../search/scan.js'
 import { readEventsPreview, readPreview } from '../search/preview.js'
 import { SEARCH_MAX_LOG_BYTES, SEARCH_MAX_TEXT_CHARS } from '../search/scan.js'
-import type { ScanEventsTask, SearchScanOutcome, SearchScanTask } from '../../adapters/ports/search-port.js'
 import {
-  decodeCursor,
+  WorkerTaskFailureError,
+  type PreviewEventsTask,
+  type PreviewRawTask,
+  type ScanEventsTask,
+  type ScanRawTask,
+  type SearchScanOutcome,
+} from '../../adapters/ports/search-port.js'
+import {
   encodeCursor,
   findRanges,
   hashQuery,
@@ -51,7 +57,7 @@ import type {
 export interface SearchRequest {
   /** 已归一（trim + 小写）的查询串；匹配与哈希都认它。 */
   readonly query: string
-  readonly cursor: string | undefined
+  readonly cursor: SearchCursor | undefined
 }
 
 /** 请求是否已被宿主 bridge 取消（函数形式绕开 TS 对 `signal.aborted` 的控制流窄化）。 */
@@ -107,8 +113,28 @@ function scanCellsOf(rows: readonly TrashEntry[]): ScanCell[] {
  * 命中先落在局部数组里、`ok` 才由调用方并入整页：超限（`finish().ok === false`）时一条都不许出线。
  */
 type ScanOutcome =
-  | { readonly ok: true; readonly lastHitIndex: number; readonly hits: readonly SearchBodyHitWire[] }
+  | {
+      readonly ok: true
+      readonly lastHitIndex: number
+      readonly hits: readonly SearchBodyHitWire[]
+      readonly hasMore: boolean
+      readonly cancelled?: boolean
+    }
   | { readonly ok: false; readonly reason: SearchSkippedWire['reason'] }
+
+function mapScanOutcome(outcome: SearchScanOutcome): ScanOutcome {
+  switch (outcome.kind) {
+    case 'hits':
+      return { ok: true, lastHitIndex: outcome.lastHitIndex, hits: outcome.hits, hasMore: outcome.hasMore }
+    case 'skipped':
+      return { ok: false, reason: outcome.reason }
+    case 'cancelled':
+      return { ok: true, lastHitIndex: -1, hits: [], hasMore: false, cancelled: true }
+    case 'preview':
+    case 'preview-error':
+      return { ok: false, reason: 'unreadable' }
+  }
+}
 
 /**
  * 扫一条会话，把命中收进局部数组；`afterMessageIndex` 之前的消息跳过（续页用）。
@@ -123,11 +149,14 @@ async function scanOne(
   limit: number,
   signal?: AbortSignal,
 ): Promise<ScanOutcome> {
+  if (isAborted(signal)) return { ok: true, lastHitIndex: -1, hits: [], hasMore: false, cancelled: true }
   // 读路一份（`readTrashLog`）：这一段过去与命中预览各写一遍，上限与失败分类三处同步。
   const read = await readTrashLog(deps, cell.row, deps.home, SEARCH_MAX_LOG_BYTES)
   if (!read.ok) return { ok: false, reason: read.reason }
+  if (isAborted(signal)) return { ok: true, lastHitIndex: -1, hits: [], hasMore: false, cancelled: true }
 
-  const task: SearchScanTask = {
+  const task: ScanRawTask = {
+    mode: 'scan',
     raw: read.raw,
     rowId: cell.row.id,
     groupId: cell.groupId,
@@ -135,27 +164,17 @@ async function scanOne(
     afterMessageIndex,
     limit,
   }
-  const fromOutcome = (outcome: SearchScanOutcome): ScanOutcome =>
-    outcome.ok
-      ? { ok: true, lastHitIndex: outcome.lastHitIndex, hits: outcome.hits }
-      : { ok: false, reason: outcome.reason ?? 'unreadable' }
 
-  // worker 路线：解码 + 抽取在 worker 里；取消 / 故障时回落到下面的主线程同步扫描（`scanned` 仍只加一次）。
-  // 端口是必填的：装配层漏接会编译失败；运行期只有「池坏了」这一种回落，且由池自己打一次 warn。
-  if (!isAborted(signal)) {
-    try {
-      const outcome = await deps.searchScan.scan(task, signal)
-      // 取消就停在这一条：不再回同步扫（客户端已经走了），页面在下面的 `signal.aborted` 处收尾。
-      if (outcome.cancelled === true) return { ok: true, lastHitIndex: -1, hits: [] }
-      return fromOutcome(outcome)
-    } catch {
-      // 池不可用 / 任务超时 / worker 退出：落同步，别让整页检索失败。
-    }
-    // 请求已取消：不再占主线程跑同步扫（客户端已经走了）。
-    if (isAborted(signal)) return { ok: true, lastHitIndex: -1, hits: [] }
+  // worker 路线：解码 + 抽取在 worker 里；仅池基础设施不可用时回落主线程同步扫描，
+  // 毒任务（超时 / 崩溃 / 序列化失败）与已取消请求绝不回落主线程。
+  try {
+    return mapScanOutcome(await deps.searchScan.scan(task, signal))
+  } catch (error) {
+    if (isAborted(signal)) return { ok: true, lastHitIndex: -1, hits: [], hasMore: false, cancelled: true }
+    if (error instanceof WorkerTaskFailureError) return { ok: false, reason: 'unreadable' }
   }
 
-  return fromOutcome(scanRaw(task, signal === undefined ? undefined : () => isAborted(signal)))
+  return mapScanOutcome(scanRaw(task, signal === undefined ? undefined : () => isAborted(signal)))
 }
 
 /* ── 归档语料：宿主 readSession 的整本事件流，平铺（一行一条会话） ────────────────── */
@@ -210,6 +229,13 @@ async function archiveCellsOf(deps: CoreDeps): Promise<ArchiveCell[]> {
   return archived.map((sessionId) => ({ sessionId, title: titleById.get(sessionId) ?? '' }))
 }
 
+/** 归档事件流预过滤：抽取器只读 `user/message` / `assistant/message`，先剔除占绝大多数体积的 `tool/result`，避免整表结构化克隆过 worker 线程。 */
+function messageEventsOf(
+  events: readonly { readonly type: string; readonly time: number; readonly data?: unknown }[],
+): readonly { readonly type: string; readonly time: number; readonly data?: unknown }[] {
+  return events.filter((event) => event.type === 'user/message' || event.type === 'assistant/message')
+}
+
 /** 一条归档会话的扫描：整本事件流喂同一个抽取器（回收站读日志文件、这里读宿主事件流，语料口径同一份）。 */
 async function scanArchiveOne(
   deps: CoreDeps,
@@ -217,36 +243,38 @@ async function scanArchiveOne(
   query: string,
   afterMessageIndex: number,
   limit: number,
+  signal?: AbortSignal,
 ): Promise<ScanOutcome> {
+  if (isAborted(signal)) return { ok: true, lastHitIndex: -1, hits: [], hasMore: false, cancelled: true }
   let read
   try {
     read = await deps.host.readSession(cell.sessionId)
   } catch {
     return { ok: false, reason: 'unreadable' }
   }
+  if (isAborted(signal)) return { ok: true, lastHitIndex: -1, hits: [], hasMore: false, cancelled: true }
   const task: ScanEventsTask = {
-    events: read.events,
+    mode: 'scan',
+    events: messageEventsOf(read.events),
     rowId: cell.sessionId,
     groupId: cell.sessionId,
     query,
     afterMessageIndex,
     limit,
   }
-  const from = (outcome: SearchScanOutcome): ScanOutcome =>
-    outcome.ok
-      ? { ok: true, lastHitIndex: outcome.lastHitIndex, hits: outcome.hits }
-      : { ok: false, reason: outcome.reason ?? 'unreadable' }
-  // worker 路线：事件流结构化克隆过去，抽取与命中构造在池里；池故障回落同一条同步实现。
+  // worker 路线：事件流结构化克隆过去；仅池故障回落同一条同步实现，毒任务与已取消不回落主线程。
   try {
-    return from(await deps.searchScan.scan(task))
-  } catch {
-    return from(scanEvents(task))
+    return mapScanOutcome(await deps.searchScan.scan(task, signal))
+  } catch (error) {
+    if (isAborted(signal)) return { ok: true, lastHitIndex: -1, hits: [], hasMore: false, cancelled: true }
+    if (error instanceof WorkerTaskFailureError) return { ok: false, reason: 'unreadable' }
   }
+  return mapScanOutcome(scanEvents(task, signal === undefined ? undefined : () => isAborted(signal)))
 }
 
 /* ── 一页检索的驱动：分页 / 预算 / 游标的状态机只写一遍 ───────────────────────────── */
 
-/** 一页检索的公共开头：归一查询串、解码并校验**本档**游标。两档各用各的 `scope`，跨档游标一律 400。 */
+/** 一页检索的公共开头：归一查询串、校验**本档**游标。两档各用各的 `scope`，跨档游标一律 400。 */
 interface OpenedSearch {
   readonly query: string
   readonly queryHash: string
@@ -257,10 +285,7 @@ function openSearch(request: SearchRequest, scope: SearchScopeWire): OpenedSearc
   const query = normalizeQuery(request.query)
   if (query === undefined) throw routeError('bad-request', 400, '检索词不能是空白')
   const queryHash = hashQuery(query)
-  const cursor = request.cursor === undefined ? undefined : decodeCursor(request.cursor)
-  if (request.cursor !== undefined && cursor === undefined) {
-    throw routeError('bad-request', 400, '检索游标不认识（可能来自别的查询或已被改坏）')
-  }
+  const { cursor } = request
   if (cursor !== undefined && (cursor.scope !== scope || cursor.queryHash !== queryHash)) {
     throw routeError('bad-request', 400, '检索游标不属于这一次查询')
   }
@@ -335,19 +360,39 @@ async function runPagedSearch<Cell>(
     const outcome = await source.scan(id, after, SEARCH_PAGE_HITS - bodyHits.length)
     if (outcome.ok) bodyHits.push(...outcome.hits)
     else skipped.push({ rowId: id, groupId: source.groupIdOf(id), reason: outcome.reason })
-    scanned += 1
-    // 命中数到上限：这一条会话可能还有没扫完的消息，游标停在同一行、停在最后一条已发命中上。
-    if (outcome.ok && bodyHits.length >= SEARCH_PAGE_HITS) {
-      nextCursor = encodeCursor({
-        v: 1,
-        scope: source.scope,
-        queryHash,
-        rowId: id,
-        messageIndex: outcome.lastHitIndex,
-        total,
-      })
+    if (outcome.ok && outcome.cancelled === true) {
+      scanned += 1
       break
     }
+    // 命中数到上限：只有本条会话确实还有后续命中时才原地停留（不记为已扫完）；
+    // 本条已扫尽时直接记为已扫完，游标推到下一条会话（若已是末条则直接结束，零多余续页）。
+    if (outcome.ok && bodyHits.length >= SEARCH_PAGE_HITS) {
+      if (outcome.hasMore) {
+        nextCursor = encodeCursor({
+          v: 1,
+          scope: source.scope,
+          queryHash,
+          rowId: id,
+          messageIndex: outcome.lastHitIndex,
+          total,
+        })
+        break
+      }
+      scanned += 1
+      const nextId = ids[index + 1]
+      if (nextId !== undefined) {
+        nextCursor = encodeCursor({
+          v: 1,
+          scope: source.scope,
+          queryHash,
+          rowId: nextId,
+          messageIndex: -1,
+          total,
+        })
+      }
+      break
+    }
+    scanned += 1
     if (isAborted(signal)) break
     index += 1
     after = -1
@@ -399,7 +444,11 @@ export async function runSearch(
 }
 
 /** 归档档的一页检索（段名 `/archive-search`）：与回收站同一条分页协议，语料换成归档集成员（ghost 占一格）。 */
-export async function runArchiveSearch(deps: CoreDeps, request: SearchRequest): Promise<SearchPageWire> {
+export async function runArchiveSearch(
+  deps: CoreDeps,
+  request: SearchRequest,
+  signal?: AbortSignal,
+): Promise<SearchPageWire> {
   const opened = openSearch(request, 'archive')
   return await runPagedSearch<ArchiveCell>(
     {
@@ -419,11 +468,12 @@ export async function runArchiveSearch(deps: CoreDeps, request: SearchRequest): 
         return ids.length === total ? ids : null
       },
       scan: async (id, after, limit) =>
-        await scanArchiveOne(deps, { sessionId: id, title: '' }, opened.query, after, limit),
+        await scanArchiveOne(deps, { sessionId: id, title: '' }, opened.query, after, limit, signal),
       idOf: (cell) => cell.sessionId,
       groupIdOf: (id) => id,
     },
     opened,
+    signal,
   )
 }
 
@@ -438,11 +488,40 @@ function throwPreviewFailure(reason: 'bad-index' | 'too-large' | 'unreadable'): 
   throw verbErrorText('io', failureText('preview-unavailable'), '读不出这条会话的日志')
 }
 
+function unwrapPreviewOutcome(outcome: SearchScanOutcome): SearchPreviewWire {
+  switch (outcome.kind) {
+    case 'preview':
+      return outcome.preview
+    case 'preview-error':
+      return throwPreviewFailure(outcome.reason)
+    case 'hits':
+    case 'skipped':
+    case 'cancelled':
+      return throwPreviewFailure('unreadable')
+  }
+}
+
+async function tryWorkerPreview(
+  deps: CoreDeps,
+  task: PreviewRawTask | PreviewEventsTask,
+  signal?: AbortSignal,
+): Promise<SearchPreviewWire | undefined> {
+  let remote: SearchScanOutcome
+  try {
+    remote = await deps.searchScan.scan(task, signal)
+  } catch (error) {
+    if (error instanceof WorkerTaskFailureError || isAborted(signal)) throwPreviewFailure('unreadable')
+    return undefined
+  }
+  return unwrapPreviewOutcome(remote)
+}
+
 /** 回收站档的命中预览（段名 `/search-preview`）：寻址只认清册行（外部输入进不了文件系统）。 */
 export async function runSearchPreview(
   deps: CoreDeps,
   request: SearchPreviewRequest,
   rows: readonly TrashEntry[],
+  signal?: AbortSignal,
 ): Promise<SearchPreviewWire> {
   const query = normalizeQuery(request.query)
   if (query === undefined) throw routeError('bad-request', 400, '检索词不能是空白')
@@ -460,26 +539,17 @@ export async function runSearchPreview(
       : verbErrorText('io', failureText('preview-unavailable'), '读不出这条会话的日志', read.cause)
   }
 
-  const task: SearchScanTask & { readonly previewIndex: number } = {
+  const task: PreviewRawTask = {
+    mode: 'preview',
     raw: read.raw,
     rowId: row.id,
     groupId,
     query,
-    afterMessageIndex: -1,
-    limit: 0,
     previewIndex: request.messageIndex,
   }
-  // worker 路线：解码 + 抽取 + 窗口构造都在线程里；池坏了才落下面的同步回退。
-  let remote: SearchScanOutcome | undefined
-  try {
-    remote = await deps.searchScan.scan(task)
-  } catch {
-    remote = undefined
-  }
-  if (remote !== undefined) {
-    if (remote.preview !== undefined) return remote.preview
-    throwPreviewFailure(remote.previewError ?? 'unreadable')
-  }
+  // worker 路线：解码 + 抽取 + 窗口构造都在线程里；仅基础设施不可用时落下面的同步回退，毒任务直接报 unreadable。
+  const remote = await tryWorkerPreview(deps, task, signal)
+  if (remote !== undefined) return remote
 
   const local = readPreview(task)
   if (local.ok) return local.preview
@@ -487,7 +557,11 @@ export async function runSearchPreview(
 }
 
 /** 归档档的命中预览（段名 `/archive-search-preview`）：只认归档集成员（与 `/archive-detail` 同一条寻址边界，ADR-0061）。 */
-export async function runArchivePreview(deps: CoreDeps, request: SearchPreviewRequest): Promise<SearchPreviewWire> {
+export async function runArchivePreview(
+  deps: CoreDeps,
+  request: SearchPreviewRequest,
+  signal?: AbortSignal,
+): Promise<SearchPreviewWire> {
   const query = normalizeQuery(request.query)
   if (query === undefined) throw routeError('bad-request', 400, '检索词不能是空白')
   let archived: boolean
@@ -519,25 +593,16 @@ export async function runArchivePreview(deps: CoreDeps, request: SearchPreviewRe
       error,
     )
   }
-  const task: ScanEventsTask & { readonly previewIndex: number } = {
-    events: read.events,
+  const task: PreviewEventsTask = {
+    mode: 'preview',
+    events: messageEventsOf(read.events),
     rowId: request.rowId,
     groupId: request.rowId,
     query,
-    afterMessageIndex: -1,
-    limit: 0,
     previewIndex: request.messageIndex,
   }
-  let remote: SearchScanOutcome | undefined
-  try {
-    remote = await deps.searchScan.scan(task)
-  } catch {
-    remote = undefined
-  }
-  if (remote !== undefined) {
-    if (remote.preview !== undefined) return remote.preview
-    throwPreviewFailure(remote.previewError ?? 'unreadable')
-  }
+  const remote = await tryWorkerPreview(deps, task, signal)
+  if (remote !== undefined) return remote
 
   const local = readEventsPreview(task)
   if (local.ok) return local.preview

@@ -22,28 +22,33 @@ export interface ArchiveFillProps {
 
 export function useArchiveFill({ deps, active, rows, titles, mergeTitles }: ArchiveFillProps): void {
   const requested = useRef(new Set<string>())
-  const inFlight = useRef(false)
-  const alive = useRef(true)
+  const inFlight = useRef<{ controller: AbortController; ids: readonly string[] } | null>(null)
   /** 每趟结束推进一格，保证「回包落地 → 再算下一块」不依赖别的状态变化。 */
   const [tick, setTick] = useState(0)
 
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
+  // 列表扩窗沿用在飞块。离开面板才取消，重新进入时允许重试被取消的行。
+  useEffect(
+    () => () => {
+      const pending = inFlight.current
+      if (!pending) return
+      inFlight.current = null
+      pending.controller.abort()
+      for (const id of pending.ids) requested.current.delete(id)
+    },
+    [active],
+  )
 
   useEffect(() => {
     if (!active || inFlight.current) return
     const chunk = nextFillChunk(rows, titles, requested.current, ROW_TITLES_MAX_IDS)
     if (chunk.length === 0) return
     for (const id of chunk) requested.current.add(id)
-    inFlight.current = true
+    const controller = new AbortController()
+    inFlight.current = { controller, ids: chunk }
     void (async () => {
       try {
-        const outcome = await deps.rowTitles(chunk)
-        if (!alive.current || !outcome.ok || !outcome.value.available) return
+        const outcome = await deps.rowTitles(chunk, controller.signal)
+        if (controller.signal.aborted || !outcome.ok || !outcome.value.available) return
         const patch = new Map<string, ArchiveTitlePatch>()
         for (const row of outcome.value.rows) {
           patch.set(row.sessionId, {
@@ -56,8 +61,10 @@ export function useArchiveFill({ deps, active, rows, titles, mergeTitles }: Arch
         // 通道直接抛（不是失败信封）也只是一块没补上：这些 id 已进 `requested`，本次挂载不再重问，
         // 行保持「未命名」兜底。不吞成 unhandledRejection——真机要求控制台零 error。
       } finally {
-        inFlight.current = false
-        if (alive.current) setTick((n) => n + 1)
+        if (inFlight.current?.controller === controller) {
+          inFlight.current = null
+          setTick((n) => n + 1)
+        }
       }
     })()
   }, [active, rows, titles, deps, mergeTitles, tick])

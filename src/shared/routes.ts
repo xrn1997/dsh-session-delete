@@ -6,6 +6,7 @@
  * 浏览器半只投影这张表（不写第二份字面量）。信封、失败码与成功值形状住 `wire.ts`。
  */
 import { z } from 'zod'
+import { CONFIG_VALUE } from './wire-envelope.js'
 import { APPLY_ACTIONS } from './apply-actions.js'
 
 /** 插件专属前缀（段名相对它命名）。必须带插件名：宿主 exact Fetch 路由重名直接抛错，撞了整棵插件树 boot 失败。 */
@@ -81,6 +82,7 @@ export type ApplyAction = 'delete' | 'restore' | 'purge' | 'count' | 'orphan-cle
 
 /** 请求参数名：浏览器半发、Node 半读，同名同义；附件段是 query 参数。 */
 export const PARAMS = {
+  ...CONFIG_VALUE.keyof().enum,
   entryId: 'entryId',
   /** `/archive-detail` 的寻址键（红线：路径字段不过线）。 */
   sessionId: 'sessionId',
@@ -146,12 +148,11 @@ const idArray = (field: string): z.ZodArray<z.ZodString> => {
   return z.array(z.string({ error: message }).min(1, message), { error: message }).min(1, message)
 }
 
-/** 段名表每格 `body` → 请求体 schema；`config` 的三只旋钮由 `src/server/services/verbs/config.ts` 自己校验，
- *  `none` / `query` 没有 JSON 字段——这三格不设字段闸。 */
+/** 空配置读取当前值，非空补丁必须在排队前通过字段与范围校验。 */
 export const BODY_SCHEMAS = {
   none: null,
   query: null,
-  config: null,
+  config: CONFIG_VALUE.partial().strict(),
   entry: z.object({
     [PARAMS.entryId]: requiredString(PARAMS.entryId),
     [PARAMS.before]: optionalCursor(PARAMS.before),

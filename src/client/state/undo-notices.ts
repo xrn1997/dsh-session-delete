@@ -2,7 +2,7 @@
  * 撤销横幅的**通知台**：现场、seq、发布 / 熄灭与停留时长。提示现场要跨槽位存活，所以独立于 Toast
  * 组件：`undo-toast.tsx` 只做组件，写入座位与取数编排只依赖本 module。实例由 `ClientScene` 聚合。
  */
-import { getDefaultClientScene, useClientScene } from '../scene.js'
+import { getDefaultClientScene, useClientScene } from './scene-context.js'
 import { createStore } from './value-store.js'
 
 /** 批量移入回收站部分失败时的摘要：随撤销横幅同屏展示。 */

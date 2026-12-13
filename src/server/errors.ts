@@ -65,8 +65,13 @@ const ROUTE_TEXT: Record<RouteCode, (message: string) => FailureText> = {
   'not-found-route': () => failureText('route-missing'),
 }
 
-export function routeError(code: RouteCode, httpStatus: number, message: string): VerbError & { httpStatus: number } {
-  const e = verbError('io', message, undefined, undefined, ROUTE_TEXT[code](message)) as VerbError & {
+export function routeError(
+  code: RouteCode,
+  httpStatus: number,
+  message: string,
+  text?: FailureText,
+): VerbError & { httpStatus: number } {
+  const e = verbError('io', message, undefined, undefined, text ?? ROUTE_TEXT[code](message)) as VerbError & {
     httpStatus: number
   }
   e.code = SESSION_DELETE_CODES[code]
@@ -190,13 +195,8 @@ function detailsOf(error: unknown): Record<string, unknown> | undefined {
  *  其余 ⇒ `io`，message 保留原文。返回线上形状，不是 `Error`。 */
 export function toRemoteFailure(error: unknown): RemoteFailure {
   if (isDSHRemoteError(error)) {
-    const carried = (error as { details?: unknown }).details
-    return {
-      code: error.code,
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-conversion -- 镜像是谎：过线 JSON 的 message 未必是 string；String() 是运行时归一。
-      message: String(error.message),
-      ...(isDetailsRecord(carried) ? { details: carried } : {}),
-    }
+    const { code, message, details } = error
+    return { code, message, ...(details === undefined ? {} : { details }) }
   }
 
   const raw = (error as { code?: unknown } | undefined)?.code

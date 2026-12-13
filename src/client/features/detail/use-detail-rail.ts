@@ -4,7 +4,7 @@
  * （跳转会把别人的游标补进这一页，禁用判据问 `canNavigate`，ADR-0049）；**挂载判据要显式传**
  * （窄档下钻后 ref 才补上，只靠 ref 会漏挂滚动监听，ADR-0057）。
  */
-import { useMemo, type RefObject } from 'react'
+import { useCallback, useMemo, type RefObject } from 'react'
 import type { TrashDetailBlockWire, TrashDetailPromptWire } from '../../../shared/wire.js'
 import type { DetailState } from './use-detail-reader.js'
 import { usePromptRail, type PromptRailHandle } from './use-prompt-rail.js'
@@ -66,19 +66,23 @@ export function useDetailRail<S, D extends RailDetailLike>({
   const prompts = detail?.prompts ?? NO_PROMPTS
   const blocks = detail?.blocks ?? NO_BLOCKS
   const disabled = !canNavigate
+  const onLoadOlder = useCallback((): void => {
+    void loadOlder()
+  }, [loadOlder])
   const handle = usePromptRail({
     prompts: prompts.length > 0 ? prompts : null,
     blocks,
     olderCursor: detail?.olderCursor ?? null,
     loadingOlder,
     olderFailure,
-    onLoadOlder: () => {
-      void loadOlder()
-    },
+    onLoadOlder,
     scrollRef,
     paneMounted,
     disabled,
   })
   const loadedIds = useMemo(() => new Set(blocks.map((block) => block.id)), [blocks])
-  return { prompts, loadedIds, hasRail: prompts.length > 0, disabled, handle }
+  return useMemo(
+    () => ({ prompts, loadedIds, hasRail: prompts.length > 0, disabled, handle }),
+    [prompts, loadedIds, disabled, handle],
+  )
 }

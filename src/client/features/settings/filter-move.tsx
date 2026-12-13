@@ -12,7 +12,8 @@ import { ConfirmDialog } from '../../ui/confirm-dialog.js'
 import { Notice } from '../../ui/notice.js'
 import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
 import { CARD, displayNameOf, projectLabel } from '../../ui/trash-view.js'
-import { WriteProgressLine } from '../write/index.js'
+import type { ProgressDeps } from '../../api/remote.js'
+import { useWriteProgress, WriteProgressLine } from '../write/index.js'
 import {
   MaintenanceActionBar,
   MaintenanceBanner,
@@ -24,10 +25,26 @@ import type { FilterMoveView } from './use-filter-move.js'
 
 export interface FilterMovePaneProps {
   readonly filter: FilterMoveView
+  readonly deps: ProgressDeps
   readonly t: Translate
 }
 
-export function FilterMovePane({ filter, t }: FilterMovePaneProps): ReactElement {
+function FilterMoveProgress({
+  deps,
+  ids,
+  busy,
+  t,
+}: {
+  deps: ProgressDeps
+  ids: readonly string[]
+  busy: boolean
+  t: Translate
+}): ReactElement {
+  const face = useWriteProgress(deps, { action: 'delete', ids }, busy)
+  return <WriteProgressLine face={face} t={t} />
+}
+
+export function FilterMovePane({ filter, deps, t }: FilterMovePaneProps): ReactElement {
   const inputIdPrefix = useId()
   const prefixInputId = `${inputIdPrefix}-prefix`
   const titleInputId = `${inputIdPrefix}-title`
@@ -108,7 +125,7 @@ export function FilterMovePane({ filter, t }: FilterMovePaneProps): ReactElement
             }}
           >
             <p>{t('maintenance.filter.confirmBody')}</p>
-            <WriteProgressLine face={filter.movingFace} t={t} />
+            <FilterMoveProgress deps={deps} ids={filter.movingIds} busy={moving !== null} t={t} />
             {filter.ownedCount > 0 ? (
               <p style={{ color: 'var(--dsw-alias-state-warn-primary)' }}>
                 {t('maintenance.filter.confirmOwnedWarn', { count: filter.ownedCount })}

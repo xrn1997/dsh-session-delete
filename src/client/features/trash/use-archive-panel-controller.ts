@@ -80,10 +80,11 @@ export function useArchivePanelController(input: {
       setChildView(null)
       return reader.ensure(row.sessionId)
     },
-    // 那一行被清单收走：丢详情账本 + 收分页现场、作废在飞读数（选中 id 由选中面清）。
+    // 那一行被清单收走：丢详情账本 + 收分页现场 + 收孩子视图、作废在飞读数（选中 id 由选中面清）。
     onGone: (sessionId) => {
       reader.forget(sessionId)
       reader.reset(sessionId)
+      setChildView((current) => (current?.parentSessionId === sessionId ? null : current))
     },
   })
   const { selected, pick, drop, clearRowFailures, setRowFailures } = selection

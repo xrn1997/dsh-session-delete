@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  createProgressScope,
   readWriteProgress,
   resetWriteProgress,
   writeProgress,
@@ -90,4 +91,20 @@ describe('写入进度记录器', () => {
     expect(second.ids).toEqual(['a'])
     expect(second.ids).not.toBe(first.ids)
   })
+})
+
+it('isolates overlapping dispatcher chains across awaits', async () => {
+  const first = createProgressScope()
+  const second = createProgressScope()
+  await first(async () => {
+    writeProgress.begin('purge', ['a'], 1)
+    await second(async () => {
+      expect(readWriteProgress()).toEqual({ status: 'idle' })
+      writeProgress.begin('empty', ['b'], 1)
+      await Promise.resolve()
+      writeProgress.finish()
+    })
+    expect(readWriteProgress()).toMatchObject({ status: 'running', ids: ['a'] })
+  })
+  expect(second(readWriteProgress)).toEqual({ status: 'idle' })
 })

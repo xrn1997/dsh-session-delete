@@ -252,17 +252,19 @@ export function SessionList<R>({
   rowOf,
   t,
 }: SessionListProps<R>) {
+  const { isCollapsed, visibleRowsOf } = selection
   /**
    * 行读数按**行对象身份**缓存：`rowOf` 恒稳时选中 / 多选态变化不再逐行重算（字符串与翻译是这里的大头）。
-   * 视图侧只要把 `rowOf` 用 `useCallback` 按真实依赖收住，这份缓存就跨点击存活。
+   * 折叠或未展开页外的行直接跳过，不白算隐藏行的格式化与翻译。
    */
   const views = useMemo(() => {
     const map = new Map<R, SessionRowView>()
     for (const group of groups) {
-      for (const row of group.rows) map.set(row, rowOf(row))
+      if (isCollapsed(group.projectDir)) continue
+      for (const row of visibleRowsOf(group)) map.set(row, rowOf(row))
     }
     return map
-  }, [groups, rowOf])
+  }, [groups, rowOf, isCollapsed, visibleRowsOf])
   const domIdOf = (id: string): string => `sd-${dom.kind}-${encodeURIComponent(id)}`
   const gridActive = notice === null && groups.length > 0
   return (

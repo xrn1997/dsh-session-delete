@@ -206,3 +206,27 @@ it('readFileHead 只读开头 maxBytes 字节；文件更短就整份交回；�
   // 路径不在照 ENOENT 抛（缺席判据归调用方 / `exists`，ADR-0039）。
   await expect(readFileHead(join(dir, 'missing'), 5)).rejects.toMatchObject({ code: 'ENOENT' })
 })
+
+it('反例 C7：sizeOfDir 用 lstat 不追随软链也不因悬空软链 ENOENT 崩掉', async (ctx) => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-fs-lstat-'))
+  temps.push(root)
+  const dir = join(root, 'session')
+  const external = join(root, 'external.bin')
+  await mkdir(dir)
+  await writeFile(join(dir, 'log.txt'), '12345')
+  await writeFile(external, 'X'.repeat(5000))
+  try {
+    await symlink(join(root, 'missing-target'), join(dir, 'dangling'), 'file')
+    await symlink(external, join(dir, 'ext-link'), 'file')
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'EPERM' || code === 'EACCES') {
+      ctx.skip()
+      return
+    }
+    throw error
+  }
+  const bytes = await createFsPort().sizeOfDir(dir)
+  expect(bytes).toBeGreaterThanOrEqual(5)
+  expect(bytes).toBeLessThan(1000)
+})

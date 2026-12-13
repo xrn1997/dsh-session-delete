@@ -11,6 +11,9 @@ export async function mapLimit<T, R>(
   limit: number,
   fn: (item: T, index: number) => Promise<R>,
 ): Promise<R[]> {
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new RangeError(`mapLimit limit must be a positive integer, got ${limit}`)
+  }
   const results = new Array<R>(items.length)
   let cursor = 0
   /** 按发生顺序收失败：第一条就是「首错」；非空也让在跑的 worker 不再领新活（失败关闭）。 */
@@ -20,8 +23,7 @@ export async function mapLimit<T, R>(
       const index = cursor
       if (index >= items.length) return
       cursor += 1
-      const item = items[index]
-      if (item === undefined) return
+      const item = items[index] as T
       try {
         results[index] = await fn(item, index)
       } catch (error) {

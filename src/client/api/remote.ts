@@ -81,31 +81,36 @@ export interface SessionDeleteRemote {
   /** 只读能力探测：启动时与 `/ping` 各问一次；服务端没有这一段（旧版本 404）时调用方按「未知」处理。
    *  `signal` 由探测方给——可选读不能把 `activate` 吊住。 */
   capabilities(signal?: AbortSignal): Promise<RemoteOutcome<CapabilitiesWire>>
-  list(): Promise<RemoteOutcome<TrashEntryLike[]>>
+  list(signal?: AbortSignal): Promise<RemoteOutcome<TrashEntryLike[]>>
   /** 纯读：确认框打开时现测选中组的「将释放」字节；缺席的 id = 测不到（客户端落「无法测量」）。 */
   releasePreview(ids: readonly string[], signal?: AbortSignal): Promise<RemoteOutcome<ReleasePreviewWire>>
-  config(): Promise<RemoteOutcome<SessionDeleteConfigWire>>
+  config(signal?: AbortSignal): Promise<RemoteOutcome<SessionDeleteConfigWire>>
   /** 写回三只可调项：走宿主 `configEditor.edit`，这一行会重启；失败以 `io` 落地。 */
   saveConfig(config: SessionDeleteConfigWire): Promise<RemoteOutcome<SessionDeleteConfigWire>>
   /** 纯读：扫描无主子会话；不清理（清理是 `apply` 的 `orphan-clean`），读不到是失败，不折成「零条残留」。 */
-  scanOrphans(): Promise<RemoteOutcome<OrphanReportWire>>
+  scanOrphans(signal?: AbortSignal): Promise<RemoteOutcome<OrphanReportWire>>
   /** 纯读：`.dsh` 内无引用图片对象的数量、字节与预览清单（引用源读不出是失败，不折成 0）。 */
-  scanAttachmentOrphans(): Promise<RemoteOutcome<AttachmentOrphanReportWire>>
+  scanAttachmentOrphans(signal?: AbortSignal): Promise<RemoteOutcome<AttachmentOrphanReportWire>>
   /** 聚合写：只删上一条报告那一刻无引用的图片对象，回 `AttachmentCleanupWire`。 */
   cleanAttachmentOrphans(): Promise<RemoteOutcome<AttachmentCleanupWire>>
   /** 纯读：`session_projcache` 里找不到会话痕迹的记录条数（判据住 `src/server/services/trash/projection-cache.ts`）；读不出是失败。 */
-  scanProjectionCacheOrphans(): Promise<RemoteOutcome<ProjectionCacheOrphanReportWire>>
+  scanProjectionCacheOrphans(signal?: AbortSignal): Promise<RemoteOutcome<ProjectionCacheOrphanReportWire>>
   /** 聚合写：现扫一遍，只删这一刻仍找不到会话痕迹的投影缓存记录，回 `ProjectionCacheCleanupWire`。 */
   cleanProjectionCacheOrphans(): Promise<RemoteOutcome<ProjectionCacheCleanupWire>>
-  detail(entryId: string, before?: number): Promise<RemoteOutcome<TrashDetailLike>>
+  detail(entryId: string, before?: number, signal?: AbortSignal): Promise<RemoteOutcome<TrashDetailLike>>
   /** 纯读：归档清单。`{ available: false }` 是成功信封里的显式「语料不可见」，不是失败。 */
-  archiveList(): Promise<RemoteOutcome<ArchiveListLike>>
+  archiveList(signal?: AbortSignal): Promise<RemoteOutcome<ArchiveListLike>>
   /** 纯读：归档单条详情（subagent 闭包成员也行；寻址红线：只传 id）。 */
-  archiveDetail(sessionId: string, before?: number, rootSessionId?: string): Promise<RemoteOutcome<ArchiveDetailLike>>
+  archiveDetail(
+    sessionId: string,
+    before?: number,
+    rootSessionId?: string,
+    signal?: AbortSignal,
+  ): Promise<RemoteOutcome<ArchiveDetailLike>>
   /** 纯读：按 ID 前缀 / 标题关键字 / 来源范围筛选预览待移入回收站的会话。 */
-  filterPreview(input: FilterPreviewInput): Promise<RemoteOutcome<FilterPreviewWire>>
+  filterPreview(input: FilterPreviewInput, signal?: AbortSignal): Promise<RemoteOutcome<FilterPreviewWire>>
   /** 纯读：按 id 补读窗口里冷行的标题 / label（服务端只为这些行开日志；`available:false` = 旧宿主没这一面）。 */
-  rowTitles(ids: readonly string[]): Promise<RemoteOutcome<RowTitlesWire>>
+  rowTitles(ids: readonly string[], signal?: AbortSignal): Promise<RemoteOutcome<RowTitlesWire>>
   /** 写动作：维护卡的全量补暖，一块一趟；`nextCursor` 缺席即扫完。走慢请求档。 */
   warmProjectionCache(cursor?: string): Promise<RemoteOutcome<ProjectionWarmWire>>
   /** 纯读：按查询串扫一档语料（`scope` 只用来选段名，见实现处的投影）；`cursor` 缺省是首页，`null` 即扫完。 */
@@ -203,7 +208,7 @@ const TIMED_OUT = 'session-delete-request-timed-out'
 async function requestOutcome<T>(
   route: RouteSeg,
   payload: Record<string, unknown>,
-  guard: WireValueGuard,
+  guard: WireValueGuard<T>,
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<RemoteOutcome<T>> {
@@ -291,7 +296,7 @@ async function requestOutcome<T>(
       console.warn('[dsh-session-delete] 取数通道回的值形状不对，按失败处理：', route.path)
       return { ok: false, failure: channelFailure(CHANNEL_SHAPE_MESSAGE, 'channel-shape') }
     }
-    return { ok: true, value: body.value as T }
+    return { ok: true, value: body.value }
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', relayAbort)
@@ -326,8 +331,8 @@ const SEARCH_ROUTE_OF = {
   {
     readonly page: RouteSeg
     readonly preview: RouteSeg
-    readonly pageGuard: WireValueGuard
-    readonly previewGuard: WireValueGuard
+    readonly pageGuard: WireValueGuard<SearchPageWire>
+    readonly previewGuard: WireValueGuard<SearchPreviewWire>
   }
 >
 
@@ -344,17 +349,20 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
     capabilities: (signal) =>
       requestOutcome<CapabilitiesWire>(ROUTES.capabilities, {}, WIRE_VALUE_GUARDS.capabilities, timeoutMs, signal),
     // 清单测量工作量随回收站会话数量线性变长，大批量移入后需走慢请求档防 30s 超时。
-    list: () => requestOutcome<TrashEntryLike[]>(ROUTES.list, {}, WIRE_VALUE_GUARDS.list, slowTimeoutMs),
-    config: () => requestOutcome<SessionDeleteConfigWire>(ROUTES.config, {}, WIRE_VALUE_GUARDS.config, timeoutMs),
+    list: (signal) => requestOutcome<TrashEntryLike[]>(ROUTES.list, {}, WIRE_VALUE_GUARDS.list, slowTimeoutMs, signal),
+    config: (signal) =>
+      requestOutcome<SessionDeleteConfigWire>(ROUTES.config, {}, WIRE_VALUE_GUARDS.config, timeoutMs, signal),
     saveConfig: (next) =>
       requestOutcome<SessionDeleteConfigWire>(ROUTES.config, { ...next }, WIRE_VALUE_GUARDS.config, slowTimeoutMs),
-    scanOrphans: () => requestOutcome<OrphanReportWire>(ROUTES.orphans, {}, WIRE_VALUE_GUARDS.orphans, slowTimeoutMs),
-    scanAttachmentOrphans: () =>
+    scanOrphans: (signal) =>
+      requestOutcome<OrphanReportWire>(ROUTES.orphans, {}, WIRE_VALUE_GUARDS.orphans, slowTimeoutMs, signal),
+    scanAttachmentOrphans: (signal) =>
       requestOutcome<AttachmentOrphanReportWire>(
         ROUTES.attachmentOrphans,
         {},
         WIRE_VALUE_GUARDS.attachmentOrphans,
         slowTimeoutMs,
+        signal,
       ),
     cleanAttachmentOrphans: () =>
       requestOutcome<AttachmentCleanupWire>(
@@ -363,12 +371,13 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         WIRE_VALUE_GUARDS.attachmentClean,
         slowTimeoutMs,
       ),
-    scanProjectionCacheOrphans: () =>
+    scanProjectionCacheOrphans: (signal) =>
       requestOutcome<ProjectionCacheOrphanReportWire>(
         ROUTES.projectionOrphans,
         {},
         WIRE_VALUE_GUARDS.projectionOrphans,
         slowTimeoutMs,
+        signal,
       ),
     cleanProjectionCacheOrphans: () =>
       requestOutcome<ProjectionCacheCleanupWire>(
@@ -377,7 +386,7 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         WIRE_VALUE_GUARDS.projectionClean,
         slowTimeoutMs,
       ),
-    detail: (entryId, before) =>
+    detail: (entryId, before, signal) =>
       requestOutcome<TrashDetailLike>(
         ROUTES.detail,
         {
@@ -386,10 +395,11 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         },
         WIRE_VALUE_GUARDS.detail,
         timeoutMs,
+        signal,
       ),
     // 归档清单工作量随盘上全量会话数线性变长，归入慢请求档避免冷读撞 30s 超时。
-    archiveList: () =>
-      requestOutcome<ArchiveListLike>(ROUTES.archiveList, {}, WIRE_VALUE_GUARDS.archiveList, slowTimeoutMs),
+    archiveList: (signal) =>
+      requestOutcome<ArchiveListLike>(ROUTES.archiveList, {}, WIRE_VALUE_GUARDS.archiveList, slowTimeoutMs, signal),
     releasePreview: (ids, signal) =>
       requestOutcome<ReleasePreviewWire>(
         ROUTES.releasePreview,
@@ -401,12 +411,13 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         signal,
       ),
     // 窗口补读是一块日志读，量级与单条详情同档；不用慢档，慢档留给全量扫描。
-    rowTitles: (ids) =>
+    rowTitles: (ids, signal) =>
       requestOutcome<RowTitlesWire>(
         ROUTES.rowTitles,
         { [PARAMS.ids]: [...ids] },
         WIRE_VALUE_GUARDS.rowTitles,
         timeoutMs,
+        signal,
       ),
     warmProjectionCache: (cursor) =>
       requestOutcome<ProjectionWarmWire>(
@@ -417,7 +428,7 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         WIRE_VALUE_GUARDS.projectionWarm,
         slowTimeoutMs,
       ),
-    archiveDetail: (sessionId, before, rootSessionId) =>
+    archiveDetail: (sessionId, before, rootSessionId, signal) =>
       requestOutcome<ArchiveDetailLike>(
         ROUTES.archiveDetail,
         {
@@ -427,8 +438,9 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         },
         WIRE_VALUE_GUARDS.archiveDetail,
         timeoutMs,
+        signal,
       ),
-    filterPreview: (input) => {
+    filterPreview: (input, signal) => {
       const idPrefix = input.idPrefix?.trim()
       const titleQuery = input.titleQuery?.trim()
       return requestOutcome<FilterPreviewWire>(
@@ -441,6 +453,7 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         },
         WIRE_VALUE_GUARDS.filterPreview,
         slowTimeoutMs,
+        signal,
       )
     },
     // 检索是「读整本日志」的重活：走慢档超时（单条详情那档 30s 不够一整页扫描），续页由浏览器半自己控制节奏。

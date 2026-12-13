@@ -4,7 +4,7 @@
  *
  * 为什么用 zustand（不手写自定义 store 订阅脚手架）：
  * 订阅 / 退订 / 批量通告 / React 绑定这些语义都该由库承担；本仓只写「值 + 递增 seq」这层业务形状。
- * 八份现场仍是**每场景一份实例**（`scene.ts` 装配，ADR-0067 不翻，测试每例换新）：zustand 在这里是
+ * 每份现场都是**每场景一份实例**（`scene.ts` 装配，ADR-0067 不翻，测试每例换新）：zustand 在这里是
  * 实例化原语，不是全局单例——不建模块级 store、不引 `zustand/middleware`。
  *
  * 对外语义（`tests/client/state/value-store.test.ts` 钉住）：
@@ -31,6 +31,7 @@ export interface ClientStore<T> {
   publish(make: (seq: number) => T): void
   subscribe(listener: () => void): () => void
   use(): T
+  useSelector<U>(selector: (value: T) => U): U
   reset(): void
 }
 
@@ -64,6 +65,9 @@ export function createStore<T>(initial: T): ClientStore<T> {
     },
     use(): T {
       return useStore(api, (state) => state.value)
+    },
+    useSelector<U>(selector: (value: T) => U): U {
+      return useStore(api, (state) => selector(state.value))
     },
     reset(): void {
       seq = 0

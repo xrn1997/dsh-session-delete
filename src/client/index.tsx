@@ -192,9 +192,14 @@ async function activate(client: ClientContextLike): Promise<void> {
   scene.capabilities.setWarm(await probeCapabilities(deps))
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- 同上一行：`disposed` 的闭包写入 TS 看不见。
   if (disposed) return
-  // 样式归这次激活的 effect：条目卸载 / HMR 换代时由清理函数摘掉；探测不过时不装（没有 UI 要它）。
+  // 样式与指针模态归这次激活的 effect：条目卸载 / HMR 换代时由清理函数摘掉；探测不过时不装（没有 UI 要它，也不留全局监听）。
   if (typeof client.effect === 'function') {
     client.effect(() => installStyles(), 'session-delete: styles')
+    try {
+      client.effect(() => installPointerModality(), 'session-delete: pointer modality')
+    } catch {
+      // 监听器是优化，不是入口的前置条件。
+    }
   } else {
     installStyles()
   }
@@ -217,14 +222,6 @@ async function activate(client: ClientContextLike): Promise<void> {
  *  且槽位注册是注册表的一次 mutation、渲染层按微任务批量订阅，晚一拍注册照常上屏。 */
 export function apply(ctx: unknown): void {
   const client = ctx as ClientContextLike
-  // 指针模态的两个 window 监听器归 effect：条目卸载 / HMR 换代时摘掉；注册失败不改变入口（只是少一层时序优化）。
-  if (typeof client.effect === 'function') {
-    try {
-      client.effect(() => installPointerModality(), 'session-delete: pointer modality')
-    } catch {
-      // 监听器是优化，不是入口的前置条件。
-    }
-  }
   void activate(client).catch((error: unknown) => {
     console.warn('[dsh-session-delete] 入口未注册（取数通道不可用）:', error)
   })

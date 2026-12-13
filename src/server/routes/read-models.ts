@@ -83,7 +83,10 @@ export async function assembleTrashRows(deps: CoreDeps, rows: readonly TrashEntr
 /* ---------------- GET /archive-list 行投影 ---------------- */
 export async function assembleArchiveRows(deps: CoreDeps): Promise<ArchiveListWire> {
   const archived = await deps.host.archivedSessionIds()
-  const cached = await deps.host.cachedSessionRows(archived, { sizeFailure: 'throw' })
+  const [cached, ranks] = await Promise.all([
+    deps.host.cachedSessionRows(archived, { sizeFailure: 'throw' }),
+    projectRankTableOf(deps.host),
+  ])
   if (cached.status === 'corpus-missing') return { available: false }
 
   let identities: readonly {
@@ -115,8 +118,6 @@ export async function assembleArchiveRows(deps: CoreDeps): Promise<ArchiveListWi
   }
 
   const { totalBytes, missingSizeCount } = sizeTotals(facts)
-  /** 与回收站同一张顺序表：项目不在账本里 ⇒ 这一格不落键（不是 0）。 */
-  const ranks = await projectRankTableOf(deps.host)
 
   // 输出与 `identities` 同序同长；判空写出来只为让类型面说真话，不是第二种行为分支。
   const rows: ArchiveRowWire[] = facts.flatMap((fact, index): ArchiveRowWire[] => {
@@ -183,7 +184,9 @@ export async function loadReleasePreview(
   deps: CoreDeps,
   rows: readonly TrashEntry[],
   ids: readonly string[],
+  signal?: AbortSignal,
 ): Promise<ReleasePreviewWire> {
+  if (signal?.aborted) return { groups: [] }
   const groups = visibleGroups(rows)
   const measured = await measureGroups(deps, rows, groups, ids)
   return { groups: measured.map((group) => ({ id: group.root.id, bytes: group.releaseBytes })) }

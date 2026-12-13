@@ -3,7 +3,7 @@
  * 两者无共同父级）。语义只有"变过"——一个递增修订号；实例由 `scene.ts` 创建并装成默认实例。
  * 修订台的胶水与归档档共用 `revision-store.ts` 的 `createRevisionScene`，但两档各持一份实例。
  */
-import { getDefaultClientScene, useClientScene } from '../scene.js'
+import { getDefaultClientScene, useClientScene } from './scene-context.js'
 import { createRevisionScene, type RevisionScene } from './revision-store.js'
 
 /** 一台回收站修订台：戳一下 / 订阅 / 收场。 */

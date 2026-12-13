@@ -216,6 +216,7 @@ export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?:
           if (block !== undefined) page.add(block)
           return
         }
+        case undefined:
         default:
           // 其余 type（step/*、job/*、request/*、permission/*、deliverables/*…）一律不参与，也不报错：日志词汇表随代次变，认得出多少就摆多少。
           return

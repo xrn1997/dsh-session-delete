@@ -10,7 +10,7 @@ import { zhTranslate, type Translate } from '../../lib/copy.js'
 import { useHostRowRegistration } from '../../state/host-rows.js'
 import { type SessionDeleteRemote } from '../../api/remote.js'
 import { readReceipt } from '../../api/receipt.js'
-import { togglePick, useSelection } from '../../state/batch-selection-store.js'
+import { togglePick, useIsPicked, useIsSelecting } from '../../state/batch-selection-store.js'
 import { rangePick } from './batch-pick.js'
 import { Checkbox } from '../../ui/Checkbox.js'
 import { IconCheckOutlineRegular } from '../../ui/icons.js'
@@ -54,13 +54,13 @@ export function BatchPickCheckbox({
   live = false,
   t = zhTranslate,
 }: BatchPickCheckboxProps): ReactElement | null {
-  const { selecting, picks } = useSelection()
+  const selecting = useIsSelecting()
+  const on = useIsPicked(sessionId)
   // 行首槽也登记：只有行首槽渲染的宿主代次也不必单独兜底（ADR-0034 决定 1）。
   useHostRowRegistration(sessionId, { title, live })
   // Shift 只在 click 上有、onChange 带不出来 ⇒ click 记一笔、change 分派（键盘点空格也走 click）。
   // 必须在早退之前：hook 顺序不许随渲染分支变。
   const shiftRef = useRef(false)
-  const on = picks.some((candidate) => candidate.sessionId === sessionId)
   if (!selecting) return null
   const name = title === '' ? t('common.untitled') : title
   return (
@@ -72,6 +72,7 @@ export function BatchPickCheckbox({
     >
       <Checkbox
         checked={on}
+        disabled={live}
         label={t('batch.row.pick', { title: name })}
         onClick={(event) => {
           shiftRef.current = event.shiftKey
@@ -109,8 +110,8 @@ export function BatchPickButton({
   live = false,
   t = zhTranslate,
 }: BatchPickButtonProps): ReactElement | null {
-  const { selecting, picks } = useSelection()
-  const on = picks.some((candidate) => candidate.sessionId === sessionId)
+  const selecting = useIsSelecting()
+  const on = useIsPicked(sessionId)
   // 模式内与模式外都登记：守卫进入模式那一帧就要有标题；卸载即注销，标题/运行态变化走更新口。
   useHostRowRegistration(sessionId, { title, live })
   if (!selecting) return null

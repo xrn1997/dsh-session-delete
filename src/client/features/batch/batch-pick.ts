@@ -9,7 +9,7 @@ import {
   addPicks,
   togglePick,
   toggleRangePick,
-  useSelection,
+  useIsSelecting,
   type PickItem,
 } from '../../state/batch-selection-store.js'
 import { pickableRowOf, readVisibleSelectableRows, registeredHostRowOf } from '../../state/host-rows.js'
@@ -75,7 +75,7 @@ function registeredRowTarget(event: MouseEvent): string | null {
  * **先查登记再吞事件**：没登记的行一个默认行为都不改（吞掉会让它们静默失效）。
  */
 export function useSelectionRowClickGuard(): void {
-  const selecting = useSelection().selecting
+  const selecting = useIsSelecting()
   useEffect(() => {
     if (!selecting) return
     const handleMouseDown = (event: MouseEvent): void => {

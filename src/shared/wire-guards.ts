@@ -11,16 +11,40 @@ import {
   TRASH_ENTRY_SCHEMA,
 } from './apply-values.js'
 import { ARCHIVE_CHILD_VALUE, ARCHIVE_LIST_VALUE, RELEASE_PREVIEW_VALUE, TRASH_ROWS_VALUE } from './wire-values.js'
-import { WRITE_PROGRESS_STEPS } from './wire-envelope.js'
-import type { ApplyOutcome, WriteProgressAction, WriteProgressStep, WriteProgressWire } from './wire-envelope.js'
-import type { CapabilitiesWire, ProjectionWarmWire, RowTitlesWire } from './wire-rows.js'
+import { CONFIG_VALUE, isRemoteFailure, WRITE_PROGRESS_STEPS } from './wire-envelope.js'
+import type {
+  SessionDeleteConfigWire,
+  ApplyOutcome,
+  WriteProgressAction,
+  WriteProgressStep,
+  WriteProgressWire,
+} from './wire-envelope.js'
+import type {
+  ArchiveDetailWire,
+  ArchiveListWire,
+  AttachmentCleanupWire,
+  AttachmentOrphanReportWire,
+  FilterPreviewWire,
+  OrphanReportWire,
+  ProjectionCacheCleanupWire,
+  ProjectionCacheOrphanReportWire,
+  PurgeStatsWire,
+  ReleasePreviewWire,
+  SearchPageWire,
+  SearchPreviewWire,
+  TrashDetailWire,
+  TrashRowWire,
+  CapabilitiesWire,
+  ProjectionWarmWire,
+  RowTitlesWire,
+} from './wire-rows.js'
 
 /* ── 线上值的轻量运行期判形（浏览器半落地前问一次） ────────────────────────────────
  * 只校到「数组 / 对象 / 判别键 / 渲染必读的那几格」，不复制完整类型；形状漂移在界面上是静默
  * `undefined` 上屏，运行期只有取数通道能当场折成固定诊断。
  *
  * 键集与段名表逐段对齐：加一段 JSON 段就必须在这里补一格（`Record` 闸编译不过）。 */
-export type WireValueGuard = (value: unknown) => boolean
+export type WireValueGuard<T> = (value: unknown) => value is T
 
 /** 走 JSON 信封的段名（段名表的键；二进制段以后若改走 JSON，这里与表一起改）。 */
 type JsonRouteName = Exclude<keyof typeof ROUTES, 'attachment'>
@@ -108,7 +132,7 @@ function isSearchSkippedValue(value: unknown): boolean {
   )
 }
 
-function isSearchPageValue(value: unknown): boolean {
+function isSearchPageValue(value: unknown): value is SearchPageWire {
   if (!isRecordValue(value)) return false
   return (
     Array.isArray(value.titleHits) &&
@@ -137,7 +161,7 @@ function isSearchPreviewMessageValue(value: unknown): boolean {
   )
 }
 
-function isSearchPreviewValue(value: unknown): boolean {
+function isSearchPreviewValue(value: unknown): value is SearchPreviewWire {
   if (!isRecordValue(value)) return false
   return (
     isStringValue(value.groupId) &&
@@ -243,7 +267,7 @@ function isFilterPreviewItemFields(value: Record<string, unknown>): boolean {
   )
 }
 
-function isFilterPreviewValue(value: unknown): boolean {
+function isFilterPreviewValue(value: unknown): value is FilterPreviewWire {
   if (!isRecordValue(value)) return false
   if (value.available === false) return true
   if (value.available !== true) return false
@@ -269,16 +293,16 @@ function isFilterPreviewValue(value: unknown): boolean {
 }
 
 /** 附件清理读数（`AttachmentCleanupWire`）：字段清单住 `ATTACHMENT_CLEANUP_SCHEMA`。 */
-function isAttachmentCleanupValue(value: unknown): boolean {
+function isAttachmentCleanupValue(value: unknown): value is AttachmentCleanupWire {
   return isValueOf(ATTACHMENT_CLEANUP_SCHEMA, value)
 }
 
 /** 永久删除 / 清空的聚合回执（`PurgeStatsWire`）：字段清单住 `PURGE_STATS_SCHEMA`。 */
-function isPurgeStatsValue(value: unknown): boolean {
+function isPurgeStatsValue(value: unknown): value is PurgeStatsWire {
   return isValueOf(PURGE_STATS_SCHEMA, value)
 }
 
-function isOrphanReportValue(value: unknown): boolean {
+function isOrphanReportValue(value: unknown): value is OrphanReportWire {
   if (!isRecordValue(value)) return false
   return (
     isStringArrayValue(value.roots) &&
@@ -296,7 +320,7 @@ function isOrphanReportValue(value: unknown): boolean {
   )
 }
 
-function isAttachmentOrphanReportValue(value: unknown): boolean {
+function isAttachmentOrphanReportValue(value: unknown): value is AttachmentOrphanReportWire {
   if (!isRecordValue(value)) return false
   return (
     isFiniteNumberValue(value.count) &&
@@ -305,14 +329,6 @@ function isAttachmentOrphanReportValue(value: unknown): boolean {
     value.items.every(
       (item) => isRecordValue(item) && isStringValue(item.attachmentId) && isFiniteNumberValue(item.bytes),
     )
-  )
-}
-
-function isConfigFields(value: Record<string, unknown>): boolean {
-  return (
-    isFiniteNumberValue(value.orphanPreviewLimit) &&
-    isFiniteNumberValue(value.maxAttachmentBytes) &&
-    isFiniteNumberValue(value.maxJsonRefBytes)
   )
 }
 
@@ -325,10 +341,8 @@ function isApplyActionValue(value: unknown): value is ApplyAction {
 function isApplyOutcomeValue(value: unknown): boolean {
   if (!isRecordValue(value)) return false
   if (!isStringValue(value.id) || !isBooleanValue(value.ok)) return false
-  if (!value.ok) {
-    return isRecordValue(value.error) && isStringValue(value.error.code) && isStringValue(value.error.message)
-  }
-  return isApplyActionValue(value.action) && isValueOf(APPLY_VALUE_SCHEMAS[value.action], value.value)
+  if (!isApplyActionValue(value.action)) return false
+  return value.ok ? isValueOf(APPLY_VALUE_SCHEMAS[value.action], value.value) : isRemoteFailure(value.error)
 }
 
 /** 构造面的按动作收窄（`ApplyOutcome` 的辅助判别）：`Extract` 那格是条件类型，泛型装配的字面量
@@ -421,29 +435,30 @@ export function isProjectionWarmValue(value: unknown): value is ProjectionWarmWi
 }
 
 /** 段名表逐段的 JSON 值判形（`src/client/api/remote.ts` 的成功支只在这里问一次）。 */
-export const WIRE_VALUE_GUARDS: Record<JsonRouteName, WireValueGuard> = {
-  list: (value) => isValueOf(TRASH_ROWS_VALUE, value),
+export const WIRE_VALUE_GUARDS = {
+  list: (value): value is TrashRowWire[] => isValueOf(TRASH_ROWS_VALUE, value),
   ping: isStringValue,
   capabilities: isCapabilitiesValue,
-  config: (value) => isRecordValue(value) && isConfigFields(value),
-  detail: (value) =>
+  config: (value): value is SessionDeleteConfigWire => isValueOf(CONFIG_VALUE, value),
+  detail: (value): value is TrashDetailWire =>
     isRecordValue(value) &&
     isDetailBaseFields(value) &&
     isStringValue(value.entryId) &&
     (value.subagents === undefined || (Array.isArray(value.subagents) && value.subagents.every(isTrashEntryValue))) &&
     isOptionalNumberValue(value.subagentsTotal) &&
     isOptionalNumberValue(value.subagentsSizeBytes),
-  apply: (value) => Array.isArray(value) && value.every(isApplyOutcomeValue),
-  releasePreview: (value) => isValueOf(RELEASE_PREVIEW_VALUE, value),
+  apply: (value): value is ApplyOutcome[] => Array.isArray(value) && value.every(isApplyOutcomeValue),
+  releasePreview: (value): value is ReleasePreviewWire => isValueOf(RELEASE_PREVIEW_VALUE, value),
   empty: isPurgeStatsValue,
   orphans: isOrphanReportValue,
   attachmentOrphans: isAttachmentOrphanReportValue,
   attachmentClean: isAttachmentCleanupValue,
-  projectionOrphans: (value) => isRecordValue(value) && isFiniteNumberValue(value.count),
-  projectionClean: (value) =>
+  projectionOrphans: (value): value is ProjectionCacheOrphanReportWire =>
+    isRecordValue(value) && isFiniteNumberValue(value.count),
+  projectionClean: (value): value is ProjectionCacheCleanupWire =>
     isRecordValue(value) && isFiniteNumberValue(value.removed) && isFiniteNumberValue(value.failed),
-  archiveList: (value) => isValueOf(ARCHIVE_LIST_VALUE, value),
-  archiveDetail: (value) =>
+  archiveList: (value): value is ArchiveListWire => isValueOf(ARCHIVE_LIST_VALUE, value),
+  archiveDetail: (value): value is ArchiveDetailWire =>
     isRecordValue(value) &&
     isDetailBaseFields(value) &&
     isStringValue(value.sessionId) &&
@@ -460,4 +475,4 @@ export const WIRE_VALUE_GUARDS: Record<JsonRouteName, WireValueGuard> = {
   filterPreview: isFilterPreviewValue,
   rowTitles: isRowTitlesValue,
   projectionWarm: isProjectionWarmValue,
-}
+} satisfies Record<JsonRouteName, WireValueGuard<unknown>>

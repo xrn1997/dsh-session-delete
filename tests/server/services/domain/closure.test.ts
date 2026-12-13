@@ -14,6 +14,7 @@ import {
   type ClosureNode,
 } from '../../../../src/server/services/domain/closure.js'
 import { pick } from '../../../support/fixture.js'
+import { forAll } from '../../../support/prng.js'
 
 /** 语料里的一条：闭包只认 `sessionId`，成组还要看父与 subagent 标记（与 SessionIdentity 同形）。 */
 interface CorpusNode extends ClosureNode {
@@ -152,5 +153,37 @@ describe('orphanRootsOf：父既不在 known 也不在回收站的根闭包组',
   it('没有父或不是 subagent 的不成组', () => {
     const corpus = [n('session-solo'), n('session-plain', { subagent: false })]
     expect(orphanRootsOf(corpus, [])).toEqual([])
+  })
+
+  it('属性测试：随机含环、混合前缀、fork 与 subagent 混合图满足组非空、互不相交与不穿过 fork', () => {
+    forAll(0xc105, 80, (rng) => {
+      const count = rng.int(1, 20)
+      const baseIds = Array.from({ length: count }, (_, i) => `id-${i}`)
+      const withPrefix = (bare: string): string => (rng.bool() ? `session-${bare}` : bare)
+      const corpus: CorpusNode[] = baseIds.map((id) => {
+        const subagent = rng.bool(0.75)
+        const hasParent = rng.bool(0.8)
+        const parentBare = rng.bool(0.7) ? rng.pick(baseIds) : `missing-${rng.int(0, 4)}`
+        return {
+          sessionId: withPrefix(id),
+          projectDir: '--p--',
+          subagent,
+          ...(hasParent ? { parentSessionId: withPrefix(parentBare) } : {}),
+        }
+      })
+      const known = corpus.filter(() => rng.bool(0.25)).map((node) => node.sessionId)
+      const groups = orphanRootsOf(corpus, known)
+      const seenMembers = new Set<string>()
+      for (const group of groups) {
+        expect(group.members.length).toBeGreaterThanOrEqual(1)
+        expect(group.members[0]).toBe(group.root)
+        for (const member of group.members) {
+          expect(member.subagent).toBe(true)
+          const bare = bareSessionId(member.sessionId)
+          expect(seenMembers.has(bare)).toBe(false)
+          seenMembers.add(bare)
+        }
+      }
+    })
   })
 })

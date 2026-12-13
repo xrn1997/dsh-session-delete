@@ -47,6 +47,7 @@ interface JumpState {
   id: string
   blocks: number
   pages: number
+  sawLoading: boolean
   /** 起跳那一刻的 `prompts` 身份：换主体时它先于本 effect 变掉（清场的 passive effect 跑在 layout 之后）。 */
   prompts: readonly TrashDetailPromptWire[] | null
 }
@@ -67,11 +68,15 @@ export function usePromptRail({
   const [notice, setNotice] = useState<PromptRailNotice | null>(null)
   const jumpState = useRef<JumpState | null>(null)
 
-  /** 滚到那句：只对齐，不画落地框（与宿主同一条，判据住文件头注）。块由详情按 `data-block-id` 标出。 */
+  /** 滚到那句：只对齐，不画落地框（与宿主同一条，判据住文件头注）。块由详情按 `data-block-id` 标出；用原生 CSS.escape 防引号/括号注入。 */
   const reveal = useCallback(
     (id: string): void => {
-      const node = scrollRef.current?.querySelector<HTMLElement>(`[data-block-id="${id}"]`)
-      if (node === null || node === undefined) return
+      const container = scrollRef.current
+      if (container === null) return
+      const escaped =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id.replace(/["\\]/gu, '\\$&')
+      const node = container.querySelector<HTMLElement>(`[data-block-id="${escaped}"]`)
+      if (node === null) return
       // jsdom 没有 scrollIntoView；浏览器里 `scroll-margin-top` 让 sticky 标题排不让位。
       if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start' })
       setActiveId(id)
@@ -91,7 +96,7 @@ export function usePromptRail({
       }
       // 游标已经到顶还不在这段窗口里：索引与账本对不上（只可能在外部把日志换掉时发生），收手不报错。
       if (olderCursor === null) return
-      jumpState.current = { id, blocks: blocks.length, pages: 0, prompts }
+      jumpState.current = { id, blocks: blocks.length, pages: 0, sawLoading: false, prompts }
       setBusyId(id)
       onLoadOlder()
     },
@@ -115,15 +120,17 @@ export function usePromptRail({
       reveal(pending.id)
       return
     }
+    if (loadingOlder) pending.sawLoading = true
     if (blocks.length === pending.blocks) {
-      // 块数没长：这一页还在飞，或落地但没带来新块。只有失败原文到了才收账。
-      if (!loadingOlder && olderFailure !== null) {
+      // 块数没长：这一页还在飞，或落地但没带来新块（失败、游标到顶、或整页为 0 新块结束）：必须收手避免 busyId 永挂。
+      if (!loadingOlder && (olderFailure !== null || pending.sawLoading || olderCursor === null)) {
         jumpState.current = null
         setBusyId(null)
       }
       return
     }
     pending.blocks = blocks.length
+    pending.sawLoading = false
     if (olderCursor === null) {
       jumpState.current = null
       setBusyId(null)
@@ -148,6 +155,12 @@ export function usePromptRail({
       return
     }
     const ids = new Set(prompts.map((prompt) => prompt.id))
+    // 缓存本页已挂载的提问 DOM 节点（只在 blocks/prompts/paneMounted 变化时重扫），避免每次 rAF 滚动都跑 querySelectorAll。
+    const trackedNodes: Array<{ readonly id: string; readonly node: HTMLElement }> = []
+    for (const node of element.querySelectorAll<HTMLElement>('[data-block-id]')) {
+      const id = node.dataset['blockId']
+      if (id !== undefined && ids.has(id)) trackedNodes.push({ id, node })
+    }
     let frame = 0
     const update = (): void => {
       frame = 0
@@ -160,9 +173,7 @@ export function usePromptRail({
         element.scrollTop + element.clientHeight >= element.scrollHeight - 1
       const viewportBottom = box.top + element.clientHeight
       let current: string | null = null
-      for (const node of element.querySelectorAll<HTMLElement>('[data-block-id]')) {
-        const id = node.dataset['blockId']
-        if (id === undefined || !ids.has(id)) continue
+      for (const { id, node } of trackedNodes) {
         const top = node.getBoundingClientRect().top
         if (top <= edge) {
           current = id
@@ -173,7 +184,7 @@ export function usePromptRail({
         if (!atBottom || top >= viewportBottom) break
         current = id
       }
-      setActiveId(current)
+      setActiveId((prev) => (prev === current ? prev : current))
     }
     const onScroll = (): void => {
       if (frame !== 0) return

@@ -49,26 +49,28 @@ export interface LiveSessionsLike {
 
 /** live store 的探针：拿到 store 或一条可记录的缺席原因。`evictLive` 的 unknown 诊断依赖这一格，
  *  其余读面只关心 store 本身（{@link liveSessionsOf}）。 */
-export interface LiveSessionsProbe {
-  readonly store?: LiveSessionsLike
-  readonly reason?: string
-}
+export type LiveSessionsProbe =
+  | { readonly ok: true; readonly store: LiveSessionsLike }
+  | { readonly ok: false; readonly reason: string }
 
 /** live store 的最小方法面判据（同 `projectionReadOf` 的手法：按方法面判，不按 constructor.name）。 */
 export function liveSessionsProbe(ctx: HostCtxLike): LiveSessionsProbe {
   const candidate = ctx.get('sessions') as Partial<LiveSessionsLike> | null | undefined
   // 宿主 `ctx.get` 可能回 null（镜像钉死≠运行时必有），空值判据连同 null 一起写。
-  if (candidate === undefined) return { reason: 'sessions service is absent' }
-  if (candidate === null) return { reason: 'sessions service returned null' }
+  if (candidate === undefined) return { ok: false, reason: 'sessions service is absent' }
+  if (candidate === null) return { ok: false, reason: 'sessions service returned null' }
   const missing: string[] = []
   if (typeof candidate.get !== 'function') missing.push('get')
   if (typeof candidate.liveEntryFor !== 'function') missing.push('liveEntryFor')
-  if (missing.length > 0) return { reason: `sessions service shape mismatch (missing ${missing.join(' / ')})` }
-  return { store: candidate as LiveSessionsLike }
+  if (missing.length > 0) {
+    return { ok: false, reason: `sessions service shape mismatch (missing ${missing.join(' / ')})` }
+  }
+  return { ok: true, store: candidate as LiveSessionsLike }
 }
 
 export function liveSessionsOf(ctx: HostCtxLike): LiveSessionsLike | undefined {
-  return liveSessionsProbe(ctx).store
+  const probe = liveSessionsProbe(ctx)
+  return probe.ok ? probe.store : undefined
 }
 
 /** 在场诊断只写宿主日志：unknown / agent 收尾失败是排查用的观测，不是用户面上的新状态。 */

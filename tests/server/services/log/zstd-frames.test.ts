@@ -6,11 +6,16 @@ import zlib from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { frameRanges } from '../../../../src/server/services/log/zstd-frames.js'
 import { must, pick } from '../../../support/fixture.js'
+import { forAll } from '../../../support/prng.js'
 
+const CHECKSUM_PARAM = (zlib.constants as Record<string, number>)['ZSTD_c_checksumFlag'] ?? 201
 const texts = ['header line\n', 'a'.repeat(4000) + '\n', 'tail\n']
 const frames = texts.map((t) => zlib.zstdCompressSync(Buffer.from(t, 'utf8')))
-/** A：帧帧相接（扫 magic 与规范块头都该给出同样的边界）；B：每帧后插 4 字节 = DSH 实测形状 */
-const glue = (tail: boolean) => Buffer.concat(frames.flatMap((f) => (tail ? [f, Buffer.from([9, 9, 9, 9])] : [f])))
+const checksumFrames = texts.map((t) =>
+  zlib.zstdCompressSync(Buffer.from(t, 'utf8'), { params: { [CHECKSUM_PARAM]: 1 } }),
+)
+/** A：无校验和帧相接；B：带 RFC 8878 4 字节 XXH32 校验和的真实 DSH 帧序列 */
+const glue = (tail: boolean) => Buffer.concat(tail ? checksumFrames : frames)
 
 const rangesOf = (raw: Buffer) => frameRanges(raw).map(({ start, end }) => [start, end])
 
@@ -158,5 +163,46 @@ describe('frameRanges · 前缀读的容忍模式（有界头读专用）', () =
   it('第一帧就坏 ⇒ 容忍模式也返回零帧（不猜、不把半截当帧）', () => {
     const raw = glue(false)
     expect(frameRanges(raw.subarray(0, 3), { tolerateTruncatedTail: true })).toEqual([])
+  })
+
+  it('反例 C1：无校验位帧尾随 4 字节垃圾必失败关闭；有校验位帧截断 4B 校验和必在前缀容忍模式丢掉尾帧', () => {
+    const corrupt = Buffer.concat([pick(frames, 0), Buffer.from([9, 9, 9, 9])])
+    expect(() => frameRanges(corrupt)).toThrow(/边界算歪了/)
+
+    const withChecksum = Buffer.concat(checksumFrames)
+    const cutBeforeTail = withChecksum.length - 2
+    expect(() => frameRanges(withChecksum.subarray(0, cutBeforeTail))).toThrow(/校验和被截断/)
+    const tolerated = frameRanges(withChecksum.subarray(0, cutBeforeTail), { tolerateTruncatedTail: true })
+    expect(tolerated).toHaveLength(checksumFrames.length - 1)
+  })
+})
+
+describe('frameRanges · 属性测试（随机多帧组合 / 任意截断 / 污染尾）', () => {
+  it('随机混排有/无校验和帧，严格模式精确切回各帧并可逐帧解压，前缀截断永不产出损坏末帧', () => {
+    forAll(0x5a7d, 40, (rng) => {
+      const count = rng.int(1, 5)
+      const payloads: Buffer[] = []
+      const packed: Buffer[] = []
+      for (let i = 0; i < count; i += 1) {
+        const buf = Buffer.from(rng.string('abcdef0123456789\n甲乙', 1, 2500), 'utf8')
+        payloads.push(buf)
+        packed.push(
+          rng.bool() ? zlib.zstdCompressSync(buf, { params: { [CHECKSUM_PARAM]: 1 } }) : zlib.zstdCompressSync(buf),
+        )
+      }
+      const stream = Buffer.concat(packed)
+      const ranges = frameRanges(stream)
+      expect(ranges).toHaveLength(count)
+      for (let i = 0; i < count; i += 1) {
+        const range = pick(ranges, i)
+        expect(zlib.zstdDecompressSync(stream.subarray(range.start, range.end))).toEqual(payloads[i])
+      }
+      // 随机截断位置：严模式要么完整，要么抛；容忍模式切出的每一帧都必可完整解压
+      const cut = rng.int(1, stream.length - 1)
+      const prefix = frameRanges(stream.subarray(0, cut), { tolerateTruncatedTail: true })
+      for (const range of prefix) {
+        expect(() => zlib.zstdDecompressSync(stream.subarray(range.start, range.end))).not.toThrow()
+      }
+    })
   })
 })

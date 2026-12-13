@@ -11,6 +11,7 @@
  *    读不出的会话不是"没有"，界面不能替它下结论（ADR-0074 决定第 3 条）。
  */
 import { useCallback, useEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
+import { assertNever } from '../../../shared/assert-never.js'
 import { CARD } from '../../ui/trash-view.js'
 import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
 import { IconSearchOutlineRegular, IconWarningOutlineRegular } from '../../ui/icons.js'
@@ -197,35 +198,39 @@ export function SearchResults({
     if (row !== null && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' })
   }, [selectedKey])
 
-  if (state.status === 'failed') {
-    return (
-      <div style={FAILURE} role="status" data-dsh-session-delete="search-failed">
-        <span style={{ display: 'inline-flex', flex: 'none', paddingTop: 2 }} aria-hidden="true">
-          <IconWarningOutlineRegular size={15} />
-        </span>
-        <span style={{ flex: '1 1 auto', minWidth: 0, wordBreak: 'break-word' }}>
-          <strong style={{ display: 'block', fontWeight: 500 }}>{t('search.failed')}</strong>
-          <span style={{ fontSize: 12, lineHeight: '17px' }}>{state.message}</span>
-        </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            controller.refresh()
-          }}
-        >
-          {t('common.retry')}
-        </Button>
-      </div>
-    )
-  }
-
-  if (state.status === 'idle' || state.status === 'loading') {
-    return (
-      <div style={{ ...SECTION_HEAD, padding: '10px 10px' }} role="status" data-dsh-session-delete="search-loading">
-        {t('search.loading')}
-      </div>
-    )
+  switch (state.status) {
+    case 'failed':
+      return (
+        <div style={FAILURE} role="status" data-dsh-session-delete="search-failed">
+          <span style={{ display: 'inline-flex', flex: 'none', paddingTop: 2 }} aria-hidden="true">
+            <IconWarningOutlineRegular size={15} />
+          </span>
+          <span style={{ flex: '1 1 auto', minWidth: 0, wordBreak: 'break-word' }}>
+            <strong style={{ display: 'block', fontWeight: 500 }}>{t('search.failed')}</strong>
+            <span style={{ fontSize: 12, lineHeight: '17px' }}>{state.message}</span>
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              controller.refresh()
+            }}
+          >
+            {t('common.retry')}
+          </Button>
+        </div>
+      )
+    case 'idle':
+    case 'loading':
+      return (
+        <div style={{ ...SECTION_HEAD, padding: '10px 10px' }} role="status" data-dsh-session-delete="search-loading">
+          {t('search.loading')}
+        </div>
+      )
+    case 'ready':
+      break
+    default:
+      return assertNever(state, 'SearchState')
   }
 
   const page = state.page

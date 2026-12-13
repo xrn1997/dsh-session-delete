@@ -50,12 +50,14 @@ export interface BinaryResponse {
   readonly filename?: string
 }
 
-/** 路由交给处理函数的读能力：读段与 `/empty` 只能从这一面取行，不能自己挑 `list()` / `raw()`（`/apply` 的写动词读面归动词自己）。 */
-export interface RouteRead {
-  rows(): Promise<readonly TrashEntry[]>
-  /** 宿主 bridge 的请求关闭信号（ADR-0033：exact Fetch 的 `Request.signal`）。只读面拿得到；
-   *  长扫描（`/search`）据此在会话边界收尾，不把一个没人收的响应扫完。 */
+/** 不带清册读面的段也可读取请求的取消信号。 */
+export interface RouteContext {
   readonly signal: AbortSignal
+}
+
+/** 路由交给处理函数的读能力：读段与 `/empty` 只能从这一面取行，不能自己挑 `list()` / `raw()`（`/apply` 的写动词读面归动词自己）。 */
+export interface RouteRead extends RouteContext {
+  rows(): Promise<readonly TrashEntry[]>
 }
 
 /** deps 切片（ADR-0032）：每段只声明自己要的那一面；段的 run 里长出超面调用是编译错。
@@ -79,16 +81,16 @@ interface BaseRouteSpec<S extends RouteSlice> {
   /** 同源取数闸（ADR-0033）：只有能被别的页面渲染消费的段需要，判据住 `connection-route.ts`。 */
   readonly fetchGate?: 'same-origin'
   /** 请求体字段闸（ADR-0003 的字段组）：**由分发器在边界调一次**，返回这一段的 typed 字段。
-   *  零字段的段（`none` / `query` / `config`）不设它——`config` 由 Standard Schema 自己校验，不在这里拦。 */
+   *  只有 none / query 无 JSON 字段。 */
   readonly parse?: (body: JsonBody) => JsonBody
 }
 
-/** `read:'none'` 的 JSON 段：处理函数只拿请求体，签名里不摆 `RouteRead`。 */
+/** `read:'none'` 的 JSON 段：处理函数拿请求体与取消信号，签名里不摆 `rows()`。 */
 export interface NoReadJsonRouteSpec<S extends RouteSlice = RouteSlice> extends BaseRouteSpec<S> {
   readonly read: 'none'
   readonly response: 'json'
   /** 声明成函数属性而不是方法：方法签名是双变的，显式标注更宽的 deps 能绕过切片闸；属性按逆变校验。 */
-  readonly run: (deps: SliceDeps[S], body: JsonBody) => Promise<unknown>
+  readonly run: (deps: SliceDeps[S], body: JsonBody, context: RouteContext) => Promise<unknown>
 }
 
 /** `read: 'list' | 'raw'` 的 JSON 段：处理函数拿请求体与读面；`query` 不在这里（段名表里只有二进制段需要查询串）。 */
@@ -121,7 +123,7 @@ interface NoneJsonDecision<S extends RouteSlice> {
   readonly read: 'none'
   readonly response?: 'json'
   readonly fetchGate?: 'same-origin'
-  readonly run: (deps: SliceDeps[S], body: JsonBody) => Promise<unknown>
+  readonly run: (deps: SliceDeps[S], body: JsonBody, context: RouteContext) => Promise<unknown>
 }
 
 /** 读行：`run` 恰好三参——少接一个就是「带读面声明却拿不到读面」的死接线，多一个或少一个都判成 `never`。 */
@@ -184,7 +186,7 @@ export function defineRoute(
 ): RouteEntry<RouteKey> {
   const seg = ROUTES[name]
   // 字段闸跟着段名表走，不跟着调用方走：加一段忘在 run 里解析是不可能的——边界已经解析过。
-  // 无 JSON 字段的三格（`none` / `query` / 由 Standard Schema 自校验的 `config`）不设。
+  // 无 JSON 字段的 none / query 不设字段闸。
   const schema = BODY_SCHEMAS[seg.body]
   const parse = schema === null ? undefined : (body: JsonBody): JsonBody => parseBody(body, schema)
   return {
@@ -359,7 +361,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     read: 'raw',
     response: 'json',
     run: async (deps, body, read) =>
-      await loadReleasePreview(deps, await read.rows(), fieldsOf(body, BODY_SCHEMAS.releasePreview).ids),
+      await loadReleasePreview(deps, await read.rows(), fieldsOf(body, BODY_SCHEMAS.releasePreview).ids, read.signal),
   }),
   empty: defineRoute('empty', {
     slice: 'removal',
@@ -388,7 +390,8 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'none',
     response: 'json',
-    run: async (deps, body) => runArchiveSearch(deps, searchBodyOf(fieldsOf(body, BODY_SCHEMAS.search))),
+    run: async (deps, body, ctx) =>
+      runArchiveSearch(deps, searchBodyOf(fieldsOf(body, BODY_SCHEMAS.search)), ctx.signal),
   }),
   searchPreview: defineRoute('searchPreview', {
     slice: 'core',
@@ -397,7 +400,12 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     read: 'raw',
     response: 'json',
     run: async (deps, body, read) =>
-      runSearchPreview(deps, searchPreviewBodyOf(fieldsOf(body, BODY_SCHEMAS.searchPreview)), await read.rows()),
+      runSearchPreview(
+        deps,
+        searchPreviewBodyOf(fieldsOf(body, BODY_SCHEMAS.searchPreview)),
+        await read.rows(),
+        read.signal,
+      ),
   }),
   archiveSearchPreview: defineRoute('archiveSearchPreview', {
     slice: 'core',
@@ -405,7 +413,8 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'none',
     response: 'json',
-    run: async (deps, body) => runArchivePreview(deps, searchPreviewBodyOf(fieldsOf(body, BODY_SCHEMAS.searchPreview))),
+    run: async (deps, body, ctx) =>
+      runArchivePreview(deps, searchPreviewBodyOf(fieldsOf(body, BODY_SCHEMAS.searchPreview)), ctx.signal),
   }),
   progress: defineRoute('progress', {
     slice: 'core',

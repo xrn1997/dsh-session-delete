@@ -248,11 +248,13 @@ export async function recheckImageRemovalExclusivity(
     // 计划期的 `skipped` 不丢：两条原因说的不是同一件事（候选日志读不出 / 复核读不出），上屏时二选一等于替用户藏掉一条（ADR-0041 决定 4）。
     const skipped =
       plan.skipped === undefined ? scanned.reason : `${plan.skipped}${ATTACHMENT_SKIPPED_SEPARATOR}${scanned.reason}`
-    // 结构化原因只在计划期已给时续上（计划期没给就说明那一串不是本仓拼的，别硬凑成对不上的两格）。
+    const recheckReason = { raw: scanned.reason, text: failureText('cleanup-recheck') }
     const skipReasons =
-      plan.skipReasons === undefined
-        ? undefined
-        : [...plan.skipReasons, { raw: scanned.reason, text: failureText('cleanup-recheck') }]
+      plan.skipReasons !== undefined
+        ? [...plan.skipReasons, recheckReason]
+        : plan.skipped === undefined
+          ? [recheckReason]
+          : undefined
     return {
       plan: { entries: [], bytes: 0, skipped, ...(skipReasons === undefined ? {} : { skipReasons }) },
       recheckSkipped: scanned.reason,

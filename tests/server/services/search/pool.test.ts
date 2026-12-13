@@ -5,9 +5,14 @@
 import { describe, expect, it } from 'vitest'
 import { createSearchWorkerPool, type WorkerLike } from '../../../../src/server/services/search/pool.js'
 import { CANCEL_REQUESTED } from '../../../../src/server/services/search/scan.js'
-import type { SearchScanOutcome, SearchScanTask } from '../../../../src/server/adapters/ports/search-port.js'
+import {
+  WorkerTaskFailureError,
+  type SearchScanOutcome,
+  type SearchScanTask,
+} from '../../../../src/server/adapters/ports/search-port.js'
 
 const TASK: SearchScanTask = {
+  mode: 'scan',
   raw: Buffer.from('log'),
   rowId: 'r1',
   groupId: 'r1',
@@ -16,7 +21,7 @@ const TASK: SearchScanTask = {
   limit: 20,
 }
 
-const OUTCOME: SearchScanOutcome = { ok: true, lastHitIndex: 2, hits: [] }
+const OUTCOME: SearchScanOutcome = { kind: 'hits', lastHitIndex: 2, hits: [], hasMore: false }
 
 type Handler = (value: never) => void
 
@@ -124,10 +129,10 @@ describe('createSearchWorkerPool', () => {
     b?.ready()
     await until(() => b?.messages.length === 1)
     // 旧线程迟到的结果：`onMessage` 必须按发言人丢掉，不能落到新任务上。
-    a?.reply({ ...OUTCOME, lastHitIndex: 99 })
+    a?.reply({ kind: 'hits', lastHitIndex: 99, hits: [], hasMore: false })
     await new Promise((resolve) => setTimeout(resolve, 5))
-    b?.reply({ ...OUTCOME, lastHitIndex: 7 })
-    await expect(second).resolves.toEqual({ ...OUTCOME, lastHitIndex: 7 })
+    b?.reply({ kind: 'hits', lastHitIndex: 7, hits: [], hasMore: false })
+    await expect(second).resolves.toEqual({ kind: 'hits', lastHitIndex: 7, hits: [], hasMore: false })
     pool.dispose()
   })
 
@@ -144,8 +149,8 @@ describe('createSearchWorkerPool', () => {
 
     const second = pool.scan(TASK)
     await until(() => worker?.messages.length === 2)
-    worker?.reply({ ...OUTCOME, lastHitIndex: 5 })
-    await expect(second).resolves.toEqual({ ...OUTCOME, lastHitIndex: 5 })
+    worker?.reply({ kind: 'hits', lastHitIndex: 5, hits: [], hasMore: false })
+    await expect(second).resolves.toEqual({ kind: 'hits', lastHitIndex: 5, hits: [], hasMore: false })
     expect(FakeWorker.instances).toHaveLength(1)
     pool.dispose()
   })
@@ -185,8 +190,8 @@ describe('createSearchWorkerPool', () => {
     worker?.ready()
     await until(() => worker?.messages.length === 1)
     controller.abort()
-    worker?.reply({ ...OUTCOME, cancelled: true })
-    await expect(pending).resolves.toMatchObject({ cancelled: true })
+    worker?.reply({ kind: 'cancelled' })
+    await expect(pending).resolves.toEqual({ kind: 'cancelled' })
     expect(worker?.terminated).toBe(0)
     pool.dispose()
   })
@@ -200,18 +205,17 @@ describe('createSearchWorkerPool', () => {
     worker?.ready()
     await until(() => worker?.messages.length === 1)
     controller.abort()
-    await expect(second).resolves.toMatchObject({ cancelled: true })
+    await expect(second).resolves.toEqual({ kind: 'cancelled' })
     expect(worker?.messages).toHaveLength(1)
     worker?.reply(OUTCOME)
     await expect(first).resolves.toEqual(OUTCOME)
     pool.dispose()
   })
 
-  it('worker 抛错：当前任务 reject（调用方回落同步），下一单换新线程；连续两次后熔断', async () => {
+  it('已就绪 worker 跑毒任务抛错：以 WorkerTaskFailureError 隔离当前任务并换新线程，不因毒任务永久熔断池', async () => {
     const pool = poolOf()
-    const controller = new AbortController()
-    const failed = pool.scan(TASK, controller.signal)
-    const failedAssertion = expect(failed).rejects.toThrow('boom')
+    const failed = pool.scan(TASK)
+    const failedAssertion = expect(failed).rejects.toBeInstanceOf(WorkerTaskFailureError)
     const worker = FakeWorker.instances[0]
     worker?.ready()
     await until(() => worker?.messages.length === 1)
@@ -226,9 +230,57 @@ describe('createSearchWorkerPool', () => {
     second?.emit('error', new Error('boom again'))
     await againAssertion
 
-    // 连续两次起不来：熔断，第三次不再白试线程。
+    // 毒任务换新线程后第三次仍可正常复用（不永久熔断）。
+    const third = pool.scan(TASK)
+    const thirdWorker = FakeWorker.instances[2]
+    thirdWorker?.ready()
+    await until(() => thirdWorker?.messages.length === 1)
+    thirdWorker?.reply(OUTCOME)
+    await expect(third).resolves.toEqual(OUTCOME)
+    pool.dispose()
+  })
+
+  it('就绪前连续两次启动崩溃才熔断池', async () => {
+    const pool = poolOf()
+    const p1 = pool.scan(TASK)
+    const a1 = expect(p1).rejects.toThrow('boot1')
+    FakeWorker.instances[0]?.emit('error', new Error('boot1'))
+    await a1
+
+    const p2 = pool.scan(TASK)
+    const a2 = expect(p2).rejects.toThrow('boot2')
+    FakeWorker.instances[1]?.emit('error', new Error('boot2'))
+    await a2
+
     await expect(pool.scan(TASK)).rejects.toThrow(/不可用/)
     expect(FakeWorker.instances).toHaveLength(2)
+    pool.dispose()
+  })
+
+  it('DataCloneError 只失败当次任务，不杀死健康 worker', async () => {
+    const pool = poolOf()
+    const cloneErr = Object.assign(new Error('could not be cloned'), { name: 'DataCloneError' })
+    const p1 = pool.scan(TASK)
+    const w = FakeWorker.instances[0]
+    if (w !== undefined) {
+      let first = true
+      const orig = w.postMessage.bind(w)
+      w.postMessage = (v: unknown) => {
+        if (first) {
+          first = false
+          throw cloneErr
+        }
+        orig(v)
+      }
+      w.ready()
+    }
+    await expect(p1).rejects.toBeInstanceOf(WorkerTaskFailureError)
+    expect(w?.terminated).toBe(0)
+
+    const p2 = pool.scan(TASK)
+    await until(() => (w?.messages.length ?? 0) === 1)
+    w?.reply(OUTCOME)
+    await expect(p2).resolves.toEqual(OUTCOME)
     pool.dispose()
   })
 

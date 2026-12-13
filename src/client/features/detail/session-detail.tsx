@@ -6,7 +6,8 @@
  *
  * 两档同守：动作留在清单行；正文是块（用户/助手常显，其余默认折叠；注入也铺进正文——对宿主 Chat 的有意偏离，删之前看全）；助手/思考走 Markdown，提问保持原话。
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { assertNever } from '../../../shared/assert-never.js'
 import { localeProbe, stepsText, type Translate } from '../../lib/copy.js'
 import {
   BACK,
@@ -278,35 +279,50 @@ export function SessionDetail<S, D extends SessionDetailWire>({
         )}
       </div>
 
-      {state.kind === 'loading' ? <LoadingBody t={t} /> : null}
-
-      {state.kind === 'failed' ? (
-        <div role="status" style={STATUS_BLOCK}>
-          <span style={{ display: 'inline-flex', flex: 'none', paddingTop: 2, ...QUIET_DANGER }} aria-hidden="true">
-            <IconWarningOutlineRegular size={16} />
-          </span>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, flex: '1 1 auto', minWidth: 0 }}>
-            <div style={{ fontSize: 13, lineHeight: '19px' }}>{t('detail.readFailed')}</div>
-            <div
-              style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)', wordBreak: 'break-word' }}
-            >
-              {state.message}
-            </div>
-          </div>
-          <Button variant="outline" size="sm" style={{ flex: 'none' }} disabled={busy} onClick={onRetry}>
-            {t('common.retry')}
-          </Button>
-        </div>
-      ) : null}
-
-      {detail === undefined ? null : holding ? (
-        // 保持期：正文按上一条画，但整块 inert + aria-busy，不能把 A 的分页读到 B 上。
-        <div data-dsh-session-delete="session-detail-hold-body" aria-busy="true" {...inertProps(true)}>
-          {body}
-        </div>
-      ) : (
-        body
-      )}
+      {(() => {
+        switch (state.kind) {
+          case 'loading':
+            return <LoadingBody t={t} />
+          case 'failed':
+            return (
+              <div role="status" style={STATUS_BLOCK}>
+                <span
+                  style={{ display: 'inline-flex', flex: 'none', paddingTop: 2, ...QUIET_DANGER }}
+                  aria-hidden="true"
+                >
+                  <IconWarningOutlineRegular size={16} />
+                </span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3, flex: '1 1 auto', minWidth: 0 }}>
+                  <div style={{ fontSize: 13, lineHeight: '19px' }}>{t('detail.readFailed')}</div>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      lineHeight: '17px',
+                      color: 'var(--sd-label-tertiary)',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    {state.message}
+                  </div>
+                </div>
+                <Button variant="outline" size="sm" style={{ flex: 'none' }} disabled={busy} onClick={onRetry}>
+                  {t('common.retry')}
+                </Button>
+              </div>
+            )
+          case 'holding':
+            // 保持期：正文按上一条画，但整块 inert + aria-busy，不能把 A 的分页读到 B 上。
+            return (
+              <div data-dsh-session-delete="session-detail-hold-body" aria-busy="true" {...inertProps(true)}>
+                {body}
+              </div>
+            )
+          case 'ready':
+            return body
+          default:
+            return assertNever(state, 'DetailState')
+        }
+      })()}
     </div>
   )
 }
@@ -386,7 +402,7 @@ interface ReadyBodyProps<S, D extends SessionDetailWire> {
 
 /** 有内容：会话信息 + 计量行 + 子会话段 + 工作步骤。两本账分开读：会话信息的计数是整条日志的，正文是分页取回的块
  *  （更早页由读者点「加载更早」，跳转走提问轨，ADR-0057）；档位与折叠状态只活在这里，切条目靠 `key={subjectId}` 重挂载。 */
-function ReadyBody<S, D extends SessionDetailWire>({
+function ReadyBodyInner<S, D extends SessionDetailWire>({
   frame,
   head,
   infoRows,
@@ -405,25 +421,25 @@ function ReadyBody<S, D extends SessionDetailWire>({
   // memo 的语言探针：渲染时算好交给 MarkdownBody，切语言这一拍它跟着变（借哪句住 copy.ts 的 localeProbe）。
   const probe = localeProbe(t)
   const span = spanText(detail.createdAt, detail.lastActivity, t) ?? '—'
-  const disclosureBlocks = detail.blocks.filter(isDisclosureBlock)
-  const items = threadItems(detail.blocks)
+  const disclosureBlocks = useMemo(() => detail.blocks.filter(isDisclosureBlock), [detail.blocks])
+  const items = useMemo(() => threadItems(detail.blocks), [detail.blocks])
 
-  const toggle = (id: string): void => {
+  const toggle = useCallback((id: string): void => {
     setOpen((current) => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       return next
     })
-  }
-  const toggleGroup = (id: string): void => {
+  }, [])
+  const toggleGroup = useCallback((id: string): void => {
     setOpenGroups((current) => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       return next
     })
-  }
+  }, [])
 
   /** 换档：切进完全展开才铺开当前全部过程块（按住的档位不重开读者刚收起的），离开时收回；
    *  切进简洁档且当前页全是过程块时先自动前翻，不留白。 */
@@ -551,3 +567,5 @@ function ReadyBody<S, D extends SessionDetailWire>({
     </>
   )
 }
+
+const ReadyBody = memo(ReadyBodyInner) as typeof ReadyBodyInner

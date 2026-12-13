@@ -5,7 +5,7 @@
  */
 import zlib from 'node:zlib'
 import type { FsPort } from '../../adapters/ports/fs-port.js'
-import { frameRanges } from './zstd-frames.js'
+import { iterFrameRanges } from './zstd-frames.js'
 
 /** 一行 JSONL 的最小面：`type` / `time` 之外都留在 `data`（或记录根）上，由调用方按 `type` 自己判。 */
 export interface SessionRecord {
@@ -33,6 +33,8 @@ export interface SessionLogStats {
 }
 
 const NEWLINE = 0x0a
+const BACKSLASH_U = Buffer.from('\\u', 'utf8')
+const BACKSLASH_SLASH = Buffer.from('\\/', 'utf8')
 
 /**
  * 单条会话日志**整本读取**的显式上限（256 MiB）：`readFile` 没有宿主上限，坏文件 / 巨型工具输出能撑到任意大，
@@ -137,6 +139,17 @@ export interface WalkSessionLogOptions {
   readonly tolerateTruncatedTail?: boolean
   /** 取消位：帧边界与每喂一行各问一次；为 `true` 时按停机处理，后面的帧不再解。 */
   readonly shouldStop?: () => boolean
+  /** 累计解压明文字节上限（防 zstd RLE 炸弹 OOM）；默认 {@link MAX_SESSION_LOG_BYTES}。 */
+  readonly maxDecompressedBytes?: number
+  /** 字节级行预过滤（供只消费特定记录类型的热路径跳过 85% 无关 `JSON.parse` 与 UTF-8 解码）：
+   *  仅当整行字节既不含 `lineContains` 也不含 `\\u` 转义时跳过；会漏计 `records`/`unparsedLines`，故对账/详情不启用。 */
+  readonly lineContains?: Buffer
+}
+
+function lineMatchesFilter(buf: Buffer, start: number, end: number, needle: Buffer): boolean {
+  if (end <= start) return false
+  const slice = start === 0 && end === buf.length ? buf : buf.subarray(start, end)
+  return slice.includes(needle) || slice.includes(BACKSLASH_U) || slice.includes(BACKSLASH_SLASH)
 }
 
 /**
@@ -154,33 +167,83 @@ export function walkSessionLog(
 ): SessionLogStats {
   const { stats, feed, isStopped } = createRecordFeeder(onRecord)
   const halted = (): boolean => isStopped() || options.shouldStop?.() === true
+  const maxDecompressed = options.maxDecompressedBytes ?? MAX_SESSION_LOG_BYTES
+  const lineContains = options.lineContains
+  let decompressedTotal = 0
 
-  /** 上一帧没闭合的那一行。**存字节不存字符**：切在多字节字符中间的帧要拼回完整才解得对。 */
-  let carry: Buffer = Buffer.alloc(0)
-  for (const { start, end } of frameRanges(raw, options)) {
+  /** 上几帧没闭合的那一行片段。只保留小余量副本（不拿 `subarray` 钉住整块多 MB 解压帧），避免 O(K^2) 拼接与 GC 滞留。 */
+  let carryChunks: Buffer[] = []
+  let carryLength = 0
+  for (const { start, end } of iterFrameRanges(raw, options)) {
     if (halted()) break
     stats.frames += 1
+    const remainingBudget = maxDecompressed - decompressedTotal
+    if (remainingBudget <= 0) {
+      throw new Error(`回收站日志第 ${stats.frames} 帧解压超过上限（${maxDecompressed} 字节）`)
+    }
     let plain: Buffer
     try {
-      plain = zlib.zstdDecompressSync(raw.subarray(start, end))
+      plain = zlib.zstdDecompressSync(raw.subarray(start, end), { maxOutputLength: remainingBudget })
     } catch (error) {
       throw new Error(`回收站日志第 ${stats.frames} 帧解压失败：${String(error)}`, { cause: error })
     }
-    const merged = carry.length === 0 ? plain : Buffer.concat([carry, plain])
-    const cut = merged.lastIndexOf(NEWLINE)
-    if (cut === -1) {
-      carry = merged
+    decompressedTotal += plain.length
+    if (decompressedTotal > maxDecompressed) {
+      throw new Error(`回收站日志第 ${stats.frames} 帧解压超过上限（${maxDecompressed} 字节）`)
+    }
+    const firstNewline = plain.indexOf(NEWLINE)
+    if (firstNewline === -1) {
+      if (plain.length > 0) {
+        // 整帧无换行：记成小块数组，等真正见到换行时一次 Buffer.concat，避免 O(K^2)。
+        carryChunks.push(plain)
+        carryLength += plain.length
+      }
       continue
     }
-    carry = merged.subarray(cut + 1)
-    for (const line of merged.subarray(0, cut).toString('utf8').split('\n')) {
-      feed(line)
-      if (halted()) break
+
+    const lastNewline = plain.lastIndexOf(NEWLINE)
+    // 第一行可能跨帧续接 carryChunks
+    if (carryLength > 0) {
+      carryChunks.push(plain.subarray(0, firstNewline))
+      const bridged = Buffer.concat(carryChunks, carryLength + firstNewline)
+      carryChunks = []
+      carryLength = 0
+      if (lineContains === undefined || lineMatchesFilter(bridged, 0, bridged.length, lineContains)) {
+        feed(bridged.toString('utf8'))
+      }
+    } else if (firstNewline > 0) {
+      if (lineContains === undefined || lineMatchesFilter(plain, 0, firstNewline, lineContains)) {
+        feed(plain.toString('utf8', 0, firstNewline))
+      }
+    }
+
+    let pos = firstNewline + 1
+    while (pos <= lastNewline && !halted()) {
+      const nextNewline = plain.indexOf(NEWLINE, pos)
+      const lineEnd = nextNewline === -1 ? lastNewline : nextNewline
+      if (lineEnd > pos) {
+        if (lineContains === undefined || lineMatchesFilter(plain, pos, lineEnd, lineContains)) {
+          feed(plain.toString('utf8', pos, lineEnd))
+        }
+      }
+      pos = lineEnd + 1
+    }
+
+    if (lastNewline + 1 < plain.length) {
+      const tail = Buffer.from(plain.subarray(lastNewline + 1))
+      carryChunks = [tail]
+      carryLength = tail.length
     }
   }
 
-  stats.truncatedTailBytes = carry.length
-  if (carry.length > 0 && !halted()) feed(carry.toString('utf8'))
+  stats.truncatedTailBytes = carryLength
+  if (carryLength > 0 && !halted()) {
+    const [only] = carryChunks
+    const tail = carryChunks.length === 1 && only !== undefined ? only : Buffer.concat(carryChunks, carryLength)
+    if (lineContains === undefined || lineMatchesFilter(tail, 0, tail.length, lineContains)) {
+      feed(tail.toString('utf8'))
+    }
+  }
   return stats
 }
 

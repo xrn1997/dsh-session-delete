@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiPath, apiPathOf, mountPathOf } from '../../../src/client/api/api-base.js'
-import { attachmentUrl } from '../../../src/client/ui/attachment-view.js'
+import { attachmentUrl } from '../../../src/client/api/attachment.js'
 import { createHttpRemote } from '../../../src/client/api/remote.js'
 import type { TrashDetailAttachmentWire } from '../../../src/shared/wire.js'
 

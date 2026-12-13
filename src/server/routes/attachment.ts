@@ -193,6 +193,10 @@ function parseAttachmentRequest(query: URLSearchParams): AttachmentRequest {
   }
 }
 
+function toBufferView(bytes: Uint8Array): Buffer {
+  return Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+}
+
 async function readImageViaAttachments(
   deps: AttachmentReadPorts,
   ref: ImageAttachmentRefLike,
@@ -207,7 +211,7 @@ async function readImageViaAttachments(
     if (error instanceof AttachmentsUnavailableError) return undefined
     attachmentsIoError(ref.attachmentId, error)
   }
-  const body = Buffer.from(stored.data)
+  const body = toBufferView(stored.data)
   assertWithinLimit(ref.attachmentId, body.length, maxBytes)
   return { body, contentType: stored.ref.mediaType, disposition: 'inline' }
 }
@@ -219,25 +223,26 @@ async function readFileViaAttachments(
   maxBytes: number,
 ): Promise<BinaryResponse | undefined> {
   assertWithinLimit(ref.attachmentId, ref.bytes, maxBytes)
-  const chunks: Buffer[] = []
+  const chunks: Uint8Array[] = []
   let total = 0
   let tooLarge = false
   try {
     for await (const chunk of deps.attachments.readFileStream(ref)) {
-      const buffer = Buffer.from(chunk)
-      total += buffer.length
+      total += chunk.byteLength
       if (total > maxBytes) {
         tooLarge = true
         break
       }
-      chunks.push(buffer)
+      chunks.push(chunk)
     }
   } catch (error) {
     if (error instanceof AttachmentsUnavailableError) return undefined
     attachmentsIoError(ref.attachmentId, error)
   }
   if (tooLarge) streamOverflow(ref.attachmentId, maxBytes)
-  return downloadResponse(Buffer.concat(chunks), safeFilename(ref.name, shortId(ref.attachmentId)))
+  const [single] = chunks
+  const body = chunks.length === 1 && single !== undefined ? toBufferView(single) : Buffer.concat(chunks, total)
+  return downloadResponse(body, safeFilename(ref.name, shortId(ref.attachmentId)))
 }
 
 /** 服务优先的唯一入口；`undefined` = 服务缺席 / 元数据不够 / 服务中途消失，调用方退回直接 fs。 */
@@ -275,8 +280,19 @@ async function readViaFs(
   }
   assertWithinLimit(request.id, size, maxBytes)
 
-  const bytes = await deps.fs.readFile(path)
-  // stat 与 read 之间文件可能长大：同一道上限，读后按实际字节再判一次。
+  let bytes: Buffer
+  try {
+    // 有界头读：最多多读 1 字节用于超限判别，避免 TOCTOU 竞态文件长大引发 OOM，且读失败同收 attachment-unreadable。
+    bytes = await deps.fs.readFileHead(path, maxBytes + 1)
+  } catch (error) {
+    throw verbErrorText(
+      'io',
+      failureText('attachment-unreadable', { id: request.id }),
+      `读取附件失败：${request.id}（${String(error)}）`,
+      error,
+    )
+  }
+  // stat 与 readFileHead 之间文件可能长大：同一道上限，读后按实际字节再判一次。
   assertWithinLimit(request.id, bytes.length, maxBytes)
 
   if (request.kind === 'file') {

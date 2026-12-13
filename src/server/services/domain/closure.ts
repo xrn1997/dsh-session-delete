@@ -59,7 +59,10 @@ export function firstByBare<N extends ClosureNode>(members: readonly N[]): N[] {
  *  组序与成员序按语料原序；「已知父为什么排除」住 `verbs/orphan-subagents.ts`。 */
 export function orphanRootsOf<
   N extends ClosureNode & { readonly parentSessionId?: string; readonly subagent: boolean },
->(corpus: readonly N[], known: Iterable<string>): { root: N; parentSessionId: string; members: N[] }[] {
+>(
+  corpus: readonly N[],
+  known: Iterable<string>,
+): { root: N; parentSessionId: string; members: readonly [N, ...N[]] }[] {
   const knownBares = new Set<string>()
   for (const id of known) knownBares.add(bareSessionId(id))
 
@@ -75,7 +78,7 @@ export function orphanRootsOf<
   }
 
   const claimed = new Set<string>()
-  const groups: { root: N; parentSessionId: string; members: N[] }[] = []
+  const groups: { root: N; parentSessionId: string; members: readonly [N, ...N[]] }[] = []
   for (const session of corpus) {
     const parent = session.parentSessionId
     if (!session.subagent || parent === undefined) continue
@@ -83,7 +86,7 @@ export function orphanRootsOf<
     const rootBare = bareSessionId(session.sessionId)
     if (claimed.has(rootBare)) continue
     claimed.add(rootBare)
-    const members: N[] = [session]
+    const members: [N, ...N[]] = [session]
     for (const descendant of closureOf(children, rootBare)) {
       const bare = bareSessionId(descendant.sessionId)
       if (claimed.has(bare)) continue

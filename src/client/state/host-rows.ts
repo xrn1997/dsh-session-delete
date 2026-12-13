@@ -5,7 +5,7 @@
  */
 import { useEffect, useSyncExternalStore } from 'react'
 import type { PickItem } from './batch-selection-store.js'
-import { getDefaultClientScene, useClientScene } from '../scene.js'
+import { getDefaultClientScene, useClientScene } from './scene-context.js'
 import { createLazyStore } from './value-store.js'
 
 export interface HostRowInfo {

@@ -5,6 +5,7 @@
  * 丢详情账本；back() 先收孩子视图、再收下钻，不碰焦点；失败原文不翻译。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { assertNever } from '../../../shared/assert-never.js'
 import { purgeFromPanel, restoreFromPanel, type BusyGate, type WriteOutcome } from '../write/index.js'
 import { type SessionDeleteRemote, type TrashDetailLike, type TrashEntryLike } from '../../api/remote.js'
 import type { TrashEntryWire } from '../../../shared/wire.js'
@@ -306,15 +307,25 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
   const confirmPurge = useCallback(async (): Promise<void> => {
     const target = pending
     if (target === null) return
-    if (target.kind === 'entry') return confirmApply('purge', [target.entry.id])
-    if (target.kind === 'entries') return confirmApply('purge', target.ids)
-    if (target.kind === 'restore') return confirmApply('restore', target.ids)
-    // 开框后清单可能已换版：发起清空这一拍重新冻结当前行身份，别拿开框时的旧名单认领服务端进度。
-    setPending({ kind: 'all', ids: (entries ?? []).map((entry) => entry.id) })
-    const run = await emptyTrash()
-    // blocked = 闸挡回（连点第二下）：框不收，界面后果全归在飞那一趟；控制器只负责收框。
-    if (run.kind === 'blocked') return
-    setPending(null)
+    switch (target.kind) {
+      case 'entry':
+        return confirmApply('purge', [target.entry.id])
+      case 'entries':
+        return confirmApply('purge', target.ids)
+      case 'restore':
+        return confirmApply('restore', target.ids)
+      case 'all': {
+        // 开框后清单可能已换版：发起清空这一拍重新冻结当前行身份，别拿开框时的旧名单认领服务端进度。
+        setPending({ kind: 'all', ids: (entries ?? []).map((entry) => entry.id) })
+        const run = await emptyTrash()
+        // blocked = 闸挡回（连点第二下）：框不收，界面后果全归在飞那一趟；控制器只负责收框。
+        if (run.kind === 'blocked') return
+        setPending(null)
+        return
+      }
+      default:
+        return assertNever(target, 'PendingAction')
+    }
   }, [confirmApply, emptyTrash, entries, pending])
 
   return {

@@ -107,10 +107,10 @@ export function createHostPort(ctx: unknown): HostPort {
       return registry.archivedSessionIds.includes(sessionId)
     },
 
-    /** registry 全局归档集**原样**（归档清单的交集原料；与 {@link HostIdentityPort.isArchived} 同一格事实）。 */
+    /** registry 全局归档集去重保序副本（防止重复 id 让分页 `findIndex` 死循环）。 */
     // eslint-disable-next-line @typescript-eslint/require-await -- 归档集是同步数组读，Promise 只来自在场其余成员的统一形状。
     async archivedSessionIds() {
-      return registry.archivedSessionIds
+      return [...new Set(registry.archivedSessionIds)]
     },
 
     /** 全部工作区当前认领的会话 id 集合（与 `workspaceOf` 同源：`registry.list()` 的 `sessionIds`）。 */
@@ -134,11 +134,11 @@ export function createHostPort(ctx: unknown): HostPort {
     async evictLive(sessionId) {
       try {
         const probe = liveSessionsProbe(host)
-        const store = probe.store
-        if (store === undefined) {
-          warnPresence(`cannot read the live session store: ${probe.reason ?? 'unknown reason'}`)
+        if (!probe.ok) {
+          warnPresence(`cannot read the live session store: ${probe.reason}`)
           return 'unknown'
         }
+        const store = probe.store
         const session = store.get(sessionId)
         if (session === undefined || session === null) {
           // session 已不在 store，但捕获到 handle（前一次半摘/宿主自己摘过）⇒ 仍把 agent 关掉。
@@ -189,14 +189,14 @@ export function createHostPort(ctx: unknown): HostPort {
      */
     async announceRestored(sessionIds) {
       if (sessionIds.length === 0) return
-      const summaries = []
+      const summaryById = new Map<string, unknown>()
       for (const item of await controllerItems(host)) {
         const row = item as { readonly sessionId?: unknown } | null
         const sessionId = row?.sessionId
-        if (typeof sessionId === 'string') summaries.push({ sessionId, summary: row })
+        if (typeof sessionId === 'string') summaryById.set(sessionId, row)
       }
       for (const id of sessionIds) {
-        const summary = summaries.find((item) => item.sessionId === id)?.summary
+        const summary = summaryById.get(id)
         if (summary === undefined) continue
         try {
           // 过一遍 JSON：转发器对转发事件做 lossless-JSON 断言（`assertJsonArgs`），`undefined` 字段在 stringify 时自然消失，正是客户端要的形状。
@@ -444,9 +444,16 @@ export function createHostPort(ctx: unknown): HostPort {
       }
     },
 
-    /** 补暖能力：只判宿主有没有冷日志回写面（`coldSnapshot`），不碰盘、不开日志。 */
+    /** 补暖能力：同时检验冷日志回写面（`coldSnapshot`）与持久化开句柄能力（`sessionPersistence.open`）。 */
     warmAvailable() {
-      return Promise.resolve(projectionReadOf(host)?.cold !== undefined)
+      const persistence = host.get('sessionPersistence') as SessionPersistenceLike | null | undefined
+      const read = projectionReadOf(host)
+      return Promise.resolve(
+        read?.cold !== undefined &&
+          persistence !== undefined &&
+          persistence !== null &&
+          typeof persistence.open === 'function',
+      )
     },
 
     /** 单条补暖：打开读句柄 → 一次读完整事件流 → 宿主 `coldSnapshot` 折并写回（fail-soft、fire-and-forget）。

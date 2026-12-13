@@ -483,7 +483,7 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
       label: t('maintenance.filter.title'),
       count: state.filter.report?.totalSessions ?? null,
       hasError: state.filter.scanFailure !== null || state.filter.resultFailure !== null,
-      pane: <FilterMovePane filter={state.filter} t={t} />,
+      pane: <FilterMovePane filter={state.filter} deps={deps} t={t} />,
     },
     {
       id: 'orphans',

@@ -13,9 +13,8 @@ const WORKER = fileURLToPath(new URL('../lib/search-worker.js', import.meta.url)
 const TIMEOUT_MS = 10_000
 
 interface Outcome {
-  readonly ok: boolean
-  readonly cancelled?: boolean
-  readonly hits: readonly { readonly snippet: string }[]
+  readonly kind: string
+  readonly hits?: readonly { readonly snippet: string }[]
   readonly preview?: { readonly hitCount: number; readonly messages: readonly { readonly isHit: boolean }[] }
 }
 
@@ -70,6 +69,7 @@ async function main(): Promise<void> {
         kind: 'scan',
         cancel,
         task: {
+          mode: 'scan',
           raw: logOf(),
           rowId: 'smoke',
           groupId: 'smoke',
@@ -86,29 +86,31 @@ async function main(): Promise<void> {
     }
 
     const hit = await scan(false)
-    if (!hit.ok) fail(`扫描结论不是 ok：${JSON.stringify(hit)}`)
-    if (hit.hits.length !== 1) fail(`命中数应为 1，实际 ${hit.hits.length}`)
-    if (!hit.hits[0]?.snippet.includes('needle')) fail(`摘录里没有命中词：${hit.hits[0]?.snippet ?? '(空)'}`)
+    if (hit.kind !== 'hits') fail(`扫描结论不是 hits：${JSON.stringify(hit)}`)
+    const hits = hit.hits ?? []
+    if (hits.length !== 1) fail(`命中数应为 1，实际 ${hits.length}`)
+    if (!hits[0]?.snippet.includes('needle')) fail(`摘录里没有命中词：${hits[0]?.snippet ?? '(空)'}`)
 
     const cancelled = await scan(true)
-    if (cancelled.cancelled !== true) fail(`取消位置 1 后没有回 cancelled：${JSON.stringify(cancelled)}`)
+    if (cancelled.kind !== 'cancelled') fail(`取消位置 1 后没有回 cancelled：${JSON.stringify(cancelled)}`)
 
     // 预览任务走同一个池与同一条消息：解码 + 抽取 + 窗口构造都在线程里。
     worker.postMessage({
       kind: 'scan',
       cancel: new Int32Array(new SharedArrayBuffer(4)),
       task: {
+        mode: 'preview',
         raw: logOf(),
         rowId: 'smoke',
         groupId: 'smoke',
         query: 'needle',
-        afterMessageIndex: -1,
-        limit: 0,
         previewIndex: 0,
       },
     })
     const previewMessage = (await nextMessage()) as { kind?: string; outcome?: Outcome }
-    if (previewMessage.outcome?.preview === undefined) fail(`预览没有回 preview：${JSON.stringify(previewMessage)}`)
+    if (previewMessage.outcome?.kind !== 'preview' || previewMessage.outcome.preview === undefined) {
+      fail(`预览没有回 preview：${JSON.stringify(previewMessage)}`)
+    }
     if (previewMessage.outcome.preview.hitCount !== 1)
       fail(`预览命中数应为 1，实际 ${previewMessage.outcome.preview.hitCount}`)
     if (previewMessage.outcome.preview.messages.filter((message) => message.isHit).length !== 1) {
@@ -120,6 +122,7 @@ async function main(): Promise<void> {
       kind: 'scan',
       cancel: new Int32Array(new SharedArrayBuffer(4)),
       task: {
+        mode: 'scan',
         events: [
           { type: 'session', time: 1, data: { id: 'smoke', cwd: '/w' } },
           {
@@ -136,7 +139,7 @@ async function main(): Promise<void> {
       },
     })
     const eventsMessage = (await nextMessage()) as { kind?: string; outcome?: Outcome }
-    if (eventsMessage.outcome === undefined || eventsMessage.outcome.hits.length !== 1) {
+    if (eventsMessage.outcome?.kind !== 'hits' || (eventsMessage.outcome.hits?.length ?? 0) !== 1) {
       fail(`事件流扫描应命中 1 条：${JSON.stringify(eventsMessage)}`)
     }
 
@@ -144,6 +147,7 @@ async function main(): Promise<void> {
       kind: 'scan',
       cancel: new Int32Array(new SharedArrayBuffer(4)),
       task: {
+        mode: 'preview',
         events: [
           { type: 'session', time: 1, data: { id: 'smoke', cwd: '/w' } },
           {
@@ -155,8 +159,6 @@ async function main(): Promise<void> {
         rowId: 'smoke',
         groupId: 'smoke',
         query: 'needle',
-        afterMessageIndex: -1,
-        limit: 0,
         previewIndex: 0,
       },
     })

@@ -95,7 +95,7 @@ describe('captureAgentHandles', () => {
     expect(writes.filter((name) => name === 'create')).toHaveLength(1)
   })
 
-  // `restoreTo` 的钉：代理读回的 `original` 只是当次新包的影子，恢复写回的必须是目标自有的原函数。
+  // 恢复写回的钉：代理读回的 `original` 只是当次新包的影子；目标自有 descriptor 按 descriptor 还原，原型方法才删属性。
   it('卸载恢复写回目标自有原函数，不把代理读回的函数留在服务上', async () => {
     const raw = {
       resume: async () => ({ agent: { id: 's1' }, dispose: async () => {} }),
@@ -369,5 +369,88 @@ describe('captureAgentHandles', () => {
     })
     expect(labels).toEqual(['session-delete.agent-handles'])
     expect(cleanups).toHaveLength(1)
+  })
+
+  it('反例 C3：基于原型 class 的 agents 服务经 Proxy 包装卸载后不留自有影子属性，暴露回原原型方法', async () => {
+    class AgentsService {
+      async resume() {
+        return { agent: { id: 's1' }, dispose: async () => {} }
+      }
+      async create() {
+        return { agent: { id: 's2' }, dispose: async () => {} }
+      }
+    }
+    const instance = new AgentsService()
+    const traced = new Proxy(instance, {
+      get(target, prop, receiver): unknown {
+        const value: unknown = Reflect.get(target, prop, receiver)
+        return typeof value === 'function'
+          ? new Proxy(value, {
+              apply: (fn, thisArg: unknown, args: unknown[]): unknown => Reflect.apply(fn, thisArg, args),
+            })
+          : value
+      },
+    })
+    const env = ctxWithEffect(traced)
+    captureAgentHandles(env.ctx)
+    expect(Object.prototype.hasOwnProperty.call(instance, 'resume')).toBe(true)
+    await env.disposeAll()
+    expect(Object.getOwnPropertyDescriptor(instance, 'resume')).toBeUndefined()
+    expect(Object.getOwnPropertyDescriptor(instance, 'create')).toBeUndefined()
+    expect(Reflect.get(instance, 'resume')).toBe(
+      Object.getOwnPropertyDescriptor(AgentsService.prototype, 'resume')?.value,
+    )
+  })
+
+  it('反例 C3：两份插件实例重叠加载时先卸者不清空活实例句柄表，末位卸载才拆 wrapper', async () => {
+    const disposed: string[] = []
+    const agents = {
+      resume: async () => ({
+        agent: { id: 's1' },
+        dispose: async () => {
+          disposed.push('s1')
+        },
+      }),
+      create: async () => ({ agent: { id: 's2' }, dispose: async () => {} }),
+    }
+    const originalResume = agents.resume
+    const env1 = ctxWithEffect(agents)
+    const env2 = ctxWithEffect(agents)
+    const store1 = captureAgentHandles(env1.ctx)
+    const store2 = captureAgentHandles(env2.ctx)
+    await agents.resume()
+
+    // 实例 1 先卸载：实例 2 的句柄表仍在，wrapper 仍在
+    await env1.disposeAll()
+    await store1.dispose('s1')
+    expect(disposed).toEqual([])
+    expect(Object.getOwnPropertyDescriptor(agents, 'resume')?.value).not.toBe(originalResume)
+    await store2.dispose('s1')
+    expect(disposed).toEqual(['s1'])
+
+    // 实例 2 再卸载：彻底还原原方法并摘除 symbol
+    await env2.disposeAll()
+    expect(Object.getOwnPropertyDescriptor(agents, 'resume')?.value).toBe(originalResume)
+    expect(Reflect.get(agents, HANDLES)).toBeUndefined()
+  })
+
+  it('反例 C3：宿主自身调用 handle.dispose() 后自动从句柄表摘除，不重复 dispose', async () => {
+    let calls = 0
+    const handle = {
+      agent: { id: 's1' },
+      dispose: async () => {
+        calls += 1
+      },
+    }
+    const agents = {
+      resume: async () => handle,
+      create: async () => handle,
+    }
+    const env = ctxWithEffect(agents)
+    const store = captureAgentHandles(env.ctx)
+    const created = await agents.resume()
+    await created.dispose()
+    await store.dispose('s1')
+    expect(calls).toBe(1)
   })
 })

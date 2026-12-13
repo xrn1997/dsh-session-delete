@@ -2,7 +2,7 @@
  *  不用宿主 schema 库：值 import 会破「跨插件一律 import type」；字段表单由「维护」档的「可调项」分项按 ADR-0043 提供。
  *  这里只做默认值、归一与 schema，不持有运行期现场；读方从自己的 deps 读。 */
 
-import { CONFIG_LIMITS, type SessionDeleteConfigWire } from '../shared/wire.js'
+import { CONFIG_LIMITS, CONFIG_VALUE, type SessionDeleteConfigWire } from '../shared/wire.js'
 
 /** 三只可调项，字段名是线上契约（`SessionDeleteConfigWire` 的别名）；接受范围住 `CONFIG_LIMITS`。
  *  表单与归一必须同一格，不然会「表单说能存、激活时报越界」。 */
@@ -14,19 +14,6 @@ export const DEFAULT_CONFIG: SessionDeleteConfig = Object.freeze({
   maxJsonRefBytes: 10 * 1024 * 1024,
 })
 
-function intField(
-  input: Record<string, unknown>,
-  key: keyof SessionDeleteConfig,
-  range: { readonly min: number; readonly max: number },
-): number {
-  const value = input[key]
-  if (value === undefined) return DEFAULT_CONFIG[key]
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < range.min || value > range.max) {
-    throw new Error(`配置项 ${key} 需为 ${range.min}..${range.max} 的整数`)
-  }
-  return value
-}
-
 /** 把 patch 里的 `config` 归一成完整配置：缺省取默认值，未知键 / 非整数 / 越界都抛。
  *  抛错让插件激活失败（响亮），而不是悄悄用半套配置跑。 */
 export function normalizeConfig(value: unknown): SessionDeleteConfig {
@@ -37,10 +24,12 @@ export function normalizeConfig(value: unknown): SessionDeleteConfig {
   for (const key of Object.keys(input)) {
     if (!known.has(key)) throw new Error(`未知配置项：${key}`)
   }
+  const parsed = CONFIG_VALUE.partial().safeParse(input)
+  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? '配置需为对象')
   return {
-    orphanPreviewLimit: intField(input, 'orphanPreviewLimit', CONFIG_LIMITS.orphanPreviewLimit),
-    maxAttachmentBytes: intField(input, 'maxAttachmentBytes', CONFIG_LIMITS.maxAttachmentBytes),
-    maxJsonRefBytes: intField(input, 'maxJsonRefBytes', CONFIG_LIMITS.maxJsonRefBytes),
+    orphanPreviewLimit: parsed.data.orphanPreviewLimit ?? DEFAULT_CONFIG.orphanPreviewLimit,
+    maxAttachmentBytes: parsed.data.maxAttachmentBytes ?? DEFAULT_CONFIG.maxAttachmentBytes,
+    maxJsonRefBytes: parsed.data.maxJsonRefBytes ?? DEFAULT_CONFIG.maxJsonRefBytes,
   }
 }
 

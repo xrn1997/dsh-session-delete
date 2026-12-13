@@ -1,12 +1,12 @@
 /**
- * 会话行菜单的**删除动作现场**（八份跨槽位现场之一）：一张「待移入回收站的请求」+ 一个递增序号。
+ * 会话行菜单的**删除动作现场**（跨槽位现场之一）：一张「待移入回收站的请求」+ 一个递增序号。
  *
  * 请求由菜单行落下（`requestDelete`），动作宿主（`write/delete-action-host.tsx`）认领并清场；
  * **现场本身不碰写链**——它只持有一个可实例化的请求槽。归 state 的依据与其余现场相同：
  * 可实例化、可复位、跨槽位共享同一实例（ADR-0067）。
  */
 import { createStore } from './value-store.js'
-import { getDefaultClientScene, useClientScene } from '../scene.js'
+import { getDefaultClientScene, useClientScene } from './scene-context.js'
 import type { PickItem } from './batch-selection-store.js'
 
 /** 现场里的一张请求：形状就是一条待移入回收站的会话，外加认领用的序号。 */

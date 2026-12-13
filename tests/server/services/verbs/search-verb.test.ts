@@ -18,7 +18,9 @@ import {
 import { encodeCursor, hashQuery } from '../../../../src/server/services/trash/search-text.js'
 import type { SearchRequest } from '../../../../src/server/routes/search.js'
 import { scanRaw } from '../../../../src/server/services/search/scan.js'
-import type { SearchScanPort } from '../../../../src/server/adapters/ports/search-port.js'
+import { WorkerTaskFailureError, type SearchScanPort } from '../../../../src/server/adapters/ports/search-port.js'
+import { searchBodyOf } from '../../../../src/server/routes/search.js'
+import { PARAMS } from '../../../../src/shared/routes.js'
 
 const rec = (o: unknown): string => JSON.stringify(o)
 const userMsg = (text: string, time = 1): string =>
@@ -81,11 +83,8 @@ function worldOf(
   return { deps, rows: seed }
 }
 
-const body = (over: Partial<SearchRequest> = {}): SearchRequest => ({
-  query: '附件',
-  cursor: undefined,
-  ...over,
-})
+const body = (over: { query?: string; cursor?: string | undefined } = {}): SearchRequest =>
+  searchBodyOf({ query: '附件', ...over })
 
 describe('runSearch · 标题命中', () => {
   it('命中清册标题，按清册原序', async () => {
@@ -300,7 +299,7 @@ describe('runSearch · worker 面', () => {
     const searchScan: SearchScanPort = {
       scan: async (task) => {
         seen.push(task.rowId)
-        if (!('raw' in task)) throw new Error('回收站扫描任务必须带 raw')
+        if (task.mode !== 'scan' || !('raw' in task)) throw new Error('回收站扫描任务必须带 raw')
         return scanRaw(task)
       },
       dispose: () => {},
@@ -325,8 +324,8 @@ describe('runSearch · worker 面', () => {
     const searchScan: SearchScanPort = {
       scan: async (task) => {
         calls += 1
-        if ('raw' in task) expect(task.previewIndex).toBe(0)
-        return { ok: true, lastHitIndex: -1, hits: [], preview }
+        if (task.mode === 'preview' && 'raw' in task) expect(task.previewIndex).toBe(0)
+        return { kind: 'preview', preview }
       },
       dispose: () => {},
     }
@@ -335,7 +334,7 @@ describe('runSearch · worker 面', () => {
     expect(got).toEqual(preview)
   })
 
-  it('worker 抛错回落同步：结果与无 worker 一致，scanned 只加一次', async () => {
+  it('池基础设施抛错回落同步：结果与无 worker 一致，scanned 只加一次', async () => {
     const { deps, rows } = worldOf([{ id: 'r1', title: '基线', log: workerLog() }])
     const expected = await runSearch(deps, body(), rows)
     const searchScan: SearchScanPort = {
@@ -347,6 +346,19 @@ describe('runSearch · worker 面', () => {
     const page = await runSearch({ ...deps, searchScan }, body(), rows)
     expect(page).toEqual(expected)
     expect(page.scanned).toBe(1)
+  })
+
+  it('反例 C2：WorkerTaskFailureError（超时/崩溃毒任务）绝不回落主线程重跑，直接标 skipped', async () => {
+    const { deps, rows } = worldOf([{ id: 'r1', title: '基线', log: workerLog() }])
+    const searchScan: SearchScanPort = {
+      scan: async () => {
+        throw new WorkerTaskFailureError('timeout', '超时毒任务')
+      },
+      dispose: () => {},
+    }
+    const page = await runSearch({ ...deps, searchScan }, body(), rows)
+    expect(page.bodyHits).toEqual([])
+    expect(page.skipped).toEqual([{ rowId: 'r1', groupId: 'r1', reason: 'unreadable' }])
   })
 
   it('请求 abort：worker 回 cancelled 后停页，标 incomplete，不再扫后面的会话', async () => {
@@ -362,7 +374,7 @@ describe('runSearch · worker 面', () => {
       scan: async () => {
         calls += 1
         controller.abort()
-        return { ok: true, lastHitIndex: -1, hits: [], cancelled: true }
+        return { kind: 'cancelled' }
       },
       dispose: () => {},
     }
@@ -370,6 +382,21 @@ describe('runSearch · worker 面', () => {
     expect(calls).toBe(1)
     expect(page.incomplete).toBe(true)
     expect(page.bodyHits).toEqual([])
+    expect(page.scanned).toBe(1)
+  })
+
+  it('60 个 İ 的变长小写预检不误拒', () => {
+    const query = 'İ'.repeat(60)
+    expect(searchBodyOf({ [PARAMS.query]: query }).query).toBe(query.toLowerCase())
+  })
+
+  it('反例 C7：恰好 20 条命中直达会话尾且无剩余时一次收官（cursor: null）', async () => {
+    const lines = [header('r1')]
+    for (let index = 0; index < SEARCH_PAGE_HITS; index += 1) lines.push(userMsg(`第 ${index} 条提到附件`, index + 1))
+    const { deps, rows } = worldOf([{ id: 'r1', title: '整页', log: logOf(...lines) }])
+    const page = await runSearch(deps, body(), rows)
+    expect(page.bodyHits).toHaveLength(SEARCH_PAGE_HITS)
+    expect(page.cursor).toBe(null)
     expect(page.scanned).toBe(1)
   })
 })

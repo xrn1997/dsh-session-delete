@@ -4,6 +4,7 @@
  * 孤儿会话清理框不在这里——它只服务面板的「孤儿会话」档，住 `settings/orphan-confirm.tsx`。
  */
 import { useEffect, useState } from 'react'
+import { assertNever } from '../../../shared/assert-never.js'
 import { ConfirmDialog } from '../../ui/confirm-dialog.js'
 import { absoluteText, splitOn, type Translate } from '../../lib/copy.js'
 import type { OneShotDeps, SessionDeleteRemote, TrashEntryLike } from '../../api/remote.js'
@@ -37,14 +38,20 @@ export function TrashConfirm({
   // 写身份认领（ADR-0069 决定 4）：k/N 只认这一趟在写的；清空用 pending 冻结的发起时行名单。
   // 冻结到的是空名单（空回收站上触发清空）时与「在场行没读到」同走不出进度行的那条守卫：
   // 按钮上的兜底忙碌文案接住，这是既定口径，不是漏接。
-  const own =
-    pending.kind === 'restore'
-      ? { action: 'restore' as const, ids: pending.ids }
-      : pending.kind === 'all'
-        ? { action: 'empty' as const, ids: pending.ids }
-        : pending.kind === 'entries'
-          ? { action: 'purge' as const, ids: pending.ids }
-          : { action: 'purge' as const, ids: [pending.entry.id] }
+  const own = (() => {
+    switch (pending.kind) {
+      case 'restore':
+        return { action: 'restore' as const, ids: pending.ids }
+      case 'all':
+        return { action: 'empty' as const, ids: pending.ids }
+      case 'entries':
+        return { action: 'purge' as const, ids: pending.ids }
+      case 'entry':
+        return { action: 'purge' as const, ids: [pending.entry.id] }
+      default:
+        return assertNever(pending, 'PendingAction')
+    }
+  })()
   const face = useWriteProgress(deps, own, busy)
 
   // 确认框打开那一刻现测「本次将释放」（ADR-0094）：列表行只有移入时的清册合计，实测归这里。
@@ -157,10 +164,18 @@ export function TrashConfirm({
               project: projectLabel(pending.entry.projectDir, t),
               at: absoluteText(pending.entry.deletedAt),
               // 「我即将失去多少」= 整组；确认时现测（ADR-0094），测不到只说「无法测量」，删除照走。
-              size:
-                release.kind === 'ok'
-                  ? fileSizeText(release.bytes)
-                  : t(release.kind === 'measuring' ? 'trash.confirm.one.measuring' : 'trash.confirm.one.unmeasurable'),
+              size: (() => {
+                switch (release.kind) {
+                  case 'ok':
+                    return fileSizeText(release.bytes)
+                  case 'measuring':
+                    return t('trash.confirm.one.measuring')
+                  case 'unknown':
+                    return t('trash.confirm.one.unmeasurable')
+                  default:
+                    return assertNever(release, 'ReleasePreviewState')
+                }
+              })(),
             })}
           </div>
         </div>

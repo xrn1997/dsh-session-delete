@@ -263,12 +263,22 @@ describe('connection exact Fetch 路由 · 附件的同源取数闸', () => {
       }),
     )
     expect(response.status).toBe(403)
-    const body = (await response.json()) as { ok: boolean; error: { message: string } }
+    const body = (await response.json()) as {
+      ok: boolean
+      error: { message: string; details?: { text?: { code?: string } } }
+    }
     expect(body.ok).toBe(false)
     expect(body.error.message).toContain('同源')
+    expect(body.error.details?.text?.code).toBe('untrusted-origin')
     expect(fs.statFile).not.toHaveBeenCalled()
     expect(fs.readFile).not.toHaveBeenCalled()
     await dispose()
+  })
+
+  it('反例 C6：大写 Sec-Fetch-Site 与带 userinfo/path 的畸形 Host 一并 403 拒绝', async () => {
+    expect((await callWith({ 'sec-fetch-site': ' Cross-Site ' })).status).toBe(403)
+    expect((await callWith({ host: 'user@dsh.internal', origin: 'http://dsh.internal' })).status).toBe(403)
+    expect((await callWith({ host: 'dsh.internal/evil', origin: 'http://dsh.internal' })).status).toBe(403)
   })
 
   it('cross-site 同样被插件侧拒（宿主正常路径会先拒；适配器直调时也不静默放行）', async () => {

@@ -68,7 +68,7 @@ describe('useArchiveFill', () => {
     const view = mount({ rowTitles }, rows)
     await flush()
     expect(rowTitles).toHaveBeenCalledTimes(1)
-    expect(rowTitles).toHaveBeenCalledWith(['a', 'kid'])
+    expect(rowTitles).toHaveBeenCalledWith(['a', 'kid'], expect.any(AbortSignal))
     const titles = view.result.current
     expect(titles.get('a')).toEqual({ title: '甲' })
     expect(titles.get('kid')).toEqual({ title: '', label: '子任务名' })
@@ -147,12 +147,24 @@ describe('useArchiveFill', () => {
 
     view.rerender({ deps: { rowTitles }, rows, active: true })
     await flush()
-    expect(rowTitles).toHaveBeenLastCalledWith(['a'])
+    expect(rowTitles).toHaveBeenLastCalledWith(['a'], expect.any(AbortSignal))
 
     view.rerender({ deps: { rowTitles }, rows: [...rows, row('b', { cold: true })], active: true })
     await flush()
-    expect(rowTitles).toHaveBeenLastCalledWith(['b'])
+    expect(rowTitles).toHaveBeenLastCalledWith(['b'], expect.any(AbortSignal))
     expect(rowTitles).toHaveBeenCalledTimes(2)
+  })
+
+  it('在飞时扩窗保留首块并继续请求新增行', async () => {
+    const pending = deferred<RemoteOutcome<RowTitlesWire>>()
+    const rowTitles = vi.fn(async () => titlesOf()).mockImplementationOnce(() => pending.promise)
+    const rows = [row('a', { cold: true })]
+    const view = mount({ rowTitles }, rows)
+    view.rerender({ deps: { rowTitles }, rows: [...rows, row('b', { cold: true })], active: true })
+    pending.resolve(titlesOf({ sessionId: 'a', title: '甲' }))
+    await flush()
+    expect(view.result.current.get('a')?.title).toBe('甲')
+    expect(rowTitles).toHaveBeenLastCalledWith(['b'], expect.any(AbortSignal))
   })
 
   it('卸载竞态：一块在飞时 unmount ⇒ 不 merge 回补丁表、不冒未处理 rejection', async () => {

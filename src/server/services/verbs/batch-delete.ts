@@ -9,7 +9,7 @@ import { restoreSession } from './restore-session.js'
 import type { BatchSessionSnapshot, SubagentMember } from '../../adapters/ports/host-port.js'
 import { mapLimit } from '../domain/map-limit.js'
 import { bareSessionId } from '../domain/closure.js'
-import { parseEntryId, sessionDirForId, trashRootOf, type TrashEntry } from '../trash/entry.js'
+import { parseEntryId, sessionDirForId, trashRootOf } from '../trash/entry.js'
 import { preferredNameOf } from '../../../shared/display-name.js'
 import { verbCodeOf, type ApplyOutcome } from '../../../shared/wire.js'
 import { writeProgress } from './write-progress.js'
@@ -141,14 +141,22 @@ export async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[
   // 批内离场通告（ADR-0088）：多条时只摘活体、把 id 攒起来，批尾一次发 removed。
   // 宿主客户端每收一条 removed 都会重建整张会话表；7400 条逐条发实测把界面拖到 80s 并撞 React 更新深度上限。
   const deferredRemoved = wanted.length > 1 ? new Set<string>() : undefined
-  // 跨块「已随父带走」：父在上一个 `/apply` 块里搬走时会把子会话一起带走，这一块的语料快照里已经没有它。
-  // 判据只能看清册（同批 carried 表只管本批）：确实在回收站里 ⇒ 幂等成功，不报 not-found（合成器的假失败）。
-  let trashBySessionId: Map<string, TrashEntry> | undefined
+  // 跨块「已随父带走」：仅多条批量时父可能在上一个 `/apply` 块里搬走并带走子会话；
+  // 单条删除遇到已在回收站里的会话必须如实报 not-found，不折成幂等空值。
+  // 判据按 `bareSessionId` 归一，并用单飞锁防止 16 路并发惊群读清册。
+  let trashBareIds: Set<string> | undefined
+  let trashLoadAttempt: Promise<Set<string>> | undefined
   const alreadyInTrash = async (sessionId: string): Promise<boolean> => {
-    if (trashBySessionId === undefined) {
-      trashBySessionId = new Map((await deps.ledger.raw()).map((row) => [row.sessionId, row]))
+    if (wanted.length <= 1) return false
+    if (trashBareIds === undefined) {
+      trashLoadAttempt ??= deps.ledger.raw().then((rows) => new Set(rows.map((row) => bareSessionId(row.sessionId))))
+      try {
+        trashBareIds = await trashLoadAttempt
+      } finally {
+        trashLoadAttempt = undefined
+      }
     }
-    return trashBySessionId.has(sessionId)
+    return trashBareIds.has(bareSessionId(sessionId))
   }
   // 预裁决（输入序）：carried 挂不挂先落表（预判只管调度），实况为准在动词与第二波。
   const table = preAdjudicateSession(wanted, scan.moved)

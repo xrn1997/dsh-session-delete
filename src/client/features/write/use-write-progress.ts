@@ -44,6 +44,28 @@ export type WriteProgressFace =
  * 「排队中：另一写入进行中…」无从断言、更不许冒领它的 k/N（假进度是反目标）⇒ 归「没认领到」，
  * 出 `null` 由调用方给兜底忙碌文案。action 不同照旧 `queued`（本趟的记录必然同 action，那句断言是真的）。
  */
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function sameWire(a: WriteProgressWire | null, b: WriteProgressWire): boolean {
+  if (a === null) return false
+  if (a.status !== b.status) return false
+  if (a.status === 'idle' || b.status === 'idle') return true
+  return (
+    a.action === b.action &&
+    a.done === b.done &&
+    a.total === b.total &&
+    a.step === b.step &&
+    a.startedAt === b.startedAt &&
+    sameIds(a.ids, b.ids)
+  )
+}
+
 function claimProgress(
   wire: WriteProgressWire | null,
   own: { readonly action: WriteProgressAction; readonly ids: readonly string[] },
@@ -52,7 +74,8 @@ function claimProgress(
   if (wire === null || wire.status === 'idle') return null
   if (wire.action !== own.action) return { kind: 'queued' }
   if (own.ids.length === 0 || wire.ids.length === 0) return null
-  if (!wire.ids.some((id) => own.ids.includes(id))) return { kind: 'queued' }
+  const ownSet = new Set(own.ids)
+  if (!wire.ids.some((id) => ownSet.has(id))) return { kind: 'queued' }
   return {
     kind: 'own',
     action: own.action,
@@ -95,7 +118,7 @@ export function useWriteProgress(
         inFlight = false
         // 失败一拍不动现场（进度是遥测，下一拍再读）；通道契约不抛，这里的 null 只防假件把 Promise 弄裂。
         if (outcome === null || !outcome.ok || !ticket.current) return
-        setWire(outcome.value)
+        setWire((current) => (sameWire(current, outcome.value) ? current : outcome.value))
       }
       void latestDeps.current.progress(controller.signal).then(land, () => land(null))
     }

@@ -134,7 +134,7 @@ const DEPENDENCY_POLICIES = [
   { disallow: { to: { file: { categories: 'composition-root' } } } },
   { disallow: { to: { file: { categories: 'server-entry' } } } },
   moduleEntryPolicy,
-  // 场景 hub：只连 `state/` 的八份现场（ADR-0067），不碰别的层。
+  // 场景 hub：只连 `state/` 的现场模块与 shared，不碰别的层。
   {
     from: { file: { categories: 'scene-hub' } },
     allow: { to: { element: { types: ['client/state', 'shared'] } } },
@@ -200,11 +200,50 @@ export default tseslint.config(
 
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
+  {
+    files: ['src/server/**/*.ts', 'tests/**/*.{ts,tsx}', 'e2e/**/*.{ts,tsx}'],
+    languageOptions: { globals: globals.node },
+  },
+  {
+    files: ['src/client/**/*.{ts,tsx}', 'tests/client/**/*.{ts,tsx}', 'e2e/**/*.{ts,tsx}'],
+    languageOptions: { globals: globals.browser },
+  },
+  { files: ['src/**/*.{ts,tsx}'], rules: { '@typescript-eslint/switch-exhaustiveness-check': 'error' } },
+  {
+    files: ['src/client/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        { selector: 'JSXAttribute[name.name="inert"]', message: '请使用 inertProps 兼容两代 React。' },
+      ],
+    },
+  },
+  {
+    files: ['src/client/**/*.{ts,tsx}'],
+    ignores: ['src/client/api/**'],
+    rules: { 'no-restricted-globals': ['error', { name: 'fetch', message: '网络调用统一放在 api/。' }] },
+  },
+  {
+    files: ['src/client/features/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/scene.js', '**/scene-context.js'],
+              importNames: ['getDefaultClientScene'],
+              message: '组件通过 useClientScene 读取当前场景。',
+            },
+          ],
+        },
+      ],
+    },
+  },
 
   {
     files: ['src/**/*.{ts,tsx}', 'tests/**/*.{ts,tsx}', 'e2e/**/*.{ts,tsx}'],
     languageOptions: {
-      globals: { ...globals.browser, ...globals.node },
       parserOptions: {
         project: ['./tsconfig.json'],
         tsconfigRootDir: import.meta.dirname,

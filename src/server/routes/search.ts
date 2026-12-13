@@ -15,19 +15,23 @@ export type { SearchPreviewRequest, SearchRequest }
 
 /** 归一后的查询串：空串与超长都算请求不对（静默改写成别的查询比报错更坏）；上限与检索框共用 `shared/wire.ts`。 */
 function queryOf(raw: string): string {
-  const query = normalizeQuery(raw)
-  if (query === undefined) throw routeError('bad-request', 400, '检索词不能是空白')
-  if (Array.from(query).length > SEARCH_QUERY_MAX) {
+  const trimmed = raw.trim()
+  if (trimmed === '') throw routeError('bad-request', 400, '检索词不能是空白')
+  if (Array.from(trimmed).length > SEARCH_QUERY_MAX) {
     throw routeError('bad-request', 400, `检索词最多 ${SEARCH_QUERY_MAX} 个字符`)
   }
+  const query = normalizeQuery(trimmed)
+  if (query === undefined) throw routeError('bad-request', 400, '检索词不能是空白')
   return query
 }
 
 /** 检索两段的请求体解析：形状已由通用解析手保证，这里只查语义。 */
 export function searchBodyOf(fields: SearchBodyFields): SearchRequest {
   const query = queryOf(fields[PARAMS.query])
-  const cursor = fields[PARAMS.cursor]
-  if (cursor !== undefined && decodeCursor(cursor) === undefined) {
+  const raw = fields[PARAMS.cursor]
+  if (raw === undefined) return { query, cursor: undefined }
+  const cursor = decodeCursor(raw)
+  if (cursor === undefined) {
     throw routeError('bad-request', 400, '检索游标不认识（可能来自别的查询或已被改坏）')
   }
   return { query, cursor }

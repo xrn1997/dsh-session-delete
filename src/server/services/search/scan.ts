@@ -5,13 +5,13 @@
  */
 import { walkSessionLog } from '../log/session-log.js'
 import { createMessageExtractor } from '../trash/search-corpus.js'
-import { findRanges, snippetOf } from '../trash/search-text.js'
+import { findFirstRange, snippetOfFirst } from '../trash/search-text.js'
 import type {
+  ScanBodyTask,
   ScanEventsTask,
   ScanRawTask,
   SearchScanOutcome,
   SearchScanTask,
-  SearchScanTaskBase,
 } from '../../adapters/ports/search-port.js'
 import type { SearchBodyHitWire } from '../../../shared/wire.js'
 
@@ -30,6 +30,9 @@ export const SEARCH_MAX_TEXT_CHARS = 8_000_000
 
 /** 正文命中摘录的开窗宽度（字符）：回收站与归档、worker 与主线程共用这一份。 */
 export const BODY_SNIPPET = { before: 60, after: 90 } as const
+
+/** 热路径字节过滤针：只解码/JSON.parse 可能为 `user/message` 或 `assistant/message` 的行。 */
+export const MESSAGE_LINE_NEEDLE = Buffer.from('/message"', 'utf8')
 
 /** 主线程 → worker：扫一条会话。`cancel` 与主线程共享，不要复制。 */
 export interface ScanMessage {
@@ -59,17 +62,24 @@ interface Collector {
   readonly hits: SearchBodyHitWire[]
   readonly extractor: ReturnType<typeof createMessageExtractor>
   lastHitIndex(): number
+  hasMore(): boolean
 }
 
 /** 命中构造只写一份：日志任务与事件任务都从这里拿抽取器与命中数组。 */
-function createCollector(task: SearchScanTaskBase): Collector {
+function createCollector(task: ScanBodyTask): Collector {
   const hits: SearchBodyHitWire[] = []
   let lastHitIndex = -1
+  let more = false
   const extractor = createMessageExtractor(
     (message) => {
       if (message.index <= task.afterMessageIndex) return
-      if (findRanges(message.text, task.query).length === 0) return
-      const snippet = snippetOf(message.text, task.query, BODY_SNIPPET.before, BODY_SNIPPET.after)
+      const first = findFirstRange(message.text, task.query)
+      if (first === undefined) return
+      if (task.limit <= 0 || hits.length >= task.limit) {
+        more = true
+        return false
+      }
+      const snippet = snippetOfFirst(message.text, task.query, first, BODY_SNIPPET.before, BODY_SNIPPET.after)
       lastHitIndex = message.index
       hits.push({
         rowId: task.rowId,
@@ -82,12 +92,11 @@ function createCollector(task: SearchScanTaskBase): Collector {
         ranges: snippet.ranges,
         isChild: task.rowId !== task.groupId,
       })
-      if (hits.length >= task.limit) return false
       return
     },
     { maxChars: SEARCH_MAX_TEXT_CHARS },
   )
-  return { hits, extractor, lastHitIndex: () => lastHitIndex }
+  return { hits, extractor, lastHitIndex: () => lastHitIndex, hasMore: () => more }
 }
 
 /** 扫一条日志；`shouldStop` 由 walker 在帧边界与每条记录之间问（取消位的唯一读点）。 */
@@ -103,14 +112,16 @@ export function scanRaw(task: ScanRawTask, shouldStop?: () => boolean): SearchSc
         if (extractor.isExhausted()) return false
         return
       },
-      shouldStop === undefined ? {} : { shouldStop },
+      shouldStop === undefined
+        ? { lineContains: MESSAGE_LINE_NEEDLE }
+        : { shouldStop, lineContains: MESSAGE_LINE_NEEDLE },
     )
   } catch {
-    return { ok: false, lastHitIndex: collector.lastHitIndex(), hits: [], reason: 'unreadable' }
+    return { kind: 'skipped', reason: 'unreadable' }
   }
-  if (!extractor.finish().ok)
-    return { ok: false, lastHitIndex: collector.lastHitIndex(), hits: [], reason: 'too-large' }
-  return { ok: true, lastHitIndex: collector.lastHitIndex(), hits }
+  if (shouldStop?.() === true) return { kind: 'cancelled' }
+  if (!extractor.finish().ok) return { kind: 'skipped', reason: 'too-large' }
+  return { kind: 'hits', lastHitIndex: collector.lastHitIndex(), hits, hasMore: collector.hasMore() }
 }
 
 /** 扫一条宿主事件流（归档档）：事件已在内存里，抽取与命中构造与 {@link scanRaw} 同一份。 */
@@ -119,9 +130,9 @@ export function scanEvents(task: ScanEventsTask, shouldStop?: () => boolean): Se
   for (const event of task.events) {
     collector.extractor.feed(event)
     if (collector.extractor.isExhausted()) break
-    if (shouldStop?.() === true) break
+    if (shouldStop?.() === true) return { kind: 'cancelled' }
   }
-  if (!collector.extractor.finish().ok)
-    return { ok: false, lastHitIndex: collector.lastHitIndex(), hits: [], reason: 'too-large' }
-  return { ok: true, lastHitIndex: collector.lastHitIndex(), hits: collector.hits }
+  if (shouldStop?.() === true) return { kind: 'cancelled' }
+  if (!collector.extractor.finish().ok) return { kind: 'skipped', reason: 'too-large' }
+  return { kind: 'hits', lastHitIndex: collector.lastHitIndex(), hits: collector.hits, hasMore: collector.hasMore() }
 }

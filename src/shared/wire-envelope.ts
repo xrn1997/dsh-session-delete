@@ -24,6 +24,18 @@ export const CONFIG_LIMITS = {
   maxJsonRefBytes: { min: 1, max: 100 * 1024 * 1024 },
 } as const satisfies Record<keyof SessionDeleteConfigWire, { readonly min: number; readonly max: number }>
 
+function configInteger(key: keyof SessionDeleteConfigWire) {
+  const { min, max } = CONFIG_LIMITS[key]
+  const error = `配置项 ${key} 需为 ${min}..${max} 的整数`
+  return z.number({ error }).int({ error }).min(min, { error }).max(max, { error })
+}
+
+export const CONFIG_VALUE = z.object({
+  orphanPreviewLimit: configInteger('orphanPreviewLimit'),
+  maxAttachmentBytes: configInteger('maxAttachmentBytes'),
+  maxJsonRefBytes: configInteger('maxJsonRefBytes'),
+}) satisfies z.ZodType<SessionDeleteConfigWire>
+
 /** `/apply` 的六个动作。id 的含义随动作走：`delete`/`count`/`orphan-clean`/`unarchive` 是宿主会话 id，
  *  `restore`/`purge` 是回收站条目 id；两域都是 string，错域由各动词在运行期处理。
  *  静态事实收在 `src/shared/apply-actions.ts` 的 `APPLY_ACTION_INDEX`，成功值形状见 `APPLY_VALUE_SCHEMAS`。 */
@@ -74,10 +86,15 @@ export type WriteProgressWire =
 
 /** 失败信封的线上形状：`code` 判别、`message` 上屏、`details` 可选结构化附带物（对齐官方 `rpcErrorSchema`）。
  *  没有附带物时整件缺席，不写空表。 */
-export interface RemoteFailure {
-  code: string
-  message: string
-  details?: Record<string, unknown>
+const REMOTE_FAILURE = z.object({
+  code: z.string(),
+  message: z.string(),
+  details: z.record(z.string(), z.unknown()).optional(),
+})
+export type RemoteFailure = z.infer<typeof REMOTE_FAILURE>
+
+export function isRemoteFailure(value: unknown): value is RemoteFailure {
+  return REMOTE_FAILURE.safeParse(value).success
 }
 
 /** 失败信封 `details` 里的附件读数格：批内失败条目也带走自己组的读数（ADR-0070 边界），键名与成功回执的
@@ -95,21 +112,16 @@ export type RemoteResult<T> = { ok: true; value: T } | { ok: false; error: Remot
 /** 进程内判别「这已经是一次失败」：按标记位认，不按 `instanceof`（跨 realm / 跨 bundle 不成立）。
  *  标记位只由宿主服务抛出的 `RemoteError` 自带；线上 JSON 不跟着过线，生产侧不造它。 */
 export function isDSHRemoteError(value: unknown): value is RemoteFailure {
-  if (typeof value !== 'object' || value === null) return false
-  const candidate = value as { isDSHRemoteError?: unknown; code?: unknown }
-  return candidate.isDSHRemoteError === true && typeof candidate.code === 'string'
+  return isRemoteFailure(value) && 'isDSHRemoteError' in value && value.isDSHRemoteError === true
 }
 
 /** 运行期判形「这段 JSON 是不是信封」：中间层会回非信封 JSON，判形不过就走「回的不是信封」诊断。
  *  `ok:true` 须带 `value` 键；`ok:false` 的 `error` 须是带 string `code`/`message` 的对象。 */
 export function isRemoteResult(value: unknown): value is RemoteResult<unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const body = value as { ok?: unknown; value?: unknown; error?: unknown }
-  if (typeof body.ok !== 'boolean') return false
-  if (body.ok) return 'value' in body
-  if (typeof body.error !== 'object' || body.error === null) return false
-  const error = body.error as { code?: unknown; message?: unknown }
-  return typeof error.code === 'string' && typeof error.message === 'string'
+  if (!('ok' in value)) return false
+  if (value.ok === true) return Object.hasOwn(value, 'value')
+  return value.ok === false && 'error' in value && isRemoteFailure(value.error)
 }
 
 /** 回收站目录名（相对宿主数据根）。Node 半拼路径，浏览器半在页脚念它——同一个字面量。 */

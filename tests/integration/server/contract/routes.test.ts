@@ -22,7 +22,7 @@ import { toWire } from '../../../../src/server/routes/read-models.js'
 import { ROUTE_APPLY_ACTIONS, ROUTE_TABLE, routeOf } from '../../../../src/server/routes/route-table.js'
 import { searchBodyOf, searchPreviewBodyOf } from '../../../../src/server/routes/search.js'
 import { REQUIRED_ENTRY_FIELDS, type TrashEntry } from '../../../../src/server/services/trash/entry.js'
-import { encodeCursor, hashQuery } from '../../../../src/server/services/trash/search-text.js'
+import { decodeCursor, encodeCursor, hashQuery } from '../../../../src/server/services/trash/search-text.js'
 import {
   SEARCH_QUERY_MAX,
   SESSION_DELETE_CODES,
@@ -444,7 +444,7 @@ describe('段名契约 · 检索请求面', () => {
       messageIndex: 2,
       total: 1,
     })
-    expect(searchBodyOf(fields({ query: '  附件 ', cursor }))).toEqual({ query: '附件', cursor })
+    expect(searchBodyOf(fields({ query: '  附件 ', cursor }))).toEqual({ query: '附件', cursor: decodeCursor(cursor) })
   })
 
   it('缺省可选项是 undefined（不回空串冒充「用户选了」）', () => {
@@ -479,8 +479,9 @@ describe('段名契约 · 信封与判形胶水', () => {
     }
   })
 
-  it('isDSHRemoteError：只认标记位（不靠 instanceof，跨 realm / bundle 不成立）', () => {
-    expect(isDSHRemoteError({ isDSHRemoteError: true, code: 'c' })).toBe(true)
+  it('isDSHRemoteError：校验标记位与失败形状（不靠 instanceof，跨 realm / bundle 不成立）', () => {
+    expect(isDSHRemoteError({ isDSHRemoteError: true, code: 'c' })).toBe(false)
+    expect(isDSHRemoteError({ isDSHRemoteError: true, code: 'c', message: 'm' })).toBe(true)
     expect(isDSHRemoteError({ code: 'c', message: 'm' })).toBe(false)
     expect(isDSHRemoteError({ isDSHRemoteError: true })).toBe(false)
   })
@@ -657,8 +658,30 @@ describe('段名契约 · 到达序（写动作串行 / 纯读豁免 / 坏 body 
       body: { [PARAMS.action]: 'nope', [PARAMS.ids]: ['session-abc'] },
     })
     expectFailureEnvelope(bad, 400)
+    for (const body of [
+      { unknownKey: 1 },
+      { orphanPreviewLimit: 0 },
+      { maxJsonRefBytes: 1.5 },
+      { maxAttachmentBytes: '1' },
+    ]) {
+      expectFailureEnvelope(await call(harness, ROUTES.config.path, { method: 'POST', body }), 400)
+    }
     release()
     await listPromise
     await harness.dispose()
   })
+})
+
+it('rejects malformed failures in envelopes and batch outcomes', () => {
+  const valid = { code: 'c', message: 'm' }
+  for (const error of [
+    Object.assign([], valid),
+    { ...valid, details: [] },
+    { ...valid, details: null },
+    { ...valid, details: 1 },
+  ]) {
+    expect(isRemoteResult({ ok: false, error })).toBe(false)
+    expect(WIRE_VALUE_GUARDS.apply([{ id: 'x', action: 'delete', ok: false, error }])).toBe(false)
+  }
+  expect(WIRE_VALUE_GUARDS.apply([{ id: 'x', action: 'unknown', ok: false, error: valid }])).toBe(false)
 })

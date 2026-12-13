@@ -99,9 +99,19 @@ export function useListSelection<R>({
     (group: ProjectGroup<R>): boolean => collapsibleGroup(group) && collapsedGroups.has(group.projectDir),
     [collapsedGroups],
   )
-  const isCollapsed = (projectDir: string): boolean =>
-    groups.some((group) => group.projectDir === projectDir && collapsedOf(group))
-  const allCollapsed = groups.length > 0 && groups.every((group) => collapsedOf(group))
+  const collapsibleCollapsedSet = useMemo(() => {
+    const next = new Set<string>()
+    for (const group of groups) {
+      if (collapsedOf(group)) next.add(group.projectDir)
+    }
+    return next
+  }, [groups, collapsedOf])
+  const isCollapsed = useCallback(
+    (projectDir: string): boolean => collapsibleCollapsedSet.has(projectDir),
+    [collapsibleCollapsedSet],
+  )
+  const collapsibleCount = useMemo(() => groups.filter(collapsibleGroup).length, [groups])
+  const allCollapsed = collapsibleCount > 0 && collapsibleCollapsedSet.size === collapsibleCount
 
   const visibleRowsOf = useCallback(
     (group: ProjectGroup<R>): readonly R[] => {
@@ -184,10 +194,12 @@ export function useListSelection<R>({
     })
   }, [])
 
-  /** 行组件是 memo 的：这条会被逐行传下去，身份必须恒稳（否则每次渲染整列都重画）。 */
+  const orderedLatest = useLatest(ordered)
+
+  /** 行组件是 memo 的：这条会被逐行传下去，身份必须恒稳（折叠组或扩页改变 ordered 时不触发全量重画）。 */
   const rangeCheck = useCallback(
     (id: string): void => {
-      const order = ordered.map(keyOf)
+      const order = orderedLatest.current.map(keyOf)
       const from = anchorRef.current === null ? -1 : order.indexOf(anchorRef.current)
       const to = order.indexOf(id)
       if (from === -1 || to === -1) {
@@ -198,7 +210,7 @@ export function useListSelection<R>({
       const [lo, hi] = from <= to ? [from, to] : [to, from]
       setChecked((current) => new Set([...current, ...order.slice(lo, hi + 1)]))
     },
-    [ordered, keyOf, flipCheck],
+    [orderedLatest, keyOf, flipCheck],
   )
 
   return {

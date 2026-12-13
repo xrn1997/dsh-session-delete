@@ -102,6 +102,7 @@ export function createMessageExtractor(
         case 'assistant/message':
           emit('assistant', time, assistantText(record.data))
           return
+        case undefined:
         default:
           // 其余 type 一律不参与：日志词汇表随宿主代次变，认得出多少就摆多少。
           return

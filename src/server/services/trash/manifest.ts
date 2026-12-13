@@ -81,14 +81,10 @@ export interface ManifestPort {
   beginBatch: () => ManifestBatch
 }
 
-/** 一条已读到的行与它所在的记录键：摘除时要回到那条记录（chunk 要整体重写，单条直接删键）。 */
-interface LocatedRow {
-  readonly key: string
-  readonly entry: TrashEntry
-}
-
 interface LoadedState {
-  readonly rows: Map<string, LocatedRow>
+  readonly rows: Map<string, TrashEntry>
+  /** 每条 id 出现在过的全部记录键（chunk 或单条键）：重复落盘时摘除一并清干净，防僵尸复活。 */
+  readonly locations: Map<string, string[]>
   /** chunk 键 → 该 chunk 当前的全部行（重写时用；值是快照，不再是活引用）。 */
   readonly chunks: Map<string, readonly TrashEntry[]>
 }
@@ -108,35 +104,40 @@ export function createStorageManifest(domain: StorageDomainLike): ManifestPort {
     return next
   }
 
-  /** 折出「id → 所在记录」与「chunk 键 → 行集」。同一 id 出现在多条记录里是异常态（重试撞出的重复）：
-   *  后读到的覆盖先读到的，摘除时只摘这一份，另一份留给下一次迁移/重试清理（不在这里猜哪份真）。 */
+  /** 折出「id → 入口」、「id → 全部所在记录键」与「chunk 键 → 行集」，同一 id 跨多条记录出现时全部记账。 */
   const loadState = async (): Promise<LoadedState> => {
     const records = await domain.readAll()
-    const rows = new Map<string, LocatedRow>()
+    const rows = new Map<string, TrashEntry>()
+    const locations = new Map<string, string[]>()
     const chunks = new Map<string, readonly TrashEntry[]>()
+    const track = (entry: TrashEntry, key: string): void => {
+      rows.set(entry.id, entry)
+      const list = locations.get(entry.id)
+      if (list === undefined) locations.set(entry.id, [key])
+      else list.push(key)
+    }
     for (const record of records) {
       if (isManifestChunk(record.value)) {
         chunks.set(record.key, record.value.entries)
-        for (const entry of record.value.entries) rows.set(entry.id, { key: record.key, entry })
+        for (const entry of record.value.entries) track(entry, record.key)
         continue
       }
-      if (isTrashEntryRecord(record.value)) rows.set(record.value.id, { key: record.key, entry: record.value })
+      if (isTrashEntryRecord(record.value)) track(record.value, record.key)
     }
-    return { rows, chunks }
+    return { rows, locations, chunks }
   }
 
-  /** 把 ids 从它们所在的记录里摘掉：单条记录合一次批删；chunk 改写（空 chunk 直接删）。
-   *  调用方已持锁；本函数只发写。 */
+  /** 把 ids 从它们出现的**全部**记录里摘掉（包括跨单条与 chunk 残留的重复副本）：单条记录合一次批删；chunk 改写（空 chunk 直接删）。 */
   const dropLocated = async (state: LoadedState, ids: readonly string[]): Promise<void> => {
     const chunkKeys = new Set<string>()
-    const singleKeys: string[] = []
+    const singleKeys = new Set<string>()
     for (const id of ids) {
-      const located = state.rows.get(id)
-      if (located === undefined) continue
-      if (state.chunks.has(located.key)) chunkKeys.add(located.key)
-      else singleKeys.push(located.key)
+      for (const key of state.locations.get(id) ?? []) {
+        if (state.chunks.has(key)) chunkKeys.add(key)
+        else singleKeys.add(key)
+      }
     }
-    if (singleKeys.length > 0) await domain.deleteMany(singleKeys)
+    if (singleKeys.size > 0) await domain.deleteMany([...singleKeys])
     if (chunkKeys.size === 0) return
     const drop = new Set(ids)
     const emptied: string[] = []
@@ -170,15 +171,16 @@ export function createStorageManifest(domain: StorageDomainLike): ManifestPort {
   const port: ManifestPort = {
     async list() {
       const state = await exclusive(loadState)
-      return [...state.rows.values()].map((row) => row.entry).sort((a, b) => b.deletedAt - a.deletedAt)
+      return [...state.rows.values()].sort((a, b) => b.deletedAt - a.deletedAt)
     },
     async add(entry) {
-      // 单条：一条小记录（键=条目 id）。重复加入是覆盖，与旧装机的键语义一致。
+      // 单条：一条小记录（键=条目 id）。旧副本若跨多处或落在 chunk 里先摘掉非本键旧副本，避免复活。
       await exclusive(async () => {
         const state = await loadState()
-        const located = state.rows.get(entry.id)
-        // 旧副本在 chunk 里就先摘掉（chunk 重写）；在单条记录里则直接覆盖同一个键。
-        if (located !== undefined && state.chunks.has(located.key)) await dropLocated(state, [entry.id])
+        const keys = state.locations.get(entry.id) ?? []
+        if (keys.some((key) => key !== entry.id || state.chunks.has(key))) {
+          await dropLocated(state, [entry.id])
+        }
         await domain.put(entry.id, entry)
       })
     },
@@ -313,10 +315,18 @@ function parseTrashEntry(raw: unknown): TrashEntry {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new TypeError('session trash entry record must be a plain object')
   }
+  const obj = raw as Record<string, unknown>
   for (const [field, kind] of Object.entries(REQUIRED_ENTRY_FIELDS)) {
-    if (typeof (raw as Record<string, unknown>)[field] !== kind) {
+    const val = obj[field]
+    if (typeof val !== kind) {
       throw new TypeError(`session trash entry record field "${field}" must be a ${kind}`)
     }
+    if (kind === 'number' && !Number.isFinite(val)) {
+      throw new TypeError(`session trash entry record field "${field}" must be a finite number`)
+    }
+  }
+  if ('parentEntryId' in obj && obj.parentEntryId !== undefined && typeof obj.parentEntryId !== 'string') {
+    throw new TypeError('session trash entry record field "parentEntryId" must be a string when present')
   }
   return raw as unknown as TrashEntry
 }
@@ -380,22 +390,36 @@ export function createHostStorageManifest(ctx: Context): ManifestPort {
   const host = ctx as unknown as StorageDomainCtxLike
   let domain: DomainLike | undefined
   let opening: Promise<DomainLike> | undefined
+  let disposed = false
+  const isDisposed = (): boolean => disposed
   ctx.effect(
     () => async () => {
+      disposed = true
+      const pending = opening
+      opening = undefined
+      const active = domain
+      domain = undefined
       // 开失败过就没有句柄要关：那条拒绝在这里就地咽掉，不让它从卸载路径上冒出来。
-      const handle = (opening !== undefined ? await opening.catch(() => undefined) : undefined) ?? domain
+      const handle = (pending !== undefined ? await pending.catch(() => undefined) : undefined) ?? active
       await handle?.close()
     },
     'session-delete.manifest',
   )
   const table = async (): Promise<DomainTableLike> => {
+    if (isDisposed()) throw new Error('session trash storage domain has been disposed')
     if (domain === undefined) {
       opening ??= host.storageDomain.open(trashDomainSpec)
+      let opened: DomainLike
       try {
-        domain = await opening
+        opened = await opening
       } finally {
         opening = undefined
       }
+      if (isDisposed()) {
+        await opened.close().catch(() => undefined)
+        throw new Error('session trash storage domain has been disposed')
+      }
+      domain = opened
     }
     return domain.table('entries')
   }

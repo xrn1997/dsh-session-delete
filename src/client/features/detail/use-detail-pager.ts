@@ -39,17 +39,19 @@ export function useDetailPager({
   onLoadOlder,
   scrollRef,
 }: DetailPagerOptions): DetailPagerHandle {
-  /** 简洁档自动连翻的账：起点块数 + 已经连翻了几页。 */
-  const autoOlder = useRef<{ blocks: number; pages: number } | null>(null)
+  /** 简洁档自动连翻的账：起点块数 + 已经连翻了几页 + 是否观察过一次 loadingOlder=true（防 0 新块返回后无限悬空）。 */
+  const autoOlder = useRef<{ blocks: number; pages: number; sawLoading: boolean } | null>(null)
   /** 上一次布局后的滚动高度：算真正插进来的高度，不把在飞期间的滚动或折叠变化算进去。 */
   const lastHeight = useRef<number | null>(null)
   /** 上一拍的块数：只有块数**变多**才是 prepend 落地（首挂与换主体由 `key` 重挂，ref 是新的）。 */
   const lastBlocks = useRef(blocks.length)
 
   const loadOlder = useCallback((): void => {
-    autoOlder.current = { blocks: blocks.length, pages: 0 }
+    const element = scrollRef?.current
+    if (element !== null && element !== undefined) lastHeight.current = element.scrollHeight
+    autoOlder.current = { blocks: blocks.length, pages: 0, sawLoading: false }
     onLoadOlder()
-  }, [blocks.length, onLoadOlder])
+  }, [blocks.length, onLoadOlder, scrollRef])
 
   /**
    * 更早一页 prepend 后补偿滚动位置：读者正看着的那一块不因上方长出新内容而跳走。补偿只有这一个主人：
@@ -58,28 +60,25 @@ export function useDetailPager({
   useLayoutEffect(() => {
     const grew = blocks.length > lastBlocks.current
     lastBlocks.current = blocks.length
-    if (!grew) return
     const element = scrollRef?.current
     if (element === null || element === undefined) return
-    if (lastHeight.current !== null) {
+    if (grew && lastHeight.current !== null) {
       element.scrollTop += element.scrollHeight - lastHeight.current
     }
-  }, [blocks.length, scrollRef])
-
-  // 每次布局后记下高度：它在合并更早一页的那拍就是「插入前」的高度。
-  useLayoutEffect(() => {
-    const element = scrollRef?.current
-    if (element !== null && element !== undefined) lastHeight.current = element.scrollHeight
-  })
+    lastHeight.current = element.scrollHeight
+  }, [blocks.length, compact, scrollRef])
 
   // 精简档下这一页全是过程块（都藏起来了）⇒ 自动再往前翻，直到出现对话块、翻完或到连翻上限。
   // 触发源只有读者点「加载更早」（或切进简洁档）：滚动本身不发请求（ADR-0057）。
   useEffect(() => {
     const pending = autoOlder.current
     if (pending === null) return
+    if (loadingOlder) pending.sawLoading = true
     if (blocks.length === pending.blocks) {
-      // 块数没长：请求还没落地或这一页为空；只有失败原文到了才收账。
-      if (!loadingOlder && olderFailure !== null) autoOlder.current = null
+      // 块数没长：请求还在飞，或落地但没带来新块（sawLoading 已归 false / 游标耗尽 / 失败）。
+      if (!loadingOlder && (olderFailure !== null || pending.sawLoading || olderCursor === null)) {
+        autoOlder.current = null
+      }
       return
     }
     const added = blocks.slice(0, blocks.length - pending.blocks)
@@ -88,7 +87,7 @@ export function useDetailPager({
       autoOlder.current = null
       return
     }
-    autoOlder.current = { blocks: blocks.length, pages: pending.pages + 1 }
+    autoOlder.current = { blocks: blocks.length, pages: pending.pages + 1, sawLoading: false }
     onLoadOlder()
     // 触发信号只认块数：同长度的新数组不该重跑这一趟。
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `blocks` 以长度作信号；`scrollRef` 是 ref 的容器，已按约定列入。

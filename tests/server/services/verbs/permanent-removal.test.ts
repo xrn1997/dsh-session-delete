@@ -1278,10 +1278,9 @@ describe('executeRemoval：执行器', () => {
 
     await executeRemoval(deps, plan)
 
-    // 两代写法都算同一个会话：原写法 + bare 写法一起带过去（删除面自己去重）。
+    // 清册批已提交的同批成员合并一次删缓存，盘上后代逐个删成后逐条删；两代写法去重一起带过去。
     expect(deps.host.dropProjectionCache.mock.calls.map(([ids]) => ids)).toEqual([
-      ['session-p', 'p'],
-      ['session-k', 'k'],
+      ['session-p', 'p', 'session-k', 'k'],
       ['session-x', 'x'],
       ['session-y', 'y'],
     ])
@@ -1297,10 +1296,7 @@ describe('executeRemoval：执行器', () => {
 
     await executeRemoval(deps, plan)
 
-    expect(deps.host.dropProjectionCache.mock.calls.map(([ids]) => ids)).toEqual([
-      ['session-p', 'p'],
-      ['session-g', 'g'],
-    ])
+    expect(deps.host.dropProjectionCache.mock.calls.map(([ids]) => ids)).toEqual([['session-p', 'p', 'session-g', 'g']])
   })
 
   it('删到一半失败：只删已经删成的那些会话的缓存', async () => {

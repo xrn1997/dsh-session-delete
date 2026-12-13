@@ -9,7 +9,7 @@
  */
 import type { ClientContextLike } from '../lib/context.js'
 import { createPendingOpen } from './pending-open.js'
-import { getDefaultClientScene } from '../scene.js'
+import { getDefaultClientScene } from './scene-context.js'
 
 interface SnapshotStoreLike<T> {
   /** 返回值允许空：宿主 `getSnapshot()` 在"还没装好"那一拍可能回 null / undefined（「缺席不等于没有」）。 */

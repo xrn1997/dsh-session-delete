@@ -9,7 +9,7 @@ import type { FromWorker, ScanMessage } from './scan.js'
 import { CANCEL_REQUESTED } from './scan.js'
 import { scanEvents, scanRaw } from './scan.js'
 import { readEventsPreview, readPreview } from './preview.js'
-import type { ScanEventsTask, ScanRawTask, SearchScanOutcome } from '../../adapters/ports/search-port.js'
+import type { PreviewTask, SearchScanOutcome } from '../../adapters/ports/search-port.js'
 
 function reply(message: FromWorker): void {
   parentPort?.postMessage(message)
@@ -18,22 +18,34 @@ function reply(message: FromWorker): void {
 parentPort?.on('message', (message: ScanMessage) => {
   const cancelled = (): boolean => Atomics.load(message.cancel, 0) === CANCEL_REQUESTED
   const task = message.task
-  const previewIndex = task.previewIndex
-  const outcome =
-    previewIndex === undefined
-      ? 'events' in task
-        ? scanEvents(task, cancelled)
-        : scanRaw(task, cancelled)
-      : previewOutcome(task, previewIndex)
-  reply({ kind: 'scan-result', outcome: cancelled() ? { ...outcome, cancelled: true } : outcome })
+  try {
+    const outcome =
+      task.mode === 'scan'
+        ? 'events' in task
+          ? scanEvents(task, cancelled)
+          : scanRaw(task, cancelled)
+        : previewOutcome(task)
+    reply({
+      kind: 'scan-result',
+      outcome: task.mode === 'scan' && cancelled() ? { kind: 'cancelled' } : outcome,
+    })
+  } catch {
+    reply({
+      kind: 'scan-result',
+      outcome:
+        task.mode === 'preview'
+          ? { kind: 'preview-error', reason: 'unreadable' }
+          : cancelled()
+            ? { kind: 'cancelled' }
+            : { kind: 'skipped', reason: 'unreadable' },
+    })
+  }
 })
 
 reply({ kind: 'ready' })
 
 /** 预览成功/失败的信封只写一遍；两档只差读哪一份正文。 */
-function previewOutcome(task: ScanRawTask | ScanEventsTask, previewIndex: number): SearchScanOutcome {
-  const read = 'events' in task ? readEventsPreview({ ...task, previewIndex }) : readPreview({ ...task, previewIndex })
-  return read.ok
-    ? { ok: true, lastHitIndex: -1, hits: [], preview: read.preview }
-    : { ok: false, lastHitIndex: -1, hits: [], previewError: read.reason }
+function previewOutcome(task: PreviewTask): SearchScanOutcome {
+  const read = 'events' in task ? readEventsPreview(task) : readPreview(task)
+  return read.ok ? { kind: 'preview', preview: read.preview } : { kind: 'preview-error', reason: read.reason }
 }

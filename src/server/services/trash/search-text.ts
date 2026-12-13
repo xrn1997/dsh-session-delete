@@ -26,26 +26,27 @@ export function normalizeQuery(raw: string): string | undefined {
   return normalized === '' ? undefined : normalized
 }
 
-/** 在 `text` 里找 `query` 的全部出现（大小写不敏感、字面、不重叠），按出现序。 */
-export function findRanges(text: string, query: string): SearchRange[] {
-  const needle = query.toLowerCase()
-  if (needle === '') return []
-  const haystack = text.toLowerCase()
-  // 常见情形：小写化不改长度，下标可直接用。少数语言（如 `İ`）小写后会变长，那时下标不属于原文，
-  // 退回逐码点建小写映射——匹配必须起止在原文字符边界上。
-  if (haystack.length === text.length) {
-    const ranges: SearchRange[] = []
-    let from = 0
-    for (;;) {
-      const at = haystack.indexOf(needle, from)
-      if (at < 0) return ranges
-      ranges.push([at, at + needle.length])
-      from = at + needle.length
-    }
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff
+}
+
+function splitsSurrogatePair(text: string, start: number, end: number): boolean {
+  if (start > 0 && isHighSurrogate(text.charCodeAt(start - 1)) && isLowSurrogate(text.charCodeAt(start))) {
+    return true
   }
-  // 逐码点小写只用来把 lowered 下标**映射回原文边界**（长度同源）；匹配内容必须用整串小写：小写化是
-  // 上下文相关的（Final_Sigma：词尾 `Σ`→`ς`），逐码点串会把 `ΟΣ` 变成 `οσ`，于是同一条消息里只要另有
-  // 一个变长小写字符（`İ`）触发这条慢路，别的词就静默失配。
+  if (end < text.length && isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end))) {
+    return true
+  }
+  return false
+}
+
+function slowFirstOrAllRanges(text: string, needle: string, haystack: string, firstOnly: boolean): SearchRange[] {
+  // 零命中先于逐码点建映射数组短路：99%+ 不命中的带 'İ' 消息零额外数组分配。
+  if (haystack.indexOf(needle) < 0) return []
   const unitStart: number[] = []
   const unitEnd: number[] = []
   const parts: string[] = []
@@ -60,12 +61,7 @@ export function findRanges(text: string, query: string): SearchRange[] {
     }
     origPos = nextOrig
   }
-  // 默认 Unicode 转换里上下文相关的替换与逐码点长度相同；真有实现改变长度时退回逐码点串，
-  // 保住「内容与映射同源」比多命中一个词更重要（宁可漏，不错位高亮）。
-  const loweredText = text.toLowerCase()
-  const mappedHaystack = loweredText.length === unitStart.length ? loweredText : parts.join('')
-  // 注：整串小写是上下文相关的，词尾 `Σ` 的下文一变（例如后面紧跟一个带大小写的 `İ`）就会从 `ς` 变 `σ`——
-  // 这是小写化本身的事实，不是本函数的两套口径。
+  const mappedHaystack = haystack.length === unitStart.length ? haystack : parts.join('')
   const ranges: SearchRange[] = []
   let from = 0
   for (;;) {
@@ -78,11 +74,58 @@ export function findRanges(text: string, query: string): SearchRange[] {
     const endsAtBoundary = endAt + 1 === mappedHaystack.length || unitStart[endAt + 1] !== unitStart[endAt]
     if (startsAtBoundary && endsAtBoundary && startOffset !== undefined && endOffset !== undefined) {
       ranges.push([startOffset, endOffset])
+      if (firstOnly) return ranges
       from = at + needle.length
     } else {
       from = at + 1
     }
   }
+}
+
+/** 找第一处命中（O(1) 提前结束，不扫描全串）；无命中回 `undefined`。 */
+export function findFirstRange(text: string, query: string): SearchRange | undefined {
+  const needle = query.toLowerCase()
+  if (needle === '') return undefined
+  const haystack = text.toLowerCase()
+  if (haystack.length === text.length) {
+    let from = 0
+    for (;;) {
+      const at = haystack.indexOf(needle, from)
+      if (at < 0) return undefined
+      const end = at + needle.length
+      if (splitsSurrogatePair(text, at, end)) {
+        from = at + 1
+        continue
+      }
+      return [at, end]
+    }
+  }
+  return slowFirstOrAllRanges(text, needle, haystack, true)[0]
+}
+
+/** 在 `text` 里找 `query` 的全部出现（大小写不敏感、字面、不重叠），按出现序。 */
+export function findRanges(text: string, query: string): SearchRange[] {
+  const needle = query.toLowerCase()
+  if (needle === '') return []
+  const haystack = text.toLowerCase()
+  // 常见情形：小写化不改长度，下标可直接用。少数语言（如 `İ`）小写后会变长，那时下标不属于原文，
+  // 退回逐码点建小写映射——匹配必须起止在原文字符边界上。
+  if (haystack.length === text.length) {
+    const ranges: SearchRange[] = []
+    let from = 0
+    for (;;) {
+      const at = haystack.indexOf(needle, from)
+      if (at < 0) return ranges
+      const end = at + needle.length
+      if (splitsSurrogatePair(text, at, end)) {
+        from = at + 1
+        continue
+      }
+      ranges.push([at, end])
+      from = end
+    }
+  }
+  return slowFirstOrAllRanges(text, needle, haystack, false)
 }
 
 function takeCodePointsFromStart(s: string, count: number): { readonly text: string; readonly truncated: boolean } {
@@ -110,18 +153,16 @@ function takeCodePointsFromEnd(s: string, count: number): { readonly text: strin
 }
 
 /**
- * 码点窗口切片：以**第一处命中**为中心，前后各留 `before` / `after` 个码点；没有命中时退化成前 `before + after` 个码点。
- * 窗口按码点切（不破代理对），区间出窗之前由调用方在**新串**上重算。
+ * 码点窗口切片：以给定首处命中（或无命中）为中心，前后各留 `before` / `after` 个码点。
  */
-function sliceAroundMatch(
+function sliceAroundFirst(
   text: string,
-  query: string,
+  first: SearchRange | undefined,
   before: number,
   after: number,
 ): { readonly core: string; readonly headTruncated: boolean; readonly tailTruncated: boolean } {
   const safeBefore = Math.max(0, before)
   const safeAfter = Math.max(0, after)
-  const first = findRanges(text, query)[0]
   if (first === undefined) {
     const head = takeCodePointsFromStart(text, safeBefore + safeAfter)
     return { core: head.text, headTruncated: false, tailTruncated: head.truncated }
@@ -138,13 +179,19 @@ function sliceAroundMatch(
 
 /** 以命为中心开窗，两端**不补省略号**（命中消息用：省略号会被误读成正文本身有截断标记）。 */
 export function windowOf(text: string, query: string, before: number, after: number): SlicedText {
-  const { core, headTruncated, tailTruncated } = sliceAroundMatch(text, query, before, after)
+  const { core, headTruncated, tailTruncated } = sliceAroundFirst(text, findFirstRange(text, query), before, after)
   return { text: core, ranges: findRanges(core, query), truncated: headTruncated || tailTruncated }
 }
 
-/** 摘要：与 {@link windowOf} 同一刀，但两端被切时补 `…`；区间先在正文核心上算出再按前缀长度平移，不误高亮合成省略号。 */
-export function snippetOf(text: string, query: string, before: number, after: number): SlicedText {
-  const { core, headTruncated, tailTruncated } = sliceAroundMatch(text, query, before, after)
+/** 摘要：给定已定位的首处命中 {@link SearchRange}（避免在整条长消息上重跑第二遍 `findFirstRange`）。 */
+export function snippetOfFirst(
+  text: string,
+  query: string,
+  first: SearchRange | undefined,
+  before: number,
+  after: number,
+): SlicedText {
+  const { core, headTruncated, tailTruncated } = sliceAroundFirst(text, first, before, after)
   const coreRanges = findRanges(core, query)
   const head = headTruncated ? '…' : ''
   const tail = tailTruncated ? '…' : ''
@@ -152,6 +199,11 @@ export function snippetOf(text: string, query: string, before: number, after: nu
   const ranges =
     offset === 0 ? coreRanges : coreRanges.map(([start, end]): SearchRange => [start + offset, end + offset])
   return { text: `${head}${core}${tail}`, ranges, truncated: headTruncated || tailTruncated }
+}
+
+/** 摘要：与 {@link windowOf} 同一刀，但两端被切时补 `…`；区间先在正文核心上算出再按前缀长度平移，不误高亮合成省略号。 */
+export function snippetOf(text: string, query: string, before: number, after: number): SlicedText {
+  return snippetOfFirst(text, query, findFirstRange(text, query), before, after)
 }
 
 /** 检索游标：记「扫到哪条会话的第几条消息」，不记语料下标（语料增删不会让整页错位）。 */
@@ -218,12 +270,14 @@ export function decodeCursor(raw: string): SearchCursor | undefined {
 
 export function contentText(content: unknown): string {
   if (!Array.isArray(content)) return ''
-  return (content as Array<Record<string, unknown> | null>)
-    .filter(
-      (part): part is Record<string, unknown> & { text: string } =>
-        part?.type === 'text' && typeof part.text === 'string',
-    )
-    .map((part) => part.text)
-    .join('\n')
-    .trim()
+  let out = ''
+  let hasPart = false
+  for (const raw of content) {
+    if (raw === null || typeof raw !== 'object') continue
+    const part = raw as Record<string, unknown>
+    if (part.type !== 'text' || typeof part.text !== 'string') continue
+    out = hasPart ? `${out}\n${part.text}` : part.text
+    hasPart = true
+  }
+  return out.trim()
 }

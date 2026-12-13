@@ -69,7 +69,7 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 
 - **层序只向下，同层不横连**：`detail` / `search` / `settings` 同级互不 import；`features/trash`（面板）是唯一汇点。目录形态与层序的单源是 `tests/support/client-layers.ts`；改目录先改它，再同步本表。
 - **`module` 形态只经 `index.ts`**：`features/*` 外部只 import 它的 `index.ts`；`library` 目录逐文件可用。
-- **场景 hub 唯一**：`scene.ts` 是唯一跨功能 hub；未安装即抛错，不懒建第二份实例。
+- **场景 hub 唯一**：`scene.ts` 是唯一跨功能 hub，聚合并暴露安装入口；安装状态、默认读取与 Provider 住 `state/scene-context.ts`，未安装即抛错。
 - **注册只在一处**：条目注册只在 `index.tsx`；唯一例外是会话菜单双轨注册与 `contextMenu.icon`，住 `features/host/context-menu-actions.tsx`（ADR-0059）。探测不过时不注册任何入口。
 - **宿主隔离**：零 `@deepseek-ai/*` import（含 type-only，I8）；React 由宿主模块表提供，其余 npm 依赖构建期内联。
 - **宿主结构契约**：槽位注册与 `contextMenu.icon` 的口径住注册入口的头注；主题 token 以宿主 `Theme.listTokens` 为准，口径住样式头注；会话行键带 `session:` 前缀，侧栏面板行是 `<button>`。宿主换代时逐条核对这些契约。
@@ -112,7 +112,7 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 ## 6. 结构判据（门）
 
 - **分层与层序**：ESLint `boundaries/dependencies` 判；客户端单源 `tests/support/client-layers.ts`，Node 单源 `eslint.config.ts` 的 `NODE_LAYERS`。
-- **值依赖无环**：`dependency-cruiser`（`pnpm check:cycles`）。
+- **值依赖无环（含场景与状态模块）**：`dependency-cruiser`（`pnpm check:cycles`）。
 - **目录成员、入口公开面、文件规模**：`scripts/check-layers.ts`、`scripts/check-public-face.ts`、`scripts/check-size.ts`。
 - **包形与发布面**：`scripts/check-package.ts`。
 - **测试布局、命令与真机验证**：见 `AGENTS.md` 的「构建与门」「编码与测试」「真机验证」三节；本文不重复。

@@ -132,7 +132,12 @@ export function TrashPanelIcon({ size = 16, deps, t = zhTranslate }: TrashPanelI
       const row = target.closest('button')
       return row !== null && wrapRef.current !== null && row.contains(wrapRef.current) ? row : null
     }
+    let cachedRowRect: { readonly row: Element; readonly rect: DOMRect } | null = null
+    const invalidateRect = (): void => {
+      cachedRowRect = null
+    }
     const onDragStart = (event: DragEvent): void => {
+      cachedRowRect = null
       // 只有已登记的宿主会话行起拖才启动状态机；未登记节点与文字拖动不亮框。可删性此刻判（live 不可删）。
       const src = event.target instanceof Element ? event.target.closest('[data-row-key^="session:"]') : null
       if (src === null) return
@@ -148,6 +153,7 @@ export function TrashPanelIcon({ size = 16, deps, t = zhTranslate }: TrashPanelI
       if (state === 'armed' || state === 'over') dispatch('dragEnd')
     }
     const onDragEnd = (): void => {
+      cachedRowRect = null
       dispatch('dragEnd')
     }
     const onDragOver = (event: DragEvent): void => {
@@ -156,7 +162,8 @@ export function TrashPanelIcon({ size = 16, deps, t = zhTranslate }: TrashPanelI
       event.preventDefault()
       if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
       dispatch('dragEnter')
-      const rect = row.getBoundingClientRect()
+      const rect = cachedRowRect?.row === row ? cachedRowRect.rect : row.getBoundingClientRect()
+      cachedRowRect = { row, rect }
       setAnchor((current) => {
         const next = { left: rect.left + rect.width / 2, top: rect.top, bottom: rect.bottom }
         return current !== null &&
@@ -172,11 +179,13 @@ export function TrashPanelIcon({ size = 16, deps, t = zhTranslate }: TrashPanelI
       if (row === null) return
       // dragleave 在 svg 子元素间会抖：只有 relatedTarget 真的离开本行才算。
       if (event.relatedTarget instanceof Node && row.contains(event.relatedTarget)) return
+      cachedRowRect = null
       dispatch('dragLeave')
     }
     const onDrop = (event: DragEvent): void => {
       const row = rowOf(event.target)
       if (row === null || machine.view().state === 'idle') return
+      cachedRowRect = null
       event.preventDefault()
       event.stopPropagation()
       const payload = event.dataTransfer?.getData('text/plain') ?? ''
@@ -201,6 +210,8 @@ export function TrashPanelIcon({ size = 16, deps, t = zhTranslate }: TrashPanelI
     document.addEventListener('dragover', onDragOver, true)
     document.addEventListener('dragleave', onDragLeave, true)
     document.addEventListener('drop', onDrop, true)
+    window.addEventListener('scroll', invalidateRect, true)
+    window.addEventListener('resize', invalidateRect)
     return () => {
       unmountedRef.current = true
       document.removeEventListener('dragstart', onDragStart, true)
@@ -209,6 +220,8 @@ export function TrashPanelIcon({ size = 16, deps, t = zhTranslate }: TrashPanelI
       document.removeEventListener('dragover', onDragOver, true)
       document.removeEventListener('dragleave', onDragLeave, true)
       document.removeEventListener('drop', onDrop, true)
+      window.removeEventListener('scroll', invalidateRect, true)
+      window.removeEventListener('resize', invalidateRect)
       clearShakeTimer()
     }
   }, [depsRef, gateRef, tRef])

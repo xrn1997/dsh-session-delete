@@ -88,28 +88,39 @@ function watchList(list: WorkspacesListLike): () => void {
 function waitForWorkspaces(client: ClientContextLike): (() => void) | undefined {
   if (typeof client.inject !== 'function') return undefined
   let off: unknown
+  let lateDisposer: (() => void) | undefined
+  let disposed = false
   try {
     off = client.inject(['workspaces'], (child: ClientContextLike) => {
+      if (disposed) return
       // child 的生命周期 = 这次等待的生命周期：观察挂在 child.effect 上，服务再来一遍就重装。
       if (typeof child.effect === 'function') {
         child.effect(() => watchFor(child, false), 'session-delete: archive host watch (late)')
         return
       }
-      watchFor(child, false)
+      lateDisposer?.()
+      lateDisposer = watchFor(child, false)
     })
   } catch (error) {
     console.info(`[dsh-session-delete] 等待 workspaces 服务失败：归档旁路观察不可用（安静降级）：${String(error)}`)
     return undefined
   }
-  return typeof off === 'function'
-    ? () => {
-        try {
-          ;(off as () => void)()
-        } catch {
-          // 摘除等待是卸载收尾：宿主抛错也不许打进调用方。
-        }
+  return () => {
+    disposed = true
+    try {
+      lateDisposer?.()
+      lateDisposer = undefined
+    } catch {
+      // 卸载收尾
+    }
+    if (typeof off === 'function') {
+      try {
+        ;(off as () => void)()
+      } catch {
+        // 摘除等待是卸载收尾：宿主抛错也不许打进调用方。
       }
-    : () => {}
+    }
+  }
 }
 
 /** 一处安装入口：拿到 list 就挂；服务没到就 scoped 等一支；其余情形安静降级。 */

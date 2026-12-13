@@ -175,7 +175,7 @@ describe('维护编排 · 段的不变量（构造保证）', () => {
     expect(current(result).orphans.busy).toBe(false)
   })
 
-  it('openPreview 是唯一开门：先清旧失败与旧提示再开框', async () => {
+  it('扫描失败时禁止预览并保留失败提示', async () => {
     const { result } = mount({
       scanOrphans: vi.fn(async () => remoteFail({ code: 'sessiondelete/io', message: 'sessionQuery 不在' })),
       scanAttachmentOrphans: vi.fn(async () => remoteFail({ code: 'sessiondelete/io', message: '引用源读不出' })),
@@ -195,10 +195,10 @@ describe('维护编排 · 段的不变量（构造保证）', () => {
     act(() => {
       current(result).attachments.openPreview()
     })
-    expect(current(result).orphans.confirm).toBe(true)
-    expect(current(result).orphans.failure).toBeNull()
-    expect(current(result).attachments.confirm).toBe(true)
-    expect(current(result).attachments.failure).toBeNull()
+    expect(current(result).orphans.confirm).toBe(false)
+    expect(current(result).orphans.failure).not.toBeNull()
+    expect(current(result).attachments.confirm).toBe(false)
+    expect(current(result).attachments.failure).not.toBeNull()
   })
 
   it('最新票输家不落地：后发的检查先落地，先发的那份不盖掉它', async () => {

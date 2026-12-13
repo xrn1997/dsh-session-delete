@@ -4,13 +4,11 @@
  */
 import type { SearchBodyHitWire, SearchPreviewWire, SearchSkippedWire } from '../../../shared/wire.js'
 
-/** 两类任务共有的几格：查询、行身份与续页起点都已归一。 */
-export interface SearchScanTaskBase {
+/** 检索任务与结论的身份基座：查询、行身份与组归属。 */
+export interface SearchTaskIdentity {
   readonly rowId: string
   readonly groupId: string
   readonly query: string
-  readonly afterMessageIndex: number
-  readonly limit: number
 }
 
 /** 宿主事件流的一帧（归档档）：worker 拿到的是结构化克隆，不需要再读文件。 */
@@ -20,33 +18,64 @@ export interface SearchScanEvent {
   readonly data?: unknown
 }
 
-/** 回收站档：日志字节 + 可选的预览下标。 */
-export interface ScanRawTask extends SearchScanTaskBase {
+/** 扫描任务共有的分页窗字段。 */
+export interface SearchScanWindow {
+  readonly afterMessageIndex: number
+  readonly limit: number
+}
+
+/** 回收站档正文扫描任务。 */
+export interface ScanRawTask extends SearchTaskIdentity, SearchScanWindow {
+  readonly mode: 'scan'
   readonly raw: Buffer
-  /** 给了就是预览任务：解码 + 抽取后只回一条 `SearchPreviewWire`，不构造正文命中。 */
-  readonly previewIndex?: number
 }
 
-/** 归档档：宿主事件流；与日志任务共用同一套抽取与命中构造。 */
-export interface ScanEventsTask extends SearchScanTaskBase {
+/** 归档档正文扫描任务。 */
+export interface ScanEventsTask extends SearchTaskIdentity, SearchScanWindow {
+  readonly mode: 'scan'
   readonly events: readonly SearchScanEvent[]
-  /** 给了就是归档预览：只回一条 `SearchPreviewWire`，不构造正文命中。 */
-  readonly previewIndex?: number
 }
 
-export type SearchScanTask = ScanRawTask | ScanEventsTask
+/** 回收站档命中预览任务。 */
+export interface PreviewRawTask extends SearchTaskIdentity {
+  readonly mode: 'preview'
+  readonly raw: Buffer
+  readonly previewIndex: number
+}
 
-/** 一条会话的扫描结论：与 `verbs/search.ts` 的 `ScanOutcome` 同形，外加 `cancelled`（请求已取消）。 */
-export interface SearchScanOutcome {
-  readonly ok: boolean
-  readonly lastHitIndex: number
-  readonly hits: readonly SearchBodyHitWire[]
-  readonly reason?: SearchSkippedWire['reason']
-  readonly cancelled?: boolean
-  /** 预览任务的成功值；扫描任务不填。 */
-  readonly preview?: SearchPreviewWire
-  /** 预览任务的失败面：坏下标归用户输入，超限 / 读不出归这一条会话。 */
-  readonly previewError?: 'bad-index' | 'too-large' | 'unreadable'
+/** 归档档命中预览任务。 */
+export interface PreviewEventsTask extends SearchTaskIdentity {
+  readonly mode: 'preview'
+  readonly events: readonly SearchScanEvent[]
+  readonly previewIndex: number
+}
+
+export type ScanBodyTask = ScanRawTask | ScanEventsTask
+export type PreviewTask = PreviewRawTask | PreviewEventsTask
+export type SearchScanTask = ScanBodyTask | PreviewTask
+
+/** 一条会话的扫描/预览结论（判别联合：消除哑值与防御性缺省）。 */
+export type SearchScanOutcome =
+  | {
+      readonly kind: 'hits'
+      readonly lastHitIndex: number
+      readonly hits: readonly SearchBodyHitWire[]
+      /** 本会话达到 `limit` 后仍有剩余（由 `verbs/search` 判定是否原地续页）。 */
+      readonly hasMore: boolean
+    }
+  | { readonly kind: 'skipped'; readonly reason: SearchSkippedWire['reason'] }
+  | { readonly kind: 'cancelled' }
+  | { readonly kind: 'preview'; readonly preview: SearchPreviewWire }
+  | { readonly kind: 'preview-error'; readonly reason: 'bad-index' | 'too-large' | 'unreadable' }
+
+/** 单任务毒害/序列化/超时/崩溃错：禁止回落到主线程同步重跑（防事件循环冻结或连带 OOM）。 */
+export class WorkerTaskFailureError extends Error {
+  readonly kind: 'timeout' | 'crash' | 'clone'
+  constructor(kind: 'timeout' | 'crash' | 'clone', message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'WorkerTaskFailureError'
+    this.kind = kind
+  }
 }
 
 export interface SearchScanPort {

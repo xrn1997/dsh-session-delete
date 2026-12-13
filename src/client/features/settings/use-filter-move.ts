@@ -3,7 +3,8 @@
  * 切去其他维护项或切回「回收站 / 归档」再回来时保留输入条件、预览结果、勾选与提示；
  * 全程纯手动，挂载与切档均零请求。
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { assertNever } from '../../../shared/assert-never.js'
 import type { FilterPreviewWire } from '../../../shared/wire.js'
 import { hasUsableIdPrefix } from '../../../shared/id-prefix.js'
 import type { Translate } from '../../lib/copy.js'
@@ -11,7 +12,7 @@ import type { SessionDeleteRemote } from '../../api/remote.js'
 import { createLatestWins } from '../../state/value-store.js'
 import { invalidateArchive } from '../../state/archive-store.js'
 import { invalidateTrash } from '../../state/trash-store.js'
-import { moveSessionsFromMaintenance, useWriteProgress } from '../write/index.js'
+import { moveSessionsFromMaintenance } from '../write/index.js'
 
 /** 单次 `/apply` delete 请求最多捎带的会话数（ADR-0085 / ADR-0087）。 */
 export const FILTER_DELETE_CHUNK_SIZE = 3000
@@ -37,7 +38,7 @@ export interface FilterMoveView {
   readonly selectedCount: number
   readonly ownedCount: number
   readonly moving: { readonly done: number; readonly total: number } | null
-  readonly movingFace: ReturnType<typeof useWriteProgress>
+  readonly movingIds: readonly string[]
   readonly resultNotice: string | null
   readonly resultFailure: string | null
   setIdPrefix(next: string): void
@@ -53,88 +54,244 @@ export interface FilterMoveView {
   runMove(): Promise<void>
 }
 
+type PreviewState =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'scanning' }
+  | { readonly kind: 'corpus-missing' }
+  | { readonly kind: 'scan-failed'; readonly message: string }
+  | {
+      readonly kind: 'ready'
+      readonly report: FilterPreviewReady
+      readonly excludedIds: ReadonlySet<string>
+      readonly confirmOpen: boolean
+      readonly moving: { readonly done: number; readonly total: number; readonly ids: readonly string[] } | null
+    }
+
+type ResultState =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'notice'; readonly message: string }
+  | { readonly kind: 'failure'; readonly message: string }
+
+interface FilterMoveState {
+  readonly idPrefix: string
+  readonly titleQuery: string
+  readonly unownedOnly: boolean
+  readonly archivedOnly: boolean
+  readonly preview: PreviewState
+  readonly result: ResultState
+}
+
+type FilterMoveAction =
+  | { readonly type: 'set-id-prefix'; readonly next: string }
+  | { readonly type: 'set-title-query'; readonly next: string }
+  | { readonly type: 'toggle-unowned' }
+  | { readonly type: 'toggle-archived' }
+  | { readonly type: 'scan-start' }
+  | { readonly type: 'scan-failed'; readonly message: string }
+  | { readonly type: 'scan-corpus-missing' }
+  | { readonly type: 'scan-ready'; readonly report: FilterPreviewReady }
+  | { readonly type: 'toggle-item'; readonly sessionId: string }
+  | { readonly type: 'select-all' }
+  | { readonly type: 'select-none' }
+  | { readonly type: 'open-confirm' }
+  | { readonly type: 'close-confirm' }
+  | { readonly type: 'move-start'; readonly ids: readonly string[]; readonly total: number }
+  | { readonly type: 'move-progress'; readonly done: number; readonly total: number; readonly ids: readonly string[] }
+  | { readonly type: 'move-finish'; readonly result: ResultState }
+
+const INITIAL_FILTER_MOVE_STATE: FilterMoveState = {
+  idPrefix: '',
+  titleQuery: '',
+  unownedOnly: true,
+  archivedOnly: false,
+  preview: { kind: 'idle' },
+  result: { kind: 'none' },
+}
+
+function reduceFilterMove(state: FilterMoveState, action: FilterMoveAction): FilterMoveState {
+  switch (action.type) {
+    case 'set-id-prefix':
+      return { ...state, idPrefix: action.next, preview: { kind: 'idle' } }
+    case 'set-title-query':
+      return { ...state, titleQuery: action.next, preview: { kind: 'idle' } }
+    case 'toggle-unowned':
+      return { ...state, unownedOnly: !state.unownedOnly, preview: { kind: 'idle' } }
+    case 'toggle-archived':
+      return { ...state, archivedOnly: !state.archivedOnly, preview: { kind: 'idle' } }
+    case 'scan-start':
+      return { ...state, preview: { kind: 'scanning' }, result: { kind: 'none' } }
+    case 'scan-failed':
+      return { ...state, preview: { kind: 'scan-failed', message: action.message } }
+    case 'scan-corpus-missing':
+      return { ...state, preview: { kind: 'corpus-missing' } }
+    case 'scan-ready':
+      return {
+        ...state,
+        preview: {
+          kind: 'ready',
+          report: action.report,
+          excludedIds: new Set(),
+          confirmOpen: false,
+          moving: null,
+        },
+      }
+    case 'toggle-item': {
+      if (state.preview.kind !== 'ready' || state.preview.moving !== null) return state
+      const next = new Set(state.preview.excludedIds)
+      if (!next.delete(action.sessionId)) next.add(action.sessionId)
+      return { ...state, preview: { ...state.preview, excludedIds: next } }
+    }
+    case 'select-all':
+      if (state.preview.kind !== 'ready' || state.preview.moving !== null) return state
+      return { ...state, preview: { ...state.preview, excludedIds: new Set() } }
+    case 'select-none': {
+      if (state.preview.kind !== 'ready' || state.preview.moving !== null) return state
+      if (state.preview.report.preview.length < state.preview.report.totalSessions) return state
+      return {
+        ...state,
+        preview: {
+          ...state.preview,
+          excludedIds: new Set(state.preview.report.preview.map((item) => item.sessionId)),
+        },
+      }
+    }
+    case 'open-confirm':
+      if (state.preview.kind !== 'ready') return state
+      return { ...state, preview: { ...state.preview, confirmOpen: true } }
+    case 'close-confirm':
+      if (state.preview.kind !== 'ready' || state.preview.moving !== null) return state
+      return { ...state, preview: { ...state.preview, confirmOpen: false } }
+    case 'move-start':
+      if (state.preview.kind !== 'ready') return state
+      return {
+        ...state,
+        preview: { ...state.preview, moving: { done: 0, total: action.total, ids: action.ids } },
+        result: { kind: 'none' },
+      }
+    case 'move-progress':
+      if (state.preview.kind !== 'ready' || state.preview.moving === null) return state
+      return {
+        ...state,
+        preview: {
+          ...state.preview,
+          moving: { done: action.done, total: action.total, ids: action.ids },
+        },
+      }
+    case 'move-finish':
+      return { ...state, preview: { kind: 'idle' }, result: action.result }
+    default:
+      return assertNever(action, 'FilterMoveAction')
+  }
+}
+
 export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate }): FilterMoveView {
-  const [idPrefix, setIdPrefixState] = useState('')
-  const [titleQuery, setTitleQueryState] = useState('')
-  const [unownedOnly, setUnownedOnly] = useState(true)
-  const [archivedOnly, setArchivedOnly] = useState(false)
-
+  const [state, dispatch] = useReducer(reduceFilterMove, INITIAL_FILTER_MOVE_STATE)
   const [scanEpoch] = useState(createLatestWins)
-  const [scanning, setScanning] = useState(false)
-  const [report, setReport] = useState<FilterPreviewReady | null>(null)
-  const [corpusMissing, setCorpusMissing] = useState(false)
-  const [scanFailure, setScanFailure] = useState<string | null>(null)
-  const [confirmOpen, setConfirmOpen] = useState(false)
-  const [excludedIds, setExcludedIds] = useState<ReadonlySet<string>>(new Set())
-  const [moving, setMoving] = useState<{ readonly done: number; readonly total: number } | null>(null)
-  const [movingIds, setMovingIds] = useState<readonly string[]>([])
-  const [resultNotice, setResultNotice] = useState<string | null>(null)
-  const [resultFailure, setResultFailure] = useState<string | null>(null)
-  const movingFace = useWriteProgress(deps, { action: 'delete', ids: movingIds }, moving !== null)
+  const busyRef = useRef(false)
+  const mountedRef = useRef(true)
+  const scanAbortRef = useRef<AbortController | null>(null)
 
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      scanAbortRef.current?.abort()
+    }
+  }, [])
+
+  const { idPrefix, titleQuery, unownedOnly, archivedOnly, preview, result } = state
   const hasCondition = hasUsableIdPrefix(idPrefix) || titleQuery.trim() !== '' || unownedOnly || archivedOnly
+
+  const scanning = preview.kind === 'scanning'
+  const report = preview.kind === 'ready' ? preview.report : null
+  const corpusMissing = preview.kind === 'corpus-missing'
+  const scanFailure = preview.kind === 'scan-failed' ? preview.message : null
+  const confirmOpen = preview.kind === 'ready' && preview.confirmOpen
+  const excludedIds = useMemo(() => (preview.kind === 'ready' ? preview.excludedIds : new Set<string>()), [preview])
+  const moving =
+    preview.kind === 'ready' && preview.moving !== null
+      ? { done: preview.moving.done, total: preview.moving.total }
+      : null
+  const movingIds = useMemo(
+    () => (preview.kind === 'ready' && preview.moving !== null ? preview.moving.ids : []),
+    [preview],
+  )
   const busy = scanning || moving !== null
+  const resultNotice = result.kind === 'notice' ? result.message : null
+  const resultFailure = result.kind === 'failure' ? result.message : null
 
   const invalidatePreview = (): void => {
     scanEpoch.invalidate()
-    setReport(null)
-    setCorpusMissing(false)
-    setScanFailure(null)
-    setExcludedIds(new Set())
-    setConfirmOpen(false)
+    scanAbortRef.current?.abort()
+    scanAbortRef.current = null
+    if (preview.kind === 'scanning') busyRef.current = false
   }
 
   const setIdPrefix = (next: string): void => {
-    setIdPrefixState(next)
+    if (moving !== null) return
     invalidatePreview()
+    dispatch({ type: 'set-id-prefix', next })
   }
 
   const setTitleQuery = (next: string): void => {
-    setTitleQueryState(next)
+    if (moving !== null) return
     invalidatePreview()
+    dispatch({ type: 'set-title-query', next })
   }
 
   const toggleUnownedOnly = (): void => {
-    setUnownedOnly((current) => !current)
+    if (moving !== null) return
     invalidatePreview()
+    dispatch({ type: 'toggle-unowned' })
   }
 
   const toggleArchivedOnly = (): void => {
-    setArchivedOnly((current) => !current)
+    if (moving !== null) return
     invalidatePreview()
+    dispatch({ type: 'toggle-archived' })
   }
 
   const runScan = async (): Promise<void> => {
-    if (!hasCondition || busy) return
+    if (!hasCondition || busy || busyRef.current) return
+    busyRef.current = true
     const ticket = scanEpoch.issue()
-    setScanning(true)
-    setScanFailure(null)
-    setCorpusMissing(false)
-    setResultNotice(null)
-    setResultFailure(null)
-    setExcludedIds(new Set())
-    setConfirmOpen(false)
+    scanAbortRef.current?.abort()
+    const controller = new AbortController()
+    scanAbortRef.current = controller
+    dispatch({ type: 'scan-start' })
     try {
-      const outcome = await deps.filterPreview({
-        idPrefix,
-        titleQuery,
-        unownedOnly,
-        archivedOnly,
-      })
-      if (!ticket.current) return
+      const outcome = await deps.filterPreview(
+        {
+          idPrefix,
+          titleQuery,
+          unownedOnly,
+          archivedOnly,
+        },
+        controller.signal,
+      )
+      if (!mountedRef.current || !ticket.current) return
       if (!outcome.ok) {
-        setReport(null)
-        setScanFailure(t('maintenance.filter.scanFailed', { message: outcome.failure.message }))
+        dispatch({
+          type: 'scan-failed',
+          message: t('maintenance.filter.scanFailed', { message: outcome.failure.message }),
+        })
         return
       }
       if (!outcome.value.available) {
-        setReport(null)
-        setCorpusMissing(true)
+        dispatch({ type: 'scan-corpus-missing' })
         return
       }
-      setReport(outcome.value)
+      dispatch({ type: 'scan-ready', report: outcome.value })
+    } catch (error) {
+      if (!mountedRef.current || !ticket.current) return
+      dispatch({
+        type: 'scan-failed',
+        message: t('maintenance.filter.scanFailed', {
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      })
     } finally {
-      if (ticket.current) setScanning(false)
+      if (ticket.current) busyRef.current = false
     }
   }
 
@@ -148,87 +305,91 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
   const ownedCount = report === null ? 0 : report.totalSessions - report.unownedCount
 
   const runMove = async (): Promise<void> => {
-    if (report === null || moving !== null) return
+    if (report === null || moving !== null || busyRef.current) return
     const targetIds = truncated ? report.sessionIds : selectableIds
     if (targetIds.length === 0) return
 
-    setMoving({ done: 0, total: targetIds.length })
-    setMovingIds(targetIds)
-    setResultNotice(null)
-    setResultFailure(null)
+    busyRef.current = true
+    dispatch({ type: 'move-start', ids: targetIds, total: targetIds.length })
 
     let totalMoved = 0
     let failedCount = 0
     const failureReasons: string[] = []
     let aborted = false
     let settledAny = false
+    let nextResult: ResultState = { kind: 'none' }
 
-    for (let offset = 0; offset < targetIds.length; offset += FILTER_DELETE_CHUNK_SIZE) {
-      const chunk = targetIds.slice(offset, offset + FILTER_DELETE_CHUNK_SIZE)
-      setMovingIds(chunk)
-      const outcome = await moveSessionsFromMaintenance(deps, chunk, undefined, { deferInvalidate: true })
-      if (!outcome.ok) {
-        aborted = true
-        const remaining = targetIds.length - offset
-        setResultFailure(
-          t('maintenance.filter.chunkAborted', {
-            moved: totalMoved,
-            remaining,
-            message: outcome.failure.message,
-          }),
-        )
-        break
+    try {
+      for (let offset = 0; offset < targetIds.length; offset += FILTER_DELETE_CHUNK_SIZE) {
+        const chunk = targetIds.slice(offset, offset + FILTER_DELETE_CHUNK_SIZE)
+        if (mountedRef.current) {
+          dispatch({ type: 'move-progress', done: offset, total: targetIds.length, ids: chunk })
+        }
+        const outcome = await moveSessionsFromMaintenance(deps, chunk, undefined, { deferInvalidate: true })
+        if (!outcome.ok) {
+          aborted = true
+          const remaining = targetIds.length - offset
+          nextResult = {
+            kind: 'failure',
+            message: t('maintenance.filter.chunkAborted', {
+              moved: totalMoved,
+              remaining,
+              message: outcome.failure.message,
+            }),
+          }
+          break
+        }
+        settledAny = true
+        totalMoved += outcome.summary.successIds.length
+        failedCount += outcome.summary.failed.length
+        for (const item of outcome.summary.failed) {
+          if (!failureReasons.includes(item.error.message)) failureReasons.push(item.error.message)
+        }
+        if (mountedRef.current) {
+          dispatch({
+            type: 'move-progress',
+            done: Math.min(offset + chunk.length, targetIds.length),
+            total: targetIds.length,
+            ids: chunk,
+          })
+        }
       }
-      settledAny = true
-      totalMoved += outcome.summary.successIds.length
-      failedCount += outcome.summary.failed.length
-      for (const item of outcome.summary.failed) {
-        if (!failureReasons.includes(item.error.message)) failureReasons.push(item.error.message)
+
+      if (settledAny) {
+        invalidateTrash()
+        invalidateArchive()
       }
-      setMoving({ done: Math.min(offset + chunk.length, targetIds.length), total: targetIds.length })
-    }
 
-    if (settledAny) {
-      invalidateTrash()
-      invalidateArchive()
-    }
-
-    if (!aborted) {
-      if (failedCount > 0) {
-        setResultFailure(
-          t('maintenance.filter.partialFailure', {
-            moved: totalMoved,
-            failed: failedCount,
-            reason: failureReasons[0] ?? '',
-          }),
-        )
-      } else {
-        setResultNotice(t('maintenance.filter.done', { count: totalMoved }))
+      if (!aborted) {
+        if (failedCount > 0) {
+          nextResult = {
+            kind: 'failure',
+            message: t('maintenance.filter.partialFailure', {
+              moved: totalMoved,
+              failed: failedCount,
+              reason: failureReasons[0] ?? '',
+            }),
+          }
+        } else {
+          nextResult = { kind: 'notice', message: t('maintenance.filter.done', { count: totalMoved }) }
+        }
       }
+      if (mountedRef.current) dispatch({ type: 'move-finish', result: nextResult })
+    } finally {
+      busyRef.current = false
     }
-
-    setMoving(null)
-    setMovingIds([])
-    setConfirmOpen(false)
-    setReport(null)
   }
 
   const toggleItem = (sessionId: string): void => {
-    setExcludedIds((current) => {
-      const next = new Set(current)
-      if (next.delete(sessionId)) return next
-      next.add(sessionId)
-      return next
-    })
+    dispatch({ type: 'toggle-item', sessionId })
   }
 
   const selectAll = (): void => {
-    setExcludedIds(new Set())
+    dispatch({ type: 'select-all' })
   }
 
   const selectNone = (): void => {
-    if (report === null || truncated) return
-    setExcludedIds(new Set(report.preview.map((item) => item.sessionId)))
+    dispatch({ type: 'select-none' })
   }
 
   return {
@@ -248,7 +409,7 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
     selectedCount,
     ownedCount,
     moving,
-    movingFace,
+    movingIds,
     resultNotice,
     resultFailure,
     setIdPrefix,
@@ -260,10 +421,10 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
     selectAll,
     selectNone,
     openConfirm: () => {
-      setConfirmOpen(true)
+      dispatch({ type: 'open-confirm' })
     },
     closeConfirm: () => {
-      setConfirmOpen(false)
+      dispatch({ type: 'close-confirm' })
     },
     runMove,
   }

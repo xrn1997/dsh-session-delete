@@ -137,12 +137,31 @@ export async function cleanProjectionCacheOrphans(
  * 缓存是派生数据：删除失败只留 warning，不把已经完成的会话删除翻成失败；漏掉的记录由维护卡下一次检查兜住。
  */
 export async function dropDeletedSessionCache(deps: Pick<RemovalDeps, 'host'>, sessionId: string): Promise<void> {
+  await dropDeletedSessionsCache(deps, [sessionId])
+}
+
+/**
+ * 批量永久删除已落盘收尾：把一批已确认删除的会话合为**一次** `dropProjectionCache` 调用，
+ * 避免每条触发一次 IPC / 域写；键按 `sessionIdShapes` 去重。缓存删除失败只留 warning，不翻删除。
+ */
+export async function dropDeletedSessionsCache(
+  deps: Pick<RemovalDeps, 'host'>,
+  sessionIds: readonly string[],
+): Promise<void> {
+  if (sessionIds.length === 0) return
+  const shapeSet = new Set<string>()
+  for (const sessionId of sessionIds) {
+    for (const shape of sessionIdShapes(sessionId)) shapeSet.add(shape)
+  }
+  const shapes = [...shapeSet]
   try {
-    const receipt = await deps.host.dropProjectionCache(sessionIdShapes(sessionId))
+    const receipt = await deps.host.dropProjectionCache(shapes)
     if (receipt.failed > 0) {
-      console.warn(`[dsh-session-delete] 投影缓存清理部分失败（会话已删除）：${sessionId}，未清 ${receipt.failed} 条`)
+      console.warn(
+        `[dsh-session-delete] 投影缓存清理部分失败（${sessionIds.length} 条会话已删除）：未清 ${receipt.failed} 条`,
+      )
     }
   } catch (error) {
-    console.warn(`[dsh-session-delete] 投影缓存清理失败（会话已删除）：${sessionId}`, error)
+    console.warn(`[dsh-session-delete] 投影缓存清理失败（${sessionIds.length} 条会话已删除）`, error)
   }
 }

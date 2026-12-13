@@ -9,7 +9,7 @@ import {
 } from '../trash/attachments.js'
 import type { RemovalDeps } from '../../deps.js'
 import { isSessionDeleteCodeError, type AttachmentCleanupWire } from '../../../shared/wire.js'
-import { dropDeletedSessionCache } from '../trash/projection-cache.js'
+import { dropDeletedSessionCache, dropDeletedSessionsCache } from '../trash/projection-cache.js'
 import { attachFailureText, failureText, verbErrorText, rollbackReason, withRollbackFailures } from '../../errors.js'
 import { assertNoLive } from './live-admission.js'
 import { writeProgress } from './write-progress.js'
@@ -129,6 +129,7 @@ export async function executeRemoval(
    */
   const finalizeCommitted = async (): Promise<void> => {
     if (ledgerBatch === undefined) return
+    const committedIds: string[] = []
     for (const id of ledgerBatch.takeCommittedRemoves()) {
       const row = settledRows.get(id)
       if (row === undefined) continue
@@ -136,7 +137,10 @@ export async function executeRemoval(
       removed += 1
       await evictGone(row.entry.sessionId)
       writeProgress.step('finishing')
-      await dropDeletedSessionCache(deps, row.entry.sessionId)
+      committedIds.push(row.entry.sessionId)
+    }
+    if (committedIds.length > 0) {
+      await dropDeletedSessionsCache(deps, committedIds)
     }
   }
   /** 批尾的提交点：落盘 + 补这一段的通告（失败面是整份计划，措辞沿用逐行那一句）。 */

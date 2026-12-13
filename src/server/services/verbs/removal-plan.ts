@@ -78,13 +78,13 @@ export async function measureMembers(
   members: readonly { readonly sessionId: string; readonly projectDir: string }[],
   race: DirRacePolicy,
 ): Promise<MeasuredMember[]> {
-  const out: MeasuredMember[] = []
-  for (const member of members) {
+  const results = await mapLimit(members, 16, async (member): Promise<MeasuredMember | undefined> => {
     const measured = await measureMemberDir(deps, member, race)
-    if (measured === undefined) continue
-    out.push({ sessionId: member.sessionId, projectDir: member.projectDir, ...measured })
-  }
-  return out
+    return measured === undefined
+      ? undefined
+      : { sessionId: member.sessionId, projectDir: member.projectDir, ...measured }
+  })
+  return results.filter((item): item is MeasuredMember => item !== undefined)
 }
 
 /** 把一组成员折成删除计划：`measureMembers` 之外**逐成员补账本归属**（`workspaceOf`）——executor 摘账本要用。 */
@@ -92,17 +92,16 @@ async function planMemberRemovals(
   deps: CoreDeps,
   members: readonly { readonly sessionId: string; readonly projectDir: string }[],
 ): Promise<PlannedMemberRemoval[]> {
-  const plans: PlannedMemberRemoval[] = []
-  for (const measured of await measureMembers(deps, members, 'throw')) {
+  const measuredMembers = await measureMembers(deps, members, 'throw')
+  return mapLimit(measuredMembers, 16, async (measured): Promise<PlannedMemberRemoval> => {
     const workspaceId = await deps.host.workspaceOf(measured.sessionId)
-    plans.push({
+    return {
       sessionId: measured.sessionId,
       dir: measured.dir,
       bytes: measured.bytes,
       ...(workspaceId === undefined ? {} : { workspaceId }),
-    })
-  }
-  return plans
+    }
+  })
 }
 
 /** 回收站里的一条要删的行：目录、在不在、实测字节（缺席 = 0）。purge 与 `/list` 都由它量。 */

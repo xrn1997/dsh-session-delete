@@ -43,7 +43,7 @@ async function fixture(bText: string): Promise<number> {
 }
 
 describe('值依赖环门', () => {
-  it('真仓：`src/` 没有值 import 环（scene hub ↔ state 是登记 seam）', async () => {
+  it('真仓：`src/` 没有值 import 环', async () => {
     const violations = await violationsIn('src')
     expect(violations, `值环 ${violations} 处`).toBe(0)
   })

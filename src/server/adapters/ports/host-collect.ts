@@ -37,10 +37,11 @@ async function descendantsByParent(
   const seen = new Set<string>()
   let frontier = [...new Set(roots.map(bareSessionId))]
   while (frontier.length > 0) {
-    const values: string[] = []
+    const valueSet = new Set<string>()
     for (const bare of frontier) {
-      for (const shape of sessionIdShapes(bare)) if (!values.includes(shape)) values.push(shape)
+      for (const shape of sessionIdShapes(bare)) valueSet.add(shape)
     }
+    const values = [...valueSet]
     const next: string[] = []
     for (const record of await filterChildrenOf(sessionQuery, values)) {
       const id = record.header?.id

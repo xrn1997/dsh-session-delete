@@ -6,7 +6,8 @@
  * 时序是机器的实现：`afterClean` 的 `preset` 在必发重查前摆，`plan` 在重查赢了之后摆，输家两处都不落地。
  * 不变量由构造保证：开框只有 `openPreview()`、收框只有 `cancel()`；动作不包 `useCallback`（只被点击触发）。
  */
-import { useState } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
+import { assertNever } from '../../../shared/assert-never.js'
 import type { RemoteOutcome } from '../../api/remote.js'
 import { createLatestWins } from '../../state/value-store.js'
 
@@ -70,14 +71,115 @@ export interface MaintenanceSectionConfig<R, C> {
   afterClean(outcome: RemoteOutcome<C>, report: R): MaintenanceAfterClean<R>
 }
 
+type ReportSlot<R> =
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'ready'; readonly value: R; readonly confirm: boolean }
+  | { readonly kind: 'failed'; readonly message: string }
+
+interface MaintenanceState<R> {
+  readonly reportSlot: ReportSlot<R>
+  readonly failureOverride: string | null
+  readonly notice: string | null
+  readonly secondaryNotice: string | null
+  readonly phase: MaintenancePhase | null
+}
+
+type MaintenanceAction<R> =
+  | { readonly type: 'phase-start'; readonly phase: MaintenancePhase }
+  | { readonly type: 'phase-end' }
+  | { readonly type: 'scan-ok'; readonly value: R }
+  | { readonly type: 'scan-failed'; readonly message: string }
+  | { readonly type: 'clean-start' }
+  | { readonly type: 'clean-preset'; readonly report: R }
+  | { readonly type: 'clean-close-confirm' }
+  | { readonly type: 'clean-plan'; readonly plan: MaintenanceSettlePlan }
+  | { readonly type: 'open-preview' }
+  | { readonly type: 'cancel' }
+
+function reduceMaintenance<R>(state: MaintenanceState<R>, action: MaintenanceAction<R>): MaintenanceState<R> {
+  switch (action.type) {
+    case 'phase-start':
+      return { ...state, phase: action.phase }
+    case 'phase-end':
+      return { ...state, phase: null }
+    case 'scan-ok':
+      return {
+        ...state,
+        reportSlot: { kind: 'ready', value: action.value, confirm: false },
+        failureOverride: null,
+        notice: null,
+        secondaryNotice: null,
+      }
+    case 'scan-failed':
+      return {
+        ...state,
+        reportSlot: { kind: 'failed', message: action.message },
+        failureOverride: null,
+        notice: null,
+        secondaryNotice: null,
+      }
+    case 'clean-start':
+      return {
+        ...state,
+        phase: 'cleaning',
+        failureOverride: null,
+        notice: null,
+        secondaryNotice: null,
+      }
+    case 'clean-close-confirm':
+      return state.reportSlot.kind === 'ready'
+        ? { ...state, reportSlot: { ...state.reportSlot, confirm: false } }
+        : state
+    case 'clean-preset':
+      return {
+        ...state,
+        reportSlot: { kind: 'ready', value: action.report, confirm: false },
+      }
+    case 'clean-plan':
+      return {
+        ...state,
+        notice: action.plan.notice !== undefined ? action.plan.notice : state.notice,
+        failureOverride: action.plan.failure !== undefined ? action.plan.failure : state.failureOverride,
+        secondaryNotice:
+          action.plan.secondaryNotice !== undefined ? action.plan.secondaryNotice : state.secondaryNotice,
+      }
+    case 'open-preview':
+      if (state.reportSlot.kind !== 'ready') return state
+      return {
+        ...state,
+        failureOverride: null,
+        notice: null,
+        secondaryNotice: null,
+        reportSlot: { ...state.reportSlot, confirm: true },
+      }
+    case 'cancel':
+      return state.reportSlot.kind === 'ready'
+        ? { ...state, reportSlot: { ...state.reportSlot, confirm: false } }
+        : state
+    default:
+      return assertNever(action, 'MaintenanceAction')
+  }
+}
+
 export function useMaintenanceSection<R, C>(config: MaintenanceSectionConfig<R, C>): MaintenanceSectionView<R> {
-  const [report, setReport] = useState<R | null>(null)
-  const [failure, setFailure] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
-  const [secondaryNotice, setSecondaryNotice] = useState<string | null>(null)
-  const [confirm, setConfirm] = useState(false)
-  const [phase, setPhase] = useState<MaintenancePhase | null>(null)
+  const [state, dispatch] = useReducer(reduceMaintenance<R>, {
+    reportSlot: { kind: 'empty' },
+    failureOverride: null,
+    notice: null,
+    secondaryNotice: null,
+    phase: null,
+  })
   const [latest] = useState(createLatestWins)
+  const cleaningRef = useRef(false)
+  const mountedRef = useRef(true)
+  const isMounted = () => mountedRef.current
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   /** 一次检查（不碰 phase），回这张票是否仍是赢家：输家什么都不落地，**不许替赢家清 `phase`**——
    *  提前清会在赢家还在飞时把界面摆成空闲。 */
@@ -85,78 +187,107 @@ export function useMaintenanceSection<R, C>(config: MaintenanceSectionConfig<R, 
     const ticket = latest.issue()
     // config 交回的已经是落地面（通道直接给 `RemoteOutcome`、不会抛），这里不再包一层。
     const outcome = await config.scan()
-    if (!ticket.current) return false
+    if (!mountedRef.current || !ticket.current) return false
     // 新一次检查是新的只读快照：旧失败、旧提示与上一趟的第二回执一起收掉，不冒充这一次的读数。
-    setFailure(null)
-    setNotice(null)
-    setSecondaryNotice(null)
     if (outcome.ok) {
-      setReport(outcome.value)
-      return true
+      dispatch({ type: 'scan-ok', value: outcome.value })
+    } else {
+      dispatch({ type: 'scan-failed', message: outcome.text })
     }
-    setReport(null)
-    setConfirm(false)
-    setFailure(outcome.text)
     return true
   }
 
   async function scan(): Promise<void> {
-    setPhase('scanning')
-    const current = await rescan()
-    if (current) setPhase(null)
+    if (cleaningRef.current) return
+    dispatch({ type: 'phase-start', phase: 'scanning' })
+    const ticket = latest.issue()
+    try {
+      const outcome = await config.scan()
+      if (!mountedRef.current || !ticket.current) return
+      if (outcome.ok) {
+        dispatch({ type: 'scan-ok', value: outcome.value })
+      } else {
+        dispatch({ type: 'scan-failed', message: outcome.text })
+      }
+      dispatch({ type: 'phase-end' })
+    } catch (error) {
+      if (mountedRef.current && ticket.current) {
+        dispatch({
+          type: 'scan-failed',
+          message: error instanceof Error ? error.message : String(error),
+        })
+        dispatch({ type: 'phase-end' })
+      }
+    }
   }
 
+  const report = state.reportSlot.kind === 'ready' ? state.reportSlot.value : null
+  const confirm = state.reportSlot.kind === 'ready' && state.reportSlot.confirm
+  const baseFailure = state.reportSlot.kind === 'failed' ? state.reportSlot.message : null
+  const failure = state.failureOverride ?? baseFailure
+
   async function clean(): Promise<void> {
-    const before = report
+    if (cleaningRef.current) return
+    const before = state.reportSlot.kind === 'ready' ? state.reportSlot.value : null
     if (before === null) {
-      setConfirm(false)
+      dispatch({ type: 'clean-close-confirm' })
       return
     }
     const pending = config.clean(before)
     if (pending === null) {
       // 没活可干：不发请求、只收框；phase 一档都没进过，界面从头到尾是空闲。
-      setConfirm(false)
+      dispatch({ type: 'clean-close-confirm' })
       return
     }
-    setPhase('cleaning')
-    // 这一趟起飞后，上一趟的读数与回执都不再是"现在"：先收掉，别让它们在飞着时冒充本次结果。
-    setFailure(null)
-    setNotice(null)
-    setSecondaryNotice(null)
-    const outcome = await pending
-    setConfirm(false)
-    // 一次判读、两处落地：preset 赶在重查起飞前，plan 等重查赢了再摆。
-    const { preset, plan } = config.afterClean(outcome, before)
-    if (preset !== undefined) setReport(preset)
-    const current = await rescan()
-    if (!current) return
-    // 重查先落地：它会在成功时清掉旧提示；这一趟的后果必须在它之后才摆。
-    if (plan?.notice !== undefined) setNotice(plan.notice)
-    if (plan?.failure !== undefined) setFailure(plan.failure)
-    if (plan?.secondaryNotice !== undefined) setSecondaryNotice(plan.secondaryNotice)
-    setPhase(null)
+    cleaningRef.current = true
+    dispatch({ type: 'clean-start' })
+    try {
+      const outcome = await pending
+      if (!mountedRef.current) return
+      dispatch({ type: 'clean-close-confirm' })
+      // 一次判读、两处落地：preset 赶在重查起飞前，plan 等重查赢了再摆。
+      const { preset, plan } = config.afterClean(outcome, before)
+      if (preset !== undefined) dispatch({ type: 'clean-preset', report: preset })
+      const current = await rescan()
+      if (!isMounted() || !current) return
+      // 重查先落地：它会在成功时清掉旧提示；这一趟的后果必须在它之后才摆。
+      if (plan !== undefined) dispatch({ type: 'clean-plan', plan })
+      dispatch({ type: 'phase-end' })
+    } catch (error) {
+      if (mountedRef.current) {
+        dispatch({
+          type: 'clean-plan',
+          plan: { failure: error instanceof Error ? error.message : String(error) },
+        })
+        dispatch({ type: 'phase-end' })
+      }
+    } finally {
+      cleaningRef.current = false
+    }
   }
 
   function openPreview(): void {
-    setFailure(null)
-    setNotice(null)
-    setSecondaryNotice(null)
-    setConfirm(true)
+    dispatch({ type: 'open-preview' })
   }
 
   function cancel(): void {
-    setConfirm(false)
+    dispatch({ type: 'cancel' })
   }
 
   return {
     report,
     failure,
-    notice,
-    secondaryNotice,
+    notice: state.notice,
+    secondaryNotice: state.secondaryNotice,
     confirm,
-    phase,
-    busy: phase !== null,
-    idle: report === null && failure === null && notice === null && secondaryNotice === null && phase === null,
+    phase: state.phase,
+    busy: state.phase !== null,
+    idle:
+      report === null &&
+      failure === null &&
+      state.notice === null &&
+      state.secondaryNotice === null &&
+      state.phase === null,
     scan,
     openPreview,
     clean,

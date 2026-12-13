@@ -19,6 +19,7 @@
  */
 import type { FsPort, FsReconcilePort } from '../../adapters/ports/fs-port.js'
 import { projectDirOfCwd } from '../../adapters/ports/host-port.js'
+import { mapLimit } from '../domain/map-limit.js'
 import type { TrashEntry } from './entry.js'
 import { isSinglePathSegment, parseEntryId, trashDirOf, trashRootOf } from './entry.js'
 import type { ManifestPort } from './manifest.js'
@@ -119,10 +120,10 @@ export async function reconcileTrash(deps: ReconcileDeps): Promise<TrashEntry[]>
   const rowIds = new Set(rows.map((row) => row.id))
 
   const drops = rows.filter((row) => !dirIds.has(row.id))
+  const missingIds = [...dirIds].filter((id) => !rowIds.has(id))
+  const rebuiltEntries = await mapLimit(missingIds, 8, (id) => buildEntry(deps, id))
   const rebuilds: TrashEntry[] = []
-  for (const id of dirIds) {
-    if (rowIds.has(id)) continue
-    const entry = await buildEntry(deps, id)
+  for (const entry of rebuiltEntries) {
     if (entry !== undefined) rebuilds.push(entry)
   }
   if (drops.length === 0 && rebuilds.length === 0) return rows

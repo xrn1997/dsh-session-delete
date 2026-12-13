@@ -642,20 +642,29 @@ describe('投影读面的两代桥（ADR-0104）', () => {
     await expect(predecessorOnly.titleOf('session-b')).resolves.toBe('旧代标题')
   })
 
-  it('warmAvailable 只认 coldSnapshot 的方法面：旧缓存 true，0.3.0 与无缓存 false', async () => {
+  it('warmAvailable 同时检验 coldSnapshot 与 sessionPersistence.open：缺任一皆回 false', async () => {
+    const persistence = {
+      stat: async () => undefined,
+      open: async () => ({
+        header: {},
+        inheritedEventCount: 0,
+        read: async () => ({ events: [] }),
+        close: async () => {},
+      }),
+    }
+    const legacyCache = {
+      cachedSnapshot: () => undefined,
+      cachedPredecessorTitle: () => undefined,
+      coldSnapshot: () => ({ values: {} }),
+    }
+    await expect(
+      createHostPort(makeCtx({ projectionCache: legacyCache, sessionPersistence: persistence })).warmAvailable(),
+    ).resolves.toBe(true)
+    await expect(createHostPort(makeCtx({ projectionCache: legacyCache })).warmAvailable()).resolves.toBe(false)
     await expect(
       createHostPort(
-        makeCtx({
-          projectionCache: {
-            cachedSnapshot: () => undefined,
-            cachedPredecessorTitle: () => undefined,
-            coldSnapshot: () => ({ values: {} }),
-          },
-        }),
+        makeCtx({ sessionProjections: modern(() => undefined), sessionPersistence: persistence }),
       ).warmAvailable(),
-    ).resolves.toBe(true)
-    await expect(
-      createHostPort(makeCtx({ sessionProjections: modern(() => undefined) })).warmAvailable(),
     ).resolves.toBe(false)
     await expect(createHostPort(makeCtx()).warmAvailable()).resolves.toBe(false)
   })

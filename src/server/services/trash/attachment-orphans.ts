@@ -3,6 +3,7 @@
  */
 import { failureText } from '../../../shared/failure-text.js'
 import type { AttachmentCleanupWire } from '../../../shared/wire.js'
+import { mapLimit } from '../domain/map-limit.js'
 import { attachmentPathOf } from './attachment-refs.js'
 import {
   remainingRefsFailClosed,
@@ -37,17 +38,26 @@ export async function scanOrphanImageAttachments(deps: AttachmentReadDeps): Prom
   let bytes = 0
   try {
     if (!(await deps.fs.exists(objectsRoot))) return { entries: [], bytes: 0 }
-    for (const prefix of await deps.fs.listDirs(objectsRoot)) {
-      if (!OBJECT_PREFIX.test(prefix)) continue
-      for (const name of await deps.fs.listFiles(`${objectsRoot}/${prefix}`)) {
+    const prefixes = (await deps.fs.listDirs(objectsRoot)).filter((prefix) => OBJECT_PREFIX.test(prefix))
+    const perBucket = await mapLimit(prefixes, 16, async (prefix) => {
+      const files = await deps.fs.listFiles(`${objectsRoot}/${prefix}`)
+      const candidates: string[] = []
+      for (const name of files) {
         // 名字必须与所在前缀目录同头，否则 `attachmentPathOf` 推导出来的不是这个文件的路径。
         if (!OBJECT_NAME.test(name) || !name.startsWith(prefix)) continue
         const id = `sha256:${name}`
-        if (remaining.ids.has(id)) continue
+        if (!remaining.ids.has(id)) candidates.push(id)
+      }
+      return mapLimit(candidates, 16, async (id): Promise<PlannedImageRemoval> => {
         const objectPath = attachmentPathOf(deps.home, 'image', id)
         const stat = await deps.fs.statFile(objectPath)
-        entries.push({ id, path: objectPath, bytes: stat.size })
-        bytes += stat.size
+        return { id, path: objectPath, bytes: stat.size }
+      })
+    })
+    for (const bucket of perBucket) {
+      for (const item of bucket) {
+        entries.push(item)
+        bytes += item.bytes
       }
     }
   } catch (error) {

@@ -185,11 +185,15 @@ async function collectRemainingImageRefs(
   const dirs: string[] = []
 
   if (await deps.fs.exists(input.sessionRoot)) {
-    for (const project of await deps.fs.listDirs(input.sessionRoot)) {
-      const projectDir = `${input.sessionRoot}/${project}`
-      if (exclude.has(projectDir)) continue
-      for (const session of await deps.fs.listDirs(projectDir)) {
-        const dir = `${projectDir}/${session}`
+    const projectDirs = (await deps.fs.listDirs(input.sessionRoot))
+      .map((project) => `${input.sessionRoot}/${project}`)
+      .filter((projectDir) => !exclude.has(projectDir))
+    const projectSessions = await mapLimit(projectDirs, 16, async (projectDir) => {
+      const sessions = await deps.fs.listDirs(projectDir)
+      return sessions.map((session) => `${projectDir}/${session}`)
+    })
+    for (const sessionDirs of projectSessions) {
+      for (const dir of sessionDirs) {
         if (!exclude.has(dir)) dirs.push(dir)
       }
     }
@@ -228,18 +232,42 @@ async function collectRemainingImageRefs(
         if (seen.has(real)) continue
         seen.add(real)
         for (const name of await deps.fs.listDirs(dir)) stack.push(`${dir}/${name}`)
-        for (const name of await deps.fs.listFiles(dir)) {
-          if (!name.endsWith('.json')) continue
-          const file = `${dir}/${name}`
-          const stat = await deps.fs.statFile(file)
-          if (stat.size > maxJsonRefBytes) {
-            // 超过上限不读，但**绝不能**当成"这里没有引用"——它可能正是那个共享引用的唯一出处。
-            unreadable.push(`${file}: JSON 引用源 ${stat.size} 字节超过扫描上限 ${maxJsonRefBytes} 字节，未扫描`)
-            continue
-          }
-          const text = (await deps.fs.readFile(file)).toString('utf8')
-          for (const match of text.matchAll(/sha256:[0-9a-f]{64}/gu)) {
-            ids.add(match[0])
+        const jsonFiles = (await deps.fs.listFiles(dir))
+          .filter((name) => name.endsWith('.json'))
+          .map((name) => `${dir}/${name}`)
+        const scannedFiles = await mapLimit(
+          jsonFiles,
+          16,
+          async (
+            file,
+          ): Promise<
+            { readonly ok: true; readonly matches: string[] } | { readonly ok: false; readonly unreadable: string }
+          > => {
+            const stat = await deps.fs.statFile(file)
+            if (stat.size > maxJsonRefBytes) {
+              // 超过上限不读，但**绝不能**当成"这里没有引用"——它可能正是那个共享引用的唯一出处。
+              return {
+                ok: false,
+                unreadable: `${file}: JSON 引用源 ${stat.size} 字节超过扫描上限 ${maxJsonRefBytes} 字节，未扫描`,
+              }
+            }
+            const rawBytes = await deps.fs.readFileHead(file, maxJsonRefBytes + 1)
+            if (rawBytes.length > maxJsonRefBytes) {
+              return { ok: false, unreadable: `${file}: JSON 引用源超过扫描上限 ${maxJsonRefBytes} 字节，未扫描` }
+            }
+            const text = rawBytes.toString('utf8')
+            const matches: string[] = []
+            for (const match of text.matchAll(/sha256:[0-9a-f]{64}/gu)) {
+              matches.push(match[0])
+            }
+            return { ok: true, matches }
+          },
+        )
+        for (const item of scannedFiles) {
+          if (!item.ok) {
+            unreadable.push(item.unreadable)
+          } else {
+            for (const id of item.matches) ids.add(id)
           }
         }
       } catch (error) {

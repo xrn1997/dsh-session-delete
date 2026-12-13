@@ -1,6 +1,7 @@
-import { mkdir, open, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { attachFailureText, failureText } from '../../../shared/failure-text.js'
+import { mapLimit } from '../../services/domain/map-limit.js'
 
 /**
  * **缺席**只认 ENOENT 与 ENOTDIR（"路径中间有一截不是目录"与"不存在"同一种回答）。EACCES / EIO / ELOOP / 断挂载**不是缺席**——
@@ -52,14 +53,15 @@ export const FS_CORE_METHODS = [
   'listDirs',
   'realpath',
   'readFile',
+  'readFileHead',
   'statFile',
 ] as const
 
 /** 删除能力（目录 / 单文件）：只挂在 `RemovalDeps` 与孤儿附件清理段上。 */
 export const FS_REMOVAL_METHODS = ['removeDir', 'removeFile'] as const
 
-/** 附件渲染：读一个文件的大小与字节。 */
-export const FS_ATTACHMENT_METHODS = ['statFile', 'readFile'] as const
+/** 附件渲染：读一个文件的大小与有界头字节。 */
+export const FS_ATTACHMENT_METHODS = ['statFile', 'readFile', 'readFileHead'] as const
 
 /** 详情读取：目录在不在、挑日志文件、读日志（整本读取经 `readWholeSessionLog`，stat / 上限的顺序不在这里判）。 */
 export const FS_DETAIL_METHODS = ['exists', 'listFiles', 'readFile', 'statFile'] as const
@@ -72,6 +74,7 @@ export const FS_REFERENCE_SCAN_METHODS = [
   'listFiles',
   'listDirs',
   'readFile',
+  'readFileHead',
   'statFile',
   'realpath',
 ] as const
@@ -97,14 +100,18 @@ export function fsSlice<const K extends readonly (keyof FsPort)[]>(
   return Object.fromEntries(keys.map((key) => [key, source[key]])) as Pick<FsPort, K[number]>
 }
 
+const FS_CONCURRENCY = 16
+
 /** 模块级递归：端口方法**解构出来单独调**也不能靠 `this`（`{ sizeOfDir } = port` 会让方法体的 `this` 变成 undefined）；
  *  所以端口只做转发，递归在模块作用域里自调。 */
 async function sizeOfDir(p: string): Promise<number> {
-  let total = 0
-  for (const e of await readdir(p, { withFileTypes: true })) {
+  const entries = await readdir(p, { withFileTypes: true })
+  const sizes = await mapLimit(entries, FS_CONCURRENCY, async (e) => {
     const child = join(p, e.name)
-    total += e.isDirectory() ? await sizeOfDir(child) : (await stat(child)).size
-  }
+    return e.isDirectory() ? sizeOfDir(child) : (await lstat(child)).size
+  })
+  let total = 0
+  for (const s of sizes) total += s
   return total
 }
 
@@ -155,23 +162,21 @@ export function createFsPort(): FsPort {
       return readdir(p)
     },
     async listDirs(p) {
-      const dirs: string[] = []
-      for (const entry of await readdir(p, { withFileTypes: true })) {
-        if (entry.isDirectory()) {
-          dirs.push(entry.name)
-          continue
-        }
+      const entries = await readdir(p, { withFileTypes: true })
+      const resolved = await mapLimit(entries, FS_CONCURRENCY, async (entry): Promise<string | undefined> => {
+        if (entry.isDirectory()) return entry.name
         // Dirent **不跟随**符号链接：Linux 上被软链的项目/会话目录会在这里隐身，引用扫描当成
         // "不存在" ⇒ 独占判断把还在用的副本误删。**只有断链才当它不存在**；权限/IO 读不出照抛，
         // 不许折成"这里没有目录"（ADR-0039）。
-        if (!entry.isSymbolicLink()) continue
+        if (!entry.isSymbolicLink()) return undefined
         try {
-          if ((await stat(join(p, entry.name))).isDirectory()) dirs.push(entry.name)
+          return (await stat(join(p, entry.name))).isDirectory() ? entry.name : undefined
         } catch (error) {
           if (!isAbsentPath(error)) throw error
+          return undefined
         }
-      }
-      return dirs
+      })
+      return resolved.filter((name): name is string => name !== undefined)
     },
     async realpath(p) {
       return realpath(p)

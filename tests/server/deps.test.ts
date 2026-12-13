@@ -189,7 +189,10 @@ it('deps 切片的收窄是运行期事实：core 没有删除能力与时钟', 
 })
 
 it('核心切片必带检索 worker 面：收窄时丢掉会让 /search 静默退回同步', () => {
-  const scan = { scan: async () => ({ ok: true as const, lastHitIndex: -1, hits: [] }), dispose: () => {} }
+  const scan = {
+    scan: async () => ({ kind: 'hits' as const, lastHitIndex: -1, hits: [], hasMore: false }),
+    dispose: () => {},
+  }
   const { deps } = createFakeDeps({ searchScan: scan })
   expect(slicesOf(deps).core.searchScan).toBe(scan)
   // 缺省替身也必须在：测试不造 worker 时走的就是它（落主线程同步扫描），而不是一颗 undefined。

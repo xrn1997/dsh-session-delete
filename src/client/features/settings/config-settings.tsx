@@ -4,46 +4,28 @@
  * （`configEditor.edit`）会让 **Node 半**重启；`config.saved` 只说明这一轮已交出去。
  * 表单只做本地校验（`CONFIG_LIMITS` 与 Node 半归一同一格）；服务端 400 / io 原文原样上屏，不吞、不改写。
  */
-import { useEffect, useId, useState } from 'react'
+import { useId } from 'react'
 import type { ReactElement } from 'react'
-import { CONFIG_LIMITS, type SessionDeleteConfigWire } from '../../../shared/wire.js'
-import { zhTranslate, type CopyKey, type Translate } from '../../lib/copy.js'
+import { assertNever } from '../../../shared/assert-never.js'
+import { CONFIG_LIMITS } from '../../../shared/wire.js'
+import { zhTranslate, type Translate } from '../../lib/copy.js'
 import type { ConfigDeps } from '../../api/remote.js'
 import { Button } from '../../ui/Button.js'
 import { PaneHeader } from './maintenance-parts.js'
+import { CONFIG_FIELDS, useConfigSettings, type ConfigSaveState } from './use-config-settings.js'
 
-type FieldKey = keyof SessionDeleteConfigWire
-/** 三个字段的顺序、文案与单位：键名与线上契约同字，顺序就是表单从上到下的顺序。 */
-const FIELDS: readonly { readonly key: FieldKey; readonly label: CopyKey; readonly unit: CopyKey }[] = [
-  { key: 'orphanPreviewLimit', label: 'config.orphanPreviewLimit', unit: 'config.unit.items' },
-  { key: 'maxAttachmentBytes', label: 'config.maxAttachmentBytes', unit: 'config.unit.bytes' },
-  { key: 'maxJsonRefBytes', label: 'config.maxJsonRefBytes', unit: 'config.unit.bytes' },
-]
-
-type Draft = Record<FieldKey, string>
-type Parsed =
-  | { readonly ok: true; readonly value: SessionDeleteConfigWire }
-  | { readonly ok: false; readonly bad: FieldKey | null }
-
-function draftOf(config: SessionDeleteConfigWire): Draft {
-  return {
-    orphanPreviewLimit: String(config.orphanPreviewLimit),
-    maxAttachmentBytes: String(config.maxAttachmentBytes),
-    maxJsonRefBytes: String(config.maxJsonRefBytes),
+function statusTextOf(save: ConfigSaveState, valid: boolean, dirty: boolean, t: Translate): string {
+  switch (save.kind) {
+    case 'failed':
+      return t('config.saveFailed', { message: save.message })
+    case 'saved':
+      return t('config.saved')
+    case 'idle':
+    case 'saving':
+      return !valid || dirty ? '' : t('config.unchanged')
+    default:
+      return assertNever(save, 'ConfigSaveState')
   }
-}
-
-/** 空串 / 小数 / 越界都是同一句「需为 min–max 的整数」；第一个不合格的字段决定报在哪一行。 */
-function parseDraft(draft: Draft): Parsed {
-  const value: SessionDeleteConfigWire = { orphanPreviewLimit: 0, maxAttachmentBytes: 0, maxJsonRefBytes: 0 }
-  for (const { key } of FIELDS) {
-    const raw = draft[key].trim()
-    const parsed = raw === '' ? Number.NaN : Number(raw)
-    const { min, max } = CONFIG_LIMITS[key]
-    if (!Number.isInteger(parsed) || parsed < min || parsed > max) return { ok: false, bad: key }
-    value[key] = parsed
-  }
-  return { ok: true, value }
 }
 
 interface ConfigCardProps {
@@ -54,158 +36,98 @@ interface ConfigCardProps {
 
 function ConfigCard({ config, saveConfig, t }: ConfigCardProps): ReactElement {
   const idPrefix = useId()
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'failed'>('loading')
-  const [current, setCurrent] = useState<SessionDeleteConfigWire | null>(null)
-  const [draft, setDraft] = useState<Draft | null>(null)
-  const [failure, setFailure] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const [reload, setReload] = useState(0)
+  const { state, parsed, dirty, retryLoad, editField, submit } = useConfigSettings({ config, saveConfig })
 
-  useEffect(() => {
-    let alive = true
-    setPhase('loading')
-    setFailure(null)
-    setSaved(false)
-    void config().then((outcome) => {
-      if (!alive) return
-      if (!outcome.ok) {
-        setPhase('failed')
-        setFailure(outcome.failure.message)
-        return
-      }
-      setCurrent(outcome.value)
-      setDraft(draftOf(outcome.value))
-      setPhase('ready')
-    })
-    return () => {
-      alive = false
-    }
-  }, [config, reload])
-
-  const parsed: Parsed = draft === null ? { ok: false, bad: null } : parseDraft(draft)
-  const dirty = current !== null && parsed.ok && FIELDS.some(({ key }) => parsed.value[key] !== current[key])
-
-  const submit = (): void => {
-    // 表单回车绕得过禁用按钮：在飞重复提交是同一组值写两遍，未改动也会白重启这一行；两种都先挡住。
-    if (saving || !parsed.ok || !dirty) return
-    setSaving(true)
-    setFailure(null)
-    setSaved(false)
-    void saveConfig(parsed.value)
-      .then((outcome) => {
-        if (!outcome.ok) {
-          setFailure(outcome.failure.message)
-          return
-        }
-        setCurrent(outcome.value)
-        setDraft(draftOf(outcome.value))
-        setSaved(true)
-      })
-      .finally(() => {
-        setSaving(false)
-      })
-  }
-
-  if (phase === 'loading') {
-    return (
-      <div className="sd-maint-body">
-        <div className="sd-maint-note">{t('config.loading')}</div>
-      </div>
-    )
-  }
-  if (phase === 'failed') {
-    return (
-      <div className="sd-maint-body">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div role="alert" className="sd-maint-note" style={{ color: 'var(--dsw-alias-state-error-primary)' }}>
-            {t('config.loadFailed', { message: failure ?? '' })}
-          </div>
-          <div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setReload((n) => n + 1)
-              }}
-            >
-              {t('config.retry')}
-            </Button>
+  switch (state.kind) {
+    case 'loading':
+      return (
+        <div className="sd-maint-body">
+          <div className="sd-maint-note">{t('config.loading')}</div>
+        </div>
+      )
+    case 'failed':
+      return (
+        <div className="sd-maint-body">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div role="alert" className="sd-maint-note" style={{ color: 'var(--dsw-alias-state-error-primary)' }}>
+              {t('config.loadFailed', { message: state.message })}
+            </div>
+            <div>
+              <Button variant="outline" size="sm" onClick={retryLoad}>
+                {t('config.retry')}
+              </Button>
+            </div>
           </div>
         </div>
-      </div>
-    )
-  }
-
-  const status =
-    failure !== null
-      ? t('config.saveFailed', { message: failure })
-      : saved
-        ? t('config.saved')
-        : !parsed.ok || dirty
-          ? ''
-          : t('config.unchanged')
-
-  return (
-    <form
-      aria-busy={saving}
-      onSubmit={(event) => {
-        event.preventDefault()
-        submit()
-      }}
-      style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0 }}
-    >
-      <div className="sd-maint-body">
-        {FIELDS.map(({ key, label, unit }) => {
-          const { min, max } = CONFIG_LIMITS[key]
-          const id = `${idPrefix}-${key}`
-          const bad = !parsed.ok && parsed.bad === key
-          return (
-            <div key={key} data-dsh-session-delete={`config-${key}`} className="sd-settings-row">
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-                <label htmlFor={id} className="sd-maint-subtitle" style={{ cursor: 'pointer' }}>
-                  {t(label)}
-                </label>
-                {bad ? (
-                  <div role="alert" className="sd-maint-note" style={{ color: 'var(--dsw-alias-state-error-primary)' }}>
-                    {t('config.invalid', { min, max })}
+      )
+    case 'ready': {
+      const saving = state.save.kind === 'saving'
+      const status = statusTextOf(state.save, parsed.ok, dirty, t)
+      return (
+        <form
+          aria-busy={saving}
+          onSubmit={(event) => {
+            event.preventDefault()
+            submit()
+          }}
+          style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0 }}
+        >
+          <div className="sd-maint-body">
+            {CONFIG_FIELDS.map(({ key, label, unit }) => {
+              const { min, max } = CONFIG_LIMITS[key]
+              const id = `${idPrefix}-${key}`
+              const bad = !parsed.ok && parsed.bad === key
+              return (
+                <div key={key} data-dsh-session-delete={`config-${key}`} className="sd-settings-row">
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                    <label htmlFor={id} className="sd-maint-subtitle" style={{ cursor: 'pointer' }}>
+                      {t(label)}
+                    </label>
+                    {bad ? (
+                      <div
+                        role="alert"
+                        className="sd-maint-note"
+                        style={{ color: 'var(--dsw-alias-state-error-primary)' }}
+                      >
+                        {t('config.invalid', { min, max })}
+                      </div>
+                    ) : null}
                   </div>
-                ) : null}
-              </div>
-              <input
-                id={id}
-                className="sd-config-input"
-                type="number"
-                inputMode="numeric"
-                step={1}
-                min={min}
-                max={max}
-                disabled={saving}
-                value={draft?.[key] ?? ''}
-                aria-invalid={bad || undefined}
-                onChange={(event) => {
-                  const next = event.target.value
-                  setDraft((old) => (old === null ? old : { ...old, [key]: next }))
-                  setSaved(false)
-                  setFailure(null)
-                }}
-              />
-              <span className="sd-settings-unit">{t(unit)}</span>
-            </div>
-          )
-        })}
-      </div>
+                  <input
+                    id={id}
+                    className="sd-config-input"
+                    type="number"
+                    inputMode="numeric"
+                    step={1}
+                    min={min}
+                    max={max}
+                    disabled={saving}
+                    value={state.draft[key]}
+                    aria-invalid={bad || undefined}
+                    onChange={(event) => {
+                      editField(key, event.target.value)
+                    }}
+                  />
+                  <span className="sd-settings-unit">{t(unit)}</span>
+                </div>
+              )
+            })}
+          </div>
 
-      <div className="sd-maint-actionbar">
-        <span role="status" className="sd-maint-note" style={{ flex: '1 1 auto', minWidth: 0 }}>
-          {status}
-        </span>
-        <Button variant="primary" size="sm" type="submit" disabled={!parsed.ok || !dirty || saving}>
-          {saving ? t('config.saving') : t('config.save')}
-        </Button>
-      </div>
-    </form>
-  )
+          <div className="sd-maint-actionbar">
+            <span role="status" className="sd-maint-note" style={{ flex: '1 1 auto', minWidth: 0 }}>
+              {status}
+            </span>
+            <Button variant="primary" size="sm" type="submit" disabled={!parsed.ok || !dirty || saving}>
+              {saving ? t('config.saving') : t('config.save')}
+            </Button>
+          </div>
+        </form>
+      )
+    }
+    default:
+      return assertNever(state, 'ConfigState')
+  }
 }
 
 export interface ConfigSettingsProps {

@@ -216,3 +216,8 @@ it('shouldStop 在记录之间生效：后面的帧不再解（坏帧也轮不�
   expect(seen).toEqual(['session'])
   expect(stats.frames).toBe(1)
 })
+
+it('反例 C2：超过 maxDecompressedBytes 解压上限时立即响亮失败（防 RLE 压缩炸弹 OOM）', () => {
+  const raw = frame(rec({ type: 'user/message', time: 1, data: { text: 'X'.repeat(4096) } }))
+  expect(() => walkSessionLog(raw, () => undefined, { maxDecompressedBytes: 512 })).toThrow(/解压/)
+})
