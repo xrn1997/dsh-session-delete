@@ -1,0 +1,173 @@
+/**
+ * 文档链接门：仓内文档互引一律写成文件相对路径，且按包含它的文件能解析到真实文件。
+ *
+ * 判据只认真正的 Markdown 链接：围栏代码块与行内代码里的写法是示例，不算。相对路径逐段比对磁盘
+ * 大小写——GitHub 区分大小写、Windows 不区分，写错大小写本地能开、线上 404。指本仓文件的
+ * `github.com/.../blob|tree|raw` 绝对地址判红：它在 tag、旧版本页与 fork 上会把读者送到别处。
+ * 服务页（npm、徽章、Actions、Issues、第三方）仍用绝对地址，放行。
+ */
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative, resolve } from 'node:path'
+import { collectFiles } from '../tests/support/corpus.ts'
+import { check as it, expect, group as describe, report } from './lib/check.ts'
+import { ROOT, rel } from './lib/repo.ts'
+
+const SKIP_DIRS = [
+  '.agents',
+  '.git',
+  '.pnpm-store',
+  '.superpowers',
+  '.task-scratch',
+  'coverage',
+  'lib',
+  'node_modules',
+  'test-results',
+] as const
+
+const EXTERNAL = /^[a-z][a-z0-9+.-]*:/i
+const SELF_FILE_ROUTE = /^(?:blob|tree|raw)\//
+
+interface LinkAt {
+  readonly line: number
+  readonly target: string
+}
+
+/** 按行抽 Markdown 链接；围栏代码块整段跳过，行内代码先剥掉。 */
+function linksIn(markdown: string): LinkAt[] {
+  const links: LinkAt[] = []
+  let fence: string | undefined
+  for (const [index, raw] of markdown.split('\n').entries()) {
+    const marker = /^\s*(`{3,}|~{3,})/.exec(raw)?.[1]
+    if (marker !== undefined) {
+      const bar = marker[0] ?? '`'
+      if (fence === undefined) fence = bar
+      else if (fence === bar) fence = undefined
+      continue
+    }
+    if (fence !== undefined) continue
+    for (const match of raw.replace(/(`+)([\s\S]*?)\1/g, '').matchAll(/\]\(([^()\s]+)(?:\s+"[^"]*")?\)/g)) {
+      const target = match[1]
+      if (target !== undefined) links.push({ line: index + 1, target })
+    }
+  }
+  return links
+}
+
+/** 逐段核对磁盘上的真实大小写（Windows 上 `existsSync` 不区分）。 */
+function caseExact(inside: string, root: string): boolean {
+  let current = root
+  for (const segment of inside.split(/[\\/]/)) {
+    if (segment === '' || segment === '.') continue
+    let names: string[]
+    try {
+      names = readdirSync(current)
+    } catch {
+      return false
+    }
+    if (!names.includes(segment)) return false
+    current = join(current, segment)
+  }
+  return true
+}
+
+/** 相对目标按包含它的文件解析；返回问题描述，`undefined` 表示没问题。 */
+function targetProblem(from: string, target: string, root: string): string | undefined {
+  if (target.startsWith('#') || EXTERNAL.test(target)) return undefined
+  const pathPart = target.split(/[#?]/)[0] ?? ''
+  if (pathPart === '') return undefined
+  if (pathPart.startsWith('/')) return '仓根绝对路径：GitHub 不按仓库根解析'
+  const absolute = resolve(root, dirname(from), pathPart)
+  const inside = relative(root, absolute)
+  if (inside === '' || inside.startsWith('..')) return '解析到仓库之外'
+  if (!existsSync(absolute)) return '目标文件不存在'
+  if (statSync(absolute).isDirectory()) return '指向目录：链接应指具体文件'
+  return caseExact(inside, root) ? undefined : '大小写与磁盘不一致：GitHub 区分大小写'
+}
+
+/** 本仓文件被写成 `blob` / `tree` / `raw` 绝对地址时判红；服务页地址放行。 */
+function selfFileUrlProblem(target: string, repoUrl: string | undefined): string | undefined {
+  if (repoUrl === undefined || !/^https?:/i.test(target) || !target.startsWith(`${repoUrl}/`)) return undefined
+  return SELF_FILE_ROUTE.test(target.slice(repoUrl.length + 1)) ? '自指文件链接：改用相对路径' : undefined
+}
+
+function problemsIn(
+  docs: Readonly<Record<string, string>>,
+  root: string,
+  repoUrl: string | undefined,
+): readonly string[] {
+  const problems: string[] = []
+  for (const [file, text] of Object.entries(docs)) {
+    for (const link of linksIn(text)) {
+      const reason = selfFileUrlProblem(link.target, repoUrl) ?? targetProblem(file, link.target, root)
+      if (reason !== undefined) problems.push(`${file}:${link.line} ${reason} → ${link.target}`)
+    }
+  }
+  return problems
+}
+
+/** 本仓从 `package.json` 的 `repository.url` 派生，文档里不手抄。 */
+function repoWebUrl(): string | undefined {
+  const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { repository?: { url?: string } }
+  const url = manifest.repository?.url ?? ''
+  return url === ''
+    ? undefined
+    : url
+        .replace(/^git\+/, '')
+        .replace(/\.git$/, '')
+        .replace(/\/$/, '')
+}
+
+function trackedDocs(): Record<string, string> {
+  const docs: Record<string, string> = {}
+  for (const file of collectFiles(ROOT, /\.md$/, SKIP_DIRS).map(rel).sort()) {
+    docs[file] = readFileSync(join(ROOT, file), 'utf8')
+  }
+  return docs
+}
+
+describe('文档链接门', () => {
+  it('真仓：相对链接按文件解析得到，且没有自指文件的绝对地址', () => {
+    const problems = problemsIn(trackedDocs(), ROOT, repoWebUrl())
+    expect(problems, problems.join('\n')).toEqual([])
+  })
+
+  it('判据认得出缺失、大小写、目录、仓根与自指（负例）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-doc-links-'))
+    try {
+      mkdirSync(join(dir, 'docs'))
+      const doc = [
+        '[ok](../b.md)',
+        '[missing](../gone.md)',
+        '[case](../B.md)',
+        '[root](/b.md)',
+        '[dir](../docs)',
+        '[self](https://github.com/o/r/blob/main/b.md)',
+        '[service](https://github.com/o/r/actions/workflows/ci.yml)',
+        '[external](https://example.com/x.md)',
+        '[anchor](#x)',
+        '`[code](../gone.md)`',
+        '```',
+        '[fenced](../gone.md)',
+        '```',
+      ].join('\n')
+      writeFileSync(join(dir, 'docs', 'a.md'), doc)
+      writeFileSync(join(dir, 'b.md'), '')
+      const problems = problemsIn({ 'docs/a.md': doc }, dir, 'https://github.com/o/r')
+      const text = problems.join('\n')
+      // 缺失、大小写、目录、仓根、自指各一条；ok / 服务页 / 外部 / 锚点 / 代码块 / 围栏不报。
+      expect(problems).toHaveLength(5)
+      expect(text).toContain('gone.md')
+      expect(text).toContain('B.md')
+      expect(text).toContain('指向目录')
+      expect(text).toContain('仓根绝对路径')
+      expect(text).toContain('自指文件链接')
+      expect(text).not.toContain('actions/workflows')
+      expect(text).not.toContain('example.com')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+report('check-doc-links')
