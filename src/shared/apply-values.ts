@@ -33,6 +33,11 @@ export const ATTACHMENT_CLEANUP_SCHEMA = z.object({
   freedBytes: FINITE,
   failed: FINITE,
   skipped: z.string().optional(),
+  // 原文仍供旧客户端诊断。每段独立带码，路径里的分隔符无需转义。
+  // 码这一格**只判类型、不判在册**：未知码是版本差（老客户端 + 新服务端），不是协议破坏；
+  // 拿 `isFailureText` 当值形状会把「下一个版本加了个码」升级成整份回执判形失败、整批读数丢掉。
+  // 消费点自己 `isFailureText` 收窄，认不出就退回 `raw` 原文（ADR-0107 决定 5）。
+  skipReasons: z.array(z.object({ raw: z.string(), text: z.unknown() })).optional(),
 })
 
 /** 清空 / 彻底删除 / 孤儿清理的聚合回执；`attachments` 缺席 = 没有附件清理读数（不拿零冒充）。 */

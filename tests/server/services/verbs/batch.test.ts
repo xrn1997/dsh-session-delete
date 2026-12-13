@@ -709,7 +709,17 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
       id: rowA.id,
       action: 'purge',
       ok: true,
-      value: { removed: 1, freedBytes: 0, attachments: { removed: 0, freedBytes: 0, failed: 0, skipped: unreadable } },
+      value: {
+        removed: 1,
+        freedBytes: 0,
+        attachments: {
+          removed: 0,
+          freedBytes: 0,
+          failed: 0,
+          skipped: unreadable,
+          skipReasons: [{ raw: unreadable, text: { code: 'cleanup-logs', params: { count: 1 } } }],
+        },
+      },
     })
     // B 的扫描与对象都读得出：它的回执一个字都不多。
     expect(outcomes[1]).toMatchObject({

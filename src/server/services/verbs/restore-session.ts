@@ -1,7 +1,7 @@
 import { parseEntryId, sessionDirOf, trashDirOf, type TrashEntry } from '../trash/entry.js'
 import { isWorkspaceMissingError, type HostIdentityPort } from '../../adapters/ports/host-port.js'
 import type { CoreDeps } from '../../deps.js'
-import { trashEmpty, verbError } from '../../errors.js'
+import { failureText, trashEmpty, verbErrorText } from '../../errors.js'
 import { createJournal, stepUndo, type Journal, type JournalStep } from './member-move.js'
 import { withPresenceTail } from './member-move.js'
 import type { PresenceCapability } from '../../adapters/ports/presence-port.js'
@@ -30,10 +30,20 @@ export function restoreSession(deps: CoreDeps) {
 
     for (const entry of group) {
       const trashDir = trashDirOf(entry.id, deps.home)
-      if (!(await deps.fs.exists(trashDir))) throw verbError('trash-empty', `回收站条目已不在磁盘上：${trashDir}`)
+      if (!(await deps.fs.exists(trashDir))) {
+        throw verbErrorText(
+          'trash-empty',
+          failureText('trash-dir-missing', { path: trashDir }),
+          `回收站条目已不在磁盘上：${trashDir}`,
+        )
+      }
       const projectRoot = sessionDirOf(entry.projectDir, '', deps.home).replace(/\/$/, '')
       if (!(await deps.fs.exists(`${deps.home}/sessions`)) || !(await deps.fs.exists(projectRoot))) {
-        throw verbError('project-missing', `原项目目录已不存在：${projectRoot}`)
+        throw verbErrorText(
+          'project-missing',
+          failureText('project-missing', { path: projectRoot }),
+          `原项目目录已不存在：${projectRoot}`,
+        )
       }
     }
 

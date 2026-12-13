@@ -10,7 +10,7 @@ import {
 import type { RemovalDeps } from '../../deps.js'
 import { isSessionDeleteCodeError, type AttachmentCleanupWire } from '../../../shared/wire.js'
 import { dropDeletedSessionCache } from '../trash/projection-cache.js'
-import { verbError, rollbackReason, withRollbackFailures } from '../../errors.js'
+import { attachFailureText, failureText, verbErrorText, rollbackReason, withRollbackFailures } from '../../errors.js'
 import { assertNoLive } from './live-admission.js'
 import { writeProgress } from './write-progress.js'
 import type { PlannedTrashRow, RemovalPlan } from './removal-plan.js'
@@ -69,7 +69,13 @@ export async function executeRemoval(
   const fail = (label: string, error: unknown, failedSessionId: string): never => {
     if (isSessionDeleteCodeError(error)) throw error
     const details = plan.kind === 'orphan' ? { removed, freedBytes: freedSoFar, failedSessionId } : undefined
-    throw verbError('io', `${label}：${String(error)}`, error, details)
+    throw verbErrorText(
+      'io',
+      failureText('operation-failed', { cause: String(error) }),
+      `${label}：${String(error)}`,
+      error,
+      details,
+    )
   }
 
   /** 永久删除只摘活体、**不发** removed（ADR-0088）：这些会话在移入回收站时已经从客户端列表里消失
@@ -140,7 +146,12 @@ export async function executeRemoval(
       await ledgerBatch.flush()
     } catch (error) {
       if (isSessionDeleteCodeError(error)) throw error
-      throw verbError('io', `摘除回收站条目失败：${String(error)}`, error)
+      throw verbErrorText(
+        'io',
+        failureText('ledger-failed', { cause: String(error) }),
+        `摘除回收站条目失败：${String(error)}`,
+        error,
+      )
     }
     await finalizeCommitted()
   }
@@ -163,7 +174,10 @@ export async function executeRemoval(
         if (current === undefined) return
         // 有归属但与计划不一致：用户重新归组（含计划时未归属、执行前被挂上）。不拿旧归属摘错，响亮失败等重试。
         if (workspaceId === undefined || current !== workspaceId) {
-          throw new Error(`会话工作区已变更，请重试：${sessionId}`)
+          throw attachFailureText(
+            new Error(`会话工作区已变更，请重试：${sessionId}`),
+            failureText('workspace-changed', { id: sessionId }),
+          )
         }
         // 步骤 tick（只加观测）：真摘账本才亮 ledger；未归属成员的复核不冒充这一步。
         writeProgress.step('ledger')
@@ -204,7 +218,12 @@ export async function executeRemoval(
             await ledgerBatch.remove(row.entry.id)
           } catch (error) {
             if (isSessionDeleteCodeError(error)) throw error
-            throw verbError('io', `摘除回收站条目失败：${String(error)}`, error)
+            throw verbErrorText(
+              'io',
+              failureText('ledger-failed', { cause: String(error) }),
+              `摘除回收站条目失败：${String(error)}`,
+              error,
+            )
           }
           settledRows.set(row.entry.id, row)
           await finalizeCommitted()
@@ -343,7 +362,9 @@ export async function executeAttachmentTail(
       removed: run.removed,
       freedBytes: run.freedBytes,
       failed: run.failed,
+      // 结构化原因与合计句同源（`/empty` 的读数直接就是这一格，客户端按码本地化后再按语言的分隔符重拼）。
       ...(attachmentPlan.skipped === undefined ? {} : { skipped: attachmentPlan.skipped }),
+      ...(attachmentPlan.skipReasons === undefined ? {} : { skipReasons: attachmentPlan.skipReasons }),
     },
     byGroupRun,
     ...(rechecked.recheckSkipped === undefined ? {} : { recheckSkipped: rechecked.recheckSkipped }),

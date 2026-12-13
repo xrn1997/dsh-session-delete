@@ -5,7 +5,7 @@
  */
 import { normalizeConfig, type SessionDeleteConfig } from '../../config.js'
 import type { ConfigEditorLike } from '../../deps.js'
-import { routeError, verbError } from '../../errors.js'
+import { failureText, routeError, verbErrorText } from '../../errors.js'
 
 /** `/config` 的写支需要的三件；读支只要 `config`。 */
 export interface ConfigRouteDeps {
@@ -40,12 +40,21 @@ async function saveConfig(deps: ConfigRouteDeps, patch: Record<string, unknown>)
   }
   const editor = deps.configEditor
   if (editor === undefined || deps.entry === undefined) {
-    throw verbError('io', '这一代宿主不能保存配置；请直接改 profile 的 cordis.patch.yml')
+    throw verbErrorText(
+      'io',
+      failureText('config-save-unsupported'),
+      '这一代宿主不能保存配置；请直接改 profile 的 cordis.patch.yml',
+    )
   }
   try {
     await editor.edit(deps.entry, (current) => ({ ...current, ...next }))
   } catch (error) {
-    throw verbError('io', `配置没有保存：${error instanceof Error ? error.message : String(error)}`, error)
+    throw verbErrorText(
+      'io',
+      failureText('config-save-failed', { cause: error instanceof Error ? error.message : String(error) }),
+      `配置没有保存：${error instanceof Error ? error.message : String(error)}`,
+      error,
+    )
   }
   // 编辑器的 `edit` 已经接受候选；这里交回同一份归一值给界面（重启后 `apply` 会读到同样的值）。
   return next

@@ -2,7 +2,7 @@
  * 批量 `purge` / `orphan-clean`：一次批一扫的组计划、波次执行与批尾附件处理。
  * 共享件（信封、去重、波次、收口槽、附件读数合成）在 `batch-shared.ts`。
  */
-import { trashEmpty, verbError } from '../../errors.js'
+import { failureText, trashEmpty, verbErrorText } from '../../errors.js'
 import type { RemovalDeps } from '../../deps.js'
 import { bareSessionId } from '../domain/closure.js'
 import type { SubagentMember } from '../../adapters/ports/host-port.js'
@@ -205,7 +205,11 @@ export async function runPurgeBatch(
     if (incompleteIds.has(claim.id)) {
       closeSlot(slots, index, {
         kind: 'failed',
-        error: verbError('io', `批级附件扫描读不出这一组的盘上后代：${claim.id}`),
+        error: verbErrorText(
+          'io',
+          failureText('operation-failed', { cause: claim.id }),
+          `批级附件扫描读不出这一组的盘上后代：${claim.id}`,
+        ),
       })
       continue
     }
@@ -219,7 +223,11 @@ export async function runPurgeBatch(
       ]
       const unscanned = removalDirs.filter((dir) => !batch.presentDirs.has(dir))
       if (unscanned.length > 0) {
-        throw verbError('io', `第二波删除目录未进入批级附件扫描面：${unscanned[0]}`)
+        throw verbErrorText(
+          'io',
+          failureText('operation-failed', { cause: String(unscanned[0]) }),
+          `第二波删除目录未进入批级附件扫描面：${unscanned[0]}`,
+        )
       }
       await settle(index, plan)
     } catch (error) {
@@ -274,7 +282,10 @@ export async function runOrphanBatch(
     const bare = bareSessionId(id)
     const group = byRoot.get(bare)
     if (group === undefined) {
-      closeSlot(slots, index, { kind: 'failed', error: verbError('not-found', `不再是可清理的无主子会话：${id}`) })
+      closeSlot(slots, index, {
+        kind: 'failed',
+        error: verbErrorText('not-found', failureText('session-missing', { id }), `不再是可清理的无主子会话：${id}`),
+      })
       continue
     }
     if (seenRoots.has(bare)) {
@@ -330,7 +341,11 @@ export async function runOrphanBatch(
       if (unscanned.length > 0) {
         closeSlot(slots, item.index, {
           kind: 'failed',
-          error: verbError('io', `第二波删除目录未进入批级附件扫描面：${unscanned[0]}`),
+          error: verbErrorText(
+            'io',
+            failureText('operation-failed', { cause: String(unscanned[0]) }),
+            `第二波删除目录未进入批级附件扫描面：${unscanned[0]}`,
+          ),
         })
         continue
       }

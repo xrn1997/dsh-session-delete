@@ -6,7 +6,7 @@ import { sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
 import type { TrashGroupView } from '../trash/groups.js'
 import type { HostCorpusPort, SubagentMember } from '../../adapters/ports/host-port.js'
 import { isMissing } from '../trash/attachments.js'
-import { verbError } from '../../errors.js'
+import { failureText, verbErrorText } from '../../errors.js'
 import { mapLimit } from '../domain/map-limit.js'
 import { bareSessionId, firstByBare } from '../domain/closure.js'
 import type { CoreDeps } from '../../deps.js'
@@ -152,7 +152,13 @@ function strandedBuckets(
   for (const entry of firstByBare(flat)) {
     const bucket = out[entry.groupIndex]
     // 组号来自 `parentIds.forEach` 的下标，必在界内；这一句只满足 `noUncheckedIndexedAccess`。
-    if (bucket === undefined) throw verbError('io', `子会话分组越界：${entry.member.sessionId}`)
+    if (bucket === undefined) {
+      throw verbErrorText(
+        'io',
+        failureText('operation-failed', { cause: entry.member.sessionId }),
+        `子会话分组越界：${entry.member.sessionId}`,
+      )
+    }
     bucket.push(entry.member)
   }
   return out

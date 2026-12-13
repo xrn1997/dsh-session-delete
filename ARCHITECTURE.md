@@ -21,7 +21,7 @@ src/client                      ────────────────
 - **落地面唯一**：请求体不合法 → 400 + 信封；操作失败 → 200 + 失败信封（形状住 `src/shared/wire.ts`）；浏览器半先解信封再看状态，只消费 `RemoteOutcome`。
 - **附件字节段**挂同源取数闸（`Sec-Fetch-Site` 与 Host 对齐），拒收回 403 + 失败信封。
 - **两半隔离**：唯一相交面是 `src/shared/`（完整规则见 I8）。
-- **契约原文只在事实源**：段名与方法住 `src/shared/routes.ts`，`/apply` 动作集住 `src/shared/apply-actions.ts`，信封与值形状住 `src/shared/wire.ts` / `apply-values.ts`；本文只写语义。
+- **契约原文只在事实源**：段名与方法住 `src/shared/routes.ts`，`/apply` 动作集住 `src/shared/apply-actions.ts`，信封与值形状住 `src/shared/wire.ts` / `apply-values.ts`，失败文案码住 `src/shared/failure-text.ts`；本文只写语义。
 
 ## 2. Node 半与依赖方向
 
@@ -59,8 +59,8 @@ src/shared/                        两端契约（零 Node / DOM 依赖）
 ```
 src/client/index.tsx    注册入口（通道探测通过后以一张贡献表注册槽位）
 src/client/scene.ts     场景 hub：跨槽位现场的实例集合（每个 ClientScene 一份）
-src/client/lib/         [库] 文案 / 格式 / 插件 id / 宿主上下文窄镜像
-src/client/api/         [库] HTTP 客户端（唯一落地面 RemoteOutcome，通道错误原文固定中文）
+src/client/lib/         [库] 文案 / 失败文案 / 格式 / 插件 id / 宿主上下文窄镜像
+src/client/api/         [库] HTTP 客户端（唯一落地面 RemoteOutcome，失败文案按 `failure.*` 键本地化）
 src/client/ui/          [库] 无业务基础控件 + .css 样式
 src/client/state/       [库] 场景内的跨组件状态（zustand vanilla，每场景一份实例）
 src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入：
@@ -104,7 +104,7 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 2. **I2 活体摘除**：移入必须同时摘 session 与 agent handle；恢复走冷 resume，不靠重启宿主。
 3. **I3 附件独占**：附件只随永久删除 / 孤儿清理清 `.dsh` 内独占图片副本；源文件、普通文件、共享引用不碰；剩余引用源读不出就跳过整次删除。
 4. **I4 手动维护**：孤儿会话 / 孤儿附件 / 孤儿投影缓存只在维护档手动触发；永久删除逐条带走被删会话的缓存；零定时器。
-5. **I5 契约单源**：段名 / 方法 / 请求体 schema 只住 `routes.ts`；信封 / 失败码 / 判形只住 `wire.ts`；值形状只住 zod schema。
+5. **I5 契约单源**：段名 / 方法 / 请求体 schema 只住 `routes.ts`；信封 / 失败码 / 判形只住 `wire.ts`；值形状只住 zod schema；失败文案码只住 `failure-text.ts`。
 6. **I6 前缀**：对外注册名一律带插件专属前缀（路由前缀 / locale 命名空间 / 插件 key / DOM 标记 / 服务名）。
 7. **I7 同卷与产物**：回收站与 `sessions/` 同卷（整目录 rename）；`lib/` 是构建产物且不入库。
 8. **I8 两半隔离**：浏览器半不 import 宿主客户端包（type-only 也不留）；两半只在 `src/shared/` 相交；跨插件一律 `import type`。

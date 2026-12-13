@@ -1,5 +1,6 @@
 import { mkdir, open, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { attachFailureText, failureText } from '../../../shared/failure-text.js'
 
 /**
  * **缺席**只认 ENOENT 与 ENOTDIR（"路径中间有一截不是目录"与"不存在"同一种回答）。EACCES / EIO / ELOOP / 断挂载**不是缺席**——
@@ -128,14 +129,19 @@ export function createFsPort(): FsPort {
       // 目标已存在一律失败：Linux 的 rename 会静默替代**空目录**，Windows 不会——被替代 = 数据消失，把两个平台钉成同一个。
       // 检查与 rename 之间仍有一个窗口（Linux 上恰好此时长出空目录会被覆盖）；本机可信部署接受这一残余竞态，不加锁
       // ——加锁会把一次本地搬移变成跨进程协议。目标**读不出**也不搬：读不出不是"没有"（ADR-0039），抛错比冒险覆盖安全。
-      if (await pathPresent(to)) throw new Error(`目标已存在，拒绝覆盖：${to}`)
+      if (await pathPresent(to)) {
+        throw attachFailureText(new Error(`目标已存在，拒绝覆盖：${to}`), failureText('move-refused', { cause: to }))
+      }
       try {
         await rename(from, to)
       } catch (error) {
         // 跨卷（sessions 与 session-trash 被挂到不同挂载点）：不在这里改成"复制 + 删源"——那会把一次原子搬移
         // 换成一次可能半途而废的复制；明说，让调用方按 journal 回滚。
         if ((error as NodeJS.ErrnoException).code === 'EXDEV') {
-          throw new Error(`跨文件系统搬不动（sessions 与 session-trash 需在同一卷）：${from} → ${to}`, { cause: error })
+          throw attachFailureText(
+            new Error(`跨文件系统搬不动（sessions 与 session-trash 需在同一卷）：${from} → ${to}`, { cause: error }),
+            failureText('move-refused', { cause: `${from} → ${to}` }),
+          )
         }
         throw error
       }

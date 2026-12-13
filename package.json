@@ -31,9 +31,10 @@
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "docs/screenshots",
-    "docs/DETAIL.zh.md",
     "docs/DETAIL.md",
-    "docs/preview.svg"
+    "docs/DETAIL.*.md",
+    "docs/preview.svg",
+    "docs/preview.zh.svg"
   ],
   "engines": {
     "node": ">=24",
@@ -51,7 +52,8 @@
     "pack:dry": "node scripts/verify-pack.ts",
     "prepack": "npm run build",
     "check:cycles": "node scripts/check-cycles.ts",
-    "gates": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm check:cycles && node scripts/check-layers.ts && node scripts/check-public-face.ts && node scripts/check-size.ts && node scripts/check-release.ts && node scripts/check-package.ts && pnpm test && pnpm build && node scripts/verify-worker.ts && pnpm run pack:dry",
+    "check:i18n": "node scripts/check-i18n.ts",
+    "gates": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm check:cycles && node scripts/check-layers.ts && node scripts/check-public-face.ts && node scripts/check-size.ts && node scripts/check-release.ts && pnpm check:i18n && node scripts/check-package.ts && pnpm test && pnpm build && node scripts/verify-worker.ts && pnpm run pack:dry",
     "test:e2e": "playwright test",
     "screenshots": "playwright test --config playwright.screenshots.config.ts"
   },

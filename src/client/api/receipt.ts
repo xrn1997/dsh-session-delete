@@ -17,6 +17,8 @@ import {
   type RemoteFailure,
 } from '../../shared/wire.js'
 import type { ApplyAction } from '../../shared/routes.js'
+import { FAILURE_TEXT_DETAILS_KEY, failureText, isFailureText } from '../../shared/failure-text.js'
+import { localizedFailure, localizeFailure, renderFailureText } from '../lib/failure.js'
 
 /**
  * 一条 `/apply` 结果对一个请求 id 的含义（各写入面不许再各自推导）：缺 id 是通道错误，`null` 是幂等成功，
@@ -69,11 +71,19 @@ export interface SingleReceipt<A extends ApplyAction> {
 }
 
 export function missingOutcomeMessage(action: ApplyAction, id: string): string {
-  return `批量通道没回这一条的结果：${action} ${id}`
+  return localizedFailure({
+    code: CLIENT_UNKNOWN_CODE,
+    message: `批量通道没回这一条的结果：${action} ${id}`,
+    details: { [FAILURE_TEXT_DETAILS_KEY]: failureText('receipt-missing', { item: `${action} ${id}` }) },
+  })
 }
 
 function singleNullMessage(action: ApplyAction, id: string): string {
-  return `单条动作回了幂等空值：${action} ${id}`
+  return localizedFailure({
+    code: CLIENT_UNKNOWN_CODE,
+    message: `单条动作回了幂等空值：${action} ${id}`,
+    details: { [FAILURE_TEXT_DETAILS_KEY]: failureText('receipt-null', { item: `${action} ${id}` }) },
+  })
 }
 
 export type FailureVerdict<A extends ApplyAction> = Extract<
@@ -94,8 +104,8 @@ function decode<A extends ApplyAction>(
   const typed = outcome as Extract<ApplyOutcome, { action: A }>
   if (!typed.ok) {
     return RECEIPT_SHAPE[action].neutralOnNotFound && typed.error.code === SESSION_DELETE_CODES['not-found']
-      ? { kind: 'neutral', id: typed.id, error: typed.error }
-      : { kind: 'failed', id: typed.id, error: typed.error }
+      ? { kind: 'neutral', id: typed.id, error: localizeFailure(typed.error) }
+      : { kind: 'failed', id: typed.id, error: localizeFailure(typed.error) }
   }
   const value = typed.value as ApplyValueByAction[A]
   if (value === null) {
@@ -193,6 +203,7 @@ function summarizeAttachmentCleanup<A extends ApplyAction>(receipt: Receipt<A>):
   let freedBytes = 0
   let failedCount = 0
   const skippedParts: string[] = []
+  const skipReasons: NonNullable<AttachmentCleanupWire['skipReasons']> = []
   const seenSkipped = new Set<string>()
   let seen = false
   for (const verdict of receipt.verdicts) {
@@ -210,17 +221,30 @@ function summarizeAttachmentCleanup<A extends ApplyAction>(receipt: Receipt<A>):
     freedBytes += attachments.freedBytes
     failedCount += attachments.failed
     if (attachments.skipped !== undefined) {
-      for (const part of attachments.skipped.split(ATTACHMENT_SKIPPED_SEPARATOR)) {
+      for (const { raw: part, text } of cleanupReasons(attachments)) {
         if (part === '' || seenSkipped.has(part)) continue
         seenSkipped.add(part)
         skippedParts.push(part)
+        if (isFailureText(text)) skipReasons.push({ raw: part, text })
       }
     }
   }
   if (!seen) return undefined
   return skippedParts.length === 0
     ? { removed, freedBytes, failed: failedCount }
-    : { removed, freedBytes, failed: failedCount, skipped: skippedParts.join(ATTACHMENT_SKIPPED_SEPARATOR) }
+    : {
+        removed,
+        freedBytes,
+        failed: failedCount,
+        skipped: skippedParts.join(ATTACHMENT_SKIPPED_SEPARATOR),
+        ...(skipReasons.length === skippedParts.length ? { skipReasons } : {}),
+      }
+}
+
+function cleanupReasons(a: AttachmentCleanupWire) {
+  if (a.skipReasons?.length && a.skipReasons.map((item) => item.raw).join(ATTACHMENT_SKIPPED_SEPARATOR) === a.skipped)
+    return a.skipReasons
+  return (a.skipped ?? '').split(ATTACHMENT_SKIPPED_SEPARATOR).map((raw) => ({ raw, text: undefined }))
 }
 
 /**
@@ -229,11 +253,17 @@ function summarizeAttachmentCleanup<A extends ApplyAction>(receipt: Receipt<A>):
  */
 export function attachmentSkippedSentence(a: AttachmentCleanupWire, t: Translate): string | null {
   if (a.skipped === undefined) return null
+  // 线上是一串（Node 半用 `；` 分段），展示按**这门语言的列表分隔符**重拼：分隔符不是协议的一部分。
+  const reason = cleanupReasons(a)
+    // 码这一格只判了类型（见 `apply-values.ts`）：未知码/脏值退回原文，不显示键名也不炸。
+    .map(({ raw, text }) => (isFailureText(text) ? renderFailureText(text, t) : raw))
+    .filter((part) => part !== '')
+    .join(t('list.separator'))
   const failedSuffix = a.failed > 0 ? t('trash.attachments.alsoFailed', { count: a.failed }) : ''
   const base =
     a.removed > 0
-      ? t('trash.attachments.skippedPartial', { reason: a.skipped, removed: a.removed })
-      : t('trash.attachments.skipped', { reason: a.skipped })
+      ? t('trash.attachments.skippedPartial', { reason, removed: a.removed })
+      : t('trash.attachments.skipped', { reason })
   return `${base}${failedSuffix}`
 }
 

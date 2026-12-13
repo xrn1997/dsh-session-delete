@@ -139,7 +139,7 @@ function skippedText(skipped: readonly SearchSkippedWire[], t: Translate): strin
   if (unreadable > 0) parts.push(`${t('search.skipped.unreadable')} ${String(unreadable)}`)
   if (tooLarge > 0) parts.push(`${t('search.skipped.tooLarge')} ${String(tooLarge)}`)
   if (parts.length === 0) return t('search.skipped', { count: skipped.length })
-  return t('search.skipped.withReasons', { count: skipped.length, reasons: parts.join(' · ') })
+  return t('search.skipped.withReasons', { count: skipped.length, reasons: parts.join(t('list.separator')) })
 }
 
 export interface SearchResultsProps {

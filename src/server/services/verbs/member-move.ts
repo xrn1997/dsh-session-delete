@@ -9,7 +9,7 @@
 import { isSessionDeleteCodeError } from '../../../shared/wire.js'
 import { type HostPresencePort } from '../../adapters/ports/host-port.js'
 import { type PresenceCapability } from '../../adapters/ports/presence-port.js'
-import { rollbackReason, type VerbError, verbError, withRollbackFailures } from '../../errors.js'
+import { failureText, rollbackReason, type VerbError, verbErrorText, withRollbackFailures } from '../../errors.js'
 
 const RETRYABLE_RENAME_CODES: ReadonlySet<string> = new Set(['EPERM', 'EBUSY', 'EACCES'])
 
@@ -192,7 +192,12 @@ export async function rollbackJournals(journals: readonly Journal[], error: unkn
  */
 function journalFailure(step: JournalStep, error: unknown): VerbError {
   if (isSessionDeleteCodeError(error)) return error as VerbError
-  return verbError('io', `${step.label}：${String(error)}`, error)
+  return verbErrorText(
+    'io',
+    failureText('operation-failed', { cause: String(error) }),
+    `${step.label}：${String(error)}`,
+    error,
+  )
 }
 
 /** 批量通告每多少条让出一拍：既让客户端有机会提交渲染，也不把一个几万条的通告做成一个超长任务。 */

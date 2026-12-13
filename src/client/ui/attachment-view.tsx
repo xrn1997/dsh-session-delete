@@ -6,9 +6,11 @@
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { type TrashDetailAttachmentWire } from '../../shared/wire.js'
+import { isRemoteResult } from '../../shared/wire-envelope.js'
 import { PARAMS, ROUTES } from '../../shared/routes.js'
 import { apiPath } from '../api/api-base.js'
 import type { Translate } from '../lib/copy.js'
+import { localizedFailure } from '../lib/failure.js'
 import { Button } from './Button.js'
 import { Modal } from './Modal.js'
 import { fileSizeText } from '../lib/format.js'
@@ -112,8 +114,10 @@ async function downloadAttachment(
     let message = response.ok ? t('detail.attachment.unavailable') : `HTTP ${String(response.status)}`
     if (type === 'application/json') {
       try {
-        const body = (await response.json()) as { error?: { message?: unknown } }
-        if (typeof body.error?.message === 'string' && body.error.message !== '') message = body.error.message
+        const body: unknown = await response.json()
+        // 判形住 `shared/wire-envelope.ts`（I5：信封只在一处认）：这条路径不走 remote.ts，
+        // 所以本地化得在这里再做一次，别让保存失败停在中文原文上。
+        if (isRemoteResult(body) && !body.ok && body.error.message !== '') message = localizedFailure(body.error)
       } catch {
         // 保留状态码 / 不可用文案。
       }

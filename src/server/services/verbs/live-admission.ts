@@ -4,7 +4,7 @@
  * 「有活动」不只 turn 在跑（后台 job、活动定时任务都算），所以一律问 waterfall，不按 family 现推；何时查归调用方（ADR-0027）。
  */
 import type { HostIdentityPort } from '../../adapters/ports/host-port.js'
-import { verbError } from '../../errors.js'
+import { failureText, verbErrorText } from '../../errors.js'
 
 /** 逐个问，任一在跑就抛 `live`。名单的挑选（哪些成员算这一组）归调用方，这里只按传入顺序问完。 */
 export async function assertNoLive(
@@ -12,6 +12,8 @@ export async function assertNoLive(
   sessionIds: readonly string[],
 ): Promise<void> {
   for (const sessionId of sessionIds) {
-    if (await host.isLive(sessionId)) throw verbError('live', `会话正在运行：${sessionId}`)
+    if (await host.isLive(sessionId)) {
+      throw verbErrorText('live', failureText('session-running', { id: sessionId }), `会话正在运行：${sessionId}`)
+    }
   }
 }

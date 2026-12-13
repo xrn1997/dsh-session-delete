@@ -1,1 +1,1 @@
-![Text-free illustration of the Trash panel: three tabs for Trash, Archive, and Maintenance above a grouped session list on the left, and session details, work steps, and a conversation preview on the right, with a red empty-trash button in the footer](preview.svg)
+![Illustration of the Trash panel: three tabs for Trash, Archive, and Maintenance above a grouped session list with restore and delete actions, and session details, a collapsed Work steps section, and a conversation preview on the right, with a red Empty trash button in the footer](preview.svg)

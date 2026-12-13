@@ -17,6 +17,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { checkEndings } from './eol-check.ts'
+import { globToRegExp } from './lib/glob.ts'
 
 /** 本脚本读到的 `package.json` 面：`files` 与四条挂载面。 */
 interface PackageFacts {
@@ -50,26 +51,6 @@ function walk(dir: string): string[] {
     const path = join(dir, entry.name)
     return entry.isDirectory() ? walk(path) : [posix(relative(ROOT, path))]
   })
-}
-
-function globToRegExp(glob: string): RegExp {
-  let source = ''
-  for (let index = 0; index < glob.length; index++) {
-    const char = glob[index]
-    if (char === undefined) break
-    if (char === '*' && glob[index + 1] === '*') {
-      if (glob[index + 2] === '/') {
-        source += '(?:.*/)?'
-        index += 2
-      } else {
-        source += '.*'
-        index += 1
-      }
-    } else if (char === '*') source += '[^/]*'
-    else if (char === '?') source += '[^/]'
-    else source += /[.+^${}()|[\]\\]/.test(char) ? `\\${char}` : char
-  }
-  return new RegExp(`^${source}$`)
 }
 
 /** 期望的包内树：`files` 是唯一清单，挂载面按出口路径再叠一道。 */

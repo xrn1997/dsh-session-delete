@@ -1,12 +1,19 @@
 /**
- * 界面文案与宿主 locale 服务的接入。字典数据住 `copy-data.zh.json` / `copy-data.en.json`（zh 是完整真源，
- * en 逐键镜像，改文案不必动这个 module）；locale 服务经 `ctx.get('locale')` 可选读，
+ * 界面文案与宿主 locale 服务的接入。字典数据住同目录的 `copy-data.<locale>.json`（zh 是完整真源，
+ * 其余语言逐键镜像，改文案不必动这个 module；加一种语言 = 加一份 JSON + 在 `DICTS` 登记一行）；locale 服务经 `ctx.get('locale')` 可选读，
  * 缺席退回内置 zh（不 inject 语言服务：缺席比挂起安全）。面板行名传 thunk，语言切换时宿主重读。
- * 渠道错误原文（`receipt.ts` 的 missing-id / 幂等空值、`remote.ts` 的取数通道错误）是协议诊断，固定中文，不入本字典。
+ * 失败文案走另一族键 `failure.*`：服务端与通道诊断只过「码 + 参数」，句子由 `lib/failure.ts` 从这里取（ADR-0107）。
  */
 import zhData from './copy-data.zh.json'
 import enData from './copy-data.en.json'
-import { relativeTime, type RelativeTimeUnit } from './format.js'
+import jaData from './copy-data.ja.json'
+import esData from './copy-data.es.json'
+import frData from './copy-data.fr.json'
+import deData from './copy-data.de.json'
+import ptData from './copy-data.pt.json'
+import ruData from './copy-data.ru.json'
+import pluralParams from './plural-params.json'
+import { activeLocale, formatDateTime, formatNumber, relativeTime, type RelativeTimeUnit } from './format.js'
 import type { ClientContextLike } from './context.js'
 
 const COPY_NS = 'xrn1997-session-delete'
@@ -20,6 +27,31 @@ export type CopyKey = keyof typeof ZH
  *  （宿主 en 的桶就是 `5min` / `3h` / `2d` / `4mo` / `1y`）。 */
 const EN: Record<CopyKey, string> = { ...enData }
 
+/** ja 同 `en` 一样逐键镜像；宿主 en 的桶就是 `5min` / `3h` / `2d` / `4mo` / `1y`。 */
+const JA: Record<CopyKey, string> = { ...jaData }
+
+const ES: Record<CopyKey, string> = { ...esData }
+const FR: Record<CopyKey, string> = { ...frData }
+const DE: Record<CopyKey, string> = { ...deData }
+const PT: Record<CopyKey, string> = { ...ptData }
+const RU: Record<CopyKey, string> = { ...ruData }
+
+/** 已交出的语言 → 字典。**加一种语言只改这里加一行 + 一份 JSON**：宿主的 locale 服务按活跃语言取字典，
+ *  缺某个键就沿回退链落到 en（所以少翻几个键不会炸，只是那句仍显示英文）。zh / en 是基线，不能少。 */
+const DICTS: Readonly<Record<string, Record<CopyKey, string>>> = {
+  zh: ZH,
+  en: EN,
+  ja: JA,
+  es: ES,
+  fr: FR,
+  de: DE,
+  pt: PT,
+  ru: RU,
+}
+
+/** 本插件已翻译的语言 id（宿主语言 id 原样，如 `zh` / `en` / `ja`）。 */
+export const COPY_LOCALES: readonly string[] = Object.keys(DICTS)
+
 export type CopyParams = Readonly<Record<string, string | number>>
 export type Translate = (key: CopyKey, params?: CopyParams) => string
 
@@ -29,12 +61,75 @@ function interpolate(template: string, params?: CopyParams): string {
   return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match))
 }
 
+/**
+ * 数字参数按活跃语言分组后再交给插值：宿主 `translate` 只做 `String(params[name])`，数字原样就上了屏。
+ * 字符串参数（id / 路径 / 尺寸文本）不动。
+ */
+function localizeParams(params?: CopyParams): CopyParams | undefined {
+  if (params === undefined) return undefined
+  let changed = false
+  const out: Record<string, string | number> = {}
+  for (const [name, value] of Object.entries(params)) {
+    if (typeof value === 'number') {
+      out[name] = formatNumber(value)
+      changed = true
+    } else {
+      out[name] = value
+    }
+  }
+  return changed ? out : params
+}
+
+/**
+ * 复数形态由哪个参数驱动：键 → 参数名。表住 `plural-params.json`（门与运行时共用同一份），
+ * 不靠运行时猜「第一个数字」——`{count}` 与 `{removed}` 同框的句子猜不出哪个是主计数。
+ */
+const PLURAL_PARAM: Readonly<Record<string, string>> = pluralParams
+
+/** 数字的复数类别：语言取自 `<html lang>`（宿主切语言时同步写），`Intl` 缺席按 `other`。 */
+const PLURAL_RULES = new Map<string, Intl.PluralRules>()
+
+function pluralCategory(value: number): string {
+  const locale = activeLocale()
+  let rules = PLURAL_RULES.get(locale)
+  if (rules === undefined) {
+    try {
+      rules = new Intl.PluralRules(locale)
+    } catch {
+      return 'other'
+    }
+    PLURAL_RULES.set(locale, rules)
+  }
+  try {
+    return rules.select(value)
+  } catch {
+    return 'other'
+  }
+}
+
+/** 这一句该走 `.one` 形态就回那个键；其余类别（含 zh / ja 的 `other`）落回基础键。 */
+function pluralKey(key: string, params?: CopyParams): string | undefined {
+  const param = PLURAL_PARAM[key]
+  if (param === undefined || params === undefined) return undefined
+  const value = params[param]
+  return typeof value === 'number' && pluralCategory(value) === 'one' ? `${key}.one` : undefined
+}
+
 /** 服务缺席时的缺省字典；也是组件 prop 的缺省值（表达"这次没有 locale 服务"，不是忘了传）。 */
-export const zhTranslate: Translate = (key, params) => interpolate(ZH[key], params)
+export const zhTranslate: Translate = (key, params) => {
+  const localized = localizeParams(params)
+  const one = pluralKey(key, params)
+  if (one !== undefined) {
+    const variant = (ZH as Readonly<Record<string, string | undefined>>)[one]
+    if (variant !== undefined) return interpolate(variant, localized)
+  }
+  const template = (ZH as Readonly<Record<string, string | undefined>>)[key]
+  return template === undefined ? key : interpolate(template, localized)
+}
 
 /** 宿主 locale 服务的窄镜像（只声明本插件用到的两个方法 + 一次强转；不装宿主类型包）。 */
 interface LocaleServiceLike {
-  register(ns: string, dicts: { zh: Record<string, string>; en: Record<string, string> }): () => void
+  register(ns: string, dicts: Readonly<Record<string, Record<string, string>>>): () => void
   bind(ns: string): (key: string, params?: CopyParams) => string
 }
 
@@ -64,16 +159,25 @@ export function createTranslate(ctx: ClientContextLike): Translate {
   try {
     if (typeof ctx.effect === 'function') {
       ctx.effect(() => {
-        unregister = service.register(COPY_NS, { zh: ZH, en: EN })
+        unregister = service.register(COPY_NS, DICTS)
         return unregister
       }, 'session-delete: copy dictionaries')
       ownedByEffect = true
     } else {
-      unregister = service.register(COPY_NS, { zh: ZH, en: EN })
+      unregister = service.register(COPY_NS, DICTS)
       console.warn('[dsh-session-delete] 宿主没有 ctx.effect：字典已注册，但无法随插件卸载撤销')
     }
     const bound = service.bind(COPY_NS)
-    return (key, params) => bound(key, params)
+    return (key, params) => {
+      const localized = localizeParams(params)
+      const one = pluralKey(key, params)
+      if (one !== undefined) {
+        // 宿主查不到就原样回键名：这一条正好当「没有单数形态」的判据。
+        const variant = bound(one, localized)
+        if (variant !== one) return variant
+      }
+      return bound(key, localized)
+    }
   } catch (error) {
     if (!ownedByEffect && typeof unregister === 'function') {
       try {
@@ -111,7 +215,7 @@ export function splitOn(sentence: string, inner: string): [string, string, strin
 
 /** 绝对时间那句串：清单行 `title`、确认框 meta、详情三处要同一个写法，各写一遍迟早漂成两种样子。 */
 export function absoluteText(at: number): string {
-  return new Date(at).toLocaleString()
+  return formatDateTime(at)
 }
 
 /** 单位词的键：`relativeTime` 只交回桶与量，措辞留字典；清单行与详情共用这一张表。 */

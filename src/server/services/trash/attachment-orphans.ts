@@ -1,6 +1,7 @@
 /**
  * 孤儿附件：对象还在，但任何引用源都不再引用它。
  */
+import { failureText } from '../../../shared/failure-text.js'
 import type { AttachmentCleanupWire } from '../../../shared/wire.js'
 import { attachmentPathOf } from './attachment-refs.js'
 import {
@@ -22,7 +23,13 @@ const OBJECT_NAME = /^[0-9a-f]{64}$/u
  */
 export async function scanOrphanImageAttachments(deps: AttachmentReadDeps): Promise<ImageRemovalPlan> {
   const scanned = await remainingRefsFailClosed(deps, [], '读不到引用源，无法判定孤儿附件')
-  if (!scanned.ok) return { entries: [], bytes: 0, skipped: scanned.reason }
+  if (!scanned.ok)
+    return {
+      entries: [],
+      bytes: 0,
+      skipped: scanned.reason,
+      skipReasons: [{ raw: scanned.reason, text: failureText('orphan-refs') }],
+    }
   const remaining = scanned.refs
 
   const objectsRoot = `${deps.home}/attachments/v1/objects`
@@ -44,7 +51,8 @@ export async function scanOrphanImageAttachments(deps: AttachmentReadDeps): Prom
       }
     }
   } catch (error) {
-    return { entries: [], bytes: 0, skipped: `读不到附件对象列表，无法判定孤儿：${String(error)}` }
+    const raw = `读不到附件对象列表，无法判定孤儿：${String(error)}`
+    return { entries: [], bytes: 0, skipped: raw, skipReasons: [{ raw, text: failureText('orphan-objects') }] }
   }
   return { entries, bytes }
 }
@@ -53,7 +61,8 @@ export async function scanOrphanImageAttachments(deps: AttachmentReadDeps): Prom
  *  线上读数就 `AttachmentCleanupWire` 那三格（外加可选 `skipped`）：执行回执的 `failedIds` 是批尾的内部读数，不过线。 */
 export async function cleanOrphanImageAttachments(deps: AttachmentRemovalDeps): Promise<AttachmentCleanupWire> {
   const plan = await scanOrphanImageAttachments(deps)
-  if (plan.skipped !== undefined) return { removed: 0, freedBytes: 0, failed: 0, skipped: plan.skipped }
+  if (plan.skipped !== undefined)
+    return { removed: 0, freedBytes: 0, failed: 0, skipped: plan.skipped, skipReasons: plan.skipReasons }
   const run = await executeImageAttachmentRemoval(deps, plan)
   return { removed: run.removed, freedBytes: run.freedBytes, failed: run.failed }
 }

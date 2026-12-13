@@ -11,7 +11,7 @@ import {
 } from '../log/session-log.js'
 import { bareSessionId } from '../domain/closure.js'
 import { visibleGroups } from './groups.js'
-import { trashEmpty, verbError } from '../../errors.js'
+import { failureText, trashEmpty, verbErrorText } from '../../errors.js'
 import { childDisplayNameOf, createDetailFold } from './detail-fold.js'
 import { DEFAULT_LIMITS, type DetailDeps, type DetailLimits, type TrashDetail } from './detail-blocks.js'
 import { summarizeSubagents } from './detail-summary.js'
@@ -24,11 +24,17 @@ export function readTrashDetail(deps: DetailDeps, limits: DetailLimits = DEFAULT
     if (record === undefined) throw trashEmpty(entryId)
 
     const dir = trashDirOf(record.id, deps.home)
-    if (!(await deps.fs.exists(dir))) throw verbError('io', `回收站目录不在：${dir}`)
+    if (!(await deps.fs.exists(dir))) {
+      throw verbErrorText('io', failureText('trash-dir-missing', { path: dir }), `回收站目录不在：${dir}`)
+    }
     const names = await deps.fs.listFiles(dir)
     const logName = pickSessionLog(names)
     if (logName === undefined) {
-      throw verbError('io', `回收站目录里没有会话日志：${dir}（里面有：${names.join(', ') || '空目录'}）`)
+      throw verbErrorText(
+        'io',
+        failureText('log-unreadable', { cause: dir }),
+        `回收站目录里没有会话日志：${dir}（里面有：${names.join(', ') || '空目录'}）`,
+      )
     }
 
     const logPath = `${dir}/${logName}`
@@ -36,12 +42,26 @@ export function readTrashDetail(deps: DetailDeps, limits: DetailLimits = DEFAULT
     const read = await readWholeSessionLog(deps.fs, logPath)
     if (!read.ok) {
       if (read.kind === 'too-large') {
-        throw verbError('io', `会话日志 ${read.size} 字节超过整本读取上限 ${MAX_SESSION_LOG_BYTES} 字节：${logPath}`)
+        throw verbErrorText(
+          'io',
+          failureText('log-too-large', { bytes: read.size, max: MAX_SESSION_LOG_BYTES }),
+          `会话日志 ${read.size} 字节超过整本读取上限 ${MAX_SESSION_LOG_BYTES} 字节：${logPath}`,
+        )
       }
       if (read.stage === 'stat') {
-        throw verbError('io', `读取会话日志大小失败：${String(read.cause)}`, read.cause)
+        throw verbErrorText(
+          'io',
+          failureText('log-unreadable', { cause: String(read.cause) }),
+          `读取会话日志大小失败：${String(read.cause)}`,
+          read.cause,
+        )
       }
-      throw verbError('io', `读会话日志失败：${String(read.cause)}`, read.cause)
+      throw verbErrorText(
+        'io',
+        failureText('log-unreadable', { cause: String(read.cause) }),
+        `读会话日志失败：${String(read.cause)}`,
+        read.cause,
+      )
     }
     const raw = read.raw
 
@@ -66,8 +86,9 @@ export function readTrashDetail(deps: DetailDeps, limits: DetailLimits = DEFAULT
         fold.add(r)
       })
     } catch (error) {
-      throw verbError(
+      throw verbErrorText(
         'io',
+        failureText('log-unreadable', { cause: error instanceof Error ? error.message : String(error) }),
         error instanceof Error ? `读回收站日志失败：${error.message}` : `读回收站日志失败：${String(error)}`,
         error,
       )

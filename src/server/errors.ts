@@ -9,6 +9,9 @@ import {
   type RouteCode,
   type VerbCode,
 } from '../shared/wire.js'
+import { FAILURE_TEXT_DETAILS_KEY, failureText, type FailureText } from '../shared/failure-text.js'
+
+export { attachFailureText, failureText } from '../shared/failure-text.js'
 
 /** 一次失败的结构：码、上屏原文、可选 cause 与结构化附带物（对齐官方 `rpcErrorSchema` 第三件）。 */
 export interface VerbError extends Error {
@@ -22,22 +25,50 @@ export function verbError(
   message: string,
   cause?: unknown,
   details?: Record<string, unknown>,
+  text?: FailureText,
 ): VerbError {
   const e = new Error(message) as VerbError
   e.code = SESSION_DELETE_CODES[code]
   if (cause !== undefined) e.cause = cause
-  if (details !== undefined) e.details = details
+  const merged = text === undefined ? details : { ...details, [FAILURE_TEXT_DETAILS_KEY]: text }
+  if (merged !== undefined) e.details = merged
   return e
+}
+
+/** 带**文案码**的动词失败：句子归浏览器半（`failure.*` 键），这里只交码与插值参数。 */
+export function verbErrorText(
+  code: VerbCode,
+  text: FailureText,
+  message: string,
+  cause?: unknown,
+  details?: Record<string, unknown>,
+): VerbError {
+  return verbError(code, message, cause, details, text)
 }
 
 /** `trash-empty` 的原文：有具体条目就点名那个 id，拿不到时只报通用那句。 */
 export function trashEmpty(entryId?: string): VerbError {
-  return verbError('trash-empty', entryId === undefined ? '回收站里没有这一条' : `回收站里没有这一条：${entryId}`)
+  return verbErrorText(
+    'trash-empty',
+    failureText('entry-missing'),
+    entryId === undefined ? '回收站里没有这一条' : `回收站里没有这一条：${entryId}`,
+  )
 }
 
-/** 路由自检用的失败：带 HTTP 状态语义，**不**冒充五个动词码。 */
+/** 路由自检用的失败：带 HTTP 状态语义，**不**冒充五个动词码。
+ *  `bad-request` 把原文当参数带走：不带的话 4xx 就只剩一句「请求被拒绝」，配置项范围、检索词上限
+ *  这些用户真正要读的原因全被吞掉（原来那句原文是上屏物，现在由浏览器半拼回句子里）。 */
+const ROUTE_TEXT: Record<RouteCode, (message: string) => FailureText> = {
+  // 参数无条件给：模板的洞是静态的，靠「占位符缺席就原样留下」兜底等于把 `{reason}` 漏到界面上。
+  'bad-request': (message) => failureText('bad-request', { reason: message }),
+  'bad-method': () => failureText('bad-method'),
+  'not-found-route': () => failureText('route-missing'),
+}
+
 export function routeError(code: RouteCode, httpStatus: number, message: string): VerbError & { httpStatus: number } {
-  const e = verbError('io', message) as VerbError & { httpStatus: number }
+  const e = verbError('io', message, undefined, undefined, ROUTE_TEXT[code](message)) as VerbError & {
+    httpStatus: number
+  }
   e.code = SESSION_DELETE_CODES[code]
   e.httpStatus = httpStatus
   return e
@@ -70,7 +101,13 @@ export function withRollbackFailures(error: unknown, failures: readonly string[]
       : base
     : `${base}；回滚未完成：${merged.join('；')}`
   const priorDetails = (error as { details?: Record<string, unknown> } | null | undefined)?.details
-  return verbError(code, message, error, { ...priorDetails, rollbackFailures: merged })
+  return verbError(
+    code,
+    message,
+    error,
+    { ...priorDetails, rollbackFailures: merged },
+    failureText('rollback-incomplete', { reasons: merged }),
+  )
 }
 
 /* ---------------- 宿主抛出物 → 过线失败信封 ---------------- */
@@ -173,8 +210,13 @@ export function toRemoteFailure(error: unknown): RemoteFailure {
   // 「就近优先」：动词在抛出处挂的 details 比 cause 上的宿主字段更近，前者有就用前者。
   const own = detailsOf(error) ?? (host === undefined ? undefined : detailsOf(host.host))
   if (host === undefined && fromVerb === undefined && typeof raw === 'string' && raw.includes('/')) {
-    // 形状像 code 但不是官方域、也不是我们的动词码（`sessiondelete/nope` 那类）⇒ 兜 io，但原文照带
-    return { code: SESSION_DELETE_CODES.io, message: messageOf(error) }
+    // 形状像 code 但不是官方域、也不是我们的动词码（`sessiondelete/nope` 那类）⇒ 兜 io，但原文与 details 都照带：
+    // 路由自检码（`sessiondelete/bad-request` 等）**只在这条分支**过桥，丢了 details 它们的文案码就到不了浏览器半。
+    return {
+      code: SESSION_DELETE_CODES.io,
+      message: messageOf(error),
+      ...(own === undefined ? {} : { details: own }),
+    }
   }
   const code = host !== undefined ? host.code : (fromVerb ?? 'io')
   return { code: SESSION_DELETE_CODES[code], message: messageOf(error), ...(own === undefined ? {} : { details: own }) }

@@ -4,8 +4,7 @@
 // 这张表是插件唯一的错误词汇（src/shared/wire.ts 的五个码），产出的是**线上信封那三件**
 // （`{code, message, details?}`）——消费者是 `src/server/routes/dispatch.ts`（路由层把结果原样塞进失败信封）。
 import { describe, expect, it } from 'vitest'
-import { toRemoteFailure } from '../../src/server/errors.js'
-import { verbError } from '../../src/server/errors.js'
+import { routeError, toRemoteFailure, verbError } from '../../src/server/errors.js'
 
 /** 宿主两条类型化错误的**结构替身**：跨插件类不可 import（值 import 是生态红线），
  *  我们按官方构造器写死的 `this.name` 认——asar `dsh-workspace/lib/index.js` 原文：
@@ -150,5 +149,18 @@ describe('错误映射', () => {
       details: { sessionId: 'x' },
     })
     expect(toRemoteFailure(marked).details).toEqual({ sessionId: 'x' })
+  })
+
+  // 路由自检码（`sessiondelete/bad-request` 等）只走下面那条兜底分支（不是五个动词码、也不是别域的码）：
+  // details 不跟着过桥的话，浏览器半读不到 `details.text`，4xx 就只剩中文原文（ADR-0107）。
+  it('路由自检码的文案码随兜底分支过桥（`bad-request` 把原文当参数带走）', () => {
+    const mapped = toRemoteFailure(routeError('bad-request', 400, '配置项 orphanPreviewLimit 需为 1..500 的整数'))
+    expect(mapped.code).toBe('sessiondelete/io')
+    expect(mapped.details).toEqual({
+      text: { code: 'bad-request', params: { reason: '配置项 orphanPreviewLimit 需为 1..500 的整数' } },
+    })
+    expect(toRemoteFailure(routeError('not-found-route', 404, '未知路由')).details).toEqual({
+      text: { code: 'route-missing' },
+    })
   })
 })

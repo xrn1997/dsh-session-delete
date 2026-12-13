@@ -8,7 +8,7 @@ import {
   type TrashEntry,
 } from '../trash/entry.js'
 import type { CoreDeps, DeleteSessionDeps } from '../../deps.js'
-import { verbError } from '../../errors.js'
+import { failureText, verbErrorText } from '../../errors.js'
 import { attempt, createJournal, stepUndo, type Journal, type JournalStep } from './member-move.js'
 import { assertNoLive } from './live-admission.js'
 import { withPresenceTail } from './member-move.js'
@@ -71,7 +71,13 @@ export function deleteSession(deps: DeleteSessionDeps) {
     }
 
     const parentProjectDir = prefetched?.projectDir ?? (await deps.host.projectDirOf(sessionId))
-    if (parentProjectDir === undefined) throw verbError('not-found', `宿主的持久化里没有这个会话：${sessionId}`)
+    if (parentProjectDir === undefined) {
+      throw verbErrorText(
+        'not-found',
+        failureText('session-missing', { id: sessionId }),
+        `宿主的持久化里没有这个会话：${sessionId}`,
+      )
+    }
 
     // ① 准入：父与孩子逐个查活体（判据与原文住 `verbs/live-admission.ts`）；查的是宿主报的全部孩子，
     //    **不是**后面按盘上目录筛过的 `members`——目录不在不代表它没在跑。`groupIds` 还要交给
@@ -82,7 +88,13 @@ export function deleteSession(deps: DeleteSessionDeps) {
     // 父的目录必须在盘上（不在就是"账本说有、盘上没有"，按 not-found）；孩子的目录缺席**跳过它**：
     // 宿主记录与磁盘不一致是孩子的问题，不该让父删不掉。路径先编成宿主目录段，不拿原始 id 拼。
     const parentDir = sessionDirForId(parentProjectDir, sessionId, deps.home)
-    if (!(await deps.fs.exists(parentDir))) throw verbError('not-found', `会话目录不存在：${parentDir}`)
+    if (!(await deps.fs.exists(parentDir))) {
+      throw verbErrorText(
+        'not-found',
+        failureText('session-dir-missing', { path: parentDir }),
+        `会话目录不存在：${parentDir}`,
+      )
+    }
     const parent: Member = { sessionId, projectDir: parentProjectDir }
     const members: Member[] = [parent]
     for (const kid of kids) {
@@ -237,7 +249,12 @@ async function memberMove(
           else await manifestBatch.add(entry)
         } catch (error) {
           // 这一句的措辞承重（既有上屏原文），所以在这里就地给动词码，不走 journal 的默认折法
-          throw verbError('io', `登记回收站条目失败：${String(error)}`, error)
+          throw verbErrorText(
+            'io',
+            failureText('ledger-failed', { cause: String(error) }),
+            `登记回收站条目失败：${String(error)}`,
+            error,
+          )
         }
       },
       undo: async () => {

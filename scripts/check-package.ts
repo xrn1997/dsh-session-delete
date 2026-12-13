@@ -1,13 +1,25 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 import semver from 'semver'
 import { createJiti } from 'jiti'
 import { check as it, expect, group as describe, report } from './lib/check.ts'
+import { coveredByFiles } from './lib/glob.ts'
 import { pick } from '../tests/support/fixture.ts'
 import { collectFiles } from '../tests/support/corpus.ts'
 
 const jiti = createJiti(import.meta.url)
+/** jsdom 的窄镜像：本门只借它的 XML 解析器判良构，不为此装 `@types/jsdom`。 */
+interface XmlParser {
+  parseFromString(
+    text: string,
+    type: 'image/svg+xml',
+  ): { querySelector(selector: string): { readonly textContent: string | null } | null }
+}
+const { JSDOM } = createRequire(import.meta.url)('jsdom') as {
+  JSDOM: new (html: string) => { readonly window: { readonly DOMParser: new () => XmlParser } }
+}
 const configModule = await jiti.import<typeof import('../tsdown.config.ts')>('../tsdown.config.ts')
 const config = configModule.default
 const { PLATFORM_MODULES, gateClientImport } = configModule
@@ -335,19 +347,24 @@ describe('宿主要求声明与浏览器半声明', () => {
     expect([...listed].sort(), 'screenshots.json 与 docs/screenshots/ 不一致').toEqual(actual)
   })
 
-  // 详情页渲染的长描述是各语言 locale `meta.detail` 点名的 Markdown，缺省才回退整篇 README（太长）。
-  // 宿主契约里声明了却形状不对或文件缺失是 `invalid` 报错、**不回退**（文档顺序住宿主的插件详情库），
-  // 装好的包少了这份文件或它的插图同样读不到——所以每个语言都钉四条：声明在场、路径形状合规、
-  // 文件进发布清单、文档里的本地插图也进发布清单。
-  it('每个 locale 的 meta.detail 都指向进发布清单的详情文档', () => {
+  // 详情页的长描述由 `meta.detail` 点名的 Markdown 承载，缺省才回退整篇 README（太长）。
+  // 规则：详情文档只在「图里有该语言文字」或「该语言是主语言」时存在——当前是英、中两份；
+  // 其余语言**不声明** `meta.detail`，宿主沿语言链回退英文。宿主契约里声明了却形状不对或
+  // 文件缺失是 `invalid` 报错、**不回退**，所以声明了的逐个钉：路径形状、文件在、进发布清单、
+  // 恰好一行图、插图也进发布清单。
+  it('详情文档：英文必须有，声明了的 locale 都指向进发布清单的一行图', () => {
     const dir = fileURLToPath(new URL('../locale', import.meta.url))
     const languages = readdirSync(dir).filter((name) => name.endsWith('.json'))
     expect(languages.length, 'locale 目录没有扫到任何语言').toBeGreaterThan(0)
+    const details = new Map<string, string>()
     for (const name of languages) {
       const locale = JSON.parse(readFileSync(join(dir, name), 'utf8')) as { meta?: { detail?: string } }
       const detail = locale.meta?.detail
-      expect(detail, `${name} 没有 meta.detail：详情页会渲染整篇 README`).toBeDefined()
-      if (detail === undefined) continue
+      if (detail !== undefined) details.set(name, detail)
+    }
+    expect(details.get('en.json'), '英文没有 meta.detail：详情页会渲染整篇 README').toBeDefined()
+    expect([...details.keys()].sort(), '详情文档只该有英、中两份，其余语言回退英文').toEqual(['en.json', 'zh.json'])
+    for (const [name, detail] of details) {
       expect(detail, `${name} 的 meta.detail 不是包根相对、/ 分隔的 .md 路径`).toMatch(
         /^[^\s:\\]+(?:\/[^\s:\\]+)*\.(?:md|markdown)$/,
       )
@@ -359,7 +376,7 @@ describe('宿主要求声明与浏览器半声明', () => {
         existsSync(fileURLToPath(new URL(`../${detail}`, import.meta.url))),
         `${name} 的 meta.detail 指向不存在的文件`,
       ).toBe(true)
-      expect(manifest.files, `${name} 的详情文档不进发布清单，装好的包读不到`).toContain(detail)
+      expect(coveredByFiles(manifest.files, detail), `${name} 的详情文档不进发布清单，装好的包读不到`).toBe(true)
       const markdown = readFileSync(fileURLToPath(new URL(`../${detail}`, import.meta.url)), 'utf8')
       // 官方详情文档的写法是**恰好一行图片**：功能、用法与限制住 `meta.description`，不在这份
       // Markdown 里重复。多出来的散文会让详情页出现第二份会漂移的用户文档。
@@ -371,7 +388,10 @@ describe('宿主要求声明与浏览器半声明', () => {
         const image = pick(match, 1)
         if (/^(?:https?:|data:)/.test(image)) continue
         const imagePath = `${detail.slice(0, detail.lastIndexOf('/') + 1)}${image}`
-        expect(manifest.files, `${name} 的插图 ${imagePath} 不进发布清单，详情页就是一张破图`).toContain(imagePath)
+        expect(
+          coveredByFiles(manifest.files, imagePath),
+          `${name} 的插图 ${imagePath} 不进发布清单，详情页就是一张破图`,
+        ).toBe(true)
       }
     }
   })
@@ -388,16 +408,29 @@ describe('宿主要求声明与浏览器半声明', () => {
     }
   })
 
-  it('详情页预览图符合 artwork 规范：640×300、无 style/text/字体', () => {
-    const preview = readFileSync(fileURLToPath(new URL('../docs/preview.svg', import.meta.url)), 'utf8')
-    const markup = preview.replace(/<!--[\s\S]*?-->/g, '')
-    expect(markup).toContain('width="640"')
-    expect(markup).toContain('height="300"')
-    expect(markup).toContain('viewBox="0 0 640 300"')
-    for (const forbidden of ['<style', '<text', 'font-family', '<script', '<foreignObject', '<image']) {
-      expect(markup, `预览图不应包含 ${forbidden}`).not.toContain(forbidden)
+  // 规范的详情图是「英文 + 本地化变体」：英文用 `preview.svg`，中文用 `preview.zh.svg`。
+  // 两张都是纯路径 SVG——字必须以轮廓画出，不许 `<text>`、字体引用或样式表。
+  // 还必须过严格 XML 解析：详情图由 `<img>` 加载，一处属性写错就整张破图、只剩替代文本。
+  it('详情图两份语言变体都符合 artwork 规范：640×300、无 style/text/字体、进发布清单', () => {
+    const dom = new JSDOM('')
+    const xml = new dom.window.DOMParser()
+    for (const file of ['docs/preview.svg', 'docs/preview.zh.svg']) {
+      const preview = readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), 'utf8')
+      const markup = preview.replace(/<!--[\s\S]*?-->/g, '')
+      const parsed = xml.parseFromString(preview, 'image/svg+xml')
+      const parseError = parsed.querySelector('parsererror')
+      expect(parseError, `${file} 不是合法 XML：${parseError?.textContent?.trim().slice(0, 160) ?? ''}`).toBeNull()
+      expect(markup, `${file} 不是 640 宽`).toContain('width="640"')
+      expect(markup, `${file} 不是 300 高`).toContain('height="300"')
+      expect(markup, `${file} 的 viewBox 不是 640×300`).toContain('viewBox="0 0 640 300"')
+      for (const forbidden of ['<style', '<text', 'font-family', '<script', '<foreignObject', '<image']) {
+        expect(markup, `${file} 不应包含 ${forbidden}`).not.toContain(forbidden)
+      }
+      expect(coveredByFiles(manifest.files, file), `${file} 不进发布清单，装好的包读不到`).toBe(true)
     }
-    expect(manifest.files).toContain('docs/preview.svg')
+    // 两份文档各指各的变体：中文那份不能悄悄退回英文图。
+    const zhDetail = readFileSync(fileURLToPath(new URL('../docs/DETAIL.zh.md', import.meta.url)), 'utf8')
+    expect(zhDetail, '中文详情文档应引用中文变体 preview.zh.svg').toContain('(preview.zh.svg)')
   })
 
   // 图标集、控件实现与控件 / Markdown 样式逐字派生自 DeepSeek Harness 的 MIT 客户端包

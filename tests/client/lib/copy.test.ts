@@ -4,26 +4,41 @@
 // ①整套界面变成英文键名（`trash.title` 这种字面量直接上屏，宿主 `translate` 查不到就回键名），
 // 或者 ②服务缺席时整个客户端条目 pending ⇒ 宿主启动自检致命失败（`web boot: N entry did not activate`）。
 import { describe, expect, it, vi } from 'vitest'
-import { createTranslate, zhTranslate } from '../../../src/client/lib/copy.js'
+import { COPY_LOCALES, createTranslate, zhTranslate } from '../../../src/client/lib/copy.js'
 import type { ClientContextLike } from '../../../src/client/lib/context.js'
+import enData from '../../../src/client/lib/copy-data.en.json'
+import jaData from '../../../src/client/lib/copy-data.ja.json'
+import zhData from '../../../src/client/lib/copy-data.zh.json'
 
-/** 假 locale 服务：`bind` 直接去 `register` 收到的那份字典里查，于是"两套语言都齐、查得出话"可测。 */
-function fakeLocale() {
-  const dicts = new Map<string, { zh: Record<string, string>; en: Record<string, string> }>()
-  const register = vi.fn((ns: string, value: { zh: Record<string, string>; en: Record<string, string> }) => {
+/** 一份字典：语言 id → 键值表（形状与宿主 `register` 的对象形式同形）。 */
+type CopyDicts = Record<string, Record<string, string>>
+
+/** 假 locale 服务：`bind` 按宿主的取词方式查 `register` 收到的那份字典——活跃语言先查，再落到 en。
+ *  两套语言都齐、语言切换后同一个 `t` 吐另一套词，两件事都可测。 */
+function fakeLocale(initialLocale = 'zh') {
+  const dicts = new Map<string, CopyDicts>()
+  let active = initialLocale
+  const register = vi.fn((ns: string, value: CopyDicts) => {
     dicts.set(ns, value)
     return () => {
       dicts.delete(ns)
     }
   })
   const bind = vi.fn((ns: string) => (key: string, params?: Record<string, string | number>) => {
-    const template = dicts.get(ns)?.zh[key]
+    const template = dicts.get(ns)?.[active]?.[key] ?? dicts.get(ns)?.en?.[key]
     if (template === undefined) return key
     return template.replace(/\{(\w+)\}/g, (match, name: string) =>
       params !== undefined && name in params ? String(params[name]) : match,
     )
   })
-  return { register, bind, dicts }
+  return {
+    register,
+    bind,
+    dicts,
+    setLocale: (next: string): void => {
+      active = next
+    },
+  }
 }
 
 function contextWith(service: unknown): ClientContextLike {
@@ -40,15 +55,21 @@ describe('文案接线', () => {
     const t = createTranslate(contextWith(service))
 
     expect(service.register).toHaveBeenCalledTimes(1)
-    const [ns, dicts] = service.register.mock.calls[0] as [
-      string,
-      { zh: Record<string, string>; en: Record<string, string> },
-    ]
+    const [ns, dicts] = service.register.mock.calls[0] as [string, CopyDicts]
     // 命名空间必须带插件专属前缀（宿主的公共命名空间是 common / settings / sidebar 这些）。
     expect(ns).toBe('xrn1997-session-delete')
     // 宿主 register 的**对象形式要求两套内置语言都齐**：键集合必须逐字相同，缺一个就是运行期报错。
-    expect(Object.keys(dicts.en).sort()).toEqual(Object.keys(dicts.zh).sort())
-    expect(Object.keys(dicts.zh).length).toBeGreaterThan(0)
+    const zhDict = dicts.zh ?? {}
+    const enDict = dicts.en ?? {}
+    // en 允许比 zh 多出**复数形态**键（`.one`）：zh 的复数类别只有 other，用不到它们。
+    // 其余基础键必须逐字相同——宿主对象形式要求两套基线语言都齐。
+    const enBaseKeys = Object.keys(enDict).filter(
+      (key) => !(key.endsWith('.one') && Object.hasOwn(enDict, key.slice(0, -'.one'.length))),
+    )
+    expect(enBaseKeys.sort()).toEqual(Object.keys(zhDict).sort())
+    expect(Object.keys(zhDict).length).toBeGreaterThan(0)
+    // 注册出去的语言集合 = 随包发布的语言集合（多一份少一份都在 `copy-data.test.ts` 里另有门）。
+    expect(Object.keys(dicts).sort()).toEqual([...COPY_LOCALES].sort())
     // 宿主那条路与内置 zh 查到同一句话，且不是回退键名；只钉接线，不钉文案本身。
     expect(t('trash.title')).toBe(zhTranslate('trash.title'))
     expect(t('trash.title')).not.toBe('trash.title')
@@ -69,6 +90,29 @@ describe('文案接线', () => {
     const withNone = createTranslate(contextWith(undefined))
     expect(withNone).toBe(zhTranslate)
     expect(withNone('menu.delete')).toBe(zhTranslate('menu.delete'))
+  })
+
+  it('语言按宿主回退链取值：ja 有字典就出日文，未翻译的 it 落到英文（不是键名、也不是中文）', () => {
+    const service = fakeLocale('ja')
+    const t = createTranslate(contextWith(service))
+
+    expect(t('trash.title')).toBe(jaData['trash.title'])
+    expect(t('trash.title')).not.toBe(zhTranslate('trash.title'))
+
+    // 宿主没有 it（意大利语）字典时沿回退链落到 en：这句日文用户看不懂、中文用户看不懂，但至少是英文而不是键名。
+    service.setLocale('it')
+    expect(t('trash.title')).toBe(enData['trash.title'])
+    expect(t('trash.title')).not.toBe('trash.title')
+  })
+
+  it('复数形态按活跃语言的类别选键：en 的 1 走 `.one`，2 落回基础键；zh 没有 `.one` 就直落基础键', () => {
+    document.documentElement.lang = 'en'
+    const t = createTranslate(contextWith(fakeLocale('en')))
+    expect(t('list.group.count', { count: 1 })).toBe(enData['list.group.count.one'].replace('{count}', '1'))
+    expect(t('list.group.count', { count: 2 })).toBe(enData['list.group.count'].replace('{count}', '2'))
+    // zh 的复数类别只有 other：内建字典没有 `.one`，1 与 2 同形。
+    expect(zhTranslate('list.group.count', { count: 1 })).toBe(zhData['list.group.count'].replace('{count}', '1'))
+    document.documentElement.lang = ''
   })
 
   // 宿主 `ctx.get` 可以回 null（同一条读法见 main-view.ts）：只判 undefined 会让下一句

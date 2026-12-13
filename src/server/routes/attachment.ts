@@ -22,7 +22,7 @@ import {
   scanOrphanImageAttachments,
   type AttachmentReadDeps,
 } from '../services/trash/attachments.js'
-import { routeError, verbError } from '../errors.js'
+import { failureText, routeError, verbErrorText } from '../errors.js'
 import type { AttachmentOrphanReportWire } from '../../shared/wire.js'
 import type { BinaryResponse } from './route-table.js'
 
@@ -90,17 +90,32 @@ function downloadResponse(body: Buffer, filename: string): BinaryResponse {
 
 /** 服务读取/校验失败按 io 上屏，不 fallback 直接 fs：绕过会跳过宿主的校验（ADR-0035 边界）。 */
 function attachmentsIoError(id: string, error: unknown): never {
-  throw verbError('io', `读取附件失败：${id}（${String(error)}）`, error)
+  throw verbErrorText(
+    'io',
+    failureText('attachment-unreadable', { id }),
+    `读取附件失败：${id}（${String(error)}）`,
+    error,
+  )
 }
 
 /** 同一道上限：声明字节、磁盘字节、服务返回字节都从这里过。 */
 function assertWithinLimit(id: string, observed: number, maxBytes: number): void {
-  if (observed > maxBytes) throw verbError('io', `附件超过 ${maxBytes} 字节上限：${id}（${observed} 字节）`)
+  if (observed > maxBytes) {
+    throw verbErrorText(
+      'io',
+      failureText('attachment-too-large', { id, max: maxBytes }),
+      `附件超过 ${maxBytes} 字节上限：${id}（${observed} 字节）`,
+    )
+  }
 }
 
 /** 流式读超过上限：没有"实际总字节"，原文用 `>上限`。 */
 function streamOverflow(id: string, maxBytes: number): never {
-  throw verbError('io', `附件超过 ${maxBytes} 字节上限：${id}（>${maxBytes} 字节）`)
+  throw verbErrorText(
+    'io',
+    failureText('attachment-too-large', { id, max: maxBytes }),
+    `附件超过 ${maxBytes} 字节上限：${id}（>${maxBytes} 字节）`,
+  )
 }
 
 /** 服务路径要的引用元数据；任一字段不够就回 `undefined`（调用方退回直接 fs，不拿半截 ref 去猜）。 */
@@ -251,7 +266,12 @@ async function readViaFs(
     size = (await deps.fs.statFile(path)).size
   } catch (error) {
     // 操作失败 ⇒ 200 + 信封：图片的 onError 拿它当"这张图没了"，不是请求不合法。
-    throw verbError('io', `附件不在：${request.id}（${String(error)}）`, error)
+    throw verbErrorText(
+      'io',
+      failureText('attachment-unreadable', { id: request.id }),
+      `附件不在：${request.id}（${String(error)}）`,
+      error,
+    )
   }
   assertWithinLimit(request.id, size, maxBytes)
 
@@ -288,7 +308,8 @@ export interface AttachmentOrphanReportDeps extends AttachmentReadDeps {
 
 export async function reportAttachmentOrphans(deps: AttachmentOrphanReportDeps): Promise<AttachmentOrphanReportWire> {
   const plan = await scanOrphanImageAttachments(deps)
-  if (plan.skipped !== undefined) throw verbError('io', plan.skipped)
+  if (plan.skipped !== undefined)
+    throw verbErrorText('io', plan.skipReasons?.[0]?.text ?? failureText('orphan-refs'), plan.skipped)
   const limit = deps.config.orphanPreviewLimit
   return {
     count: plan.entries.length,

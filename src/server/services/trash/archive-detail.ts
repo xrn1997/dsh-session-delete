@@ -25,14 +25,14 @@ import {
   type SessionRowFact,
 } from './session-rows.js'
 import { displayedSubagentCount, summarizeSubagents } from './detail.js'
-import { verbError, type VerbError } from '../../errors.js'
+import { failureText, verbErrorText, type VerbError } from '../../errors.js'
 
 /** `readSession` 抛的宿主失败码（`SessionQueryError.code`）：未知 id / 已无盘上记录。 */
 const SESSION_QUERY_SESSION_NOT_FOUND = 'SESSION_QUERY_SESSION_NOT_FOUND'
 
 /** 「不在寻址边界内」的原文只此一份：三处 not-found 同句，cause 有就挂。 */
 const notInArchive = (sessionId: string, cause?: unknown): VerbError =>
-  verbError('not-found', `归档里没有这一条：${sessionId}`, cause)
+  verbErrorText('not-found', failureText('session-missing', { id: sessionId }), `归档里没有这一条：${sessionId}`, cause)
 
 export function readArchiveDetail(deps: CoreDeps, limits?: DetailLimits) {
   return async function readArchiveDetail(
@@ -54,8 +54,9 @@ export function readArchiveDetail(deps: CoreDeps, limits?: DetailLimits) {
       if ((error as { readonly code?: unknown }).code === SESSION_QUERY_SESSION_NOT_FOUND) {
         throw notInArchive(sessionId, error)
       }
-      throw verbError(
+      throw verbErrorText(
         'io',
+        failureText('archive-unreadable', { id: sessionId }),
         error instanceof Error ? `读归档日志失败：${error.message}` : `读归档日志失败：${String(error)}`,
         error,
       )
@@ -108,14 +109,19 @@ async function assertArchiveReadable(
   try {
     members = await deps.host.subagentMembersOf([rootSessionId])
   } catch (error) {
-    throw verbError(
+    throw verbErrorText(
       'io',
+      failureText('archive-unreadable', { id: sessionId }),
       error instanceof Error ? `读归档子会话闭包失败：${error.message}` : `读归档子会话闭包失败：${String(error)}`,
       error,
     )
   }
   if (!members.available) {
-    throw verbError('io', `归档子会话闭包读不出，无法校验：${sessionId}`)
+    throw verbErrorText(
+      'io',
+      failureText('archive-unreadable', { id: sessionId }),
+      `归档子会话闭包读不出，无法校验：${sessionId}`,
+    )
   }
   const target = bareSessionId(sessionId)
   const found = (members.value[rootSessionId] ?? []).some((kid) => bareSessionId(kid.sessionId) === target)

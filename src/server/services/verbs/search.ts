@@ -37,7 +37,7 @@ import {
   type SearchCursor,
 } from '../trash/search-text.js'
 import type { CoreDeps } from '../../deps.js'
-import { routeError, verbError } from '../../errors.js'
+import { failureText, routeError, verbErrorText } from '../../errors.js'
 import type {
   SearchBodyHitWire,
   SearchPageWire,
@@ -176,14 +176,16 @@ interface ArchiveCell {
 async function archiveCellsOf(deps: CoreDeps): Promise<ArchiveCell[]> {
   const archived = await deps.host.archivedSessionIds()
   const cached = await deps.host.cachedSessionRows(archived, { sizeFailure: 'absent' })
-  if (cached.status === 'corpus-missing') throw verbError('io', '归档语料不可见，检索无法进行')
+  if (cached.status === 'corpus-missing') {
+    throw verbErrorText('io', failureText('corpus-unavailable'), '归档语料不可见，检索无法进行')
+  }
   // 顺序只认 `archivedSessionIds()`：续页拿同一面做身份校验，两处顺序必须同源，否则翻页会跳行。
   if (cached.status === 'ready') {
     const titleById = new Map(cached.rows.map((row) => [row.sessionId, preferredNameOf(row)]))
     return archived.map((sessionId) => ({ sessionId, title: titleById.get(sessionId) ?? '' }))
   }
   const corpus = await deps.host.listSessions()
-  if (!corpus.available) throw verbError('io', '归档语料不可见，检索无法进行')
+  if (!corpus.available) throw verbErrorText('io', failureText('corpus-unavailable'), '归档语料不可见，检索无法进行')
   const byId = new Map(corpus.value.map((identity) => [identity.sessionId, identity]))
   /** 语料里没有的归档 id（ghost）不参与标题读，但**仍占一格**：续页拿 `archivedSessionIds` 的规模验身份，
    *  首页的成员集必须与它同源——「归档集有、语料已无」的一条会把翻页在第二页折断（ADR-0091）。 */
@@ -430,8 +432,10 @@ export async function runArchiveSearch(deps: CoreDeps, request: SearchRequest): 
 /** 预览失败面 → 用户可见错误：worker 远端与主线程回退共用同一条映射。 */
 function throwPreviewFailure(reason: 'bad-index' | 'too-large' | 'unreadable'): never {
   if (reason === 'bad-index') throw routeError('bad-request', 400, '这个位置不是这次查询的一处命中')
-  if (reason === 'too-large') throw verbError('io', '这条会话的正文超出检索上限，取不出预览')
-  throw verbError('io', '读不出这条会话的日志')
+  if (reason === 'too-large') {
+    throw verbErrorText('io', failureText('preview-too-large'), '这条会话的正文超出检索上限，取不出预览')
+  }
+  throw verbErrorText('io', failureText('preview-unavailable'), '读不出这条会话的日志')
 }
 
 /** 回收站档的命中预览（段名 `/search-preview`）：寻址只认清册行（外部输入进不了文件系统）。 */
@@ -443,15 +447,17 @@ export async function runSearchPreview(
   const query = normalizeQuery(request.query)
   if (query === undefined) throw routeError('bad-request', 400, '检索词不能是空白')
   const row = rows.find((candidate) => candidate.id === request.rowId)
-  if (row === undefined) throw verbError('not-found', `回收站里没有这一条：${request.rowId}`)
+  if (row === undefined) {
+    throw verbErrorText('not-found', failureText('entry-missing'), `回收站里没有这一条：${request.rowId}`)
+  }
   const groupId = rootIdOf(rows, row.id)
 
   // 预览与扫描同一条读路；差别只在落地：读不出 / 太大都抛成用户可见原文。
   const read = await readTrashLog(deps, row, deps.home, SEARCH_MAX_LOG_BYTES)
   if (!read.ok) {
     throw read.reason === 'too-large'
-      ? verbError('io', '这条会话的日志太大，取不出预览', 'too-large')
-      : verbError('io', '读不出这条会话的日志', read.cause)
+      ? verbErrorText('io', failureText('preview-too-large'), '这条会话的日志太大，取不出预览', 'too-large')
+      : verbErrorText('io', failureText('preview-unavailable'), '读不出这条会话的日志', read.cause)
   }
 
   const task: SearchScanTask & { readonly previewIndex: number } = {
@@ -488,14 +494,30 @@ export async function runArchivePreview(deps: CoreDeps, request: SearchPreviewRe
   try {
     archived = await deps.host.isArchived(request.rowId)
   } catch (error) {
-    throw verbError('io', '读归档状态失败，无法校验这条会话', error)
+    throw verbErrorText(
+      'io',
+      failureText('operation-failed', { cause: String(error) }),
+      '读归档状态失败，无法校验这条会话',
+      error,
+    )
   }
-  if (!archived) throw verbError('not-found', `归档里没有这一条：${request.rowId}`)
+  if (!archived) {
+    throw verbErrorText(
+      'not-found',
+      failureText('session-missing', { id: request.rowId }),
+      `归档里没有这一条：${request.rowId}`,
+    )
+  }
   let read
   try {
     read = await deps.host.readSession(request.rowId)
   } catch (error) {
-    throw verbError('io', `读归档日志失败：${error instanceof Error ? error.message : String(error)}`, error)
+    throw verbErrorText(
+      'io',
+      failureText('preview-unavailable'),
+      `读归档日志失败：${error instanceof Error ? error.message : String(error)}`,
+      error,
+    )
   }
   const task: ScanEventsTask & { readonly previewIndex: number } = {
     events: read.events,

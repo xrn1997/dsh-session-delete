@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Suppression de sessions",
+    "description": "Choisissez « Déplacer vers la corbeille » dans le menu « ⋯ » d’une session pour l’envoyer dans la corbeille de la barre latérale, d’où elle peut être restaurée à tout moment ; la suppression définitive est une action distincte, confirmée et irréversible. Les sessions en cours d’exécution ne peuvent pas être déplacées vers la corbeille, et la corbeille n’expire jamais. Aucune requête au modèle n’est faite et toutes les données restent sur cette machine ; désactiver le plugin masque les entrées mais laisse les données de la corbeille sur le disque, et le réactiver les réaffiche."
+  }
+}

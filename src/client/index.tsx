@@ -21,6 +21,7 @@ import {
 } from './features/host/index.js'
 import { type ClientContextLike, type SlotRegistration } from './lib/context.js'
 import { createTranslate, type Translate } from './lib/copy.js'
+import { installFailureTranslator } from './lib/failure.js'
 import { DeleteActionHost, UndoToast } from './features/write/index.js'
 import { bindMainView } from './state/main-view.js'
 import { PLUGIN_ID } from './lib/plugin.js'
@@ -199,6 +200,8 @@ async function activate(client: ClientContextLike): Promise<void> {
   }
   // 文案：宿主 locale 服务在就注册字典并绑命名空间，不在就降级到内置 zh（见 `copy.ts` 头注）。
   const t = createTranslate(client)
+  // 失败文案与界面文案用同一个 `t`：错误句也要跟着宿主语言走（见 `lib/failure.ts` 头注）。
+  installFailureTranslator(t)
 
   // 菜单两行有双轨协商（数据动作 / legacy + 迟到切换），归 context-menu-actions。
   installSessionMenus(client, t)

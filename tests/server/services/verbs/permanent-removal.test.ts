@@ -18,6 +18,7 @@ import {
   type TrashEntry,
 } from '../../../../src/server/services/trash/entry.js'
 import { attachmentPathOf, planBatchImageAttachmentRemoval } from '../../../../src/server/services/trash/attachments.js'
+import { unreadableCandidatesReason } from '../../../../src/server/services/trash/attachment-removal.js'
 import { visibleGroups } from '../../../../src/server/services/trash/groups.js'
 import { verbError } from '../../../../src/server/errors.js'
 import {
@@ -621,8 +622,30 @@ describe('附件连带清理：独占图片', () => {
     // skipped 原文从计划一路带到尾的回执（fail-closed 的用户可见落点）。
     expect(tail.run).toMatchObject({ removed: 0, freedBytes: 0, failed: 0 })
     expect(tail.run.skipped).toBe(batch.plan.skipped)
+    // 合计句之外还带码：客户端只按「raw 拼回去等于 skipped」对齐后按语言重拼（ADR-0107）。
+    expect(tail.run.skipReasons).toEqual([{ raw: batch.plan.skipped, text: { code: 'cleanup-proof' } }])
     expect(made.fs.removeDir).toHaveBeenCalledWith(dir)
     expect(await made.manifest.list()).toEqual([])
+  })
+
+  // 另一段来源：候选日志读不出（cleanup-logs）也要成对带回——`/empty` 的回执直接就是这一格。
+  it('候选日志读不出 ⇒ 尾回执的 skipped 与结构化原因成对带上码', async () => {
+    const root = entry('session-a')
+    const dir = trashDirOf(root.id, HOME)
+    const made = world({ rows: [root], sizes: { [dir]: 100 }, logMethods: [] })
+    made.fs.listDirs.mockImplementation(async () => [])
+    made.fs.listFiles.mockImplementation(async (p: string) => (p === dir ? ['session.v4.jsonl.zstd'] : []))
+    made.fs.readFile.mockImplementation(async () => {
+      throw new Error('EACCES: permission denied')
+    })
+
+    const plan = await planTrashRemoval(made.deps, [root], [root])
+    const batch = await planBatchImageAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
+    const tail = await executeAttachmentTail(made.deps, batch)
+
+    const raw = unreadableCandidatesReason(1)
+    expect(tail.run.skipReasons).toEqual([{ raw, text: { code: 'cleanup-logs', params: { count: 1 } } }])
+    expect(tail.run.skipped).toBe(raw)
   })
 
   it('orphan 计划的剩余引用源扫全部 session-trash：那里没有引用 ⇒ 进计划；目录里引用它 ⇒ 保留', async () => {
@@ -946,7 +969,8 @@ describe('executeRemoval：执行器', () => {
     const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error).toMatchObject({ code: 'sessiondelete/io', message: '删除回收站目录失败：Error: EBUSY' })
-    expect(error.details).toBeUndefined()
+    // 失败信封只多带文案码（ADR-0107）；这里钉的仍然是「没有部分回执读数」。
+    expect(Object.keys(error.details ?? {})).toEqual(['text'])
     // 父目录已经删掉：回滚它只会在 registry 里留一条没有会话的归档 id。
     expect(deps.host.archive).toHaveBeenCalledTimes(1)
     expect(deps.host.archive).toHaveBeenCalledWith('session-k')
@@ -1036,7 +1060,7 @@ describe('executeRemoval：执行器', () => {
     expect(result).toEqual({ removed: 1, freedBytes: 999 })
   })
 
-  it('回收站行删到一半失败（trash 计划）：io + 现有标签、无 details、已删的不回滚', async () => {
+  it('回收站行删到一半失败（trash 计划）：io + 现有标签、无回执读数、已删的不回滚', async () => {
     const root = entry('session-p')
     const kid = entry('session-k', { parentEntryId: root.id })
     const rootDir = trashDirOf(root.id, HOME)
@@ -1050,14 +1074,14 @@ describe('executeRemoval：执行器', () => {
     const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error).toMatchObject({ code: 'sessiondelete/io', message: '删除回收站目录失败：Error: boom' })
-    expect(error.details).toBeUndefined()
+    expect(Object.keys(error.details ?? {})).toEqual(['text'])
     // 已经删掉的第一行不回滚（永久删除没有回收站这一层可退），失败那一行连清册行都还在。
     expect(await manifest.list()).toEqual([kid])
     expect(deps.host.evictLive).toHaveBeenCalledWith('session-p')
     expect(deps.host.evictLive).not.toHaveBeenCalledWith('session-k')
   })
 
-  it('盘上成员删失败（trash 计划）：删除盘上后代目录失败、无 details', async () => {
+  it('盘上成员删失败（trash 计划）：删除盘上后代目录失败、无回执读数', async () => {
     const root = entry('session-p')
     const rootDir = trashDirOf(root.id, HOME)
     const memberDir = sessionDirOf('--p--', 'session-x', HOME)
@@ -1074,7 +1098,7 @@ describe('executeRemoval：执行器', () => {
     const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error).toMatchObject({ code: 'sessiondelete/io', message: '删除盘上后代目录失败：Error: boom' })
-    expect(error.details).toBeUndefined()
+    expect(Object.keys(error.details ?? {})).toEqual(['text'])
     expect(await manifest.list()).toEqual([]) // 回收站行已在成员之前删干净，不回滚
     expect(deps.host.evictLive).not.toHaveBeenCalledWith('session-x')
   })
@@ -1145,7 +1169,7 @@ describe('executeRemoval：执行器', () => {
     expect(deps.fs.removeDir).not.toHaveBeenCalled()
   })
 
-  it('purge 的 unarchive 失败：取消归档失败、io、无 details、零删目录、清册不动', async () => {
+  it('purge 的 unarchive 失败：取消归档失败、io、无回执读数、零删目录、清册不动', async () => {
     const root = entry('session-p')
     const kid = entry('session-k', { parentEntryId: root.id })
     const { deps, manifest } = execWorld({
@@ -1160,7 +1184,7 @@ describe('executeRemoval：执行器', () => {
     const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error).toMatchObject({ code: 'sessiondelete/io', message: '取消归档失败：Error: archive boom' })
-    expect(error.details).toBeUndefined()
+    expect(Object.keys(error.details ?? {})).toEqual(['text'])
     expect(deps.fs.removeDir).not.toHaveBeenCalled()
     expect(deps.host.detach).not.toHaveBeenCalled()
     expect(await manifest.list()).toHaveLength(2)
@@ -1181,7 +1205,7 @@ describe('executeRemoval：执行器', () => {
     const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error).toMatchObject({ code: 'sessiondelete/io', message: '读取归档状态失败：Error: probe boom' })
-    expect(error.details).toBeUndefined()
+    expect(Object.keys(error.details ?? {})).toEqual(['text'])
     expect(deps.host.unarchive).not.toHaveBeenCalled()
     expect(deps.fs.removeDir).not.toHaveBeenCalled()
     expect(await manifest.list()).toHaveLength(2)

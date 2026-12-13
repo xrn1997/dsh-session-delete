@@ -15,7 +15,7 @@ import { type ProjectionCacheCleanupWire, type ProjectionCacheOrphanReportWire }
 import { decodeSessionSegment } from '../../../shared/session-path.js'
 import type { CoreDeps, RemovalDeps } from '../../deps.js'
 import type { CorpusRead, SessionIdentity } from '../../adapters/ports/host-port.js'
-import { verbError } from '../../errors.js'
+import { failureText, verbErrorText } from '../../errors.js'
 
 /**
  * 仍在册的会话 id（去前缀后的形状）：语料（live ∪ persisted）与持久化列表**两条都并进来**——语料读面可能跳过冷无 cwd 的会话，只信一条会误报孤儿。
@@ -28,24 +28,42 @@ async function protectedBareIds(deps: CoreDeps, trash: readonly TrashEntry[]): P
   try {
     corpus = await deps.host.listSessions()
   } catch (error) {
-    throw verbError('io', '读取会话语料失败：sessionQuery.listSessions 抛错，无法判断投影缓存是否孤儿', error)
+    throw verbErrorText(
+      'io',
+      failureText('corpus-unavailable'),
+      '读取会话语料失败：sessionQuery.listSessions 抛错，无法判断投影缓存是否孤儿',
+      error,
+    )
   }
   // 语料缺席 ⇒ 失败关闭：`listSessions` = 磁盘持久化 ∪ 活体，**活体只有它看得见**——持久化列表不是全集，拿它当唯一真相会误报孤儿（「看不见 ≠ 没有」）。
   if (!corpus.available) {
-    throw verbError('io', '读取会话语料失败：sessionQuery 缺席，看不见活体会话，无法判断投影缓存是否孤儿')
+    throw verbErrorText(
+      'io',
+      failureText('corpus-unavailable'),
+      '读取会话语料失败：sessionQuery 缺席，看不见活体会话，无法判断投影缓存是否孤儿',
+    )
   }
   for (const session of corpus.value) protectedIds.add(bareSessionId(session.sessionId))
   let persisted: CorpusRead<ReadonlyMap<string, number | undefined>>
   try {
     persisted = await deps.host.persistedSizes()
   } catch (error) {
-    throw verbError('io', '读取持久化会话失败：sessionPersistence.list 抛错，无法判断投影缓存是否孤儿', error)
+    throw verbErrorText(
+      'io',
+      failureText('corpus-unavailable'),
+      '读取持久化会话失败：sessionPersistence.list 抛错，无法判断投影缓存是否孤儿',
+      error,
+    )
   }
   if (persisted.available) {
     for (const sessionId of persisted.value.keys()) protectedIds.add(bareSessionId(sessionId))
   } else if (deps.host.persistenceMounted()) {
     // 服务在场却没有列表：可能有语料看不见的 persisted-only 会话，不能拿语料当唯一真相。
-    throw verbError('io', '持久化服务在场但会话列表读不出，无法判断投影缓存是否孤儿')
+    throw verbErrorText(
+      'io',
+      failureText('corpus-unavailable'),
+      '持久化服务在场但会话列表读不出，无法判断投影缓存是否孤儿',
+    )
   }
   for (const row of trash) protectedIds.add(bareSessionId(row.sessionId))
   const trashRoot = trashRootOf(deps.home)
@@ -61,7 +79,7 @@ async function protectedBareIds(deps: CoreDeps, trash: readonly TrashEntry[]): P
       }
     }
   } catch (error) {
-    throw verbError('io', '读取回收站目录失败，无法判断投影缓存是否孤儿', error)
+    throw verbErrorText('io', failureText('corpus-unavailable'), '读取回收站目录失败，无法判断投影缓存是否孤儿', error)
   }
   return protectedIds
 }
@@ -73,7 +91,11 @@ export async function orphanProjectionCacheIds(
 ): Promise<readonly string[]> {
   const cache = await deps.host.projectionCacheIds()
   if (!cache.available) {
-    throw verbError('io', '投影缓存域不可用：宿主没有已打开的 session_projcache.sessions 存储域（服务缺席不算空表）')
+    throw verbErrorText(
+      'io',
+      failureText('store-missing', { store: 'session_projcache' }),
+      '投影缓存域不可用：宿主没有已打开的 session_projcache.sessions 存储域（服务缺席不算空表）',
+    )
   }
   const protectedIds = await protectedBareIds(deps, trash)
   return cache.value.filter((sessionId) => !protectedIds.has(bareSessionId(sessionId)))

@@ -1,14 +1,61 @@
 /**
- * 两个纯格式化函数（**逐条抄自** `@deepseek-ai/dsh-client-ui-primitives@0.2.0-rc.2` 的
+ * 纯格式化函数。`fileSizeText` / `relativeTime` **逐条抄自** `@deepseek-ai/dsh-client-ui-primitives@0.2.0-rc.2` 的
  * `lib/index.js`；出处与改写规则见 `ui.css` 头注）。
  *
  * 它们是**纯函数、零 React、零 token**，所以「抄进来」在这里没有任何版本耦合的代价——真正随宿主换代
  * 会变的是组件与样式，不是这两段算术。抄而不是自己写，为的是**输出逐字相同**：本仓的用例与真机读数
  * 都钉在 `312B` / `4.2KB` / `1.5MB` 与「刚刚 / N分钟 / N小时 / N天 / N个月 / N年」这几个分桶上，
  * 自己重写一遍就等于换了一套措辞。
+ *
+ * `activeLocale` / `formatNumber` / `formatDateTime` **不是抄来的**：宿主把活跃语言同步进 `<html lang>`，
+ * 数字与日期按它排版即可，不必订阅 locale 服务（标点、分组、月份名都归 `Intl`）。
  */
 /** 时间分桶的单位词（官方 `relativeTime` 的返回联合，逐字相同）。 */
 export type RelativeTimeUnit = 'now' | 'minutes' | 'hours' | 'days' | 'months' | 'years'
+
+/**
+ * 当前界面语言：宿主把活跃语言同步进 `<html lang>`（zh 是 `zh-CN`），所以这里不用订阅 locale 服务，
+ * 语言切换后取到的就是新值。非浏览器环境（测试 / 非 DOM 启动）回 `en`——它是宿主字典的兜底语言。
+ */
+export function activeLocale(): string {
+  if (typeof document === 'undefined') return 'en'
+  const lang = document.documentElement.lang
+  return lang === '' ? 'en' : lang
+}
+
+/** `Intl` 构造不便宜，而 `t()` 在清单行与浮条里逐句走：按语言缓存一份（语言数量有限，不会涨）。 */
+const NUMBER_FORMATS = new Map<string, Intl.NumberFormat>()
+const DATE_TIME_FORMATS = new Map<string, Intl.DateTimeFormat>()
+
+/** 数字按活跃语言分组（`1,234` / `1 234` / `1.234`）：插值参数里的数字都从这里过。 */
+export function formatNumber(value: number): string {
+  const locale = activeLocale()
+  let format = NUMBER_FORMATS.get(locale)
+  if (format === undefined) {
+    try {
+      format = new Intl.NumberFormat(locale)
+    } catch {
+      return String(value)
+    }
+    NUMBER_FORMATS.set(locale, format)
+  }
+  return format.format(value)
+}
+
+/** 绝对时刻按活跃语言排版；`Intl` 不可用时退回浏览器默认。 */
+export function formatDateTime(at: number): string {
+  const locale = activeLocale()
+  let format = DATE_TIME_FORMATS.get(locale)
+  if (format === undefined) {
+    try {
+      format = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
+    } catch {
+      return new Date(at).toLocaleString()
+    }
+    DATE_TIME_FORMATS.set(locale, format)
+  }
+  return format.format(at)
+}
 
 /** 紧凑的字节数文本（`312B`、`4.2KB`、`1.5MB`、`2.4GB`）：整单位，选中单位小于十时带一位小数。 */
 export function fileSizeText(bytes: number): string {

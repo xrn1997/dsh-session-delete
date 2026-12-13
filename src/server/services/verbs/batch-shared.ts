@@ -2,7 +2,7 @@
  * 批量写动作的共享件：信封装配、去重、波次调度、per-id 收口槽、附件读数合成与 carried 预裁决。
  * 批驱动本身按动作分在 `batch-delete.ts` / `batch-purge.ts`；`batch.ts` 是对外入口。
  */
-import { toRemoteFailure, verbError } from '../../errors.js'
+import { failureText, toRemoteFailure, verbErrorText } from '../../errors.js'
 import { bareSessionId, firstByBare } from '../domain/closure.js'
 import { createShrinkingView, type GroupClaim, type IdGroupClaim } from '../trash/groups.js'
 import { mapLimit } from '../domain/map-limit.js'
@@ -26,7 +26,9 @@ export function assembleOutcome<A extends ApplyAction>(
   action: A,
   id: string,
 ): Extract<ApplyOutcome, { action: A }> {
-  if (!isApplyOutcomeOf(outcome, action)) throw verbError('io', `信封装配不合形：${id}`)
+  if (!isApplyOutcomeOf(outcome, action)) {
+    throw verbErrorText('io', failureText('operation-failed', { cause: id }), `信封装配不合形：${id}`)
+  }
   return outcome
 }
 
@@ -168,7 +170,13 @@ export function entryReceipts(
 ): ApplyOutcome[] {
   return ids.map((id, index): ApplyOutcome => {
     const slot = slots.get(index)
-    if (slot === undefined) return failure(id, action, verbError('io', `批执行没有落定：${id}`))
+    if (slot === undefined) {
+      return failure(
+        id,
+        action,
+        verbErrorText('io', failureText('operation-failed', { cause: id }), `批执行没有落定：${id}`),
+      )
+    }
     if (slot.kind === 'failed') return failure(id, action, slot.error)
     return success(id, action, slot.kind === 'carried' ? null : slot.entry)
   })
@@ -203,7 +211,7 @@ export function synthesizeAttachmentReadings(
   tail: AttachmentTailResult,
   runs: readonly { readonly id: string; readonly verdict: 'ok' | 'failed' | 'carried' }[],
 ): Map<string, AttachmentCleanupWire> {
-  type Slot = { removed: number; freedBytes: number; failed: number; skipped?: string }
+  type Slot = AttachmentCleanupWire
   const out = new Map<string, Slot>()
   const slotOf = (id: string): Slot => {
     const found = out.get(id)
@@ -227,16 +235,30 @@ export function synthesizeAttachmentReadings(
   )
   for (const run of runs) {
     if (run.verdict === 'carried') continue
-    const parts: string[] = []
+    const parts: NonNullable<AttachmentCleanupWire['skipReasons']> = []
     const ownCandidates = batch.unreadableCandidatesByGroup.get(run.id) ?? 0
-    if (ownCandidates > 0) parts.push(unreadableCandidatesReason(ownCandidates))
+    if (ownCandidates > 0)
+      parts.push({
+        raw: unreadableCandidatesReason(ownCandidates),
+        text: failureText('cleanup-logs', { count: ownCandidates }),
+      })
     const ownObjects = batch.unreadableObjectsByGroup.get(run.id) ?? 0
-    if (ownObjects > 0) parts.push(unreadableObjectsReason(ownObjects))
+    if (ownObjects > 0)
+      parts.push({
+        raw: unreadableObjectsReason(ownObjects),
+        text: failureText('cleanup-objects', { count: ownObjects }),
+      })
     if (sharedTarget.has(run.id)) {
-      if (batch.sharedSkipped !== undefined) parts.push(batch.sharedSkipped)
-      if (tail.recheckSkipped !== undefined) parts.push(tail.recheckSkipped)
+      if (batch.sharedSkipped !== undefined)
+        parts.push({ raw: batch.sharedSkipped, text: failureText('cleanup-proof') })
+      if (tail.recheckSkipped !== undefined)
+        parts.push({ raw: tail.recheckSkipped, text: failureText('cleanup-recheck') })
     }
-    if (parts.length > 0) slotOf(run.id).skipped = parts.join(ATTACHMENT_SKIPPED_SEPARATOR)
+    if (parts.length > 0) {
+      const slot = slotOf(run.id)
+      slot.skipped = parts.map((part) => part.raw).join(ATTACHMENT_SKIPPED_SEPARATOR)
+      slot.skipReasons = parts
+    }
   }
   return out
 }
@@ -254,7 +276,14 @@ export function receiptsOf(
   return ids.map((id, index): StatsOutcome => {
     const slot = slots.get(index)
     const attachments = readings.get(id)
-    if (slot === undefined) return failure(id, action, verbError('io', `批执行没有落定：${id}`), attachments)
+    if (slot === undefined) {
+      return failure(
+        id,
+        action,
+        verbErrorText('io', failureText('operation-failed', { cause: id }), `批执行没有落定：${id}`),
+        attachments,
+      )
+    }
     if (slot.kind === 'failed') return failure(id, action, slot.error, attachments)
     if (slot.kind === 'carried') return success(id, action, { removed: 0, freedBytes: 0 })
     return success(id, action, {

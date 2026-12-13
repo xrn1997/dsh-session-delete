@@ -36,6 +36,13 @@ import {
 import { PARAMS, ROUTES, type ApplyAction } from '../../shared/routes.js'
 import { apiPath } from './api-base.js'
 import { CLIENT_UNKNOWN_CODE, missingOutcomeMessage, readSingleReceipt } from './receipt.js'
+import {
+  failureText,
+  FAILURE_TEXT_DETAILS_KEY,
+  type FailureTextCode,
+  type FailureTextParams,
+} from '../../shared/failure-text.js'
+import { localizeFailure } from '../lib/failure.js'
 
 /** 下面这些只读面都是 `shared/wire.ts` 的别名：形状的家只在那边（ADR-0003）。 */
 export type TrashEntryLike = TrashRowWire
@@ -154,9 +161,9 @@ function requestInit(route: RouteSeg, payload: Record<string, unknown>): Request
 
 /** 非信封响应 → 一条失败。401/403 的纯文本是身份/归属失败，不是「回的不是信封」。 */
 function diagnostic(status: number): RemoteFailure {
-  if (status === 401) return { code: CLIENT_UNKNOWN_CODE, message: UNAUTHENTICATED_MESSAGE }
-  if (status === 403) return { code: CLIENT_UNKNOWN_CODE, message: UNTRUSTED_MESSAGE }
-  return { code: CLIENT_UNKNOWN_CODE, message: `取数通道回的不是信封（HTTP ${String(status)}）` }
+  if (status === 401) return channelFailure(UNAUTHENTICATED_MESSAGE, 'unauthenticated')
+  if (status === 403) return channelFailure(UNTRUSTED_MESSAGE, 'untrusted-origin')
+  return channelFailure(`取数通道回的不是信封（HTTP ${String(status)}）`, 'channel-not-envelope', { status })
 }
 
 /** 一次普通请求的时长上限（探针另有更短的 5s 上限，见 {@link PROBE_TIMEOUT_MS}）。 */
@@ -168,7 +175,7 @@ export const SLOW_REQUEST_TIMEOUT_MS = 120_000
 /** 进度是 300ms 轮询的遥测小读：半开连接最多冻结两秒，不能占满普通请求的 30 秒。 */
 export const PROGRESS_TIMEOUT_MS = 2_000
 
-/** 超时的固定中文原文：通道诊断是协议原文，不随 locale（见 `ARCHITECTURE.md` §3）。 */
+/** 超时的中文原文：留作诊断线索；上屏走 `failure.channel-timeout`（见 `lib/failure.ts`、ADR-0107）。 */
 export const REQUEST_TIMEOUT_MESSAGE = '取数通道超时：宿主没有在时限内回应'
 
 /** 调用方自己中止这一趟（探测的 5s 上限）时的原文：与宿主超时分开，诊断才能指对人。 */
@@ -176,6 +183,17 @@ export const CALLER_ABORT_MESSAGE = '取数通道打不通：请求已被调用�
 
 /** 成功信封里的值形状不对时的固定中文原文（判形住 `src/shared/wire.ts` 的 `WIRE_VALUE_GUARDS`）。 */
 export const CHANNEL_SHAPE_MESSAGE = '取数通道回的值形状不对'
+
+/** 通道失败：原文留作诊断，上屏走 `details.text` 的码（句子住 `failure.*` 键）。这一层是唯一出口。 */
+function channelFailure(message: string, code: FailureTextCode, params?: FailureTextParams): RemoteFailure {
+  const failure = {
+    code: CLIENT_UNKNOWN_CODE,
+    message,
+    details: { [FAILURE_TEXT_DETAILS_KEY]: failureText(code, params) },
+  }
+  // 本地化后只交「码 + 上屏原文」：`details.text` 是过线物，浏览器半不把它留在落地面。
+  return { code: failure.code, message: localizeFailure(failure).message }
+}
 
 /** 超时竞速的哨兵值：`Promise.race` 里与 `Response` 区分开（真实的 fetch 不会回这个字符串）。 */
 const TIMED_OUT = 'session-delete-request-timed-out'
@@ -215,11 +233,11 @@ async function requestOutcome<T>(
   }
   const timedOutFailure = (): RemoteOutcome<T> => ({
     ok: false,
-    failure: { code: CLIENT_UNKNOWN_CODE, message: REQUEST_TIMEOUT_MESSAGE },
+    failure: channelFailure(REQUEST_TIMEOUT_MESSAGE, 'channel-timeout'),
   })
   const callerAbortFailure = (): RemoteOutcome<T> => ({
     ok: false,
-    failure: { code: CLIENT_UNKNOWN_CODE, message: CALLER_ABORT_MESSAGE },
+    failure: channelFailure(CALLER_ABORT_MESSAGE, 'channel-aborted'),
   })
   /** 打断的唤醒面：`fetch`/`json()` 可能**不认** signal（桩件、旧中间层），不能让竞速只等它们自己醒。 */
   const CALLER_ABORTED = 'session-delete-request-caller-aborted'
@@ -249,7 +267,7 @@ async function requestOutcome<T>(
       if (clock.timedOut) return timedOutFailure()
       if (clock.abortedByCaller) return callerAbortFailure()
       const cause = reason instanceof Error ? reason.message : String(reason)
-      return { ok: false, failure: { code: CLIENT_UNKNOWN_CODE, message: `取数通道打不通：${cause}` } }
+      return { ok: false, failure: channelFailure(`取数通道打不通：${cause}`, 'channel-unreachable', { cause }) }
     }
     let body: unknown
     // 正文也必须在同一颗计时器下：`AbortController` 不保证拿到响应头后的 `response.json()` 会及时 rejection，
@@ -267,11 +285,11 @@ async function requestOutcome<T>(
     if (bodyOutcome.kind === 'aborted' || clock.abortedByCaller) return callerAbortFailure()
     if (bodyOutcome.kind === 'json') body = bodyOutcome.value
     if (!isRemoteResult(body)) return { ok: false, failure: diagnostic(response.status) }
-    if (!body.ok) return { ok: false, failure: body.error }
+    if (!body.ok) return { ok: false, failure: localizeFailure(body.error) }
     // 信封对、值不对：形状漂移不许喂给组件（少一格就是 `undefined` 上屏 / 渲染炸掉）。
     if (!guard(body.value)) {
       console.warn('[dsh-session-delete] 取数通道回的值形状不对，按失败处理：', route.path)
-      return { ok: false, failure: { code: CLIENT_UNKNOWN_CODE, message: CHANNEL_SHAPE_MESSAGE } }
+      return { ok: false, failure: channelFailure(CHANNEL_SHAPE_MESSAGE, 'channel-shape') }
     }
     return { ok: true, value: body.value as T }
   } finally {

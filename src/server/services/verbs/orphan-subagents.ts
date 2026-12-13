@@ -3,7 +3,7 @@ import type { SessionIdentity } from '../../adapters/ports/host-port.js'
 import type { TrashEntry } from '../trash/entry.js'
 import type { OrphanReportWire } from '../../../shared/wire.js'
 import type { CoreDeps, RemovalDeps } from '../../deps.js'
-import { verbError } from '../../errors.js'
+import { failureText, verbErrorText } from '../../errors.js'
 import {
   executeRemoval,
   measureMemberDir,
@@ -61,7 +61,11 @@ export async function loadOrphanGroups(
 ): Promise<readonly OrphanGroup[]> {
   const read = await deps.host.listSessions()
   if (!read.available) {
-    throw verbError('io', '无主子会话扫描需要宿主的 sessionQuery.listSessions')
+    throw verbErrorText(
+      'io',
+      failureText('orphan-scan-unavailable'),
+      '无主子会话扫描需要宿主的 sessionQuery.listSessions',
+    )
   }
   const corpus = read.value
   const all = orphanGroupsOf(
@@ -84,7 +88,11 @@ export async function loadOrphanGroups(
     const root = members[0]
     // 组定义写明 `members` 含根自己 ⇒ 必非空；缺了是上游构造坏了，走失败通道（宁炸不猜），不拿第一成员硬当根。
     if (root === undefined) {
-      throw verbError('io', `无主子会话组没有成员（父 ${group.parentSessionId}）`)
+      throw verbErrorText(
+        'io',
+        failureText('operation-failed', { cause: group.parentSessionId }),
+        `无主子会话组没有成员（父 ${group.parentSessionId}）`,
+      )
     }
     out.push({ root, parentSessionId: group.parentSessionId, members })
   }

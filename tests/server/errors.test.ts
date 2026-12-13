@@ -17,7 +17,10 @@ describe('回滚失败的结构化上报', () => {
     })
     const wrapped = withRollbackFailures(inner, ['兄弟没退回去'])
     expect(wrapped.code).toBe('sessiondelete/io')
-    expect(wrapped.details).toEqual({ rollbackFailures: ['成员自己没退回去', '兄弟没退回去'] })
+    expect(wrapped.details).toEqual({
+      rollbackFailures: ['成员自己没退回去', '兄弟没退回去'],
+      text: { code: 'rollback-incomplete', params: { reasons: ['成员自己没退回去', '兄弟没退回去'] } },
+    })
     expect(wrapped.message.match(/回滚未完成/g)).toHaveLength(1)
     expect(wrapped.message).toContain('兄弟没退回去')
   })
@@ -26,13 +29,19 @@ describe('回滚失败的结构化上报', () => {
     const inner = verbError('live', '会话正在运行', undefined, { rollbackFailures: ['x'] })
     const wrapped = withRollbackFailures(inner, ['x', 'y'])
     expect(wrapped.code).toBe('sessiondelete/live')
-    expect(wrapped.details).toEqual({ rollbackFailures: ['x', 'y'] })
+    expect(wrapped.details).toEqual({
+      rollbackFailures: ['x', 'y'],
+      text: { code: 'rollback-incomplete', params: { reasons: ['x', 'y'] } },
+    })
   })
 
   it('没有可继承的动词码就落 io', () => {
     const wrapped = withRollbackFailures(new Error('boom'), ['x'])
     expect(wrapped.code).toBe('sessiondelete/io')
-    expect(wrapped.details).toEqual({ rollbackFailures: ['x'] })
+    expect(wrapped.details).toEqual({
+      rollbackFailures: ['x'],
+      text: { code: 'rollback-incomplete', params: { reasons: ['x'] } },
+    })
   })
 
   // 孤儿清理的部分回执就挂在原错误的 details 上，且客户端按它显示「已经删掉了多少」；
@@ -49,6 +58,7 @@ describe('回滚失败的结构化上报', () => {
       freedBytes: 100,
       failedSessionId: 'session-kid',
       rollbackFailures: ['恢复归档失败：registry down'],
+      text: { code: 'rollback-incomplete', params: { reasons: ['恢复归档失败：registry down'] } },
     })
   })
 })

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Sitzungen löschen",
+    "description": "Wählen Sie im Menü „⋯“ einer Sitzung „In den Papierkorb verschieben“, um sie in den Papierkorb der Seitenleiste zu legen, aus dem sie jederzeit wiederhergestellt werden kann; endgültiges Löschen ist eine eigene, bestätigte und unwiderrufliche Aktion. Laufende Sitzungen lassen sich nicht in den Papierkorb verschieben, und der Papierkorb läuft nie ab. Es werden keine Modellanfragen gestellt und alle Daten bleiben auf diesem Rechner; das Ausschalten des Plugins blendet die Einträge aus, lässt die Papierkorb-Daten aber auf der Festplatte, und erneutes Einschalten zeigt sie wieder."
+  }
+}

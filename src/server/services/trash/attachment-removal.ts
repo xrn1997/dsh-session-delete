@@ -1,6 +1,7 @@
 /**
  * 附件独占计划与执行：批级候选、剩余引用复核、逐对象删除。
  */
+import { failureText, type FailureText } from '../../../shared/failure-text.js'
 import { ATTACHMENT_SKIPPED_SEPARATOR } from '../../../shared/wire.js'
 import { attachmentPathOf, isMissing } from './attachment-refs.js'
 import {
@@ -15,6 +16,24 @@ export interface ImageRemovalPlan {
   entries: readonly PlannedImageRemoval[]
   bytes: number
   skipped?: string
+  /** 与 `skipped` **同序**的结构化原因：`skipped` 是合计句（诊断与旧客户端用），码让浏览器半按语言重拼；
+   *  两格必须成对给出，客户端按「`raw` 拼回去等于 `skipped`」对齐，缺一就整体退回原文。
+   *  这里用强类型（不是线上那一格的 `unknown`）：计划层知道每个码是自己在册的，宽松只发生在过线之后。 */
+  skipReasons?: RemovalSkipReason[]
+}
+
+/** 一条结构化跳过原因：原文供旧客户端与诊断，码 + 参数供浏览器半按语言出话。 */
+export interface RemovalSkipReason {
+  readonly raw: string
+  readonly text: FailureText
+}
+
+/** 计划期/复核期收集的结构化跳过原因；`skipped` 合计句从同一份数组派生，两格不可能对不上。 */
+type SkipReasons = RemovalSkipReason[]
+
+/** 合计句：只在真有原因时给（缺席 = 没有任何东西被跳过），与 `skipReasons` 同源。 */
+function skippedOf(reasons: SkipReasons): string | undefined {
+  return reasons.length === 0 ? undefined : reasons.map((reason) => reason.raw).join(ATTACHMENT_SKIPPED_SEPARATOR)
 }
 
 /** 候选日志读不出的 skip 原因句：计划面的合计与批驱动的 per-group 拆分（`src/server/services/verbs/batch-shared.ts` 的读数合成）都念它——
@@ -99,8 +118,12 @@ export async function planBatchImageAttachmentRemoval(
     else for (const id of ids) previous.add(id)
   }
 
-  const skipReasons: string[] = []
-  if (unreadableCandidates > 0) skipReasons.push(unreadableCandidatesReason(unreadableCandidates))
+  const skipReasons: SkipReasons = []
+  if (unreadableCandidates > 0)
+    skipReasons.push({
+      raw: unreadableCandidatesReason(unreadableCandidates),
+      text: failureText('cleanup-logs', { count: unreadableCandidates }),
+    })
 
   const unreadableObjectsByGroup = new Map<string, number>()
   const candidateGroupIds = new Set<string>()
@@ -110,11 +133,12 @@ export async function planBatchImageAttachmentRemoval(
     for (const id of ids) candidates.add(id)
   }
   if (candidates.size === 0) {
+    const skipped = skippedOf(skipReasons)
     return {
       plan: {
         entries: [],
         bytes: 0,
-        ...(skipReasons.length > 0 ? { skipped: skipReasons.join(ATTACHMENT_SKIPPED_SEPARATOR) } : {}),
+        ...(skipped === undefined ? {} : { skipped, skipReasons }),
       },
       byGroup: new Map(),
       unreadableCandidatesByGroup,
@@ -128,9 +152,11 @@ export async function planBatchImageAttachmentRemoval(
   const scanned = await remainingRefsFailClosed(deps, excludeDirs, '读不到剩余引用源，无法证明独占')
   if (!scanned.ok) {
     // 计划期候选读不出与证明失败说的不是同一件事，合计句都保留（ADR-0041 决定 4）。
-    const skipped = [...skipReasons, scanned.reason].join(ATTACHMENT_SKIPPED_SEPARATOR)
+    const reasons: SkipReasons = [...skipReasons, { raw: scanned.reason, text: failureText('cleanup-proof') }]
+    // 这里 `reasons` 至少含 shared 那一条，合计句一定有值。
+    const skipped = skippedOf(reasons) ?? scanned.reason
     return {
-      plan: { entries: [], bytes: 0, skipped },
+      plan: { entries: [], bytes: 0, skipped, skipReasons: reasons },
       byGroup: new Map(),
       unreadableCandidatesByGroup,
       unreadableObjectsByGroup,
@@ -178,12 +204,17 @@ export async function planBatchImageAttachmentRemoval(
       }
     }
   }
-  if (unreadableObjects > 0) skipReasons.push(unreadableObjectsReason(unreadableObjects))
+  if (unreadableObjects > 0)
+    skipReasons.push({
+      raw: unreadableObjectsReason(unreadableObjects),
+      text: failureText('cleanup-objects', { count: unreadableObjects }),
+    })
+  const skipped = skippedOf(skipReasons)
   return {
     plan: {
       entries,
       bytes,
-      ...(skipReasons.length > 0 ? { skipped: skipReasons.join(ATTACHMENT_SKIPPED_SEPARATOR) } : {}),
+      ...(skipped === undefined ? {} : { skipped, skipReasons }),
     },
     byGroup,
     unreadableCandidatesByGroup,
@@ -217,7 +248,15 @@ export async function recheckImageRemovalExclusivity(
     // 计划期的 `skipped` 不丢：两条原因说的不是同一件事（候选日志读不出 / 复核读不出），上屏时二选一等于替用户藏掉一条（ADR-0041 决定 4）。
     const skipped =
       plan.skipped === undefined ? scanned.reason : `${plan.skipped}${ATTACHMENT_SKIPPED_SEPARATOR}${scanned.reason}`
-    return { plan: { entries: [], bytes: 0, skipped }, recheckSkipped: scanned.reason }
+    // 结构化原因只在计划期已给时续上（计划期没给就说明那一串不是本仓拼的，别硬凑成对不上的两格）。
+    const skipReasons =
+      plan.skipReasons === undefined
+        ? undefined
+        : [...plan.skipReasons, { raw: scanned.reason, text: failureText('cleanup-recheck') }]
+    return {
+      plan: { entries: [], bytes: 0, skipped, ...(skipReasons === undefined ? {} : { skipReasons }) },
+      recheckSkipped: scanned.reason,
+    }
   }
   const remaining = scanned.refs
   const entries = plan.entries.filter((entry) => !remaining.ids.has(entry.id))
@@ -227,6 +266,7 @@ export async function recheckImageRemovalExclusivity(
       entries,
       bytes,
       ...(plan.skipped === undefined ? {} : { skipped: plan.skipped }),
+      ...(plan.skipReasons === undefined ? {} : { skipReasons: plan.skipReasons }),
     },
   }
 }

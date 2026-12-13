@@ -128,6 +128,17 @@
 | `zustand` | 5.1.0 | MIT | Paul Henschel |
 | `zwitch` | 2.0.4 | MIT | Titus Wormer |
 
+## 3. 详情图里的字体轮廓
+
+`docs/preview.svg` 与 `docs/preview.zh.svg` 里的字母都是路径：由 **Noto Sans SC** 的字形轮廓转曲而来。
+分发物里没有字体软件本体，SVG 里也没有 `<text>`、字体引用或样式表。
+
+- 字体：Noto Sans SC（Google / Adobe）
+- 版权：© 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+- 许可：SIL Open Font License 1.1
+
+转曲是一次性本地步骤，脚本不入库。
+
 ## 许可全文
 
 ### MIT
