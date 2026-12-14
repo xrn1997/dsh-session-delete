@@ -21,7 +21,7 @@ export const PER_BLOCK_CHAR_CAP = 16_000
 export const PAGE_BLOCK_LIMIT = 30
 /** 一页正文的总字符上限（块按日志顺序累计；单块超闸时仍保留一块）。 */
 export const PAGE_CHAR_LIMIT = 500_000
-/** 提问轨预览的字符上限：它是导航标签，不是正文的第二份抄本。 */
+/** 提问目录预览的字符上限：它是导航标签，不是正文的第二份抄本。 */
 export const PROMPT_PREVIEW_LIMIT = 80
 /** 一块最多带多少张附件上线。 */
 const MAX_ATTACHMENTS_PER_BLOCK = 20

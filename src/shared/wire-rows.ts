@@ -76,7 +76,7 @@ export interface TrashDetailToolBlockWire {
 
 export type TrashDetailBlockWire = TrashDetailTextBlockWire | TrashDetailInjectionBlockWire | TrashDetailToolBlockWire
 
-/** 详情右缘「提问轨」的一行：整条会话里的一句用户提问，与当前分页窗口无关。
+/** 详情右缘「提问目录」的一行：整条会话里的一句用户提问，与当前分页窗口无关。
  *
  *  `id` 与 `blocks[].id` 同一套，跳转按 `olderCursor` 回补；`preview` 有界，不是正文抄本。 */
 export interface TrashDetailPromptWire {

@@ -218,7 +218,7 @@ function isDetailBlockValue(value: unknown): boolean {
   }
 }
 
-/** 提问轨的一格（`TrashDetailPromptWire`）。 */
+/** 提问目录的一格（`TrashDetailPromptWire`）。 */
 function isPromptValue(value: unknown): boolean {
   if (!isRecordValue(value)) return false
   return isStringValue(value.id) && isFiniteNumberValue(value.at) && isStringValue(value.preview)

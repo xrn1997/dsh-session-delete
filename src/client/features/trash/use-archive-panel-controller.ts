@@ -170,7 +170,7 @@ export function useArchivePanelController(input: {
     select: selectRow,
     // 窄档下选中即等价于下钻（selectRow 只在 drill / split 时真正选中）。
     detailMountedNarrow: selected !== null,
-    // 归档档不活动时详情帧不挂轨监听。
+    // 归档档不活动时详情帧不挂目录的滚动监听。
     framePaneMounted: (facts) => facts.active && facts.detailMounted,
   }
   const core = usePanelDetailCore<ArchiveRowWire, ArchiveChildView, ArchiveDetailSubject, ArchiveDetailLike>({

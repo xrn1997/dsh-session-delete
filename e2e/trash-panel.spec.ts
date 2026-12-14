@@ -67,3 +67,36 @@ test('维护档：左栏切项与可调项读写可用', async ({ page }) => {
   await nav.getByRole('button', { name: '可调项' }).click()
   await expect(page.getByLabel('孤儿附件预览条数')).toBeVisible()
 })
+
+test('每条消息可复制：真实剪贴板拿到原文', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.getByRole('row').filter({ hasText: '会话甲' }).click()
+
+  const assistantText =
+    '这是一条冷会话：宿主投影缓存里还没有当前代的记录。到「维护 → 投影缓存」手动补暖后，标题就会回填。'
+  await page.getByText(assistantText).hover()
+  await page.getByRole('button', { name: '复制助手这条消息' }).click()
+  await expect(page.getByText('已复制')).toBeVisible()
+
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(assistantText)
+})
+
+test('提问目录：点一条还没加载的提问，补页后落到那句并成为当前条', async ({ page }) => {
+  await page.getByRole('row').filter({ hasText: '会话甲' }).click()
+  const outline = page.getByRole('navigation', { name: '提问目录' })
+  await expect(outline).toBeVisible()
+
+  // 打开详情时第一句已经在眼前：目录默认把它认成当前条，而不是一条也不亮。
+  await expect(outline.locator('[data-prompt-id="block-user"]')).toHaveAttribute('aria-current', 'true')
+
+  const second = outline.locator('[data-prompt-id="prompt-2"]')
+  await expect(second).toHaveAttribute('data-loaded', 'false')
+  await second.click()
+
+  // 补页落地后：那句进正文、目录把它认成当前条（aria-current），第一条让位。
+  await expect(outline.locator('[data-prompt-id="prompt-2"]')).toHaveAttribute('aria-current', 'true')
+  await expect(outline.locator('[data-prompt-id="block-user"]')).not.toHaveAttribute('aria-current', 'true')
+  await expect(
+    page.locator('[data-dsh-session-delete="trash-detail"]').getByText('详情页和列表用的是同一份投影吗'),
+  ).toBeVisible()
+})

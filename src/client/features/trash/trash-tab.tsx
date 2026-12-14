@@ -26,7 +26,7 @@ import {
 } from './use-panel-tab.js'
 import { PANEL_FOOTER_STYLE, PanelTabFrame, toolbarVisible, type PanelTabFrameLayout } from './panel-tab.js'
 import { SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
-import { NO_DETAIL_RAIL } from '../detail/index.js'
+import { NO_DETAIL_OUTLINE } from '../detail/index.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
 import { restorePersistOf, useTabSearch } from './use-tab-search.js'
 import { PanelSearchResults, SearchPreviewDetail } from './panel-search-results.js'
@@ -454,7 +454,7 @@ export function TrashTabView({
   )
 
   /**
-   * 右栏两种内容：检索态选中正文命中 ⇒ 命中预览（不进详情读路、不画提问轨）；其余照旧是详情投影
+   * 右栏两种内容：检索态选中正文命中 ⇒ 命中预览（不进详情读路、不画提问目录）；其余照旧是详情投影
    * （标题命中行选中时走的就是这条，打开它那条的正常详情）。
    */
   const detail =
@@ -462,7 +462,7 @@ export function TrashTabView({
       ? {
           kind: TRASH_LIST_DOM.kind,
           scrollRef: search.previewScrollRef,
-          rail: NO_DETAIL_RAIL,
+          outline: NO_DETAIL_OUTLINE,
           children: (
             <SearchPreviewDetail
               status={search.preview.status}
@@ -476,7 +476,7 @@ export function TrashTabView({
       : {
           kind: TRASH_LIST_DOM.kind,
           scrollRef: tab.scrollRef,
-          rail: tab.frame.rail,
+          outline: tab.frame.outline,
           children: (
             <TrashDetail
               frame={tab.frame}

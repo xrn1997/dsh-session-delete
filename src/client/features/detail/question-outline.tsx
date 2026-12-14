@@ -1,0 +1,342 @@
+/**
+ * 详情右缘的**提问目录**（取代 ADR-0054 的 30px 刻度轨）：一句用户提问一项，右对齐气泡 + 时间与「你」，
+ * 点哪跳哪。宽面板是常驻右列（`OUTLINE_WIDTH`，收起后留 44px 窄列放回药丸），窄面板收成右缘药丸、
+ * 点开是覆盖抽屉——三种外壳共用同一份列表，开合只换外壳。
+ *
+ * 判据三条：**没有提问就不画目录**（也不留药丸）；**当前那句跟着正文走**（`aria-current` + 目录自己滚到
+ * 可见，不带动正文）；**保持期条目禁用、外壳仍可开合**（ADR-0049：跳转会把别人的游标补进这一页）。
+ * 当前哪句、补页循环与「太远」的账都在 `use-question-outline.ts`；这里只管画与开合。
+ *
+ * 几何只有一个来源：列宽住 `OUTLINE_WIDTH`，详情栏宽度由面板量好传进来（`paneWidth`）；样式表不抄第二份。
+ */
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent,
+} from 'react'
+import { absoluteText, type Translate } from '../../lib/copy.js'
+import { IconCloseOutlineRegular, IconListOutlineRegular } from '../../ui/icons.js'
+import type { OutlineNotice } from './use-question-outline.js'
+import type { TrashDetailPromptWire } from '../../../shared/wire.js'
+
+/** 目录列宽（px）：正文列的右邻居，详情栏的可用宽度从它扣。 */
+export const OUTLINE_WIDTH = 240
+
+/** 详情栏至少这么宽才放得下常驻列：列 240 + 正文 520。再窄就收成药丸 + 抽屉，不压正文。
+ *  760 这一档是 1280px 窗口分栏后详情栏的实测宽度（770），再高一级就把常见笔记本挡在常驻列之外。 */
+export const OUTLINE_MIN_PANE_WIDTH = 760
+
+/** 详情栏这一刻是否放不下常驻列。外壳与目录都问这一个判据，别各写一份比较。 */
+export function outlineIsNarrow(paneWidth: number): boolean {
+  return paneWidth < OUTLINE_MIN_PANE_WIDTH
+}
+
+/** 开合状态记本地；写不进 localStorage 时退回同一页面内的内存（重开面板仍生效，刷新后才回到默认）。 */
+const OUTLINE_STORAGE_KEY = 'xrn1997-session-delete.outline'
+
+/** 宿主 webview 的 origin 是不透明 `null`，`localStorage` 那条路在真机上可能直接抛：这一格兜住同一页面的重挂。 */
+let memoryColumnOpen: boolean | null = null
+
+function readColumnOpen(): boolean {
+  try {
+    const open = window.localStorage.getItem(OUTLINE_STORAGE_KEY) !== 'closed'
+    // 读得到就以存储为准，顺手同步内存兜底（同一页面里存储恢复/被清掉后不沿用旧值）。
+    memoryColumnOpen = open
+    return open
+  } catch {
+    return memoryColumnOpen ?? true
+  }
+}
+
+function writeColumnOpen(open: boolean): void {
+  memoryColumnOpen = open
+  try {
+    window.localStorage.setItem(OUTLINE_STORAGE_KEY, open ? 'open' : 'closed')
+  } catch {
+    // 写不了 localStorage：靠上面的内存兜底，本次页面内仍然生效，不提示
+  }
+}
+
+export interface QuestionOutlineProps {
+  /** 整本会话的提问索引（首次读就过线，翻页不重复搬）。 */
+  readonly prompts: readonly TrashDetailPromptWire[]
+  /** 已加载的块 id：未加载的那条更淡，点它要先补页。 */
+  readonly loadedIds: ReadonlySet<string>
+  readonly activeId: string | null
+  readonly busyId: string | null
+  /** 跳转收手时的说明（目前只有「太远」一种）。 */
+  readonly notice: OutlineNotice | null
+  readonly onJump: (id: string) => void
+  /** 详情栏这一刻的盒子宽（面板量好传进来）：决定常驻列还是药丸 + 抽屉。 */
+  readonly paneWidth: number
+  /** 详情保持期：目录跟着上一条的帧顶住；条目不接受跳转，但目录仍可开合（ADR-0049、ADR-0112 决定 5）。 */
+  readonly disabled?: boolean
+  readonly t: Translate
+}
+
+export function QuestionOutline({
+  prompts,
+  loadedIds,
+  activeId,
+  busyId,
+  notice,
+  onJump,
+  paneWidth,
+  disabled = false,
+  t,
+}: QuestionOutlineProps) {
+  const [columnOpen, setColumnOpen] = useState(readColumnOpen)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [focusId, setFocusId] = useState<string | null>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const pillRef = useRef<HTMLButtonElement | null>(null)
+  const closeRef = useRef<HTMLButtonElement | null>(null)
+  /** 目录一收起，焦点交还药丸：触发的节点已卸载，不还原就会掉进 body。 */
+  const refocusPill = useRef(false)
+  /** 焦点这一刻在不在目录里：换形态（宽列↔药丸、抽屉→药丸）会把目录整块卸载，先记下来才知道该不该还原。 */
+  const focusInside = useRef(false)
+  /** 窄档点了一条还没加载的：抽屉留到补页落定再收。
+   *  补页是异步的，点完就收会把「补页中 / 太远」一起藏掉；「太远」要读，所以留在抽屉里让读者自己关。 */
+  const closeAfterJump = useRef(false)
+  /** 从药丸展开时把焦点交给当前句；尺寸变化换形态不算「读者打开了它」，不抢焦点。 */
+  const focusListOnOpen = useRef(false)
+  const indexes = useMemo(() => new Map(prompts.map((prompt, index) => [prompt.id, index])), [prompts])
+  const activeIndex = activeId === null ? -1 : (indexes.get(activeId) ?? -1)
+  const focusIndex = focusId === null ? -1 : (indexes.get(focusId) ?? -1)
+  /** 一个 Tab 停点：聚焦过的那条，否则当前那句，再否则第一条。方向键在目录内移动。 */
+  const tabIndex = focusIndex >= 0 ? focusIndex : Math.max(0, activeIndex)
+
+  const narrow = outlineIsNarrow(paneWidth)
+  /** 窄面板不自动撑开抽屉（会盖住刚打开的正文）；宽面板的开合按本地记忆。 */
+  const drawerShown = narrow && drawerOpen
+  const columnShown = !narrow && columnOpen
+  const shown = drawerShown || columnShown
+
+  const close = useCallback((): void => {
+    closeAfterJump.current = false
+    refocusPill.current = true
+    if (narrow) {
+      setDrawerOpen(false)
+      return
+    }
+    setColumnOpen(false)
+    writeColumnOpen(false)
+  }, [narrow])
+
+  const open = useCallback((): void => {
+    // 读者自己又打开了：之前那一跳留下的「落定后再收」不再作数，不能替他关。
+    closeAfterJump.current = false
+    focusListOnOpen.current = true
+    if (narrow) {
+      setDrawerOpen(true)
+      return
+    }
+    setColumnOpen(true)
+    writeColumnOpen(true)
+  }, [narrow])
+
+  // 目录整块卸载时把焦点交还药丸：关闭钮、Esc、点条目、点抽屉外，以及宽窄形态切换都走这里。
+  // 只有「读者刚刚还在目录里」或「确实按了收起」才接焦点，别处的一律不抢。
+  useEffect(() => {
+    if (shown || (!refocusPill.current && !focusInside.current)) return
+    refocusPill.current = false
+    focusInside.current = false
+    pillRef.current?.focus()
+  }, [shown])
+
+  // 换主体（prompts 换身份）时收起抽屉、忘掉上一条聚焦的条目：落点不该留到新的一条上。
+  useEffect(() => {
+    setDrawerOpen(false)
+    setFocusId(null)
+  }, [prompts])
+
+  // 窄档开着的抽屉跟着形态走：拉宽后抽屉形态不成立，不能让它在下一次变窄时自己盖回来。
+  useEffect(() => {
+    if (!narrow) setDrawerOpen(false)
+  }, [narrow])
+
+  // 窄档点过未加载的那条后，等补页落定再收起抽屉（落地或失败都收）；「太远」留在抽屉里让人读完自己关。
+  // 补页途中被拉宽时抽屉已经不在：只清待收标记，别把常驻列也顺手关了。
+  useEffect(() => {
+    if (!closeAfterJump.current || busyId !== null) return
+    closeAfterJump.current = false
+    if (notice === null && narrow) close()
+  }, [busyId, close, narrow, notice])
+
+  // 从药丸展开时把焦点交给当前那句（没有就第一条）；键盘用户不必先 Tab 一圈。
+  useEffect(() => {
+    if (!shown || !focusListOnOpen.current) return
+    focusListOnOpen.current = false
+    // 保持期条目全是禁用的：焦点交给人能操作的关闭钮，不落在不可用节点上。
+    if (disabled) {
+      closeRef.current?.focus()
+      return
+    }
+    const list = listRef.current
+    if (list === null) return
+    const target = list.querySelector<HTMLElement>(`[data-prompt-id="${prompts[tabIndex]?.id ?? ''}"]`)
+    target?.focus()
+    // 只在开合这一拍交焦点：之后正文滚动导致当前句变化时不该抢焦点。
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tabIndex / disabled 是这一拍的快照，列进依赖会每次滚动抢焦点
+  }, [shown])
+
+  // 当前那句滚进目录视野：只滚目录自己，不带动正文。
+  useEffect(() => {
+    if (!shown || activeId === null) return
+    const list = listRef.current
+    const item = list?.querySelector<HTMLElement>(`[data-prompt-id="${activeId}"]`)
+    if (list === null || item === null || item === undefined) return
+    const box = list.getBoundingClientRect()
+    const rect = item.getBoundingClientRect()
+    const top = rect.top - box.top + list.scrollTop
+    const bottom = top + rect.height
+    if (top < list.scrollTop) list.scrollTop = top
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
+  }, [activeId, shown])
+
+  const onListKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (disabled) return
+    const from = focusIndex >= 0 ? focusIndex : Math.max(0, activeIndex)
+    let next: number | null = null
+    if (event.key === 'ArrowDown') next = Math.min(prompts.length - 1, from + 1)
+    else if (event.key === 'ArrowUp') next = Math.max(0, from - 1)
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = prompts.length - 1
+    if (next === null) return
+    event.preventDefault()
+    const mark = listRef.current?.querySelector<HTMLElement>(`[data-prompt-id="${prompts[next]?.id ?? ''}"]`)
+    mark?.focus()
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+    if (!drawerShown || event.key !== 'Escape') return
+    event.preventDefault()
+    refocusPill.current = true
+    close()
+  }
+
+  if (prompts.length === 0) return null
+
+  const list = (
+    <div className="sd-outline-list" ref={listRef} onKeyDown={onListKeyDown}>
+      {prompts.map((prompt, index) => {
+        const loaded = loadedIds.has(prompt.id)
+        const busy = prompt.id === busyId
+        const label =
+          prompt.preview === ''
+            ? t('detail.outline.jumpUntitled', { n: index + 1 })
+            : t('detail.outline.jump', { n: index + 1, preview: prompt.preview })
+        return (
+          <button
+            key={prompt.id}
+            type="button"
+            className="sd-outline-item"
+            data-prompt-id={prompt.id}
+            data-loaded={loaded ? undefined : 'false'}
+            data-loading={busy ? 'true' : undefined}
+            aria-current={prompt.id === activeId ? 'true' : undefined}
+            aria-busy={busy ? 'true' : undefined}
+            aria-label={label}
+            // 悬停给整句：未加载时说明点下去要先补页，别让人以为坏了。
+            title={loaded ? (prompt.preview === '' ? undefined : prompt.preview) : t('detail.outline.unloaded')}
+            disabled={disabled}
+            tabIndex={index === tabIndex ? 0 : -1}
+            onFocus={() => {
+              setFocusId(prompt.id)
+            }}
+            onClick={() => {
+              if (disabled) return
+              onJump(prompt.id)
+              // 抽屉挡着正文：已加载的直接收起，落点立刻可见；没加载的等补页落定再收，别把反馈一起藏掉。
+              if (narrow) {
+                if (loaded) close()
+                else closeAfterJump.current = true
+              }
+            }}
+          >
+            <span className="sd-outline-meta">{t('detail.outline.meta', { time: absoluteText(prompt.at) })}</span>
+            <span className="sd-outline-bubble">
+              {prompt.preview === '' ? t('detail.outline.noPreview') : prompt.preview}
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+
+  const head = (
+    <div className="sd-outline-head">
+      <span className="sd-outline-title">{t('detail.outline.label')}</span>
+      <span className="sd-outline-count">{prompts.length}</span>
+      <button
+        ref={closeRef}
+        type="button"
+        className="sd-outline-close"
+        aria-label={t('detail.outline.close')}
+        onClick={close}
+      >
+        <IconCloseOutlineRegular size={12} />
+      </button>
+    </div>
+  )
+
+  const status =
+    notice === null ? null : (
+      <div className="sd-outline-notice" role="status">
+        {t('detail.outline.tooFar')}
+      </div>
+    )
+
+  const pill = (
+    <button
+      ref={pillRef}
+      type="button"
+      className="sd-outline-pill"
+      data-floating={narrow ? 'true' : undefined}
+      aria-label={t('detail.outline.open')}
+      title={t('detail.outline.open')}
+      onClick={open}
+    >
+      <IconListOutlineRegular size={14} />
+      <span className="sd-outline-pill-count">{prompts.length}</span>
+    </button>
+  )
+
+  return (
+    <>
+      {drawerShown ? (
+        <div className="sd-outline-backdrop" data-testid="outline-backdrop" aria-hidden="true" onClick={close} />
+      ) : null}
+      {shown ? (
+        <nav
+          className={drawerShown ? 'sd-outline sd-outline-drawer' : 'sd-outline'}
+          aria-label={t('detail.outline.label')}
+          data-variant={drawerShown ? 'drawer' : undefined}
+          data-disabled={disabled ? 'true' : undefined}
+          style={drawerShown ? undefined : { width: OUTLINE_WIDTH }}
+          onFocusCapture={() => {
+            focusInside.current = true
+          }}
+          onBlurCapture={(event: ReactFocusEvent<HTMLElement>) => {
+            const next = event.relatedTarget
+            focusInside.current = next instanceof Node && event.currentTarget.contains(next)
+          }}
+          onKeyDown={onKeyDown}
+        >
+          {head}
+          {list}
+          {status}
+        </nav>
+      ) : narrow ? (
+        pill
+      ) : (
+        // 宽面板收起：留一条 44px 窄列放药丸，正文仍是 flex 兄弟，不从药丸底下穿过去。
+        <div className="sd-outline sd-outline-stub">{pill}</div>
+      )}
+    </>
+  )
+}

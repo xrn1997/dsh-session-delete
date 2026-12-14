@@ -121,10 +121,10 @@ export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?:
             const block = textBlock('user', time, text, attachments, limits.perBlockChars)
             if (block !== undefined) {
               detail.userMessageCount += 1
-              // 序号来自 `add`（这块不一定进本页，但序号是整条日志的那一格）：提问轨拿它当锚点；索引只在首次读过线，翻页时连建都不建。
+              // 序号来自 `add`（这块不一定进本页，但序号是整条日志的那一格）：提问目录拿它当锚点；索引只在首次读过线，翻页时连建都不建。
               const id = page.add(block)
-              // 只有**带正文**的提问入轨：页级附件闸可能把「只有附件、没有正文」的 user 块挤成空块并整块不出线，轨上留一格却永远跳不过去。
-              // 跨页也判不出哪一块会被收（每块只出现在一页里），所以判据只能取"有没有正文"；这类消息仍在正文里，只是不占一格刻度。
+              // 只有**带正文**的提问入目录：页级附件闸可能把「只有附件、没有正文」的 user 块挤成空块并整块不出线，目录里留一格却永远跳不过去。
+              // 跨页也判不出哪一块会被收（每块只出现在一页里），所以判据只能取"有没有正文"；这类消息仍在正文里，只是不占目录一格。
               if (before === undefined && text !== '') prompts.push({ id, at: time, preview: promptPreview(text) })
             }
             return

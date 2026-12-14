@@ -175,7 +175,9 @@ describe('回收站面板', () => {
     renderWide(deps)
     const row = await screen.findByRole('row', { name: /code-review/ })
     fireEvent.click(within(row).getByRole('button', { name: /^恢复/ }))
-    expect(await screen.findByRole('status')).toHaveTextContent(/原项目目录已不存在/)
+    // 断言钉在那一行上：详情正文每个对话块也各带一条 `role="status"` 的复制反馈，
+    // 页级查询会同时看见它们；而这条规则本来就是「失败只坏这一行」。
+    expect(await within(row).findByRole('status')).toHaveTextContent(/原项目目录已不存在/)
   })
 })
 

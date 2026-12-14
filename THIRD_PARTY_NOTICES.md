@@ -7,14 +7,16 @@
 
 抄录代次：`@deepseek-ai/dsh-client-ui-primitives@0.2.0-rc.2`（`ui.css` 的文件头记录）；
 `ui-conversation` / `ui-workspace` 两张样式表按同一代宿主产物抄录，具体出处见 `ui.css`
-头注。各副本的有意差异以文件头注为准。
+头注；剪贴板两支（`clipboard.ts` / `use-clipboard-copy.ts`）抄自 `0.3.0-rc.1`，它们是纯浏览器 API，
+与宿主内部结构无关。各副本的有意差异以文件头注为准。
 
 ## 1. 来源与落点
 
 | 上游包（MIT） | 上游产物 | 本包中的副本 | 改写 |
 | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-client-ui-primitives` | 图标集的明文产物（恢复箭头除外） | `src/client/ui/icons.tsx` | 只保留本插件用到的图标；官方字形几何、`viewBox`、`strokeWidth` 不动；只暴露 `size`；唯一自绘的 `IconRestoreOutlineRegular` 不声称派生自官方图标集（其 ↩ 字形为本插件自绘，见文件头注） |
+| `@deepseek-ai/dsh-client-ui-primitives` | 图标集的明文产物（自绘字形除外） | `src/client/ui/icons.tsx` | 只保留本插件用到的图标；官方字形几何、`viewBox`、`strokeWidth` 不动；只暴露 `size`；自绘字形（恢复箭头、开盖垃圾桶、检索放大镜、多选两态、排序三态、目录列表）不声称派生自官方图标集（见文件头注） |
 | `@deepseek-ai/dsh-client-ui-primitives` | `Button` / `Modal` / `Tooltip` / `Toast` / `Checkbox` 的明文实现，以及 `top-layer.ts` / `format.ts` | `src/client/ui/Button.tsx`、`src/client/ui/Modal.tsx`、`src/client/ui/Tooltip.tsx`、`src/client/ui/Toast.tsx`、`src/client/ui/Checkbox.tsx`、`src/client/ui/top-layer.ts`、`src/client/lib/format.ts` | 只收本插件用到的变体与行为；组件 API 收窄；文件头注点名与官方的差异 |
+| `@deepseek-ai/dsh-client-ui-primitives` | `clipboard.ts` / `use-clipboard-copy.ts` 的明文实现（代次 `0.3.0-rc.1`） | `src/client/ui/clipboard.ts`、`src/client/ui/use-clipboard-copy.ts` | 判定顺序与焦点还原不动；状态扩成三档（失败也出声），反馈交给 `role="status"` 活区；同句连续播报补不换行空格；文件头注点名差异 |
 | `@deepseek-ai/dsh-client-ui-primitives` | `Button` / `Modal` / `Tooltip` / `Toast` / `Checkbox` / `DisclosureRow` 的 CSS Module 明文 | `src/client/ui/ui.css` | 类名加 `sd-` 前缀；`@keyframes` 改名；配色与几何走 `--sd-*` 别名层（解析到宿主 `--dsw-*` token）；只收用到的变体；文件头点名的本插件自造差异 |
 | `@deepseek-ai/dsh-client-ui-primitives` | `markdown/MarkdownText.module.css`（`.markdown` 一支）、`markdown/CodeBlock.module.css`（`pre`） | `src/client/ui/markdown.css` | 选择器适配 react-markdown 产出的 DOM；文件头点名的有意差异 |
 | `@deepseek-ai/dsh-client-ui-conversation` | `ConversationRoot.module.css` 的 `.widthHandle` 族 | `src/client/ui/ui.css` | 同上（类名前缀 / token 别名层） |

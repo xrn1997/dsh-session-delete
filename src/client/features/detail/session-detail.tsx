@@ -1,8 +1,8 @@
 /**
- * 会话详情的通用视图（只画状态，不取数）：状态壳、信息表、计量行、工作步骤、提问轨、附件与分页。
+ * 会话详情的通用视图（只画状态，不取数）：状态壳、信息表、计量行、工作步骤、提问目录、附件与分页。
  *
  * 档差只在三个投影口里：`head`（与选中行配对）、`infoRows`（两档各自的行集）、`subagents`（子会话段）。
- * 两档共用的接线（读路状态 + 分页读面 + 提问轨）由 `use-detail-frame.ts` 拼成详情帧，这里只消费 `state` / `pager`。
+ * 两档共用的接线（读路状态 + 分页读面 + 提问目录）由 `use-detail-frame.ts` 拼成详情帧，这里只消费 `state` / `pager`。
  *
  * 两档同守：动作留在清单行；正文是块（用户/助手常显，其余默认折叠；注入也铺进正文——对宿主 Chat 的有意偏离，删之前看全）；助手/思考走 Markdown，提问保持原话。
  */
@@ -83,7 +83,7 @@ export interface DetailJump {
 }
 
 export interface SessionDetailProps<S, D extends SessionDetailWire> {
-  /** 详情帧：壳只消费读路状态与分页读面；`rail` / `canNavigate` / 行投影不归壳。 */
+  /** 详情帧：壳只消费读路状态与分页读面；`outline` / `canNavigate` / 行投影不归壳。 */
   frame: DetailFrameView<S, D>
   /** 主体身份（换条复位滚动、body 重挂载的 key、保持提示的判据都按它）。 */
   subjectId: string
@@ -401,7 +401,7 @@ interface ReadyBodyProps<S, D extends SessionDetailWire> {
 }
 
 /** 有内容：会话信息 + 计量行 + 子会话段 + 工作步骤。两本账分开读：会话信息的计数是整条日志的，正文是分页取回的块
- *  （更早页由读者点「加载更早」，跳转走提问轨，ADR-0057）；档位与折叠状态只活在这里，切条目靠 `key={subjectId}` 重挂载。 */
+ *  （更早页由读者点「加载更早」，跳转走提问目录，ADR-0057）；档位与折叠状态只活在这里，切条目靠 `key={subjectId}` 重挂载。 */
 function ReadyBodyInner<S, D extends SessionDetailWire>({
   frame,
   head,

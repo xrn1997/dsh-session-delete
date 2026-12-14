@@ -3,7 +3,7 @@
  * 以及「工作步骤」四档展开语义。块视图词汇（哪些块算过程内容、
  * 连续过程块怎么收组）住 `detail-blocks.ts`，这里只消费。
  */
-import type { ReactNode } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { type CopyKey, type Translate } from '../../lib/copy.js'
 import {
   ASSISTANT_ROW,
@@ -17,15 +17,24 @@ import {
   CODE_BLOCK,
   ERROR_TEXT,
   META_LINE,
+  META_ROW,
   PLAIN_BODY,
   SECTION_LABEL,
   TRUNCATED,
   USER_ROW,
 } from './detail-style.js'
 import { firstLine, injectionLabel, markdownSummary, timeText, toolStatus } from './detail-text.js'
-import { IconChevronDownOutlineRegular, IconChevronRightOutlineRegular } from '../../ui/icons.js'
+import {
+  IconCheckOutlineRegular,
+  IconChevronDownOutlineRegular,
+  IconChevronRightOutlineRegular,
+  IconCopyOutlineRegular,
+  IconWarningOutlineRegular,
+} from '../../ui/icons.js'
 import { MarkdownBody } from './markdown.js'
 import { AttachmentStrip } from '../../ui/attachment-view.js'
+import { Tooltip } from '../../ui/Tooltip.js'
+import { useCopyAction } from '../../ui/use-clipboard-copy.js'
 import {
   type TrashDetailBlockWire,
   type TrashDetailInjectionBlockWire,
@@ -105,6 +114,70 @@ function TruncatedNote({ t }: { t: Translate }) {
   return <div style={TRUNCATED}>{t('detail.block.truncated')}</div>
 }
 
+interface CopyActionProps {
+  readonly text: string
+  readonly truncated: boolean
+  readonly role: 'user' | 'assistant'
+  readonly t: Translate
+}
+
+/** 复制按钮的按角色文案：读屏按按钮列表浏览时，一排「复制」分不清是哪条。 */
+const COPY_LABEL: Readonly<Record<'user' | 'assistant', Readonly<Record<'plain' | 'truncated', CopyKey>>>> = {
+  user: { plain: 'detail.copy.user', truncated: 'detail.copy.userTruncated' },
+  assistant: { plain: 'detail.copy.assistant', truncated: 'detail.copy.assistantTruncated' },
+}
+
+/**
+ * 每条对话消息一颗复制：文案按角色分（读屏按按钮列表浏览时，一排「复制」分不清是哪条），
+ * 截断块的标签先把「拿到的是半截」说在前头。成功 / 失败除了换图标，还写进旁边的
+ * `role="status"` 活区——视力与读屏用户拿到同一句。
+ */
+function CopyAction({ text, truncated, role, t }: CopyActionProps): ReactElement {
+  const label = t(COPY_LABEL[role][truncated ? 'truncated' : 'plain'])
+  const { state, message, copy } = useCopyAction(text, {
+    copied: t('detail.copy.copied'),
+    failed: t('detail.copy.failed'),
+  })
+  return (
+    <span className="sd-copy" data-dsh-session-delete="detail-copy" data-state={state}>
+      <Tooltip label={label} side="bottom">
+        <button type="button" className="sd-copy-btn" aria-label={label} onClick={copy}>
+          {state === 'copied' ? (
+            <IconCheckOutlineRegular size={14} />
+          ) : state === 'failed' ? (
+            <IconWarningOutlineRegular size={14} />
+          ) : (
+            <IconCopyOutlineRegular size={14} />
+          )}
+        </button>
+      </Tooltip>
+      <span className="sd-copy-status" role="status">
+        {message}
+      </span>
+    </span>
+  )
+}
+
+interface MetaRowProps {
+  readonly role: 'user' | 'assistant'
+  readonly time: number
+  readonly text: string
+  readonly truncated: boolean
+  readonly t: Translate
+}
+
+/** 对话块的信息行：角色 · 时间 + 行内复制（角色名与复制标签同源）。纯附件块没有可复制的话，只画前半。 */
+function MetaRow({ role, time, text, truncated, t }: MetaRowProps): ReactElement {
+  return (
+    <div style={META_ROW}>
+      <span style={META_LINE}>
+        {`${t(role === 'user' ? 'detail.role.user' : 'detail.role.assistant')} · ${timeText(time)}`}
+      </span>
+      {text === '' ? null : <CopyAction text={text} truncated={truncated} role={role} t={t} />}
+    </div>
+  )
+}
+
 function markdownFold(block: TrashDetailTextBlockWire, label: string, context: BlockRenderContext): ReactNode {
   const { open, toggle, probe, t } = context
   return (
@@ -160,7 +233,7 @@ export function renderBlock(block: TrashDetailBlockWire, context: BlockRenderCon
     case 'user':
       return (
         <div key={block.id} data-sd-msg="user" data-block-id={block.id} data-block-time={block.time} style={USER_ROW}>
-          <div style={META_LINE}>{`${t('detail.role.user')} · ${timeText(block.time)}`}</div>
+          <MetaRow role="user" time={block.time} text={block.text} truncated={block.truncated} t={t} />
           <AttachmentStrip attachments={block.attachments} t={t} align="end" />
           {/* 纯附件块没有可说的话 ⇒ 不铺一只空气泡；图/文件名就是这一条的内容。 */}
           {block.text === '' ? null : (
@@ -180,7 +253,7 @@ export function renderBlock(block: TrashDetailBlockWire, context: BlockRenderCon
           data-block-time={block.time}
           style={ASSISTANT_ROW}
         >
-          <div style={META_LINE}>{`${t('detail.role.assistant')} · ${timeText(block.time)}`}</div>
+          <MetaRow role="assistant" time={block.time} text={block.text} truncated={block.truncated} t={t} />
           <MarkdownBody text={block.text} t={t} probe={probe} />
           {block.truncated ? <TruncatedNote t={t} /> : null}
           <AttachmentStrip attachments={block.attachments} t={t} align="start" />

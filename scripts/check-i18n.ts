@@ -37,7 +37,6 @@ const SHARED_FORM: ReadonlySet<string> = new Set([
   'detail.block.args',
   'detail.image',
   'detail.image.alt',
-  'detail.rail.position',
   'detail.role.assistant',
   'detail.viewMode.compact',
   'detail.viewMode.standard',

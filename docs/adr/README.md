@@ -79,7 +79,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0054`](./0054-prompt-rail-replaces-load-older.md) | 被 0057 取代 | 详情的分页按钮为什么换成右缘的提问轨 |
 | [`0055`](./0055-subagent-section-collapsed-by-default.md) | 生效中 | 子会话段默认收起，标题排挂常驻计数徽标 |
 | [`0056`](./0056-gate-run-discriminated-union.md) | 生效中 | 写闸的落地面用判别联合，不用 `undefined` 兼职「没跑」 |
-| [`0057`](./0057-load-older-button-returns.md) | 生效中 | 「加载更早」为什么回到工具栏、滚到顶为什么不再自动补页 |
+| [`0057`](./0057-load-older-button-returns.md) | 生效中 | 「加载更早」为什么回到工具栏、滚到顶为什么不再自动补页（30px 提问轨的形态一条被 0112 取代） |
 | [`0058`](./0058-subagent-display-name-is-label.md) | 生效中 | 子会话的回收站显示名按 `subagent` label 起，与工作中同名 |
 | [`0059`](./0059-session-menu-registration-exception.md) | 被 0109 取代 | 会话菜单注册为什么从组合根分出去 |
 | [`0060`](./0060-archive-tab-in-trash-panel.md) | 生效中 | 回收站面板承载归档档：只读展示 + 显式解除归档 + 删除进回收站 |
@@ -134,3 +134,5 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0109`](./0109-session-menu-actions-only.md) | 生效中 | 会话菜单只注册数据动作与图标（取代 0059） |
 | [`0110`](./0110-config-through-native-schemastery.md) | 生效中 | 可调项 Config 为什么改回 native Schemastery：宿主投影、激活校验与自绘表单各归哪一层（取代 0037；未知键拒绝一条被 0111 反转） |
 | [`0111`](./0111-config-unknown-keys-strip-and-warn.md) | 生效中 | 激活期剥离未知配置项并告警，已知值仍响亮失败（反转 0110 决定 3 的未知键拒绝） |
+| [`0112`](./0112-question-outline-replaces-rail.md) | 生效中 | 详情右缘从 30px 刻度轨换成文字提问目录：宽面板常驻列、窄面板药丸 + 抽屉（取代 0057 决定 3 的轨道形态） |
+| [`0113`](./0113-detail-message-copy.md) | 生效中 | 详情每条消息一颗复制：复制 `block.text` 原文、两级写入、三档活区反馈 |

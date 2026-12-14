@@ -6,7 +6,7 @@
  */
 import type { CSSProperties } from 'react'
 import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
-import { JUMP_SCROLL_MARGIN_PX } from './use-prompt-rail.js'
+import { JUMP_SCROLL_MARGIN_PX } from './use-question-outline.js'
 
 export const JUMP_MISSING: CSSProperties = {
   display: 'flex',
@@ -121,7 +121,7 @@ export const THREAD: CSSProperties = { display: 'flex', flexDirection: 'column',
  * 内联的 `MessageItem.module.css` 与 `AssistantMarkdown.module.css`，逐字声明）：只有用户有气泡，助手正文铺满栏（给助手画卡片会走形）；
  * 字号走 `--dsh-content-font-size`，宿主调内容字号时这里一起动。
  */
-/** 提问轨跳过来的落位让位（`JUMP_SCROLL_MARGIN_PX`）：目标行停在 sticky 标题排之下而不是被它盖住。 */
+/** 提问目录跳过来的落位让位（`JUMP_SCROLL_MARGIN_PX`）：目标行停在 sticky 标题排之下而不是被它盖住。 */
 export const USER_ROW: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
@@ -152,6 +152,16 @@ export const META_LINE: CSSProperties = {
   fontSize: 'var(--dsh-content-font-size-secondary, 13px)',
   lineHeight: 'calc(18px + var(--dsh-content-font-delta-secondary, 0px))',
   color: 'var(--sd-label-tertiary)',
+}
+
+/** 对话块的信息行：角色 · 时间 + 行内复制。按 24px 的复制按钮撑行高（命中格下限），
+ *  用户行靠父级的 `align-items: flex-end` 自己贴右，助手行铺左。 */
+export const META_ROW: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 4,
+  minHeight: 24,
+  minWidth: 0,
 }
 
 /** 读失败与写失败共用的那块（`role="status"`；播报口径与其未验证的边界以代码与测试为准）。 */

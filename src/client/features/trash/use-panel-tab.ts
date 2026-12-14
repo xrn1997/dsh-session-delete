@@ -12,7 +12,7 @@ import {
   type DetailNav,
   type DetailFrame,
   type DetailState,
-  type RailDetailLike,
+  type OutlineDetailLike,
 } from '../detail/index.js'
 import { useRowFocus, type ListDom } from './session-list.js'
 import { useTrashNav, type TrashNav } from './trash-nav.js'
@@ -68,7 +68,7 @@ export interface PanelTabNavFace<R> {
 }
 
 /** 一档控制器的**共有面**：详情主体 + 写闸 + 行失败落点；本档差异不进这里。 */
-export interface PanelTabController<R, S, D extends RailDetailLike> {
+export interface PanelTabController<R, S, D extends OutlineDetailLike> {
   readonly busy: boolean
   readonly selected: R | null
   readonly detail: DetailState<S, D>
@@ -112,7 +112,7 @@ export interface PanelTabControllerContext<Q, R> extends PanelTabContext {
 }
 
 /** 一档的 adapter：两档差异的**唯一落点**；装配线本身不认识任何一档的具体形状。 */
-export interface PanelTabAdapter<Q, R, S, D extends RailDetailLike, C extends PanelTabController<R, S, D>> {
+export interface PanelTabAdapter<Q, R, S, D extends OutlineDetailLike, C extends PanelTabController<R, S, D>> {
   /** 这一档进 DOM 的身份（行身份属性；两档本来就不是同一种 id）。 */
   readonly dom: ListDom
   readonly idOf: (row: R) => string
@@ -124,7 +124,7 @@ export interface PanelTabAdapter<Q, R, S, D extends RailDetailLike, C extends Pa
 }
 
 /** 一档装配完的整份现场：视图件只读它，不自己接线。 */
-export interface PanelTab<Q, R, S, D extends RailDetailLike, C extends PanelTabController<R, S, D>> {
+export interface PanelTab<Q, R, S, D extends OutlineDetailLike, C extends PanelTabController<R, S, D>> {
   readonly query: Q
   readonly view: PanelTabListView<R>
   readonly rows: readonly R[] | null
@@ -147,7 +147,7 @@ export interface PanelTab<Q, R, S, D extends RailDetailLike, C extends PanelTabC
   readonly cycleSortMode: () => void
 }
 
-export function usePanelTab<Q, R, S, D extends RailDetailLike, C extends PanelTabController<R, S, D>>(
+export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends PanelTabController<R, S, D>>(
   adapter: PanelTabAdapter<Q, R, S, D, C>,
   ctx: PanelTabContext,
 ): PanelTab<Q, R, S, D, C> {
@@ -177,7 +177,7 @@ export function usePanelTab<Q, R, S, D extends RailDetailLike, C extends PanelTa
   })
 
   const listRef = useRef<HTMLDivElement>(null)
-  /** 详情栏的滚动容器：分页 prepend 后按高度差补偿滚动位置（正文块与提问轨共用）。 */
+  /** 详情栏的滚动容器：分页 prepend 后按高度差补偿滚动位置（正文块与提问目录共用）。 */
   const scrollRef = useRef<HTMLDivElement>(null)
   /** 焦点交还只拿这一个动作：行 DOM 查询留在清单那一侧（`session-list.tsx` 的 `useRowFocus`）。 */
   const focusRow = useRowFocus(listRef, adapter.dom.idAttr)

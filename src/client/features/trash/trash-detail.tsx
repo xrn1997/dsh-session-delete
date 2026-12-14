@@ -22,7 +22,7 @@ import { detailNameOf } from '../../ui/trash-view.js'
 export type TrashDetailState = DetailState<TrashEntryWire, TrashDetailLike>
 
 export interface TrashDetailProps extends DetailShellProps {
-  /** 详情帧（`use-detail-frame.ts`）：回收站档的读路来源 + 分页读面 + 提问轨，面板拼一次、这里原样转交。 */
+  /** 详情帧（`use-detail-frame.ts`）：回收站档的读路来源 + 分页读面 + 提问目录，面板拼一次、这里原样转交。 */
   readonly frame: DetailFrame<TrashEntryWire, TrashDetailLike>
 }
 

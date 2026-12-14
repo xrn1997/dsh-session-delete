@@ -1,5 +1,5 @@
 /**
- * 提问轨的读侧编排：当前那句（跟着正文滚动走）、点一条之后的补页循环，以及落位那一下的滚动。
+ * 提问目录的读侧编排：当前那句（跟着正文滚动走）、点一条之后的补页循环，以及落位那一下的滚动。
  * 四条判据：**跳转不是一次请求**（从尾往前逐页补直到进窗，上限 `JUMP_PAGE_LIMIT`；补页的滚动补偿只在
  * `use-detail-pager` 一个主人）；**落位不画高亮框**（整行套环在正文里是一个大白框，ADR-0057）；
  * **当前那句只在已加载的块里找**；**换主体就收手**（跳转账的基线属于起跳那条，`prompts` 身份一变作废）。
@@ -17,17 +17,17 @@ export const JUMP_SCROLL_MARGIN_PX = 44
  *  `update()` 若在目标那一行 `break`，当前这句会被判给上一句。 */
 export const ACTIVE_EDGE_PX = JUMP_SCROLL_MARGIN_PX + 4
 
-export type PromptRailNotice = 'tooFar'
+export type OutlineNotice = 'tooFar'
 
-export interface PromptRailHandle {
+export interface OutlineHandle {
   readonly activeId: string | null
   readonly busyId: string | null
-  readonly notice: PromptRailNotice | null
-  /** 点一格：已加载直接滚过去，没加载就补页到它进窗。 */
+  readonly notice: OutlineNotice | null
+  /** 点一条：已加载直接滚过去，没加载就补页到它进窗。 */
   readonly jump: (id: string) => void
 }
 
-interface PromptRailInput {
+interface QuestionOutlineInput {
   readonly prompts: readonly TrashDetailPromptWire[] | null
   readonly blocks: readonly TrashDetailBlockWire[]
   readonly olderCursor: number | null
@@ -39,7 +39,7 @@ interface PromptRailInput {
   /** 详情栏这一刻在不在 DOM 里：宽档常驻，窄档下钻后才画。ref 不是 state——下钻时 `scrollRef.current`
    *  才补上而 `prompts` / `blocks` 没变，只靠 ref 会漏挂滚动监听。 */
   readonly paneMounted: boolean
-  /** 详情保持期：轨跟着上一条的帧顶住，但不再接受跳转（也不续页）。 */
+  /** 详情保持期：目录跟着上一条的帧顶住，但不再接受跳转（也不续页）。 */
   readonly disabled?: boolean
 }
 
@@ -52,7 +52,7 @@ interface JumpState {
   prompts: readonly TrashDetailPromptWire[] | null
 }
 
-export function usePromptRail({
+export function useQuestionOutline({
   prompts,
   blocks,
   olderCursor,
@@ -62,11 +62,14 @@ export function usePromptRail({
   scrollRef,
   paneMounted,
   disabled = false,
-}: PromptRailInput): PromptRailHandle {
+}: QuestionOutlineInput): OutlineHandle {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
-  const [notice, setNotice] = useState<PromptRailNotice | null>(null)
+  const [notice, setNotice] = useState<OutlineNotice | null>(null)
   const jumpState = useRef<JumpState | null>(null)
+  /** 显式跳转落到的那句：在读者自己滚动之前一直算当前句。
+   *  底边 clamp / 短会话里「最后一句可见的提问」会把刚点的目标顶掉（ADR-0057 的判据：点完被告知落在别处比不亮更糟）。 */
+  const pinnedId = useRef<string | null>(null)
 
   /** 滚到那句：只对齐，不画落地框（与宿主同一条，判据住文件头注）。块由详情按 `data-block-id` 标出；用原生 CSS.escape 防引号/括号注入。 */
   const reveal = useCallback(
@@ -79,6 +82,7 @@ export function usePromptRail({
       if (node === null) return
       // jsdom 没有 scrollIntoView；浏览器里 `scroll-margin-top` 让 sticky 标题排不让位。
       if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start' })
+      pinnedId.current = id
       setActiveId(id)
     },
     [scrollRef],
@@ -164,6 +168,11 @@ export function usePromptRail({
     let frame = 0
     const update = (): void => {
       frame = 0
+      // 跳转刚落地：目标句就是当前句，直到读者自己滚动（wheel / 触摸 / 拖滚动条 / 翻页键）。
+      if (pinnedId.current !== null) {
+        setActiveId((prev) => (prev === pinnedId.current ? prev : pinnedId.current))
+        return
+      }
       const box = element.getBoundingClientRect()
       const edge = box.top + ACTIVE_EDGE_PX
       /** 已滚到底且内容真的溢出。目标句靠近页尾时 `scrollIntoView` 会被底边 clamp、停不到
@@ -184,6 +193,9 @@ export function usePromptRail({
         if (!atBottom || top >= viewportBottom) break
         current = id
       }
+      // 还没滚过让位线（短会话 / 刚打开的第一屏）：把**最早加载的那句**认成当前句——
+      // 读者正看着它，目录不该在点第一句之前一条也不亮（cc-switch 的目录同样默认亮第一轮）。
+      if (current === null && trackedNodes.length > 0) current = trackedNodes[0]?.id ?? null
       setActiveId((prev) => (prev === current ? prev : current))
     }
     const onScroll = (): void => {
@@ -194,24 +206,37 @@ export function usePromptRail({
       }
       frame = requestAnimationFrame(update)
     }
+    /** 读者自己动了滚动：解掉跳转的钉子，之后仍按让位线算当前句。 */
+    const releasePin = (): void => {
+      pinnedId.current = null
+    }
     element.addEventListener('scroll', onScroll, { passive: true })
+    element.addEventListener('wheel', releasePin, { passive: true })
+    element.addEventListener('touchstart', releasePin, { passive: true })
+    element.addEventListener('pointerdown', releasePin, { passive: true })
+    window.addEventListener('keydown', releasePin)
     update()
     return () => {
       element.removeEventListener('scroll', onScroll)
+      element.removeEventListener('wheel', releasePin)
+      element.removeEventListener('touchstart', releasePin)
+      element.removeEventListener('pointerdown', releasePin)
+      window.removeEventListener('keydown', releasePin)
       if (frame !== 0 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
     }
   }, [scrollRef, prompts, blocks, paneMounted])
 
   // 换主体（孩子视图 / 换选中）：这一条的分页现场整份作废。**layout 阶段**清：下一条命中账本时
-  // 轨不卸载，passive 再清会让新主体首帧带上一条的当前句 / 补页刻度 / 「太远」提示（ADR-0050）。
+  // 目录不卸载，passive 再清会让新主体首帧带上一条的当前句 / 补页现场 / 「太远」提示（ADR-0050）。
   useLayoutEffect(() => {
     jumpState.current = null
+    pinnedId.current = null
     setBusyId(null)
     setNotice(null)
     setActiveId(null)
   }, [prompts])
 
-  // 详情保持期整条轨禁用：在飞的补页不再续页（请求本身撤不回，但不继续多补）。
+  // 详情保持期整条目录禁用：在飞的补页不再续页（请求本身撤不回，但不继续多补）。
   useLayoutEffect(() => {
     if (!disabled) return
     jumpState.current = null
@@ -219,5 +244,5 @@ export function usePromptRail({
     setNotice(null)
   }, [disabled])
 
-  return useMemo<PromptRailHandle>(() => ({ activeId, busyId, notice, jump }), [activeId, busyId, notice, jump])
+  return useMemo<OutlineHandle>(() => ({ activeId, busyId, notice, jump }), [activeId, busyId, notice, jump])
 }

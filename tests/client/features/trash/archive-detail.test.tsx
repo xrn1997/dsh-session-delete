@@ -13,7 +13,7 @@ import type { ArchiveDetailSubject } from '../../../../src/client/features/detai
 import type { ArchiveRowWire } from '../../../../src/shared/wire.js'
 import type { DetailState } from '../../../../src/client/features/detail/use-detail-reader.js'
 import type { DetailFrame, DetailPager } from '../../../../src/client/features/detail/use-detail-frame.js'
-import type { DetailRail } from '../../../../src/client/features/detail/use-detail-rail.js'
+import type { DetailOutline } from '../../../../src/client/features/detail/use-detail-outline.js'
 import { must } from '../../../support/fixture.js'
 
 const row = (over: Partial<ArchiveRowWire> = {}): ArchiveRowWire => ({
@@ -52,11 +52,11 @@ const detailOf = (over: Partial<ArchiveDetailLike> = {}): ArchiveDetailLike => (
   ...over,
 })
 
-/** 投影测试不碰提问轨（轨只在栏外壳里渲染）：给一份空轨，只为满足帧的形状。 */
-const EMPTY_RAIL: DetailRail = {
+/** 投影测试不碰提问目录（目录只在栏外壳里渲染）：给一份空目录，只为满足帧的形状。 */
+const EMPTY_OUTLINE: DetailOutline = {
   prompts: [],
   loadedIds: new Set(),
-  hasRail: false,
+  hasOutline: false,
   disabled: false,
   handle: { activeId: null, busyId: null, notice: null, jump: () => {} },
 }
@@ -72,7 +72,7 @@ function frameOf(
   state: DetailState<ArchiveDetailSubject, ArchiveDetailLike>,
   pager: DetailPager = pagerOf(),
 ): DetailFrame<ArchiveDetailSubject, ArchiveDetailLike> {
-  return { state, pager, rail: EMPTY_RAIL }
+  return { state, pager, outline: EMPTY_OUTLINE }
 }
 
 function detailElement(

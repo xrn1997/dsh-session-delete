@@ -1,6 +1,6 @@
 /**
  * 详情分页的读侧编排：手动补页、简洁档自动连翻、prepend 后的滚动锚点。
- * 取数只由**显式动作**发起（工具栏按钮、切进简洁档、提问轨点格）；滚动只管阅读，不挂 scroll 监听——
+ * 取数只由**显式动作**发起（工具栏按钮、切进简洁档、提问目录点格）；滚动只管阅读，不挂 scroll 监听——
  * 「滚到顶就补一页」会让新页一页页顶在读者头上（ADR-0057）。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'

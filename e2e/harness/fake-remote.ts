@@ -41,7 +41,7 @@ const archiveRowOf = (sessionId: string, title: string): ArchiveRowWire => ({
   subagent: false,
 })
 
-const detailOf = (entryId: string): TrashDetailLike => {
+const detailOf = (entryId: string, before?: number): TrashDetailLike => {
   const createdAt = Date.now() - 86_400_000
   return {
     entryId,
@@ -55,25 +55,47 @@ const detailOf = (entryId: string): TrashDetailLike => {
     assistantMessageCount: 1,
     toolCallCount: 0,
     injectedCount: 0,
-    blocks: [
-      {
-        kind: 'user',
-        id: 'block-user',
-        time: createdAt + 1_000,
-        text: '帮我看一下这个会话，为什么清单里一直没有标题？',
-        truncated: false,
-        attachments: [],
-      },
-      {
-        kind: 'assistant',
-        id: 'block-assistant',
-        time: createdAt + 2_000,
-        text: '这是一条冷会话：宿主投影缓存里还没有当前代的记录。到「维护 → 投影缓存」手动补暖后，标题就会回填。',
-        truncated: false,
-        attachments: [],
-      },
-    ],
-    olderCursor: null,
+    // 翻页台架：`before=0` 取更早一页（只有 `prompt-2` 那句），首读那一页带提问索引与更早游标。
+    ...(before === 0
+      ? {
+          blocks: [
+            {
+              kind: 'user' as const,
+              id: 'prompt-2',
+              time: createdAt + 500,
+              text: '详情页和列表用的是同一份投影吗',
+              truncated: false,
+              attachments: [],
+            },
+          ],
+          olderCursor: null,
+        }
+      : {
+          prompts: [
+            { id: 'block-user', at: createdAt + 1_000, preview: '帮我看一下这个会话，为什么清单里一直没有标题？' },
+            { id: 'prompt-2', at: createdAt + 2_000, preview: '详情页和列表用的是同一份投影吗' },
+            { id: 'prompt-3', at: createdAt + 3_000, preview: '这个会话是从别的机器搬过来的，附件还能不能打开' },
+          ],
+          olderCursor: 0,
+          blocks: [
+            {
+              kind: 'user',
+              id: 'block-user',
+              time: createdAt + 1_000,
+              text: '帮我看一下这个会话，为什么清单里一直没有标题？',
+              truncated: false,
+              attachments: [],
+            },
+            {
+              kind: 'assistant',
+              id: 'block-assistant',
+              time: createdAt + 2_000,
+              text: '这是一条冷会话：宿主投影缓存里还没有当前代的记录。到「维护 → 投影缓存」手动补暖后，标题就会回填。',
+              truncated: false,
+              attachments: [],
+            },
+          ],
+        }),
   }
 }
 
@@ -123,7 +145,7 @@ export const fakeRemote: SessionDeleteRemote = {
   cleanAttachmentOrphans: async () => ok(zeroCleanup),
   scanProjectionCacheOrphans: async () => ok({ count: 0 }),
   cleanProjectionCacheOrphans: async () => ok({ removed: 0, failed: 0 }),
-  detail: async (entryId) => ok(detailOf(entryId)),
+  detail: async (entryId, before) => ok(detailOf(entryId, before)),
   archiveList: async () =>
     ok({
       available: true,

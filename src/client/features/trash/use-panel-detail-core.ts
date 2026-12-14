@@ -5,7 +5,7 @@
  */
 import { useCallback } from 'react'
 import type { BusyGate } from '../write/index.js'
-import type { DetailBody, DetailNav, DetailReader, DetailState, RailDetailLike } from '../detail/index.js'
+import type { DetailBody, DetailNav, DetailReader, DetailState, OutlineDetailLike } from '../detail/index.js'
 import { useLatest } from '../../state/value-store.js'
 import type { PanelSelection } from './use-panel-selection.js'
 import { usePanelChildView } from './use-panel-child-view.js'
@@ -14,7 +14,7 @@ import { useGuardedLoadOlder, type PanelTabNavFace } from './use-panel-tab.js'
 /** 档交进来的导航事实：预取由 core 从「读路 + 行身份」投影，别让每档再抄一遍。 */
 export type PanelNavFacts<Row> = Omit<PanelTabNavFace<Row>, 'prefetch'>
 
-export interface PanelDetailCoreInput<Row, Child, S, D extends RailDetailLike & DetailBody> {
+export interface PanelDetailCoreInput<Row, Child, S, D extends OutlineDetailLike & DetailBody> {
   readonly gate: BusyGate
   /** 本档的选中面（选中行 / 换版清场 / 按行失败原文都在那一台）。 */
   readonly selection: PanelSelection<Row>
@@ -39,7 +39,7 @@ export interface PanelDetailCoreInput<Row, Child, S, D extends RailDetailLike & 
 }
 
 /** 两个控制器 `{ ...core, ...本档 }` 里 `core` 的那一份。 */
-export interface PanelDetailCore<Row, Child, S, D extends RailDetailLike & DetailBody> {
+export interface PanelDetailCore<Row, Child, S, D extends OutlineDetailLike & DetailBody> {
   readonly busy: boolean
   readonly selected: Row | null
   readonly actionFailure: Readonly<Record<string, string>>
@@ -61,7 +61,7 @@ export interface PanelDetailCore<Row, Child, S, D extends RailDetailLike & Detai
   readonly nav: PanelTabNavFace<Row>
 }
 
-export function usePanelDetailCore<Row, Child, S, D extends RailDetailLike & DetailBody>(
+export function usePanelDetailCore<Row, Child, S, D extends OutlineDetailLike & DetailBody>(
   input: PanelDetailCoreInput<Row, Child, S, D>,
 ): PanelDetailCore<Row, Child, S, D> {
   const { gate, selection, reader } = input

@@ -1,5 +1,5 @@
 /**
- * 本插件 UI 层要用的图标。除**八枚自绘字形**（恢复箭头、开盖垃圾桶、检索放大镜、多选两态、排序三态）外逐条抄自
+ * 本插件 UI 层要用的图标。除**九枚自绘字形**（恢复箭头、开盖垃圾桶、检索放大镜、多选两态、排序三态、目录列表）外逐条抄自
  * `@deepseek-ai/dsh-client-ui-primitives` 的明文产物（出处与改写规则见 `ui.css` 头注）。
  *
  * 只留本插件用到的：垃圾桶（常规与开盖）、警示、文件夹（开盖填充 / 闭盒描边）、**实心三角**（分组头悬停时的
@@ -9,7 +9,7 @@
  * 官方每个字形自带自己的格子：多数 16×16，`unarchive-outline` 是 20×20（官方默认 `size` 也跟着格子走），
  * 所以共用外框 `IconFrame` 的 `viewBox` 可覆盖，默认仍是 16×16。
  *
- * **八枚自绘字形**：
+ * **九枚自绘字形**：
  * - `IconRestoreOutlineRegular`（回收站行的「恢复」）：官方 `unarchive-outline` 说的是
  *   "从归档里放出来"，对"把删掉的会话放回去"不表意、轮廓又与归档动作的"箱子"太近，`refresh-outline`
  *   （顺时针圆箭头）读起来是"刷新"。归档档的「解除归档」则正用官方 `unarchive-outline`——宿主工作区行的
@@ -23,6 +23,8 @@
  * - `IconSortDescOutlineRegular` / `IconSortAscOutlineRegular` / `IconSortFolderOutlineRegular`（排序三态）：
  *   官方集里没有排序字形，按同一 16×16 / 1px 描边自绘。三枚共用「三横线递减」，右下分别换下箭头 /
  *   上箭头 / 小文件夹；字形跟当前排序方式（文件夹 / 时间倒序 / 时间正序）。
+ * - `IconListOutlineRegular`（窄面板里打开提问目录的药丸）：官方集里没有列表字形，按同一 16×16 / 1px
+ *   描边自绘「三行圆点 + 横线」。不带走序箭头——与排序三态同形会让读者以为那也是一颗排序钮。
  *
  * 两条与官方实现的差异（都是减法，不是改写）：
  * - 只暴露 `size`：调用处只传 `size`，不摊开官方整个图标 API。
@@ -140,6 +142,32 @@ export function IconCheckOutlineRegular({ size }: IconProps): ReactElement {
         d="M2.25 8.5L5.49732 11.7473C5.90519 12.1552 6.57263 12.1344 6.95426 11.7018L13.75 4"
         stroke="currentColor"
       />
+    </IconFrame>
+  )
+}
+
+/** 每条对话消息的复制（官方 `IconCopyOutlineRegular` / `copy-outline`，16×16 格、1px 描边；
+ *  一张描边纸压一张实心纸）。 */
+export function IconCopyOutlineRegular({ size }: IconProps): ReactElement {
+  return (
+    <IconFrame size={size}>
+      <rect x="1.52075" y="4.07373" width="10.3932" height="10.3932" rx="2" stroke="currentColor" />
+      <path
+        d="M11.9792 1.53296C13.36 1.53296 14.4792 2.65225 14.4792 4.03296V9.42847C14.4792 10.3756 13.9521 11.1987 13.1755 11.6228V10.3298C13.3652 10.0787 13.4792 9.7674 13.4792 9.42847V4.03296C13.4792 3.20453 12.8077 2.53296 11.9792 2.53296H6.58374C6.27966 2.53301 5.99684 2.6235 5.7605 2.77905H4.42358C4.85652 2.03463 5.66056 1.53304 6.58374 1.53296H11.9792Z"
+        fill="currentColor"
+      />
+    </IconFrame>
+  )
+}
+
+/** 提问目录的药丸：**本插件自绘**的列表字形（16×16 / 1px；三行「圆点 + 横线」）。 */
+export function IconListOutlineRegular({ size }: IconProps): ReactElement {
+  return (
+    <IconFrame size={size}>
+      <circle cx="2.6" cy="3.6" r="1" fill="currentColor" />
+      <circle cx="2.6" cy="8" r="1" fill="currentColor" />
+      <circle cx="2.6" cy="12.4" r="1" fill="currentColor" />
+      <path d="M5.6 3.6H14M5.6 8H14M5.6 12.4H14" stroke="currentColor" strokeLinecap="round" />
     </IconFrame>
   )
 }

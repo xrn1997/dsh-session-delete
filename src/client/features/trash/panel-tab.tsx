@@ -9,7 +9,7 @@ import type { Translate } from '../../lib/copy.js'
 import { DetailPane, ListPane } from './detail-pane.js'
 import type { ListDom } from './session-list.js'
 import type { ColumnResizeHandleProps } from './use-column-resize.js'
-import type { DetailRail } from '../detail/index.js'
+import type { DetailOutline } from '../detail/index.js'
 
 /** 页脚条的唯一版式：两档的清空/批量/解除归档/移入都落在这一条上（高度与分隔线同源）。 */
 export const PANEL_FOOTER_STYLE: CSSProperties = {
@@ -78,11 +78,11 @@ export function toolbarVisible({ hasRows, selectMode, searchQuery }: ToolbarVisi
   return hasRows || selectMode || searchQuery !== ''
 }
 
-/** 详情格的槽位：外壳由帧统一画，调用方只交外壳要的四格（档位、滚动容器、轨接线、正文）。 */
+/** 详情格的槽位：外壳由帧统一画，调用方只交外壳要的四格（档位、滚动容器、目录接线、正文）。 */
 export interface PanelTabDetail {
   readonly kind: ListDom['kind']
   readonly scrollRef: RefObject<HTMLDivElement | null>
-  readonly rail: DetailRail
+  readonly outline: DetailOutline
   readonly children: ReactNode
 }
 
@@ -125,7 +125,7 @@ export function PanelTabFrame({
   t,
 }: PanelTabFrameProps) {
   const detailNode = (
-    <DetailPane kind={detail.kind} scrollRef={detail.scrollRef} rail={detail.rail} t={t}>
+    <DetailPane kind={detail.kind} scrollRef={detail.scrollRef} outline={detail.outline} t={t}>
       {detail.children}
     </DetailPane>
   )

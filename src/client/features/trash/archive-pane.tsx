@@ -8,7 +8,7 @@ import type { ArchiveRowWire, SearchPreviewWire } from '../../../shared/wire.js'
 import { displayNameOf, groupRows, groupsCollapsible, type GroupKeys, type ProjectGroup } from '../../ui/trash-view.js'
 import { ListEmpty, ListLoading, ListNotice, SessionList, type ListDom, type SessionRowView } from './session-list.js'
 import type { ArchiveDetailLike } from '../../api/remote.js'
-import { NO_DETAIL_RAIL, type ArchiveDetailSubject } from '../detail/index.js'
+import { NO_DETAIL_OUTLINE, type ArchiveDetailSubject } from '../detail/index.js'
 import type { ArchiveQuery } from './use-archive-query.js'
 import { useArchiveQuery } from './use-archive-query.js'
 import { useArchiveFill } from './use-archive-fill.js'
@@ -467,7 +467,7 @@ export function ArchiveTabView({
       ? {
           kind: ARCHIVE_LIST_DOM.kind,
           scrollRef: search.previewScrollRef,
-          rail: NO_DETAIL_RAIL,
+          outline: NO_DETAIL_OUTLINE,
           children: (
             <SearchPreviewDetail
               status={search.preview.status}
@@ -483,7 +483,7 @@ export function ArchiveTabView({
       : {
           kind: ARCHIVE_LIST_DOM.kind,
           scrollRef: tab.scrollRef,
-          rail: tab.frame.rail,
+          outline: tab.frame.outline,
           children: (
             <ArchiveDetail
               frame={tab.frame}

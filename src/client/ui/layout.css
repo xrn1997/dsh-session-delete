@@ -1,5 +1,5 @@
 /**
- * 清单行 / 行内动作 / 工作步骤开关的**本插件自造规则**（不在抄本对照表里）。
+ * 清单行 / 行内动作 / 工作步骤开关 / 提问目录 / 正文复制的**本插件自造规则**（不在抄本对照表里）。
  *
  * 为什么不并进 `ui.css`：那份是照宿主 `dsh-client-ui-primitives` 明文逐字抄的对照表，
  * 要求与官方逐属性一致（来源表见 `ui.css` 文件头，差异只允许文件头列出的那几处）。
@@ -268,218 +268,255 @@
 }
 
 /*
- * 提问轨（ADR-0057）：贴详情正文栏右缘常驻，一句用户提问一格；不做列表、不做弹层，零开合。
+ * 提问目录（ADR-0112，取代 ADR-0054 的 30px 刻度轨）：详情右缘的文字目录，一句用户提问一项。
  *
- * 水平位置与宽度**不在这里**：右缘是正文列宽的函数（`100% - DETAIL_TEXT_MAX_WIDTH`），由
- * `detail-pane.tsx` 算好以行内 `right` 交给 `PromptRail`；轨宽是 `PromptRail` 的 `RAIL_WIDTH`
- * （行内 `width`）——样式表里写死任何一份，都会与 `detail-pane.tsx` 的 `RAIL_GUTTER` / `DETAIL_INNER` 漂开。
- * 这里只管竖直居中与叠放次序。
+ * 宽度**不在这里**：列宽住 `question-outline.tsx` 的 `OUTLINE_WIDTH`（宽面板由行内宽度给出），
+ * 正文列宽住 `detail-pane.tsx` 的 `DETAIL_TEXT_MAX_WIDTH`；样式表里写死任何一份都会与它们漂开。
+ * 形态（常驻列 / 右缘药丸 / 覆盖抽屉）由组件按详情栏量到的宽度决定，这里只管三种形态的样子。
  *
- * 预览卡用 `--sd-elevation-prominent` + 边框浮在正文上；`pointer-events: none` 不挡点击。
+ * 视觉口径照 cc-switch 的会话目录：一条 = 元信息（「你 · 时间」）+ 右对齐气泡；当前条左缘一道强调竖条；
+ * 未加载的更淡；补页中的那条呼吸。颜色全部走宿主主题别名，不新造色。
  */
-.sd-prompt-rail {
-  position: absolute;
-  z-index: 5;
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-/* 轨内自己滚：条数多时不把整页带着滚，也不留可见滚动条。 */
-.sd-prompt-rail-scroll {
+.sd-outline {
   display: flex;
-  flex-direction: column;
-  max-height: 420px;
-  overflow-y: auto;
-  padding: 6px 0;
-  scrollbar-width: none;
-}
-
-.sd-prompt-rail-scroll::-webkit-scrollbar {
-  display: none;
-}
-
-/* 一格 = 一句提问。刻度是 20px 的短横（2px 高）：未加载更短更淡，当前那条最长最深。 */
-.sd-prompt-mark {
-  position: relative;
   flex: none;
-  width: 100%;
-  height: 10px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
+  flex-direction: column;
+  /* 宽度不在这里：常驻列的 `width` 由组件按 `OUTLINE_WIDTH` 行内给；抽屉的宽度见 `.sd-outline-drawer`。 */
+  min-width: 0;
+  min-height: 0;
+  border-left: 0.5px solid var(--sd-border-l3);
+  background: var(--dsw-alias-bg-base);
 }
 
-.sd-prompt-mark::before {
-  position: absolute;
-  top: 50%;
-  right: 2px;
-  width: 20px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--sd-border-l4);
-  content: "";
-  transform: translateY(-50%) scaleX(0.6);
-  transform-origin: right center;
-  transition: transform 140ms ease, background-color 140ms ease;
-}
-
-.sd-prompt-mark[data-loaded="false"]::before {
-  transform: translateY(-50%) scaleX(0.4);
-  opacity: 0.6;
-}
-
-/* 悬停与「当前这句」两档分开：悬停是次级色 0.9 长，选中才是主色满长（与宿主轮次轨同档）。
-   两档同色时选中那格淹没在悬停里，读者认不出自己刚点了哪一句。 */
-.sd-prompt-mark:hover::before {
-  transform: translateY(-50%) scaleX(0.9);
-  background: var(--sd-label-tertiary);
-}
-
-.sd-prompt-mark[aria-current="true"]::before {
-  transform: translateY(-50%) scaleX(1);
-  background: var(--dsw-alias-label-primary);
-}
-
-.sd-prompt-mark[data-loading="true"]::before {
-  animation: sd-prompt-mark-busy 1s ease-in-out infinite;
-}
-
-/* 键盘焦点比两种静止态都强：环画在格子里，避免被轨的滚动容器裁掉。 */
-.sd-prompt-mark:focus-visible {
-  outline: none;
-}
-
-.sd-prompt-mark:focus-visible::before {
-  transform: translateY(-50%) scaleX(1);
-  background: var(--dsw-alias-brand-primary);
-}
-
-.sd-prompt-mark:focus-visible::after {
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: 24px;
-  border-radius: var(--sd-radius-sm);
-  outline: 1px solid var(--dsw-alias-brand-primary);
-  outline-offset: -2px;
-  content: "";
-}
-
-@keyframes sd-prompt-mark-busy {
-  0%, 100% { opacity: 0.35; }
-  50% { opacity: 1; }
-}
-
-/* 预览卡：跟那一格竖直居中；正文一律 3 行截断（预览本身已在服务端截到 80 字）。 */
-.sd-prompt-peek {
-  position: absolute;
-  z-index: 6;
-  right: calc(100% + 10px);
-  width: 282px;
-  padding: 9px 11px 10px;
-  border: 1px solid var(--sd-border-l3);
-  border-radius: var(--sd-radius-lg);
-  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base));
-  box-shadow: var(--sd-elevation-prominent);
-  pointer-events: none;
-  transform: translateY(-50%);
-}
-
-.sd-prompt-peek-top {
+.sd-outline-head {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 11px;
-  line-height: 16px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 6px 14px;
+  font-size: 12px;
+  line-height: 18px;
   color: var(--sd-label-tertiary);
 }
 
-.sd-prompt-peek-top span:last-child {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+.sd-outline-title {
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary);
 }
 
-.sd-prompt-peek-text {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  margin-top: 3px;
-  font-size: 13px;
-  line-height: 19px;
+.sd-outline-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-outline-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--sd-radius-sm);
+  background: transparent;
+  color: var(--sd-label-tertiary);
+  cursor: pointer;
+}
+
+.sd-outline-close:hover {
+  background: var(--sd-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
 
-/* 收掉 WebKit / Blink 给 `type="search"` 挂的那颗原生清除钮；判据住 `search-box.tsx` 文件头，
-   类名由那边的输入框交出。 */
-.sd-search-input::-webkit-search-cancel-button {
-  display: none;
-  -webkit-appearance: none;
+.sd-outline-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: 2px 8px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
-/*
- * 检索结果行的命中摘录：最多两行。clamp 只能用 CSS 表达（inline style 的 `WebkitBoxOrient` 已被 TS 标弃用），
- * 所以这条规则与 `.sd-prompt-peek-text` 同族、住同一个文件。
- */
-.sd-search-snippet {
+/* 一条 = 一整行可点区域：元信息靠右，气泡靠右；当前条整条淡底 + 左缘竖条。 */
+.sd-outline-item {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  padding: 5px 8px 6px 10px;
+  border: 0;
+  border-radius: var(--sd-radius-md);
+  background: transparent;
+  text-align: right;
+  cursor: pointer;
+}
+
+.sd-outline-item:hover {
+  background: var(--sd-interactive-bg-hover);
+}
+
+.sd-outline[data-disabled="true"] {
+  opacity: 0.6;
+}
+
+.sd-outline-item:disabled {
+  cursor: default;
+}
+
+.sd-outline-item[aria-current="true"] {
+  background: var(--sd-interactive-bg-hover);
+}
+
+/* 当前条的左缘竖条：只画在条目自身上，不参与布局（absolute 不吃 padding）。 */
+.sd-outline-item[aria-current="true"]::before {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 2px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--dsw-alias-brand-primary);
+  content: "";
+}
+
+.sd-outline-meta {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--sd-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 人的提问：右对齐小气泡，两行截断；底色取品牌色的浅混，和正文提问同族。 */
+.sd-outline-bubble {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  word-break: break-word;
-  /* 摘录是可点选的（组行里混着父 / 子会话命中）：先重置按钮字体再钉 12/17，避免后写 `font: inherit` 把字号/行高冲掉。 */
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  border: none;
-  background: none;
-  font: inherit;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: 10px 10px 3px 10px;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-primary);
   font-size: 12px;
   line-height: 17px;
-  color: var(--dsw-alias-label-secondary);
-  text-align: left;
+  overflow-wrap: anywhere;
+  /* 气泡自己靠右，但气泡里的字从左起排：整段右对齐会让每行参差在左边，读起来反而费劲。 */
+  text-align: start;
+}
+
+.sd-outline-item[data-loaded="false"] .sd-outline-bubble {
+  opacity: 0.62;
+}
+
+.sd-outline-item[data-loaded="false"] .sd-outline-meta {
+  opacity: 0.62;
+}
+
+.sd-outline-item[data-loading="true"] .sd-outline-bubble {
+  animation: sd-outline-busy 1s ease-in-out infinite;
+}
+
+.sd-outline-item:focus-visible {
+  outline: none;
+}
+
+.sd-outline-item:focus-visible .sd-outline-bubble {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+/* 太远：贴在列表下方，说清是「跳不过去」而不是分页失败。 */
+.sd-outline-notice {
+  flex: none;
+  margin: 0 10px 8px;
+  padding: 6px 8px;
+  border-radius: var(--sd-radius-sm);
+  background: var(--sd-button-ghost-active-fill);
+  color: var(--sd-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+/* 窄面板收起：药丸浮在右缘（`data-floating`），展开是覆盖抽屉；
+   宽面板收起：药丸落进 44px 窄列（`.sd-outline-stub`），不悬空压正文。 */
+.sd-outline-pill {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 32px;
+  padding: 7px 0;
+  border: 0.5px solid var(--sd-border-l3);
+  border-radius: var(--sd-radius-md);
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base));
+  color: var(--sd-label-tertiary);
   cursor: pointer;
 }
 
-.sd-search-snippet mark,
-mark[data-dsh-session-delete="search-hit"] {
-  /* 命中高亮（标题行 / 摘录 / 命中预览共用）：底色取宿主 warn 档的浅色，字色跟随正文，不另造一套配色。 */
-  background: var(--dsw-alias-state-warn-primary);
-  color: var(--dsw-alias-label-primary);
-  border-radius: 2px;
-  padding: 0 1px;
-}
-
-.sd-prompt-peek-hint {
-  margin-top: 6px;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--sd-label-tertiary);
-}
-
-/* 跳转收手（「太远」）的说明挂在轨下方：它不影响正文，也不假装是分页失败。 */
-.sd-prompt-rail-notice {
+.sd-outline-pill[data-floating="true"] {
   position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  width: 180px;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--sd-label-tertiary);
-  text-align: right;
+  top: 50%;
+  right: 6px;
+  z-index: 4;
+  box-shadow: var(--sd-elevation-prominent);
+  transform: translateY(-50%);
 }
 
-/* 落位只把目标行对齐，不画落地高亮框：宿主 `scrollToTurn` 也只对齐，整行套一圈环在正文里
-   就是一个大白框（ADR-0057）。目标行的让位（sticky 标题排的高度）由 `src/client/detail/detail-style.ts` 的
-   `USER_ROW` 以行内 `scrollMarginTop` 消费 `JUMP_SCROLL_MARGIN_PX`，这里不写第二份像素。 */
+.sd-outline-pill:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
+/* 药丸与关闭钮都住在 Tab 序里：焦点环照 `.sd-icon-btn` 那一档，不靠 UA 默认环。 */
+.sd-outline-close:focus-visible,
+.sd-outline-pill:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.sd-outline-pill-count {
+  font-size: 10px;
+  line-height: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 宽面板收起后留一条窄列：药丸回到静态排布，正文仍是 flex 兄弟，不从药丸底下穿过去。 */
+.sd-outline-stub {
+  flex: none;
+  width: 44px;
+  align-items: center;
+  padding-top: 12px;
+}
+
+.sd-outline-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  width: min(280px, 78%);
+  box-shadow: var(--sd-elevation-prominent);
+}
+
+.sd-outline-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: color-mix(in srgb, var(--dsw-alias-bg-base) 40%, transparent);
+}
+
+@keyframes sd-outline-busy {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .sd-prompt-mark::before {
-    transition: none;
-  }
-
-  .sd-prompt-mark[data-loading="true"]::before {
+  .sd-outline-item[data-loading="true"] .sd-outline-bubble {
     animation: none;
     opacity: 1;
   }
@@ -994,4 +1031,128 @@ div.sd-maint-note,
   .sd-maint-navitem {
     transition: none;
   }
+}
+
+/*
+ * 详情正文每条的复制（`features/detail/block-render.tsx` 的 `CopyAction`）。
+ *
+ * 露出：有 hover 的设备默认不画，悬停这条消息或键盘聚焦时浮出；没有 hover 的设备常亮——触屏没有
+ * 「先悬停」这一步。只动 `opacity`，按钮始终在可访问性树与 Tab 序里（`display:none` 会把它摘出去）。
+ * 反馈期间（`data-state` 非 idle）也强制常亮，免得指针一挪开「已复制 / 复制失败」就消失。
+ *
+ * 命中格 24×24（WCAG 2.2 目标尺寸下限），比信息行那行 18px 的字阶高一点点，由 `META_ROW` 的
+ * `min-height` 吃下，不额外撑开正文。
+ */
+.sd-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sd-copy-btn {
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 0;
+  border: none;
+  border-radius: var(--sd-radius-sm);
+  background: transparent;
+  color: var(--sd-label-tertiary);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 120ms ease-out, background-color 120ms ease-out, color 120ms ease-out;
+}
+
+@media (hover: hover) {
+  [data-sd-msg] .sd-copy-btn {
+    opacity: 0;
+  }
+
+  [data-sd-msg]:hover .sd-copy-btn,
+  [data-sd-msg]:focus-within .sd-copy-btn,
+  .sd-copy-btn:focus-visible,
+  .sd-copy[data-state='copied'] .sd-copy-btn,
+  .sd-copy[data-state='failed'] .sd-copy-btn {
+    opacity: 1;
+  }
+}
+
+/* 没有 hover 的设备（触屏）：复制是这些设备上唯一的取走文本的路，压低它就等于藏起来。 */
+@media (hover: none) {
+  .sd-copy-btn {
+    opacity: 1;
+  }
+}
+
+.sd-copy-btn:hover {
+  background: var(--sd-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-copy-btn:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.sd-copy-status {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--sd-label-tertiary);
+  white-space: nowrap;
+}
+
+.sd-copy[data-state='failed'] .sd-copy-btn,
+.sd-copy[data-state='failed'] .sd-copy-status {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-copy-btn {
+    transition: none;
+  }
+}
+
+/*
+ * 检索框的原生清除钮、命中摘录与命中高亮。
+ *
+ * 摘录最多两行：clamp 只能用 CSS 表达（inline style 的 `WebkitBoxOrient` 已被 TS 标弃用），
+ * 所以这两条与 `.sd-outline-bubble` 同族、住同一个文件。摘录本身是一颗按钮（组行里混着父 / 子会话
+ * 命中，点摘录才走得到），所以先重置按钮外观再钉 12/17 的字阶。
+ */
+.sd-search-input::-webkit-search-cancel-button {
+  display: none;
+  -webkit-appearance: none;
+}
+
+.sd-search-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  word-break: break-word;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* 命中高亮（标题行 / 摘录 / 命中预览共用）：底色取宿主 warn 档的浅色，字色跟随正文，不另造配色。 */
+.sd-search-snippet mark,
+mark[data-dsh-session-delete="search-hit"] {
+  background: var(--dsw-alias-state-warn-primary);
+  color: var(--dsw-alias-label-primary);
+  border-radius: 2px;
+  padding: 0 1px;
 }

@@ -1,35 +1,31 @@
 /**
- * 两档共用的**栏外壳**：详情栏（滚动容器 + 贴右缘的提问轨）与清单栏（滚动容器）。几何只有一个来源：
- * 右缘是正文列宽的函数（`DETAIL_TEXT_MAX_WIDTH`）、轨宽住 `RAIL_WIDTH`；样式表再抄一份列宽或轨宽
+ * 两档共用的**栏外壳**：详情栏（滚动容器 + 右缘提问目录）与清单栏（滚动容器）。几何只有一个来源：
+ * 正文列宽住 `DETAIL_TEXT_MAX_WIDTH`、目录列宽住 `OUTLINE_WIDTH`；样式表再抄一份列宽
  * 就是第二份事实，迟早漂开（样式表不许抄第二份，改它要连带过 `ui.css` 文件头的逐属性核对）。
+ * 目录的形态（常驻列 / 药丸 + 抽屉）按**详情栏自己量到的宽度**定：窄面板不压正文。
  */
-import type { CSSProperties, ReactNode, RefObject } from 'react'
+import { useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import type { Translate } from '../../lib/copy.js'
-import { PromptRail, RAIL_WIDTH, type DetailRail } from '../detail/index.js'
+import { outlineIsNarrow, QuestionOutline, type DetailOutline } from '../detail/index.js'
 import type { ListDom } from './session-list.js'
+import { usePanelWidth } from './use-panel-width.js'
 
 /** 详情正文的收口宽度：中央列再宽也不把文字拉成长线。 */
 export const DETAIL_TEXT_MAX_WIDTH = 860
 
-/** 提问轨占的右槽：轨宽（`RAIL_WIDTH`）+ 14，**无条件**留出来——轨暂时不画时收放会让正文横向抖一下
- *  （ADR-0050 的版面稳定判据）。 */
-const RAIL_GUTTER = RAIL_WIDTH + 14
-
-/**
- * 提问轨的右缘：**与正文列右缘同一条线**。正文列左对齐、最宽 `DETAIL_TEXT_MAX_WIDTH`，所以面板比它宽时
- * `100% - 列宽` 正好落在列右缘；面板更窄时退到离边 14px（给滚动条让位）。
- */
-const RAIL_RIGHT = `max(14px, calc(100% - ${DETAIL_TEXT_MAX_WIDTH}px))`
+/** 窄面板里药丸占的右槽：药丸 32 + 右距 6 ×2。只在这一形态下留，正文不从药丸底下穿过去；
+ *  宽面板的目录是独立列、不吃这条内距（与旧轨道「无条件留右槽」的版面稳定判据同源，ADR-0050）。 */
+const OUTLINE_GUTTER = 44
 
 const DETAIL_INNER: CSSProperties = {
   minWidth: 0,
   maxWidth: DETAIL_TEXT_MAX_WIDTH,
   width: '100%',
-  paddingRight: RAIL_GUTTER,
   boxSizing: 'border-box',
 }
 
-/** 详情栏的外壳：滚动容器 + 贴右缘的提问轨（ADR-0057）。轨是绝对定位的兄弟节点，不占正文布局。 */
+/** 详情栏的外壳：滚动容器 + 右缘提问目录。宽面板里目录是 flex 兄弟（占位、不盖正文）；
+ *  窄面板里由目录自己换成绝对定位的药丸 / 抽屉。 */
 const DETAIL_PANE: CSSProperties = {
   position: 'relative',
   display: 'flex',
@@ -63,35 +59,46 @@ const DETAIL_COLUMN: CSSProperties = {
 export interface DetailPaneProps {
   /** 这一档的 DOM 身份：详情容器标成 `<kind>-detail`。 */
   kind: ListDom['kind']
-  /** 详情栏的滚动容器：分页 prepend 后按高度差补偿滚动位置，提问轨也按它算当前那句。 */
+  /** 详情栏的滚动容器：分页 prepend 后按高度差补偿滚动位置，提问目录也按它算当前那句。 */
   scrollRef: RefObject<HTMLDivElement | null>
-  /** 这一档的提问轨接线（`useDetailRail`）：没有轨那一拍只画正文。 */
-  rail: DetailRail
+  /** 这一档的提问目录接线（`useDetailOutline`）：没有提问那一拍只画正文。 */
+  outline: DetailOutline
   children: ReactNode
   t: Translate
 }
 
-export function DetailPane({ kind, scrollRef, rail, children, t }: DetailPaneProps) {
+export function DetailPane({ kind, scrollRef, outline, children, t }: DetailPaneProps) {
+  /** 量详情栏自己（不是 window）：侧栏折叠、拖分栏都改它，而 window 不动。 */
+  const paneRef = useRef<HTMLDivElement | null>(null)
+  const paneWidth = usePanelWidth(paneRef)
   return (
-    <div style={DETAIL_PANE}>
+    <div ref={paneRef} style={DETAIL_PANE}>
       <div
         ref={scrollRef}
         className="sd-stable-scroll"
         data-dsh-session-delete={`${kind}-detail`}
         style={DETAIL_COLUMN}
       >
-        <div style={DETAIL_INNER}>{children}</div>
+        <div
+          style={
+            outline.hasOutline && outlineIsNarrow(paneWidth)
+              ? { ...DETAIL_INNER, paddingRight: OUTLINE_GUTTER }
+              : DETAIL_INNER
+          }
+        >
+          {children}
+        </div>
       </div>
-      {rail.hasRail ? (
-        <PromptRail
-          prompts={rail.prompts}
-          loadedIds={rail.loadedIds}
-          activeId={rail.handle.activeId}
-          busyId={rail.handle.busyId}
-          notice={rail.handle.notice}
-          onJump={rail.handle.jump}
-          right={RAIL_RIGHT}
-          disabled={rail.disabled}
+      {outline.hasOutline ? (
+        <QuestionOutline
+          prompts={outline.prompts}
+          loadedIds={outline.loadedIds}
+          activeId={outline.handle.activeId}
+          busyId={outline.handle.busyId}
+          notice={outline.handle.notice}
+          onJump={outline.handle.jump}
+          paneWidth={paneWidth}
+          disabled={outline.disabled}
           t={t}
         />
       ) : null}
