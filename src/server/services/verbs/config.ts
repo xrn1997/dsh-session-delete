@@ -33,7 +33,8 @@ async function saveConfig(deps: ConfigRouteDeps, patch: Record<string, unknown>)
   let next: SessionDeleteConfig
   try {
     // 写支可以只带一个字段：先叠在当前归一值上再校验，漏掉的字段保持现状，不回落默认值。
-    next = normalizeConfig({ ...deps.config, ...patch })
+    // 写口是强契约：未知键在这里也拒收（ADR-0111），与派发边界的 `.strict()` 同口径。
+    next = normalizeConfig({ ...deps.config, ...patch }, { unknownKeys: 'reject' })
   } catch (error) {
     // 请求体不对用 4xx：不把一次坏输入伪装成 200 的操作失败。
     throw routeError('bad-request', 400, error instanceof Error ? error.message : String(error))
@@ -47,6 +48,7 @@ async function saveConfig(deps: ConfigRouteDeps, patch: Record<string, unknown>)
     )
   }
   try {
+    // 回写只覆盖三只旋钮：`current` 里本版本不认识的键原样带回，保存不会替用户删掉激活期告警的那一份（ADR-0111）。
     await editor.edit(deps.entry, (current) => ({ ...current, ...next }))
   } catch (error) {
     throw verbErrorText(

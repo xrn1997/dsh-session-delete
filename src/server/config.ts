@@ -1,4 +1,4 @@
-/** 可调项（Config，ADR-0110）：三只旋钮 + native Schemastery。
+/** 可调项（Config，ADR-0110 / 0111）：三只旋钮 + native Schemastery。
  *  宿主只把 native Schemastery 认成可投影的 Config（`Config.listConfigs` / 配置页字段），
  *  手写 Standard Schema 能过激活校验但会被报 `unsupported`，巡检与 dump 工具读不到字段。
  *  字段范围与默认值仍从 `CONFIG_LIMITS` / `DEFAULT_CONFIG` 派生，不开第二个家；字段表单仍由
@@ -43,18 +43,31 @@ function configKeyOf(
   return isConfigKey(key) ? key : undefined
 }
 
+/** 未知键的处理方式：`'reject'` 是默认（写入口与直接调用），`'strip'` 只给激活入口用（ADR-0111）。
+ *  宿主 schema 的 `~standard` 桥对未知键原样穿过，所以剥离只能发生在送进 schema 之前。 */
+export interface NormalizeConfigOptions {
+  readonly unknownKeys?: 'reject' | 'strip'
+  /** `'strip'` 真的丢掉未知键时回调一次；值校验通过后才触发，坏值不叠「忽略了某键」的噪声。 */
+  readonly onUnknownKeys?: (keys: readonly string[]) => void
+}
+
 /** 把 patch 里的 `config` 归一成完整配置：缺省取默认值（native schema 把字段的显式 `null` 也
- *  视同缺省），未知键 / 非整数 / 越界都抛。抛错让插件激活失败（响亮），而不是悄悄用半套配置跑。
- *  `~standard` 桥对未知键不报错、原样带过，所以未知键的拒绝留在这一层；范围与默认值不再手写第二份。 */
-export function normalizeConfig(value: unknown): SessionDeleteConfig {
+ *  视同缺省），非整数 / 越界都抛。未知键默认也抛；激活入口显式选 `'strip'`，先滤掉未知键再交给
+ *  schema，归一值不夹带任何未声明键。范围与默认值不再手写第二份。 */
+export function normalizeConfig(value: unknown, options: NormalizeConfigOptions = {}): SessionDeleteConfig {
   if (value === undefined || value === null) return DEFAULT_CONFIG
   if (typeof value !== 'object' || Array.isArray(value)) throw new Error('配置需为对象')
   const input = value as Record<string, unknown>
-  const known = new Set<string>(Object.keys(CONFIG_LIMITS))
+  const knownInput: Record<string, unknown> = {}
+  const unknownKeys: string[] = []
   for (const key of Object.keys(input)) {
-    if (!known.has(key)) throw new Error(`未知配置项：${key}`)
+    if (isConfigKey(key)) knownInput[key] = input[key]
+    else unknownKeys.push(key)
   }
-  const result = Config['~standard'].validate(input)
+  if (unknownKeys.length > 0 && (options.unknownKeys ?? 'reject') === 'reject') {
+    throw new Error(`未知配置项：${unknownKeys[0]}`)
+  }
+  const result = Config['~standard'].validate(knownInput)
   if (result instanceof Promise) throw new Error('配置校验必须同步完成')
   if (!('value' in result)) {
     const first = result.issues[0]
@@ -62,5 +75,7 @@ export function normalizeConfig(value: unknown): SessionDeleteConfig {
     // 字段错误回到 HTTP body 闸同一句中文；认不出的 issue 才落库自己的原文。
     throw new Error(key === undefined ? (first?.message ?? '配置无效') : configIntegerError(key))
   }
+  // 值校验通过后才告警：坏值本身就是响亮失败，不再叠一条「忽略了某键」的噪声。
+  if (unknownKeys.length > 0) options.onUnknownKeys?.(unknownKeys)
   return result.value as SessionDeleteConfig
 }

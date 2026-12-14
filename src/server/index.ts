@@ -15,7 +15,7 @@ import { createSearchWorkerPool } from './services/search/pool.js'
 
 export const name = '@xrn1997/dsh-session-delete'
 
-/** 可调项的 Config（native Schemastery）；为什么改回宿主 schema 库见 ADR-0110。 */
+/** 可调项的 Config（native Schemastery）；为什么改回宿主 schema 库见 ADR-0110，未知键策略见 ADR-0111。 */
 export { Config }
 
 /**
@@ -35,8 +35,16 @@ export const inject = ['workspaceRegistry', 'storageDomain', 'connection']
 /** 装配顺序：配置归一 → 清单 → 端口 → 在场能力 → 动词依赖 → 分发器 → exact Fetch 路由。
  *  路由用 `ctx.effect` 挂、disposer 归 fiber；重复 `(path, method)` 由宿主的 register 直接抛。 */
 export function apply(ctx: Context, rawConfig?: unknown): void {
-  // 归一放在装配第一步：坏配置在碰宿主之前就响亮失败，不拿半套配置启动。
-  const config = normalizeConfig(rawConfig)
+  // 归一放在装配第一步：坏值在碰宿主之前就响亮失败，不拿半套配置启动。
+  // 未知键只剥离并告警（ADR-0111）：它多半是手改拼错或版本回滚的残留，不该让整行插件与设置页一起下线。
+  const config = normalizeConfig(rawConfig, {
+    unknownKeys: 'strip',
+    onUnknownKeys: (keys) => {
+      console.warn(
+        `[dsh-session-delete] 忽略未知配置项（请检查 profile 或 $DSH_HOME 的 cordis.patch.yml）：${keys.join(', ')}`,
+      )
+    },
+  })
   const fs = createFsPort()
   const home = resolveHome()
   const rawManifest = createHostStorageManifest(ctx)

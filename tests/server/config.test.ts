@@ -1,8 +1,40 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apply } from '../../src/server/index.js'
 import { Config, DEFAULT_CONFIG, normalizeConfig } from '../../src/server/config.js'
+import { OFFICIAL_SESSION_DELETE_API_PREFIX } from '../../src/shared/routes.js'
 
-describe('Config · 可调项（ADR-0110）', () => {
+/** `apply` 的最小假 ctx（窄镜像）：`effect` 当场执行回调，与真 Cordis 同形，路由注册才看得见；
+ *  注册来的路由整条留住，激活用例才能真正打一次读支；其余服务缺席即可——激活路径不读它们。 */
+function makeApplyCtx() {
+  const registered: Array<{
+    readonly path: string
+    readonly fetch: (request: Request) => Promise<Response>
+  }> = []
+  const ctx = {
+    effect: (run: () => unknown) => {
+      run()
+      return () => {}
+    },
+    get: (name: string) =>
+      name === 'connection'
+        ? {
+            fetch: {
+              register: (route: (typeof registered)[number]) => {
+                registered.push(route)
+                return async () => {}
+              },
+            },
+          }
+        : undefined,
+  }
+  return { ctx, registered }
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('Config · 可调项（ADR-0110 / 0111）', () => {
   it('Config 是 native Schemastery：宿主才能投影字段（Config.listConfigs / dump-config-schema）', () => {
     expect(Reflect.get(Config, Symbol.for('schemastery'))).toBe(true)
     expect(typeof Config.type).toBe('string')
@@ -24,8 +56,7 @@ describe('Config · 可调项（ADR-0110）', () => {
     expect(normalizeConfig({ orphanPreviewLimit: 10 })).toEqual({ ...DEFAULT_CONFIG, orphanPreviewLimit: 10 })
   })
 
-  it('非法值响亮抛错：未知键 / 非对象 / 非整数 / 越界', () => {
-    expect(() => normalizeConfig({ nope: 1 })).toThrow('未知配置项')
+  it('非法值响亮抛错：非对象 / 非整数 / 越界', () => {
     expect(() => normalizeConfig([])).toThrow('对象')
     expect(() => normalizeConfig({ orphanPreviewLimit: 0 })).toThrow('配置项 orphanPreviewLimit 需为 1..10000 的整数')
     expect(() => normalizeConfig({ orphanPreviewLimit: 10_000 + 1 })).toThrow('orphanPreviewLimit')
@@ -33,6 +64,10 @@ describe('Config · 可调项（ADR-0110）', () => {
     expect(() => normalizeConfig({ maxAttachmentBytes: 'x' })).toThrow('maxAttachmentBytes')
     expect(() => normalizeConfig({ maxAttachmentBytes: 200 * 1024 * 1024 + 1 })).toThrow('maxAttachmentBytes')
     expect(() => normalizeConfig({ maxJsonRefBytes: 100 * 1024 * 1024 + 1 })).toThrow('maxJsonRefBytes')
+  })
+
+  it('未知键默认拒收：写入口与直接调用都不放行', () => {
+    expect(() => normalizeConfig({ nope: 1 })).toThrow('未知配置项：nope')
   })
 
   it('`~standard` 桥交回归一值或 issues（宿主激活校验走这条）', () => {
@@ -44,17 +79,63 @@ describe('Config · 可调项（ADR-0110）', () => {
     if ('issues' in bad) expect(bad.issues?.[0]?.message).toContain('orphanPreviewLimit')
   })
 
-  it('`~standard` 桥不剥离未知键：未知键的拒绝只靠归一', () => {
+  it('`~standard` 桥不剥离未知键：剥离只能发生在归一这一层', () => {
     const result = Config['~standard'].validate({ unknownKnob: 1 })
     expect('value' in result).toBe(true)
     if ('value' in result) expect(result.value).toHaveProperty('unknownKnob', 1)
-    expect(() => normalizeConfig({ unknownKnob: 1 })).toThrow('未知配置项')
   })
 
-  it('坏配置让插件激活失败：apply 第一步就校验，不拿半套配置启动', () => {
-    expect(() => apply({} as never, { nope: 1 })).toThrow('未知配置项')
+  it('strip 模式剥离未知键并在值校验通过后回调一次', () => {
+    const seen: Array<readonly string[]> = []
+    const out = normalizeConfig(
+      { orphanPreviewLimit: 10, nope: 1, legacyKey: 2 },
+      { unknownKeys: 'strip', onUnknownKeys: (keys) => seen.push(keys) },
+    )
+    expect(out).toEqual({ ...DEFAULT_CONFIG, orphanPreviewLimit: 10 })
+    expect(out).not.toHaveProperty('nope')
+    expect(out).not.toHaveProperty('legacyKey')
+    expect(seen).toEqual([['nope', 'legacyKey']])
+    // 全是未知键时归一成整份默认值，不抛。
+    expect(normalizeConfig({ nope: 1 }, { unknownKeys: 'strip' })).toEqual(DEFAULT_CONFIG)
+    // 没有未知键时一次都不告警：别把空数组也当「剥离了点什么」。
+    const quiet = vi.fn()
+    expect(normalizeConfig({ orphanPreviewLimit: 10 }, { unknownKeys: 'strip', onUnknownKeys: quiet })).toEqual({
+      ...DEFAULT_CONFIG,
+      orphanPreviewLimit: 10,
+    })
+    expect(quiet).not.toHaveBeenCalled()
+  })
+
+  it('strip 模式仍对已知键的坏值响亮抛错，且不发未知键告警', () => {
+    const seen: string[][] = []
+    expect(() =>
+      normalizeConfig(
+        { orphanPreviewLimit: 0, nope: 1 },
+        { unknownKeys: 'strip', onUnknownKeys: (keys) => seen.push([...keys]) },
+      ),
+    ).toThrow('配置项 orphanPreviewLimit 需为 1..10000 的整数')
+    expect(seen).toEqual([])
+  })
+
+  it('坏值让插件激活失败：apply 第一步就校验，不拿半套配置启动', () => {
     expect(() => apply({} as never, { maxAttachmentBytes: 0 })).toThrow(
       '配置项 maxAttachmentBytes 需为 1..209715200 的整数',
     )
+  })
+
+  it('激活期剥离未知键并告警：插件照常装配、归一值只含已知键（ADR-0111）', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { ctx, registered } = makeApplyCtx()
+    expect(() => apply(ctx as never, { orphanPreviewLimit: 10, nope: 1 })).not.toThrow()
+    expect(registered.map((route) => route.path)).toContain(`${OFFICIAL_SESSION_DELETE_API_PREFIX}/config`)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('nope'))
+    // 读支把 `deps.config` 原样交回：值里只剩归一后的三键，未知键没被带进装配（ADR-0111）。
+    const configRoute = registered.find((route) => route.path === `${OFFICIAL_SESSION_DELETE_API_PREFIX}/config`)
+    expect(configRoute).toBeDefined()
+    if (configRoute === undefined) throw new Error('config 路由未注册')
+    const response = await configRoute.fetch(new Request(`http://host${configRoute.path}`, { method: 'POST' }))
+    const envelope: unknown = await response.json()
+    expect(envelope).toEqual({ ok: true, value: { ...DEFAULT_CONFIG, orphanPreviewLimit: 10 } })
   })
 })

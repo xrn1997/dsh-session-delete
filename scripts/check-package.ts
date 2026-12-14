@@ -110,7 +110,8 @@ describe('插件入口形状', () => {
 
   // 宿主从模块面拿 Config 在激活前校验可调项（ADR-0110）；只有 native Schemastery 才会被
   // `Config.listConfigs` / `--dump-config-schema` 投影，手写 Standard Schema 会被报 `unsupported`。
-  // 未知键不是 schema 的事（`~standard` 桥原样保留它们），拒绝住 `apply` 的归一，行为用例在 config 测试里。
+  // 未知键不是 schema 的事（`~standard` 桥原样保留它们）：激活入口剥离并告警、`/config` 写口拒收，
+  // 都住 `normalizeConfig` 这一层（ADR-0111），行为用例在 config 测试里。
   it('导出 native Schemastery Config（宿主可投影）', () => {
     expect(isNativeConfig(plugin.Config)).toBe(true)
     const schema = plugin.Config['~standard']
