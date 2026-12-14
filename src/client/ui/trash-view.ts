@@ -37,8 +37,8 @@ export const ROW_SELECTED: CSSProperties = {
   background: 'var(--sd-button-ghost-active-fill)',
 }
 
-/** **整页唯一那块实心红**：`variant="primary"` + 在元素上覆盖 primary 那对填充 token（宿主插件管理页的
- *  danger 按钮同写法，asar @21658274，所以 hover 仍走 `.primary:hover`）。
+/** **整页唯一那块实心红**：`variant="primary"` + 在元素上覆盖 primary 那对填充 token（宿主
+ *  `@deepseek-ai/dsh-client-ui-plugin-manager` 的 `.dangerButton` 同写法，所以 hover 仍走 `.primary:hover`）。
  *  覆盖的是**本插件别名层**（`--sd-*`）：别名在 `body` 上已把 `var(--dsw-…)` 算完，元素上再覆盖
  *  底层私有 token 传不进继承值。 */
 export const BULK_DANGER = {

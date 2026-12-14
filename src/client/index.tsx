@@ -1,8 +1,8 @@
 /**
  * 浏览器半入口：**一张贡献表 + 一个注册循环**注册全部槽位贡献，注册前先探取数通道。
- * 会话菜单由 ctx.contextMenus 提供数据动作。其余槽位出处（宿主产物 asar 偏移）：
- * 浮层 `shell.overlay` @21206189（槽位说明原文 "a toast stack or a status pill all belong here"）；面板行 `sidebar.panellist` @44796980（`ctx.slots.subscribe` 叫醒 @44795361，
- * 行渲染 @44783481）与 `main` @21185725（同字 key、成对注册，selectPanel 只校验已注册 @21199710）；
+ * 会话菜单由 ctx.contextMenus 提供数据动作。槽位口径以宿主 slot-catalog（`@deepseek-ai/dsh-cordis-client-runner`
+ * 的 `CLIENT_SLOT_API`）为准：浮层 `shell.overlay` 原文 "a badge, a toast stack or a status pill all belong here"；
+ * 面板行 `sidebar.panellist` 由宿主侧栏出按钮、清单 id 寻址同名 `main` 面板（同字 key、成对注册）；
  * 维护与可调项均住回收站主面板的平级档位，不再占用插件详情页 `plugins.bundle.config` 槽位。
  * 硬约束：inject 只写宿主必给的 `slots`，可选服务走 `ctx.get`（写错代价是进程死）；探测不过则不注册。
  * 宿主 ctx 用本地窄镜像：只声明用到的成员 + 一次强转，不装宿主类型包、不做 declare module 增强。

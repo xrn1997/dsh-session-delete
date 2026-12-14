@@ -8,7 +8,8 @@ export interface SessionRowState {
   byId?: Record<string, { running?: boolean; title?: string } | undefined>
 }
 
-/** `ui-session` 通过 `ctx.slots.provideRoot({ hooks: { sessions: ctx.sessions.list } })` 提供的根 hook（asar @22967283 原文）。 */
+/** `ui-session` 通过 `ctx.slots.provideRoot({ hooks: { sessions: ctx.sessions.list } })` 提供的根 hook
+ *  （`@deepseek-ai/dsh-client-ui-session` 原文）。 */
 export type UseSessions = <T>(select: (state: SessionRowState | undefined) => T) => T
 
 export interface SessionsStateLike {

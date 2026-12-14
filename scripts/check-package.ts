@@ -59,7 +59,7 @@ const manifest = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json'
 
 /** **窗口内**真跑过的宿主代次（桌面真机，或隔离 home 的 Web 真机；窗口外的实测记录留在 CHANGELOG 与 ADR）。
  *  新增一代先在这里落账，再同步 dshReleases。 */
-const TESTED_HOST_GENERATIONS = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.2.3-alpha.4', '0.3.0-rc.1']
+const TESTED_HOST_GENERATIONS = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.2.3-alpha.4', '0.3.0-rc.1', '0.3.0-rc.2']
 
 /** 支持地板取窗口内最早的实测宿主（ADR-0108）。 */
 const SUPPORTED_FLOOR = '0.2.2-rc.2'
