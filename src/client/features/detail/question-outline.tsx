@@ -1,5 +1,5 @@
 /**
- * 详情右缘的**提问目录**（取代 ADR-0054 的 30px 刻度轨）：一句用户提问一项，右对齐气泡 + 时间与「你」，
+ * 详情右缘的**提问目录**（取代 ADR-0054 的 30px 刻度轨）：一句用户提问一项，提问预览在上，时间在下，
  * 点哪跳哪。宽面板是常驻右列（`OUTLINE_WIDTH`，收起后留 44px 窄列放回药丸），窄面板收成右缘药丸、
  * 点开是覆盖抽屉——三种外壳共用同一份列表，开合只换外壳。
  *
@@ -258,10 +258,10 @@ export function QuestionOutline({
               }
             }}
           >
-            <span className="sd-outline-meta">{t('detail.outline.meta', { time: absoluteText(prompt.at) })}</span>
-            <span className="sd-outline-bubble">
+            <span className="sd-outline-preview">
               {prompt.preview === '' ? t('detail.outline.noPreview') : prompt.preview}
             </span>
+            <span className="sd-outline-meta">{t('detail.outline.meta', { time: absoluteText(prompt.at) })}</span>
           </button>
         )
       })}

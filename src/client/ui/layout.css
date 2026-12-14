@@ -300,8 +300,7 @@
  * 正文列宽住 `detail-pane.tsx` 的 `DETAIL_TEXT_MAX_WIDTH`；样式表里写死任何一份都会与它们漂开。
  * 形态（常驻列 / 右缘药丸 / 覆盖抽屉）由组件按详情栏量到的宽度决定，这里只管三种形态的样子。
  *
- * 视觉口径照 cc-switch 的会话目录：一条 = 元信息（「你 · 时间」）+ 右对齐气泡；当前条左缘一道强调竖条；
- * 未加载的更淡；补页中的那条呼吸。颜色全部走宿主主题别名，不新造色。
+ * 目录项按预览自然增高（ADR-0114），长会话只滚动列表。
  */
 .sd-outline {
   display: flex;
@@ -310,7 +309,6 @@
   /* 宽度不在这里：常驻列的 `width` 由组件按 `OUTLINE_WIDTH` 行内给；抽屉的宽度见 `.sd-outline-drawer`。 */
   min-width: 0;
   min-height: 0;
-  border-left: 0.5px solid var(--sd-border-l3);
   background: var(--dsw-alias-bg-base);
 }
 
@@ -319,7 +317,7 @@
   flex: none;
   align-items: center;
   gap: 6px;
-  padding: 8px 8px 6px 14px;
+  padding: 4px 10px 10px 20px;
   font-size: 12px;
   line-height: 18px;
   color: var(--sd-label-tertiary);
@@ -331,6 +329,10 @@
 }
 
 .sd-outline-count {
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--sd-interactive-bg-hover);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -364,26 +366,35 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent) transparent;
 }
 
-/* 一条 = 一整行可点区域：元信息靠右，气泡靠右；当前条整条淡底 + 左缘竖条。 */
+.sd-outline-list:is(:hover, :focus-within) {
+  scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-primary) 35%, transparent) transparent;
+}
+
+/* 列表空间不足时保留每条的固有高度，长路径和时间都可换行。 */
 .sd-outline-item {
   position: relative;
   display: flex;
   flex: none;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
-  padding: 5px 8px 6px 10px;
+  height: auto;
+  padding: 9px 12px;
   border: 0;
-  border-radius: var(--sd-radius-md);
+  border-radius: var(--sd-radius-lg);
   background: transparent;
-  text-align: right;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-.sd-outline-item:hover {
+.sd-outline-item:enabled:hover {
   background: var(--sd-interactive-bg-hover);
 }
 
@@ -396,63 +407,49 @@
 }
 
 .sd-outline-item[aria-current="true"] {
-  background: var(--sd-interactive-bg-hover);
+  background: color-mix(in srgb, var(--sd-link) 9%, transparent);
 }
 
-/* 当前条的左缘竖条：只画在条目自身上，不参与布局（absolute 不吃 padding）。 */
 .sd-outline-item[aria-current="true"]::before {
   position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: 2px;
+  top: 11px;
+  left: 0;
   width: 2px;
+  height: 16px;
   border-radius: 2px;
-  background: var(--dsw-alias-brand-primary);
+  background: var(--sd-link);
   content: "";
+}
+
+.sd-outline-preview {
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.sd-outline-item[aria-current="true"] .sd-outline-preview {
+  font-weight: 600;
 }
 
 .sd-outline-meta {
   font-size: 11px;
-  line-height: 15px;
+  line-height: 1.5;
   color: var(--sd-label-tertiary);
   font-variant-numeric: tabular-nums;
 }
 
-/* 人的提问：右对齐小气泡，两行截断；底色取品牌色的浅混，和正文提问同族。 */
-.sd-outline-bubble {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  max-width: 100%;
-  padding: 4px 8px;
-  border-radius: 10px 10px 3px 10px;
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, var(--dsw-alias-bg-layer-2));
-  color: var(--dsw-alias-label-primary);
-  font-size: 12px;
-  line-height: 17px;
-  overflow-wrap: anywhere;
-  /* 气泡自己靠右，但气泡里的字从左起排：整段右对齐会让每行参差在左边，读起来反而费劲。 */
-  text-align: start;
-}
-
-.sd-outline-item[data-loaded="false"] .sd-outline-bubble {
-  opacity: 0.62;
+.sd-outline-item[data-loaded="false"] {
+  color: var(--dsw-alias-label-secondary);
 }
 
 .sd-outline-item[data-loaded="false"] .sd-outline-meta {
   opacity: 0.62;
 }
 
-.sd-outline-item[data-loading="true"] .sd-outline-bubble {
+.sd-outline-item[data-loading="true"] .sd-outline-preview {
   animation: sd-outline-busy 1s ease-in-out infinite;
 }
 
 .sd-outline-item:focus-visible {
-  outline: none;
-}
-
-.sd-outline-item:focus-visible .sd-outline-bubble {
   outline: 1px solid var(--dsw-alias-brand-primary);
   outline-offset: 1px;
 }
@@ -542,7 +539,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sd-outline-item[data-loading="true"] .sd-outline-bubble {
+  .sd-outline-item[data-loading="true"] .sd-outline-preview {
     animation: none;
     opacity: 1;
   }
@@ -1147,7 +1144,7 @@ div.sd-maint-note,
  * 检索框的原生清除钮、命中摘录与命中高亮。
  *
  * 摘录最多两行：clamp 只能用 CSS 表达（inline style 的 `WebkitBoxOrient` 已被 TS 标弃用），
- * 所以这两条与 `.sd-outline-bubble` 同族、住同一个文件。摘录本身是一颗按钮（组行里混着父 / 子会话
+ * 所以放在样式表里。摘录本身是一颗按钮（组行里混着父 / 子会话
  * 命中，点摘录才走得到），所以先重置按钮外观再钉 12/17 的字阶。
  */
 .sd-search-input::-webkit-search-cancel-button {

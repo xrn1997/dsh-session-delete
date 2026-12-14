@@ -36,8 +36,8 @@ const DETAIL_PANE: CSSProperties = {
 
 /**
  * 两栏共用的滚动配方。**滚动条不用注入任何 CSS 就已经是宿主的**：宿主在 `body` 上给出一组量
- * （`--dsh-scrollbar-width` 等）并用全局 `::-webkit-scrollbar*` 规则消费 ⇒ 一个 `overflow:auto`
- * 拿到的就是 5px 圆角 token 条。这里把 thumb 提到 `-l2` 那档，与宿主自己的长滚动面同档。
+ * （`--dsh-scrollbar-width` 等）并用全局 `::-webkit-scrollbar*` 规则消费 ⇒ 这两栏的滚动容器
+ * 不写 `scrollbar-color` / `scrollbar-width`，拿到的就是 5px 圆角 token 条。这里把 thumb 提到 `-l2` 那档，与宿主自己的长滚动面同档。
  */
 const SCROLL_COLUMN = {
   overflow: 'auto',
