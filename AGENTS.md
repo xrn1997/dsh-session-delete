@@ -42,9 +42,9 @@
 - **改通道先改契约** `[人工]`：增改 HTTP 段先改共享契约（段名、信封、值形状，I5），再改两端；只走宿主 `connection` 的 exact Fetch 路由，不建自建前缀或 fallback（ADR-0033）。契约测试由门守 `[门]`。
 - **浏览器半激活** `[人工]`：条目顶层 `inject` 只写宿主必给的 `slots`；可选服务走 `ctx.get(...)`，迟到服务走 `ctx.inject([...])`；激活失败会拖死宿主。改动先在有可见浏览器的隔离 home 验激活。
 - **注册落点** `[人工]`：条目注册只在一处；唯一例外是会话菜单数据动作注册与 `contextMenu.icon`（ADR-0109，落点见 `ARCHITECTURE.md`「浏览器半」一节）。
-- **宿主类型边界**：浏览器半零宿主包 import（含 type-only）、Node 半只用 `import type` `[门]`；宿主类型面用本地窄镜像，不装宿主类型包、不做 `declare module` `[人工]`。
+- **宿主类型边界**：浏览器半零宿主包 import（含 type-only）、Node 半只用 `import type`（唯一值 import 例外：native Config 的 `@deepseek-ai/schemastery`，ADR-0110） `[门]`；宿主类型面用本地窄镜像，不装宿主类型包、不做 `declare module` `[人工]`。
 - **客户端目录登记** `[门]`：新开浏览器端子目录先在登记单源里登记形态与层序，再同步 `ARCHITECTURE.md`「浏览器半」一节。
-- **前缀与清单** `[门]`：对外注册名带插件专属前缀（I6）；宿主声明只写顶层字段，宿主 peer 零条；真机账本只列实测代次。
+- **前缀与清单** `[门]`：对外注册名带插件专属前缀（I6）；宿主声明只写顶层字段，宿主 peer 零条（唯一例外：宿主自带的运行期库 `@deepseek-ai/schemastery`，ADR-0110）；真机账本只列实测代次。
 
 ## 4. 编码与测试
 

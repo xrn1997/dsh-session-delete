@@ -24,9 +24,15 @@ export const CONFIG_LIMITS = {
   maxJsonRefBytes: { min: 1, max: 100 * 1024 * 1024 },
 } as const satisfies Record<keyof SessionDeleteConfigWire, { readonly min: number; readonly max: number }>
 
+/** 可调项非法值的中文原文：HTTP body 闸与激活归一共用这一句，避免两处措辞漂移。 */
+export function configIntegerError(key: keyof SessionDeleteConfigWire): string {
+  const { min, max } = CONFIG_LIMITS[key]
+  return `配置项 ${key} 需为 ${min}..${max} 的整数`
+}
+
 function configInteger(key: keyof SessionDeleteConfigWire) {
   const { min, max } = CONFIG_LIMITS[key]
-  const error = `配置项 ${key} 需为 ${min}..${max} 的整数`
+  const error = configIntegerError(key)
   return z.number({ error }).int({ error }).min(min, { error }).max(max, { error })
 }
 

@@ -15,7 +15,7 @@ import { createSearchWorkerPool } from './services/search/pool.js'
 
 export const name = '@xrn1997/dsh-session-delete'
 
-/** 可调项的 Config（Standard Schema）；为什么不用宿主 schema 库见 ADR-0037。 */
+/** 可调项的 Config（native Schemastery）；为什么改回宿主 schema 库见 ADR-0110。 */
 export { Config }
 
 /**

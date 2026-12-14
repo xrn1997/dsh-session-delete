@@ -1,6 +1,6 @@
 # ADR-0037 — 可调项走本地 Standard Schema 的 Config，不引宿主 schema 库
 
-Status: accepted
+Status: superseded by 0110
 
 插件过去把三只旋钮写死在模块里：附件单次响应上限 20 MiB、孤儿附件预览 200 条、附件引用扫描的单个 JSON 上限 10 MiB。现在它们进 `src/config.ts`，由插件导出的 `Config` 在宿主激活时校验、`apply` 归一，profile 的 `cordis.patch.yml` 可以覆盖。`Config` 是一段手写的 **Standard Schema**，不 import `@deepseek-ai/schemastery` 之类的宿主包。
 

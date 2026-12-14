@@ -47,12 +47,12 @@ src/shared/                        两端契约（零 Node / DOM 依赖）
 | `server/services/domain` | 无（零仓内依赖） |
 | `shared` | shared |
 
-- **方向只向下**；组合根 `index.ts` 单独按文件类别判单向。横切三件 `config/deps/errors` 可被 routes / verbs / trash 读，自身只读 shared / ports / trash 与彼此。`services/domain` 零仓内依赖：它一旦 import 谁，说明那条语义该搬去别的层。
+- **方向只向下**；组合根 `index.ts` 单独按文件类别判单向。横切三件 `config/deps/errors` 可被 routes / verbs / trash 读，自身只读 shared / ports / trash 与彼此（`config` 另读宿主自带的 `@deepseek-ai/schemastery`，ADR-0110）。`services/domain` 零仓内依赖：它一旦 import 谁，说明那条语义该搬去别的层。
 - **能力切片**：`deps.ts` 的 `CoreDeps` 是组合根装一次的能力切片（fs / host / ledger / home / presence / config / searchScan）；各动词只拿自己用得到的几格。
 - **数据根**：`$DSH_HOME`（缺省 `~/.dsh`）；回收站目录与 `sessions/` 的卷约束见 I7。
 - **清册**：宿主 storage 域里的内部索引；外部真相是 `session-trash/` 目录，两者由对账拉平。
 - **失败语义**：`ENOENT` / `ENOTDIR` 才算缺席；`EACCES` / `EIO` 等读错误响亮失败、零写入。
-- **配置只有一个家**：`src/server/config.ts` 的默认值、归一与 Standard Schema；归一后作为 `CoreDeps.config` 注入。
+- **配置只有一个家**：`src/server/config.ts` 的默认值、归一与 native Schemastery；归一后作为 `CoreDeps.config` 注入。
 
 ## 3. 浏览器半
 
@@ -107,7 +107,7 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 5. **I5 契约单源**：段名 / 方法 / 请求体 schema 只住 `routes.ts`；信封 / 失败码 / 判形只住 `wire.ts`；值形状只住 zod schema；失败文案码只住 `failure-text.ts`。
 6. **I6 前缀**：对外注册名一律带插件专属前缀（路由前缀 / locale 命名空间 / 插件 key / DOM 标记 / 服务名）。
 7. **I7 同卷与产物**：回收站与 `sessions/` 同卷（整目录 rename）；`lib/` 是构建产物且不入库。
-8. **I8 两半隔离**：浏览器半不 import 宿主客户端包（type-only 也不留）；两半只在 `src/shared/` 相交；跨插件一律 `import type`。
+8. **I8 两半隔离**：浏览器半不 import 宿主客户端包（type-only 也不留）；两半只在 `src/shared/` 相交；跨插件一律 `import type`（唯一宿主值 import 例外：`config` 的 `@deepseek-ai/schemastery`，ADR-0110）。
 
 ## 6. 结构判据（门）
 

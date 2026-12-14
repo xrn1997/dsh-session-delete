@@ -6,6 +6,7 @@ import semver from 'semver'
 import { createJiti } from 'jiti'
 import { check as it, expect, group as describe, report } from './lib/check.ts'
 import { coveredByFiles } from './lib/glob.ts'
+import { isNativeConfig } from './lib/native-config.ts'
 import { pick } from '../tests/support/fixture.ts'
 import { collectFiles } from '../tests/support/corpus.ts'
 
@@ -107,20 +108,39 @@ describe('插件入口形状', () => {
     expect(plugin.inject).toContain('connection')
   })
 
-  // 宿主从模块面拿 Config 在激活前校验可调项（ADR-0037）；删掉这一出口不会让任何行为测试红，
-  // 只会让坏配置在运行期才炸——所以在这里钉形状。
-  it('导出 Config（本地 Standard Schema），validate 交回归一值或 issues', () => {
+  // 宿主从模块面拿 Config 在激活前校验可调项（ADR-0110）；只有 native Schemastery 才会被
+  // `Config.listConfigs` / `--dump-config-schema` 投影，手写 Standard Schema 会被报 `unsupported`。
+  // 未知键不是 schema 的事（`~standard` 桥原样保留它们），拒绝住 `apply` 的归一，行为用例在 config 测试里。
+  it('导出 native Schemastery Config（宿主可投影）', () => {
+    expect(isNativeConfig(plugin.Config)).toBe(true)
     const schema = plugin.Config['~standard']
     expect(schema.version).toBe(1)
     expect(typeof schema.validate).toBe('function')
     expect(schema.validate({ orphanPreviewLimit: 1 })).toHaveProperty('value')
-    expect('issues' in schema.validate({ unknownKnob: 1 })).toBe(true)
+  })
+
+  // 正负控：判据与宿主同形，别把 `meta: null` 或非 symbol 的普通对象认成 native。
+  it('native 判据认出三件标记、也放得过可调用对象（正负控）', () => {
+    const brand = Symbol.for('schemastery')
+    expect(isNativeConfig({ [brand]: true, type: 'object', meta: {} })).toBe(true)
+    expect(isNativeConfig(Object.assign(() => undefined, { [brand]: true, type: 'object', meta: {} }))).toBe(true)
+    expect(isNativeConfig({ [brand]: true, type: 'object', meta: null })).toBe(false)
+    expect(isNativeConfig({ [brand]: false, type: 'object', meta: {} })).toBe(false)
+    expect(isNativeConfig({ [brand]: true, type: 1, meta: {} })).toBe(false)
+    expect(isNativeConfig({})).toBe(false)
   })
 })
 
 describe('展示元数据与 peer 声明', () => {
-  it('cordis 不是 peer，react / react-dom 都是 optional peer', () => {
-    expect(Object.keys(manifest.peerDependencies)).toEqual(['react', 'react-dom'])
+  it('schemastery 是必需 peer（值 import），cordis 不是 peer，react / react-dom 是 optional peer', () => {
+    expect(Object.keys(manifest.peerDependencies).sort()).toEqual(['@deepseek-ai/schemastery', 'react', 'react-dom'])
+    const peerRange = manifest.peerDependencies['@deepseek-ai/schemastery']
+    const devRange = manifest.devDependencies['@deepseek-ai/schemastery']
+    expect(peerRange).toBeDefined()
+    expect(devRange).toBeDefined()
+    // dev 区间必须是 peer 区间的子集：dev 抬高而 peer 没跟上时记警告，而不是要求两者逐字相同。
+    if (peerRange !== undefined && devRange !== undefined) expect(semver.subset(devRange, peerRange)).toBe(true)
+    expect(manifest.peerDependenciesMeta?.['@deepseek-ai/schemastery']).toBeUndefined()
     expect(manifest.peerDependenciesMeta?.react?.optional).toBe(true)
     expect(manifest.peerDependenciesMeta?.['react-dom']?.optional).toBe(true)
     expect(manifest.devDependencies['@deepseek-ai/cordis']).toBeDefined()
@@ -598,6 +618,17 @@ const HOST_IMPORT_RE = /(?:import|export)(?: type)?[^;"'`]*?from (['"])@deepseek
 
 const hostImportsIn = (source: string): string[] => source.match(HOST_IMPORT_RE) ?? []
 const isTypeOnly = (statement: string): boolean => /^(?:import|export) type /.test(statement)
+/** Node 半唯一允许的宿主值 import：Config 必须是 native Schemastery，宿主才肯投影字段（ADR-0110）。
+ *  这是宿主随安装提供的运行时包：构建期留外部 import，运行期由宿主的解析把安装自带的同名包供给
+ *  插件；不放进用户侧依赖。例外来历见 ADR-0110。 */
+const ALLOWED_HOST_VALUE_IMPORTS = new Set(['@deepseek-ai/schemastery'])
+const hostPackageOf = (statement: string): string | undefined => /@deepseek-ai\/[^'"]+/.exec(statement)?.[0]
+/** 例外只开在 Config 落点；`src/shared` 契约面与其他 server 文件仍零宿主值 import。 */
+const allowedHostValueImport = (file: string, statement: string): boolean => {
+  if (!/[/\\]server[/\\]config\.ts$/.test(file)) return false
+  const name = hostPackageOf(statement)
+  return name !== undefined && ALLOWED_HOST_VALUE_IMPORTS.has(name)
+}
 
 describe('跨插件 import 红线', () => {
   // 正控：判据本身要认得出一条真违例——否则「零违例」可能只是正则什么都没匹配上。
@@ -613,17 +644,28 @@ describe('跨插件 import 红线', () => {
     expect(isTypeOnly(`import type { Context } from '@deepseek-ai/cordis'`)).toBe(true)
   })
 
+  // 正负控：例外判据只放行 Config 落点的 schemastery；别的宿主包、别的 server 文件与 shared 仍被拦。
+  it('宿主值 import 例外只开在 Config 落点（正负控）', () => {
+    const schema = `import Schema from '@deepseek-ai/schemastery'`
+    expect(hostPackageOf(schema)).toBe('@deepseek-ai/schemastery')
+    expect(allowedHostValueImport('/repo/src/server/config.ts', schema)).toBe(true)
+    expect(allowedHostValueImport('/repo/src/server/config.ts', `import x from '@deepseek-ai/dsh-tools'`)).toBe(false)
+    expect(allowedHostValueImport('/repo/src/server/index.ts', schema)).toBe(false)
+    expect(allowedHostValueImport('/repo/src/shared/wire-envelope.ts', schema)).toBe(false)
+  })
+
   // AGENTS.md：跨插件一律 `import type`，值 import 是与生态的红线。这条在 **Node 半**尤其要命——
   // `tsdown.config.ts` 的纯度门只挂在浏览器半的 entry 上，Node 半的值 import 没人拦，会原样落进
   // `lib/index.js`，运行时去解析一个「与运行中的宿主不同代」的 npm 包（错了只在用户机器上炸）。
   // 判据直接从**源码**取，不依赖先跑构建。
-  it('Node 半对宿主包只许 `import type` / `export type`', () => {
+  it('Node 半对宿主包只许 `import type` / `export type`（唯一例外：native Config 的 schemastery）', () => {
     const root = fileURLToPath(new URL('../src', import.meta.url))
     const files = nodeHalfSources(root)
     expect(files.length).toBeGreaterThan(0)
     const offenders = files.flatMap((file) =>
       hostImportsIn(readFileSync(file, 'utf8'))
         .filter((statement) => !isTypeOnly(statement))
+        .filter((statement) => !allowedHostValueImport(file, statement))
         .map((statement) => `${file}: ${statement}`),
     )
     expect(offenders).toEqual([])

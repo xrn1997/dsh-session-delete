@@ -17,7 +17,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | 永久删除 / 附件 | [`0020`](./0020-attachment-lifecycle.md)（只清独占副本）、[`0041`](./0041-attachment-recheck-before-delete.md)（执行前复核引用）、[`0040`](./0040-failed-purge-restores-archive-state.md)（失败要把归档态放回） |
 | 批量与写链 | [`0013`](./0013-write-settlement-by-action.md)（按 action 收尾）、[`0070`](./0070-batch-scan-and-bounded-concurrency.md)（批级扫描与并发）、[`0083`](./0083-batch-write-corpus-reads.md)（语料读收成批级一次） |
 | 浏览器半状态 / 面板 | [`0067`](./0067-scene-installed-instance-only.md)（场景只认安装的那一份）、[`0102`](./0102-feature-first-client-directories.md)（按功能切目录）、[`0099`](./0099-two-track-families-for-panel-tabs.md)（维护面收口主面板） |
-| 依赖 / 构建 / 门 | [`0103`](./0103-engineering-gates-and-boundaries.md)（门的分工）、[`0101`](./0101-value-shapes-use-zod.md)（值形状用 zod）、[`0080`](./0080-react-support-follows-two-generations.md)（React 两代）、[`0108`](./0108-support-floor-0-2-2-rc-2.md)（支持地板） |
+| 依赖 / 构建 / 门 | [`0103`](./0103-engineering-gates-and-boundaries.md)（门的分工）、[`0101`](./0101-value-shapes-use-zod.md)（值形状用 zod）、[`0080`](./0080-react-support-follows-two-generations.md)（React 两代）、[`0108`](./0108-support-floor-0-2-2-rc-2.md)（支持地板）、[`0110`](./0110-config-through-native-schemastery.md)（Config 用宿主 schema） |
 
 导读只指地基，篇目状态与取代关系以编号表为准。完整的编号表如下。
 
@@ -59,7 +59,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0034`](./0034-batch-visible-rows-from-slots.md) | 生效中 | 批量选择的可见行从 slot 注册读，DOM 只留点击守卫 |
 | [`0035`](./0035-attachment-reads-through-host-attachments.md) | 生效中 | 附件读取走宿主 attachments 服务，直接 fs 只留 fallback |
 | [`0036`](./0036-main-view-subscribe-instead-of-poll.md) | 生效中 | 主视图重开等摘要用 snapshot subscribe，不再轮询 |
-| [`0037`](./0037-options-through-local-standard-schema-config.md) | 生效中 | 可调项走本地 Standard Schema 的 Config，不引宿主 schema 库 |
+| [`0037`](./0037-options-through-local-standard-schema-config.md) | 被 0110 取代 | 可调项走本地 Standard Schema 的 Config，不引宿主 schema 库 |
 | [`0038`](./0038-subagent-membership-is-origin.md) | 生效中 | 组员判据是 origin:'subagent'，parentSession 只是谱系记录 |
 | [`0039`](./0039-path-absence-is-enoent-not-read-error.md) | 生效中 | 路径缺席只认 ENOENT / ENOTDIR：`FsPort.exists` 不再把读错误折成「没有」 |
 | [`0040`](./0040-failed-purge-restores-archive-state.md) | 生效中 | 失败的永久删除要把归档态放回去（目录仍不回滚） |
@@ -132,3 +132,4 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0107`](./0107-failure-text-codes-over-the-wire.md) | 生效中 | 失败文案过线只带码与参数，句子住浏览器半（取代 0009 边界与 0033 决定 3 的固定中文映射） |
 | [`0108`](./0108-support-floor-0-2-2-rc-2.md) | 生效中 | 将 DSH 支持地板提高到 0.2.2-rc.2（取代 0095） |
 | [`0109`](./0109-session-menu-actions-only.md) | 生效中 | 会话菜单只注册数据动作与图标（取代 0059） |
+| [`0110`](./0110-config-through-native-schemastery.md) | 生效中 | 可调项 Config 为什么改回 native Schemastery：宿主投影、激活校验与自绘表单各归哪一层（取代 0037） |

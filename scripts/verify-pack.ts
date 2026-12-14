@@ -18,6 +18,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { checkEndings } from './eol-check.ts'
 import { globToRegExp } from './lib/glob.ts'
+import { isNativeConfig } from './lib/native-config.ts'
 
 /** 本脚本读到的 `package.json` 面：`files` 与四条挂载面。 */
 interface PackageFacts {
@@ -189,6 +190,12 @@ if (mode === '--tarball') {
     }
   }
   const plugin = await loadPluginModule(join(ROOT, 'lib/index.js'))
+  // 产物必须把宿主自带的 schemastery 留成外部 import：一旦被 inline 进 lib/index.js，用户机器上
+  // 就会用插件自带的那份（与该代宿主不同源）——宿主投影与激活校验都可能认错 schema 身份（ADR-0110）。
+  const nodeBundle = readFileSync(join(ROOT, 'lib/index.js'), 'utf8')
+  if (!/from\s+["']@deepseek-ai\/schemastery["']/.test(nodeBundle)) {
+    fail(['lib/index.js 把 @deepseek-ai/schemastery 内联了：宿主运行时库必须留外部 import（ADR-0110）'])
+  }
   const name = plugin['name']
   const inject = plugin['inject']
   const config = plugin['Config']
@@ -196,7 +203,8 @@ if (mode === '--tarball') {
     ['name', typeof name === 'string' && name.length > 0],
     ['apply', typeof plugin['apply'] === 'function'],
     ['inject', Array.isArray(inject)],
-    ['Config', typeof config === 'object' && config !== null],
+    // 产物面要与包形门用同一把尺：native 标记在构建后仍成立，宿主才肯投影字段（ADR-0110）。
+    ['Config', isNativeConfig(config)],
   ]
   const broken = moduleFace.filter(([, ok]) => !ok).map(([key]) => `lib/index.js 没有导出可用的 ${key}`)
   if (broken.length > 0) fail(broken)
