@@ -9,6 +9,7 @@
   "toast.region": "Notifications",
   "toast.close": "Dismiss notification",
   "panel.tabs.label": "Panel views",
+  "panel.issue": "Report an issue",
   "trash.title": "Trash",
   "trash.loading": "Reading the trash…",
   "trash.readFailed": "Could not read the trash",

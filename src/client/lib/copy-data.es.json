@@ -9,6 +9,7 @@
   "toast.region": "Notificaciones",
   "toast.close": "Descartar notificación",
   "panel.tabs.label": "Vistas del panel",
+  "panel.issue": "Informar de un problema",
   "trash.title": "Papelera",
   "trash.loading": "Leyendo la papelera…",
   "trash.readFailed": "No se pudo leer la papelera",

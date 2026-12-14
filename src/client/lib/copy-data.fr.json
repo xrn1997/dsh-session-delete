@@ -9,6 +9,7 @@
   "toast.region": "Notifications",
   "toast.close": "Fermer la notification",
   "panel.tabs.label": "Vues du panneau",
+  "panel.issue": "Signaler un problème",
   "trash.title": "Corbeille",
   "trash.loading": "Lecture de la corbeille…",
   "trash.readFailed": "Impossible de lire la corbeille",

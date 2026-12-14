@@ -51,6 +51,8 @@ const LIST_COLUMN_MIN = 330
 const DETAIL_RESERVE = 489
 /** 分隔线键盘一格的像素数（←→）。 */
 const HANDLE_STEP = 20
+/** 问题反馈入口：面板头最右，新标签页打开新建 issue 页。 */
+const ISSUE_URL = 'https://github.com/xrn1997/dsh-session-delete/issues/new/choose'
 
 export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   /** 面板唯一的一枚全局闸（写动作在飞时按住一排按钮）：本体住 `busy-gate.ts`，查询侧的写动作也吃它。 */
@@ -232,8 +234,8 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
       className={[resize.resizing ? 'sd-resizing' : '', wide ? '' : 'sd-narrow'].filter(Boolean).join(' ') || undefined}
       style={PANEL_PAGE}
     >
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, paddingBottom: 14 }}>
-        <div style={{ ...ELLIPSIS, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, paddingBottom: 14 }}>
+        <div style={{ ...ELLIPSIS, flex: '1 1 auto', minWidth: 0 }}>
           {/* 平级分段（H1 让位）：`回收站 N | 归档 M`——M 是惰性读数，归档档首次成功读取前不显示。 */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {/* 拍板形态「回收站 N | 归档 M」：计数画进各自的分段按钮，并由 `aria-describedby`
@@ -268,6 +270,9 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
           </div>
           {activeTrack.summary}
         </div>
+        <a className="sd-panel-issue" href={ISSUE_URL} target="_blank" rel="noopener noreferrer">
+          {t('panel.issue')}
+        </a>
       </div>
 
       {/* 上一趟写动作的附件那半句（彻底删除 / 清空）：它**不是清单状态**，
