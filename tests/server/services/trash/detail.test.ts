@@ -67,6 +67,16 @@ const userLine = (time: number, text: string) => ({
   time,
   data: { source: { kind: 'user' }, content: [{ type: 'text', text }] },
 })
+const commandRunLine = (time: number, name: string, args?: string, sourceKind = 'user') => ({
+  type: 'command/run',
+  time,
+  data: {
+    commandId: `cmd-${time}`,
+    name,
+    ...(args === undefined ? {} : { args }),
+    source: { kind: sourceKind },
+  },
+})
 const injectionLine = (time: number, kind: string, text: string) => ({
   type: 'user/message',
   time,
@@ -152,6 +162,61 @@ it('宿主注入成为可折叠的 injection 块，sourceKind 原样过线', asy
   expect(detail.blocks[3]).toMatchObject({ kind: 'injection', sourceKind: 'skill-catalog' })
   expect(detail.userMessageCount).toBe(1)
   expect(detail.injectedCount).toBe(3)
+})
+
+it('用户斜杠命令 command/run 成为用户块并进入提问索引；非用户或非提问命令不算', async () => {
+  const log = body(
+    {
+      type: 'command/run',
+      time: 12,
+      data: { commandId: 'c1', name: 'goal', args: ' 优化界面', source: { kind: 'user' } },
+    },
+    { type: 'command/run', time: 13, data: { commandId: 'c2', name: 'other', args: ' x', source: { kind: 'tool' } } },
+    { type: 'command/run', time: 14, data: { commandId: 'c3', name: 'goal', source: { kind: 'user' } } },
+    {
+      type: 'command/run',
+      time: 15,
+      data: { commandId: 'c4', name: 'plan', args: ' 调研界面', source: { kind: 'user' } },
+    },
+    userLine(16, '怎么回事？'),
+  )
+  const detail = await readTrashDetail(makeDeps(log).deps)(id)
+
+  expect(detail.blocks.map((block) => block.kind)).toEqual(['user', 'user', 'user'])
+  expect(detail.blocks[0]).toMatchObject({
+    kind: 'user',
+    time: 12,
+    text: '/goal 优化界面',
+    truncated: false,
+    attachments: [],
+  })
+  expect(detail.blocks[1]).toMatchObject({ kind: 'user', time: 14, text: '/goal' })
+  expect(detail.userMessageCount).toBe(3)
+  expect(detail.prompts).toEqual([
+    { id: '0', at: 12, preview: '/goal 优化界面' },
+    { id: '1', at: 14, preview: '/goal' },
+    { id: '2', at: 16, preview: '怎么回事？' },
+  ])
+})
+
+it('plan 命令不重复立用户块：提问来自宿主另写的 user/message，计划模式通知是注入块', async () => {
+  const log = body(
+    {
+      type: 'command/run',
+      time: 12,
+      data: { commandId: 'c1', name: 'plan', args: ' 调研界面', source: { kind: 'user' } },
+    },
+    { type: 'plan/mode', time: 13, data: { active: true } },
+    injectionLine(14, 'plan-mode', 'The user switched this session to plan mode.'),
+    userLine(15, '调研界面'),
+  )
+  const detail = await readTrashDetail(makeDeps(log).deps)(id)
+
+  expect(detail.blocks.map((block) => block.kind)).toEqual(['injection', 'user'])
+  expect(detail.blocks[0]).toMatchObject({ kind: 'injection', sourceKind: 'plan-mode' })
+  expect(detail.blocks[1]).toMatchObject({ kind: 'user', time: 15, text: '调研界面' })
+  expect(detail.userMessageCount).toBe(1)
+  expect(detail.prompts).toEqual([{ id: '1', at: 15, preview: '调研界面' }])
 })
 
 it('思考成为 reasoning 块；只含 reasoning + tool-call 的助手消息也计数', async () => {
@@ -621,6 +686,24 @@ it('首次读带整条会话的提问索引：id 是块序号、按日志顺序�
   expect(detail.prompts).toEqual([
     { id: '0', at: 13, preview: '第一问' },
     { id: '2', at: 16, preview: '第二问' },
+  ])
+})
+
+it('command/run 提问同样进入整条会话提问索引并按块序做锚点', async () => {
+  const log = body(
+    commandRunLine(12, 'goal', ' 第一问'),
+    asstLine(13, [{ type: 'text', text: '答一' }]),
+    userLine(14, '第二问'),
+  )
+  const detail = await readTrashDetail(makeDeps(log).deps, {
+    perBlockChars: PER_BLOCK_CHAR_CAP,
+    pageBlocks: 2,
+  })(id)
+  expect(detail.blocks.map((block) => block.kind)).toEqual(['assistant', 'user'])
+  expect(detail.olderCursor).toBe(1)
+  expect(detail.prompts).toEqual([
+    { id: '0', at: 12, preview: '/goal 第一问' },
+    { id: '2', at: 14, preview: '第二问' },
   ])
 })
 

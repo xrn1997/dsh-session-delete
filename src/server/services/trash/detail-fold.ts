@@ -5,7 +5,7 @@ import type { SessionDetailWire, TrashDetailAttachmentWire, TrashDetailPromptWir
 import { readTrashLog } from './log-read.js'
 import type { SessionRecord } from '../log/session-log.js'
 import { descriptorLabelOf, displayNameOfLog } from './detail-names.js'
-import { contentText } from './search-text.js'
+import { contentText, userPromptCommandText } from './search-text.js'
 import {
   DEFAULT_LIMITS,
   PageBuilder,
@@ -84,6 +84,16 @@ export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?:
     limits.perBlockChars,
     Math.max(1, limits.pageChars ?? PAGE_CHAR_LIMIT),
   )
+  const addUserBlock = (time: number, text: string, attachments: TrashDetailAttachmentWire[]): void => {
+    const block = textBlock('user', time, text, attachments, limits.perBlockChars)
+    if (block === undefined) return
+    detail.userMessageCount += 1
+    // 序号来自 `add`（这块不一定进本页，但序号是整条日志的那一格）：提问目录拿它当锚点；索引只在首次读过线，翻页时连建都不建。
+    const id = page.add(block)
+    // 只有**带正文**的提问入目录：页级附件闸可能把「只有附件、没有正文」的 user 块挤成空块并整块不出线，目录里留一格却永远跳不过去。
+    // 跨页也判不出哪一块会被收（每块只出现在一页里），所以判据只能取"有没有正文"；这类消息仍在正文里，只是不占目录一格。
+    if (before === undefined && text !== '') prompts.push({ id, at: time, preview: promptPreview(text) })
+  }
 
   return {
     add(r: SessionRecord): void {
@@ -118,15 +128,7 @@ export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?:
           const text = contentText(data.content)
           const attachments = attachmentWires(data.content)
           if (sourceKind === 'user') {
-            const block = textBlock('user', time, text, attachments, limits.perBlockChars)
-            if (block !== undefined) {
-              detail.userMessageCount += 1
-              // 序号来自 `add`（这块不一定进本页，但序号是整条日志的那一格）：提问目录拿它当锚点；索引只在首次读过线，翻页时连建都不建。
-              const id = page.add(block)
-              // 只有**带正文**的提问入目录：页级附件闸可能把「只有附件、没有正文」的 user 块挤成空块并整块不出线，目录里留一格却永远跳不过去。
-              // 跨页也判不出哪一块会被收（每块只出现在一页里），所以判据只能取"有没有正文"；这类消息仍在正文里，只是不占目录一格。
-              if (before === undefined && text !== '') prompts.push({ id, at: time, preview: promptPreview(text) })
-            }
+            addUserBlock(time, text, attachments)
             return
           }
           const block = injectionBlock(time, sourceKind, text, attachments, limits.perBlockChars)
@@ -134,6 +136,12 @@ export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?:
             detail.injectedCount += 1
             page.add(block)
           }
+          return
+        }
+        case 'command/run': {
+          // 斜杠命令是用户原话（`/goal <objective>` 等）的唯一留存处：不立块就会在详情与提问目录里整条消失。
+          const text = userPromptCommandText(data)
+          if (text !== '') addUserBlock(time, text, [])
           return
         }
         case 'assistant/message': {

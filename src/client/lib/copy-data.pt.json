@@ -312,6 +312,7 @@
   "detail.injection.skillInvocation": "Invocação de habilidade",
   "detail.injection.userApproval": "Aprovação do usuário",
   "detail.injection.goal": "Objetivo",
+  "detail.injection.planMode": "Modo plano",
   "detail.injection.other": "Outro contexto",
   "detail.image": "[Imagem]",
   "detail.image.alt": "[Imagem · {alt}]",

@@ -44,6 +44,7 @@ const INJECTION_LABEL_KEYS = {
   'skill-invocation': 'detail.injection.skillInvocation',
   'user-approval': 'detail.injection.userApproval',
   goal: 'detail.injection.goal',
+  'plan-mode': 'detail.injection.planMode',
 } as const satisfies Record<string, CopyKey>
 
 /** 来源标签 + 悬停原串：认不出的 kind 收进「其他上下文」，原串留在 title。 */

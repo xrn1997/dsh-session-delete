@@ -35,6 +35,17 @@ const assistantMsg = (text: string, time = 2): string =>
     time,
     data: { message: { content: [{ type: 'text', text }] } },
   })
+const commandRun = (name: string, args: string | undefined, sourceKind: string, time = 1): string =>
+  rec({
+    type: 'command/run',
+    time,
+    data: {
+      commandId: `cmd-${time}`,
+      name,
+      ...(args === undefined ? {} : { args }),
+      source: { kind: sourceKind },
+    },
+  })
 const header = (id: string): string => rec({ type: 'session', version: 4, id, createdAt: 1, cwd: '/w' })
 const logOf = (...lines: string[]): Buffer => zlib.zstdCompressSync(Buffer.from(`${lines.join('\n')}\n`, 'utf8'))
 
@@ -129,6 +140,29 @@ describe('runSearch · 正文命中', () => {
     if (hit?.kind !== 'body') throw new Error('期望正文命中')
     expect(hit.messageIndex).toBe(0)
     expect(hit.ranges).toHaveLength(3)
+  })
+
+  it('用户 command/run 提问命令经原始日志预过滤进入正文检索；非提问/非用户命令不进', async () => {
+    const log = logOf(
+      header('r1'),
+      commandRun('goal', ' 优化回收站附件', 'user', 10),
+      commandRun('plan', ' 不该进语料', 'user', 11),
+      commandRun('goal', ' 工具来源', 'tool', 12),
+      assistantMsg('回答也提到附件', 13),
+    )
+    const { deps, rows } = worldOf([{ id: 'r1', title: '基线', log }])
+    const page = await runSearch(deps, body({ query: '优化回收站附件' }), rows)
+    expect(page.bodyHits).toHaveLength(1)
+    expect(page.bodyHits[0]).toMatchObject({
+      role: 'user',
+      time: 10,
+      messageIndex: 0,
+      snippet: '/goal 优化回收站附件',
+    })
+    const ignored = await runSearch(deps, body({ query: '工具来源' }), rows)
+    expect(ignored.bodyHits).toEqual([])
+    const plan = await runSearch(deps, body({ query: '不该进语料' }), rows)
+    expect(plan.bodyHits).toEqual([])
   })
 
   it('子会话命中归到组根：groupId 是父行、rowId 是孩子、isChild 为真', async () => {

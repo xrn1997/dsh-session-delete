@@ -73,6 +73,34 @@ it('一条记录切在**帧之间** ⇒ 拼回同一条，既不丢也不计入 
   expect(stats).toMatchObject({ frames: 2, records: 1, unparsedLines: 0, truncatedTailBytes: 0 })
 })
 
+it('字节预过滤支持多针：命中 command/run，跨帧切在针中间且无尾换行也不丢', () => {
+  const noise = rec({
+    type: 'tool/result',
+    time: 4,
+    data: { message: { content: [{ type: 'text', text: '噪声行' }] } },
+  })
+  const line = rec({
+    type: 'command/run',
+    time: 5,
+    data: { commandId: 'c1', name: 'goal', args: ' 优化', source: { kind: 'user' } },
+  })
+  const cut = line.indexOf('command/run"') + 9
+  const raw = Buffer.concat([
+    zlib.zstdCompressSync(Buffer.from(`${noise}\n${line.slice(0, cut)}`, 'utf8')),
+    zlib.zstdCompressSync(Buffer.from(line.slice(cut), 'utf8')),
+  ])
+  const seen: SessionRecord[] = []
+  const stats = walkSessionLog(
+    raw,
+    (record) => {
+      seen.push(record)
+    },
+    { lineContains: [Buffer.from('/message"', 'utf8'), Buffer.from('command/run"', 'utf8')] },
+  )
+  expect(seen.map((record) => record.type)).toEqual(['command/run'])
+  expect(stats).toMatchObject({ frames: 2, records: 1, unparsedLines: 0 })
+})
+
 it('空 buffer ⇒ 全零统计，一条回调都不发（不抛）', () => {
   const seen: SessionRecord[] = []
   expect(

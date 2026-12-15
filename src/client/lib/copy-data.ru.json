@@ -312,6 +312,7 @@
   "detail.injection.skillInvocation": "Вызов навыка",
   "detail.injection.userApproval": "Подтверждение пользователя",
   "detail.injection.goal": "Цель",
+  "detail.injection.planMode": "Режим плана",
   "detail.injection.other": "Другой контекст",
   "detail.image": "[Изображение]",
   "detail.image.alt": "[Изображение · {alt}]",

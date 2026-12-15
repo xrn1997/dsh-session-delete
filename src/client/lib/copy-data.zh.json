@@ -312,6 +312,7 @@
   "detail.injection.skillInvocation": "技能调用",
   "detail.injection.userApproval": "用户批准",
   "detail.injection.goal": "目标",
+  "detail.injection.planMode": "计划模式",
   "detail.injection.other": "其他上下文",
   "detail.image": "[图片]",
   "detail.image.alt": "[图片 · {alt}]",

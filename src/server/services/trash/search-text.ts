@@ -281,3 +281,25 @@ export function contentText(content: unknown): string {
   }
   return out.trim()
 }
+
+/** 宿主把命令行当用户输入气泡展示的命令（目前仅 `/goal`）：`args` 就是提问本身，宿主不会再写一条 `user/message`。
+ *  `/plan <message>` 的正文由宿主另行写入 `user/message`（source.kind user），命令行本身只是模式开关——若也立用户块，
+ *  提问目录与检索会一句提问出两条。其余内置命令只是控制行。 */
+const USER_PROMPT_COMMANDS: ReadonlySet<string> = new Set(['goal'])
+
+/**
+ * `command/run` 里用户敲的提问命令行：`args` 是宿主 `parseCommand` 的 verbatim rawInput（已含分隔空白），
+ * 与宿主命令输入视图同一拼法。只收 `source.kind === 'user'` 且属于提问类命令，其余返回空串。
+ */
+export function userPromptCommandText(data: unknown): string {
+  if (typeof data !== 'object' || data === null) return ''
+  const record = data as Record<string, unknown>
+  const source = record.source
+  if (typeof source !== 'object' || source === null) return ''
+  if ((source as Record<string, unknown>).kind !== 'user') return ''
+  const name = record.name
+  if (typeof name !== 'string' || !USER_PROMPT_COMMANDS.has(name)) return ''
+  const args = typeof record.args === 'string' ? record.args.trimEnd() : ''
+  const separator = args === '' || /^\s/.test(args) ? '' : ' '
+  return `/${name}${separator}${args}`
+}

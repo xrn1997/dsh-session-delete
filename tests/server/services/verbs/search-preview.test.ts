@@ -26,6 +26,12 @@ const assistantMsg = (text: string, time = 2): string =>
     time,
     data: { message: { content: [{ type: 'text', text }] } },
   })
+const commandRun = (name: string, args: string, time = 1): string =>
+  rec({
+    type: 'command/run',
+    time,
+    data: { commandId: `cmd-${time}`, name, args, source: { kind: 'user' } },
+  })
 const logOf = (...lines: string[]): Buffer => zlib.zstdCompressSync(Buffer.from(`${lines.join('\n')}\n`, 'utf8'))
 const LOG_NAME = 'session.v4.jsonl.zstd'
 
@@ -81,6 +87,15 @@ describe('runSearchPreview', () => {
     expect(preview.hitCount).toBe(1)
     expect(preview.previousHitMessageIndex).toBe(null)
     expect(preview.nextHitMessageIndex).toBe(null)
+  })
+
+  it('用户 command/run 提问命令经原始日志预过滤进入预览窗口', async () => {
+    const log = logOf(commandRun('goal', ' 优化附件', 1), assistantMsg('收到', 2))
+    const { deps, rows } = worldOf([{ id: 'r1', log }])
+    const preview = await runSearchPreview(deps, request({ query: '附件', messageIndex: 0 }), rows)
+    expect(preview.messages.map((message) => message.text)).toEqual(['/goal 优化附件', '收到'])
+    expect(preview.messages[0]?.isHit).toBe(true)
+    expect(preview.hitCount).toBe(1)
   })
 
   it('hitIndex 数的是本会话里第几处命中消息', async () => {

@@ -75,6 +75,14 @@ function extractNaiveMessages(records: readonly SessionRecord[]): {
         role = 'user'
         text = contentText(data.content)
       }
+    } else if (r.type === 'command/run' && typeof r.data === 'object' && r.data !== null) {
+      const data = r.data as Record<string, unknown>
+      const source = data.source as Record<string, unknown> | undefined
+      if (source?.kind === 'user' && data.name === 'goal') {
+        role = 'user'
+        const args = typeof data.args === 'string' ? data.args.trimEnd() : ''
+        text = args === '' || /^\s/.test(args) ? `/goal${args}` : `/goal ${args}`
+      }
     } else if (r.type === 'assistant/message' && typeof r.data === 'object' && r.data !== null) {
       const data = r.data as Record<string, unknown>
       if (typeof data.message === 'object' && data.message !== null) {
@@ -206,6 +214,19 @@ describe('P1.1 differential equivalence against naive oracle', () => {
               data: {
                 source: { kind: rng.bool(0.75) ? 'user' : 'injected' },
                 content: [{ type: 'text', text: bodyText }],
+              },
+            }),
+          )
+        } else if (roll < 0.82) {
+          lines.push(
+            JSON.stringify({
+              type: 'command/run',
+              time: 1000 + i,
+              data: {
+                commandId: `c-${i}`,
+                name: rng.bool(0.85) ? 'goal' : 'plan',
+                args: rng.bool(0.5) ? ` ${bodyText}` : bodyText,
+                source: { kind: rng.bool(0.75) ? 'user' : 'tool' },
               },
             }),
           )

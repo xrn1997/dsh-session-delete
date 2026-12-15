@@ -53,6 +53,24 @@ describe('createMessageExtractor', () => {
     expect(seen).toEqual([])
   })
 
+  it('用户斜杠命令 command/run 作为用户消息进入语料；非用户与非提问命令不进', () => {
+    const { seen } = collect([
+      {
+        type: 'command/run',
+        time: 1,
+        data: { commandId: 'c1', name: 'goal', args: ' 优化界面', source: { kind: 'user' } },
+      },
+      { type: 'command/run', time: 2, data: { commandId: 'c2', name: 'other', args: ' x', source: { kind: 'tool' } } },
+      {
+        type: 'command/run',
+        time: 3,
+        data: { commandId: 'c3', name: 'plan', args: ' 调研', source: { kind: 'user' } },
+      },
+      user('调研', 4),
+    ])
+    expect(seen).toEqual(['user:/goal 优化界面', 'user:调研'])
+  })
+
   it('空正文不占序号也不计字符', () => {
     const seen: number[] = []
     const extractor = createMessageExtractor(

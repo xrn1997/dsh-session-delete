@@ -312,6 +312,7 @@
   "detail.injection.skillInvocation": "スキルの呼び出し",
   "detail.injection.userApproval": "ユーザーの承認",
   "detail.injection.goal": "ゴール",
+  "detail.injection.planMode": "プランモード",
   "detail.injection.other": "その他のコンテキスト",
   "detail.image": "[画像]",
   "detail.image.alt": "[画像 · {alt}]",

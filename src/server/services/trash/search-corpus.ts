@@ -2,13 +2,13 @@
  * 检索语料的**抽取器**：把一条会话的日志记录流式折成「参与检索的消息」。
  *
  * 三个口径：
- * ① **只收用户与助手文字**。注入上下文、思考、工具调用 / 结果、系统消息、压缩摘要都不进——它们不是用户找会话时的记忆锚点，
+ * ① **只收用户与助手文字**（含用户敲的斜杠命令行）。注入上下文、思考、工具调用 / 结果、系统消息、压缩摘要都不进——它们不是用户找会话时的记忆锚点，
  *    而且工具结果动辄几十 KB，收进来只会让扫描变慢、命中变噪声。判据与 `src/server/services/trash/detail-fold.ts` 的建块规则同源，但这里**不建块**。
  * ② **流式、不落地**：调用方把每条记录喂进来，命中与否当场判定；这里从不保存整本消息数组。长日志靠调用方设的字符预算兜住
  *    （压缩 32 MiB 的日志能解出几百 MB 文本，预算超了就整条判 `too-large`，不截断后假装搜全了）。
  * ③ **空正文不占序号**：序号是「第几条可检索消息」，预览按它寻址；把空消息也算进去会让序号与实际可搜内容错位。
  */
-import { contentText } from './search-text.js'
+import { contentText, userPromptCommandText } from './search-text.js'
 
 /** 日志记录的最小面：回收站的 `SessionRecord` 与归档的 `CorpusEvent` 都是这个形状。 */
 export interface SessionRecordLike {
@@ -98,6 +98,9 @@ export function createMessageExtractor(
       switch (record.type) {
         case 'user/message':
           emit('user', time, userText(record.data))
+          return
+        case 'command/run':
+          emit('user', time, userPromptCommandText(record.data))
           return
         case 'assistant/message':
           emit('assistant', time, assistantText(record.data))

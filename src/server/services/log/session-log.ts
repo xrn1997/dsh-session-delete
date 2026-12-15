@@ -142,14 +142,16 @@ export interface WalkSessionLogOptions {
   /** 累计解压明文字节上限（防 zstd RLE 炸弹 OOM）；默认 {@link MAX_SESSION_LOG_BYTES}。 */
   readonly maxDecompressedBytes?: number
   /** 字节级行预过滤（供只消费特定记录类型的热路径跳过 85% 无关 `JSON.parse` 与 UTF-8 解码）：
-   *  仅当整行字节既不含 `lineContains` 也不含 `\\u` 转义时跳过；会漏计 `records`/`unparsedLines`，故对账/详情不启用。 */
-  readonly lineContains?: Buffer
+   *  仅当整行字节既不含任一 `lineContains` 针也不含 `\\u` / `\\/` 转义时跳过；会漏计 `records`/`unparsedLines`，故对账/详情不启用。 */
+  readonly lineContains?: Buffer | readonly Buffer[]
 }
 
-function lineMatchesFilter(buf: Buffer, start: number, end: number, needle: Buffer): boolean {
+function lineMatchesFilter(buf: Buffer, start: number, end: number, needles: readonly Buffer[]): boolean {
   if (end <= start) return false
   const slice = start === 0 && end === buf.length ? buf : buf.subarray(start, end)
-  return slice.includes(needle) || slice.includes(BACKSLASH_U) || slice.includes(BACKSLASH_SLASH)
+  return (
+    needles.some((needle) => slice.includes(needle)) || slice.includes(BACKSLASH_U) || slice.includes(BACKSLASH_SLASH)
+  )
 }
 
 /**
@@ -168,7 +170,8 @@ export function walkSessionLog(
   const { stats, feed, isStopped } = createRecordFeeder(onRecord)
   const halted = (): boolean => isStopped() || options.shouldStop?.() === true
   const maxDecompressed = options.maxDecompressedBytes ?? MAX_SESSION_LOG_BYTES
-  const lineContains = options.lineContains
+  const lineFilter = options.lineContains
+  const lineContains = lineFilter === undefined ? undefined : Buffer.isBuffer(lineFilter) ? [lineFilter] : lineFilter
   let decompressedTotal = 0
 
   /** 上几帧没闭合的那一行片段。只保留小余量副本（不拿 `subarray` 钉住整块多 MB 解压帧），避免 O(K^2) 拼接与 GC 滞留。 */

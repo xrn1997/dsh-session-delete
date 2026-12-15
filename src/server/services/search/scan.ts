@@ -31,8 +31,11 @@ export const SEARCH_MAX_TEXT_CHARS = 8_000_000
 /** 正文命中摘录的开窗宽度（字符）：回收站与归档、worker 与主线程共用这一份。 */
 export const BODY_SNIPPET = { before: 60, after: 90 } as const
 
-/** 热路径字节过滤针：只解码/JSON.parse 可能为 `user/message` 或 `assistant/message` 的行。 */
-export const MESSAGE_LINE_NEEDLE = Buffer.from('/message"', 'utf8')
+/** 热路径字节过滤针：只解码/JSON.parse 可能为 `user/message`、`assistant/message` 或 `command/run` 的行。 */
+export const MESSAGE_LINE_NEEDLES: readonly Buffer[] = [
+  Buffer.from('/message"', 'utf8'),
+  Buffer.from('command/run"', 'utf8'),
+]
 
 /** 主线程 → worker：扫一条会话。`cancel` 与主线程共享，不要复制。 */
 export interface ScanMessage {
@@ -113,8 +116,8 @@ export function scanRaw(task: ScanRawTask, shouldStop?: () => boolean): SearchSc
         return
       },
       shouldStop === undefined
-        ? { lineContains: MESSAGE_LINE_NEEDLE }
-        : { shouldStop, lineContains: MESSAGE_LINE_NEEDLE },
+        ? { lineContains: MESSAGE_LINE_NEEDLES }
+        : { shouldStop, lineContains: MESSAGE_LINE_NEEDLES },
     )
   } catch {
     return { kind: 'skipped', reason: 'unreadable' }

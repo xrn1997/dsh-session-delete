@@ -312,6 +312,7 @@
   "detail.injection.skillInvocation": "Skill-Aufruf",
   "detail.injection.userApproval": "Benutzerfreigabe",
   "detail.injection.goal": "Ziel",
+  "detail.injection.planMode": "Planmodus",
   "detail.injection.other": "Anderer Kontext",
   "detail.image": "[Bild]",
   "detail.image.alt": "[Bild · {alt}]",

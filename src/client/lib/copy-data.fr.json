@@ -312,6 +312,7 @@
   "detail.injection.skillInvocation": "Invocation de compétence",
   "detail.injection.userApproval": "Approbation de l’utilisateur",
   "detail.injection.goal": "Objectif",
+  "detail.injection.planMode": "Mode plan",
   "detail.injection.other": "Autre contexte",
   "detail.image": "[Image]",
   "detail.image.alt": "[Image · {alt}]",

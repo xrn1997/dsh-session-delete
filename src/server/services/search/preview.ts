@@ -7,7 +7,7 @@ import { createMessageExtractor } from '../trash/search-corpus.js'
 import { findFirstRange, snippetOf, windowOf } from '../trash/search-text.js'
 import type { SearchPreviewMessageWire, SearchPreviewWire } from '../../../shared/wire.js'
 import type { PreviewEventsTask, PreviewRawTask } from '../../adapters/ports/search-port.js'
-import { MESSAGE_LINE_NEEDLE, SEARCH_MAX_TEXT_CHARS } from './scan.js'
+import { MESSAGE_LINE_NEEDLES, SEARCH_MAX_TEXT_CHARS } from './scan.js'
 
 type PreviewMessage = {
   readonly index: number
@@ -139,7 +139,7 @@ export function readPreview(task: PreviewRawTask): PreviewRead {
         collector.extractor.feed(record)
         if (collector.extractor.isExhausted()) return false
       },
-      { lineContains: MESSAGE_LINE_NEEDLE },
+      { lineContains: MESSAGE_LINE_NEEDLES },
     )
   } catch {
     return { ok: false, reason: 'unreadable' }

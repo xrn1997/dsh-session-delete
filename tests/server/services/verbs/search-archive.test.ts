@@ -33,6 +33,11 @@ const assistantEvent = (text: string, time = 2) => ({
   time,
   data: { message: { content: [{ type: 'text', text }] } },
 })
+const commandRunEvent = (name: string, args: string, time = 3, sourceKind = 'user') => ({
+  type: 'command/run',
+  time,
+  data: { commandId: `cmd-${time}`, name, args, source: { kind: sourceKind } },
+})
 
 const logOf = (events: readonly { type: string; time?: number; data?: unknown }[]): CorpusLogRead => ({
   session: { createdAt: 1, cwd: '/w' },
@@ -123,6 +128,29 @@ describe('runSearch · 归档档', () => {
     expect(page.titleHits.map((hit) => hit.groupId)).toEqual(['sub'])
     expect(host.labelOf).toHaveBeenCalledTimes(1)
     expect(host.labelOf).toHaveBeenCalledWith('sub')
+  })
+
+  it('归档检索纳入用户 command/run 提问命令；非用户与非提问命令不进', async () => {
+    const { deps } = worldOf({
+      archived: ['s1'],
+      corpus: [identity('s1')],
+      titles: {},
+      logs: {
+        s1: logOf([
+          userEvent('普通提问', 1),
+          commandRunEvent('goal', ' 归档里的目标附件', 2),
+          commandRunEvent('goal', ' 工具来源', 3, 'tool'),
+          commandRunEvent('plan', ' 计划模式的附件', 4),
+        ]),
+      },
+    })
+    const page = await runArchiveSearch(deps, request({ query: '归档里的目标附件' }))
+    expect(page.bodyHits).toHaveLength(1)
+    expect(page.bodyHits[0]).toMatchObject({ role: 'user', time: 2, messageIndex: 1 })
+    const ignoredTool = await runArchiveSearch(deps, request({ query: '工具来源' }))
+    expect(ignoredTool.bodyHits).toEqual([])
+    const ignoredPlan = await runArchiveSearch(deps, request({ query: '计划模式的附件' }))
+    expect(ignoredPlan.bodyHits).toEqual([])
   })
 
   it('标题命中来自 titleSnapshots，缺标题的会话只参与正文检索', async () => {
@@ -363,6 +391,25 @@ describe('runArchivePreview · 归档档', () => {
     const preview = await runArchivePreview(deps, previewRequest({ messageIndex: 1 }))
     expect(preview.rowId).toBe('s1')
     expect(preview.messages.map((message) => message.isHit)).toEqual([false, true, false])
+    expect(preview.hitCount).toBe(1)
+  })
+
+  it('归档预览窗口包含用户 command/run 提问命令', async () => {
+    const { deps } = worldOf({
+      archived: ['s1'],
+      corpus: [identity('s1')],
+      titles: {},
+      logs: {
+        s1: logOf([
+          userEvent('前一句', 1),
+          commandRunEvent('goal', ' 归档里的目标附件', 2),
+          assistantEvent('后一句', 3),
+        ]),
+      },
+    })
+    const preview = await runArchivePreview(deps, previewRequest({ query: '归档里的目标附件', messageIndex: 1 }))
+    expect(preview.messages.map((message) => message.text)).toEqual(['前一句', '/goal 归档里的目标附件', '后一句'])
+    expect(preview.messages[1]?.isHit).toBe(true)
     expect(preview.hitCount).toBe(1)
   })
 

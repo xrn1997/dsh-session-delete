@@ -229,11 +229,13 @@ async function archiveCellsOf(deps: CoreDeps): Promise<ArchiveCell[]> {
   return archived.map((sessionId) => ({ sessionId, title: titleById.get(sessionId) ?? '' }))
 }
 
-/** 归档事件流预过滤：抽取器只读 `user/message` / `assistant/message`，先剔除占绝大多数体积的 `tool/result`，避免整表结构化克隆过 worker 线程。 */
+/** 归档事件流预过滤：抽取器只读 `user/message` / `assistant/message` / `command/run`，先剔除占绝大多数体积的 `tool/result`，避免整表结构化克隆过 worker 线程。 */
 function messageEventsOf(
   events: readonly { readonly type: string; readonly time: number; readonly data?: unknown }[],
 ): readonly { readonly type: string; readonly time: number; readonly data?: unknown }[] {
-  return events.filter((event) => event.type === 'user/message' || event.type === 'assistant/message')
+  return events.filter(
+    (event) => event.type === 'user/message' || event.type === 'assistant/message' || event.type === 'command/run',
+  )
 }
 
 /** 一条归档会话的扫描：整本事件流喂同一个抽取器（回收站读日志文件、这里读宿主事件流，语料口径同一份）。 */
