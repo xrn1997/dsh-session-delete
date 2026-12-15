@@ -90,7 +90,7 @@ const detailOf = (entryId: string, before?: number): TrashDetailLike => {
               kind: 'assistant',
               id: 'block-assistant',
               time: createdAt + 2_000,
-              text: '这是一条冷会话：宿主投影缓存里还没有当前代的记录。到「维护 → 投影缓存」手动补暖后，标题就会回填。',
+              text: '这是一条冷会话：宿主投影缓存里还没有当前代的记录。到「维护 → 投影缓存」手动补暖后，标题就会回填。\n\n```ts\nconst answer = 42\n```',
               truncated: false,
               attachments: [],
             },

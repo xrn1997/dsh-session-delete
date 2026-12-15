@@ -20,13 +20,19 @@ test('生成 README 截图：主面板 / 维护工作区 / 可调项', async ({ 
   await page.screenshot({ path: resolve('docs/screenshots/screenshot-05.png') })
 })
 
-test('生成详情截图：提问目录与每条消息的复制', async ({ page }) => {
+test('生成详情截图：提问目录、每条消息与代码块的复制', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('row').filter({ hasText: '会话甲' }).click()
   await expect(page.getByRole('navigation', { name: '提问目录' })).toBeVisible()
 
-  // 有 hover 的设备默认不画复制钮：先停在这条消息上，截到的才是读者真能看到的样子。
-  await page.locator('[data-dsh-session-delete="trash-detail"] [data-sd-msg="assistant"]').hover()
+  // 有 hover 的设备默认不画复制钮（代码块连底板一起藏）：先确认默认态，再停在代码块上截图。
+  const codeChip = page
+    .locator('[data-dsh-session-delete="detail-code"] [data-dsh-session-delete="detail-copy"]')
+    .first()
+  await expect(codeChip).toHaveCSS('opacity', '0')
+  await page.locator('[data-dsh-session-delete="detail-code"]').first().hover()
   await expect(page.getByRole('button', { name: '复制助手这条消息' })).toHaveCSS('opacity', '1')
+  await expect(page.getByRole('button', { name: '复制代码' })).toHaveCSS('opacity', '1')
+  await expect(codeChip).toHaveCSS('opacity', '1')
   await page.screenshot({ path: resolve('docs/screenshots/screenshot-06.png') })
 })

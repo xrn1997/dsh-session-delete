@@ -1057,7 +1057,7 @@ div.sd-maint-note,
 }
 
 /*
- * 详情正文每条的复制（`features/detail/block-render.tsx` 的 `CopyAction`）。
+ * 详情正文每条的复制（`features/detail/copy-action.tsx` 的 `CopyAction`，消息行与代码块共用）。
  *
  * 露出：有 hover 的设备默认不画，悬停这条消息或键盘聚焦时浮出；没有 hover 的设备常亮——触屏没有
  * 「先悬停」这一步。只动 `opacity`，按钮始终在可访问性树与 Tab 序里（`display:none` 会把它摘出去）。
@@ -1137,6 +1137,67 @@ div.sd-maint-note,
 @media (prefers-reduced-motion: reduce) {
   .sd-copy-btn {
     transition: none;
+  }
+}
+
+/*
+ * 代码块右上角的复制（`features/detail/code-block.tsx`）：按钮浮在块角上，不占正文行高。
+ *
+ * 有 hover 的设备默认不画，悬停这块代码或键盘焦点落进按钮时露出；没有 hover 的设备把芯片放到代码卡
+ * 下方常亮——触屏没有「先悬停」这一步，浮在卡角会一直盖住首行末尾。藏的是整枚芯片（底板 + 图标 +
+ * 状态），不是按钮自己的图标：底板不透明，只藏图标会留下盖住首行代码的方块，还会抢走代码右上角的
+ * 点击与拖选。隐藏态不接指针；反馈期间（`data-state` 非 idle）强制露出，免得指针一挪开「已复制 /
+ * 复制失败」就消失。代码块不在 `[data-sd-msg]` 里，所以按钮的提亮规则也得自己写一份。外层常驻
+ * `position: relative`：`pre` 自己滚的时候按钮留在块角。
+ */
+.sd-code-copy {
+  position: relative;
+  min-width: 0;
+}
+
+.sd-code-copy > .sd-copy {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  z-index: 1;
+  padding: 1px 3px;
+  border-radius: var(--sd-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: 0 0 0 0.5px var(--sd-border-l4);
+}
+
+@media (hover: hover) {
+  .sd-code-copy > .sd-copy {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .sd-code-copy:hover > .sd-copy,
+  .sd-code-copy:focus-within > .sd-copy,
+  .sd-code-copy > .sd-copy[data-state='copied'],
+  .sd-code-copy > .sd-copy[data-state='failed'] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .sd-code-copy:hover .sd-copy-btn,
+  .sd-code-copy:focus-within .sd-copy-btn {
+    opacity: 1;
+  }
+}
+
+/* 触屏没有 hover 作为第二个入口：芯片常亮，但放到代码卡下方，别压住首行的点按与拖选。 */
+@media (hover: none) {
+  .sd-code-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sd-code-copy > .sd-copy {
+    position: static;
+    align-self: flex-end;
+    margin-block-start: 4px;
   }
 }
 

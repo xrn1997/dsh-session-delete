@@ -6,7 +6,7 @@
  * （类名前缀、`@keyframes` 改名，外加它点名的自造与已声明的差别）；条数不钉在这里，钉了就会漂成假基线。这一份抄的是
  * **另一个来源**（宿主 markdown 那一张表），混进去就把那份核对弄脏了。
  *
- * **来源（逐字抄，只改选择器、下面点名的三处，以及 token 引用走 `--sd-*` 别名层）**：
+ * **来源（逐字抄，只改选择器、下面点名的四处，以及 token 引用走 `--sd-*` 别名层）**：
  * `app.asar` 里 `@deepseek-ai/dsh-client-ui-primitives/lib/markdown/MarkdownText.module.css`
  * （`.markdown` 那一支；`.compact` 一支我们不用）+ `lib/markdown/CodeBlock.module.css` 的 `pre`。
  * 字体简写 `--dsw-font-markdown-*` 与内容字号 `--dsh-content-font-*` 逐字保留：它们是宿主会话区
@@ -14,13 +14,15 @@
  * 走 `ui.css` 头注那层 `--sd-*` 别名（私有 token 带公开兜底）；逐属性复核时按别名还原成它引用的
  * `--dsw-*` 再比，不把别名层算成抄本差异。
  *
- * 三处**有意**的差异，每条都是因为我们的 DOM 长不出宿主那个节点：
+ * 四处**有意**的差异：①②③ 是因为我们的 DOM 长不出宿主那个节点，④ 是我们没有 banner 行、复制改浮在卡角：
  * ① 宿主给表包一层 `.tableScroll`（div）再横向滚动；react-markdown 不产这层 ⇒ 滚动挂在 `table`
  *    自己身上（`display:block` + 匿名表盒）。这条得真机量过才算成立。
  * ② 宿主的代码卡有 banner 行（语言名 + 复制），四个圆角被拆成"上圆角在 banner、下圆角在 pre"；
  *    我们没有 banner ⇒ 圆角整块给 `pre`。
  * ③ 宿主的链接可点（点开外链/文件），我们不碰宿主导航，链接渲成不可点的文本 ⇒ 保留链接色与字重，
  *    **去掉** hover 的下划线（那是"点我"的邀请）。
+ * ④ 围栏块外多一层 `.sd-code-copy` 定位框（`features/detail/code-block.tsx`）：复制按钮绝对定位在卡角，
+ *    `pre` 的上下留白挪给外层；宿主把那颗复制放在 banner 行里（见 ②）。
  *
  * 抄过来但用不上的选择器已删：`.fileLink` / `.fileMention` / `.linkIcon` / `.image` / `.imageAlt`
  * （图片渲成本地化占位，见 `copy.ts` 的 `detail.image` / `detail.image.alt`）/ `.katex-display` /
@@ -157,6 +159,20 @@
   font: inherit;
   background: none;
   padding: 0;
+}
+
+/* 围栏块外面多了一层复制按钮的定位框（`features/detail/code-block.tsx`）：上下留白从 `pre`
+   挪给外层，按钮才贴在代码卡角上、不落进外边距。 */
+.sd-md .sd-code-copy {
+  margin: 16px 0;
+}
+
+.sd-md .sd-code-copy pre {
+  margin: 0;
+}
+
+.sd-md .sd-code-copy > .sd-copy {
+  background: var(--sd-markdown-code-block);
 }
 
 .sd-md :not(pre) > code {

@@ -72,13 +72,30 @@ test('每条消息可复制：真实剪贴板拿到原文', async ({ page, conte
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.getByRole('row').filter({ hasText: '会话甲' }).click()
 
-  const assistantText =
+  const assistantSentence =
     '这是一条冷会话：宿主投影缓存里还没有当前代的记录。到「维护 → 投影缓存」手动补暖后，标题就会回填。'
-  await page.getByText(assistantText).hover()
+  const assistantText = `${assistantSentence}\n\n\`\`\`ts\nconst answer = 42\n\`\`\``
+  await page.getByText(assistantSentence).hover()
   await page.getByRole('button', { name: '复制助手这条消息' }).click()
   await expect(page.getByText('已复制')).toBeVisible()
 
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(assistantText)
+})
+
+test('围栏代码块可复制：真实剪贴板拿到这一块的原文', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.getByRole('row').filter({ hasText: '会话甲' }).click()
+
+  const codeBlock = page.locator('[data-dsh-session-delete="detail-code"]').first()
+  const codeChip = codeBlock.locator('[data-dsh-session-delete="detail-copy"]')
+  await expect(codeChip).toHaveCSS('opacity', '0')
+
+  await codeBlock.hover()
+  await expect(codeChip).toHaveCSS('opacity', '1')
+  await page.getByRole('button', { name: '复制代码' }).click()
+  await expect(page.getByText('已复制')).toBeVisible()
+
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('const answer = 42')
 })
 
 test('提问目录：点一条还没加载的提问，补页后落到那句并成为当前条', async ({ page }) => {

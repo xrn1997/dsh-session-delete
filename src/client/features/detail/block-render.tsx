@@ -24,17 +24,11 @@ import {
   USER_ROW,
 } from './detail-style.js'
 import { firstLine, injectionLabel, markdownSummary, timeText, toolStatus } from './detail-text.js'
-import {
-  IconCheckOutlineRegular,
-  IconChevronDownOutlineRegular,
-  IconChevronRightOutlineRegular,
-  IconCopyOutlineRegular,
-  IconWarningOutlineRegular,
-} from '../../ui/icons.js'
+import { IconChevronDownOutlineRegular, IconChevronRightOutlineRegular } from '../../ui/icons.js'
 import { MarkdownBody } from './markdown.js'
+import { CodeBlock } from './code-block.js'
+import { CopyAction } from './copy-action.js'
 import { AttachmentStrip } from '../../ui/attachment-view.js'
-import { Tooltip } from '../../ui/Tooltip.js'
-import { useCopyAction } from '../../ui/use-clipboard-copy.js'
 import {
   type TrashDetailBlockWire,
   type TrashDetailInjectionBlockWire,
@@ -114,48 +108,10 @@ function TruncatedNote({ t }: { t: Translate }) {
   return <div style={TRUNCATED}>{t('detail.block.truncated')}</div>
 }
 
-interface CopyActionProps {
-  readonly text: string
-  readonly truncated: boolean
-  readonly role: 'user' | 'assistant'
-  readonly t: Translate
-}
-
 /** 复制按钮的按角色文案：读屏按按钮列表浏览时，一排「复制」分不清是哪条。 */
 const COPY_LABEL: Readonly<Record<'user' | 'assistant', Readonly<Record<'plain' | 'truncated', CopyKey>>>> = {
   user: { plain: 'detail.copy.user', truncated: 'detail.copy.userTruncated' },
   assistant: { plain: 'detail.copy.assistant', truncated: 'detail.copy.assistantTruncated' },
-}
-
-/**
- * 每条对话消息一颗复制：文案按角色分（读屏按按钮列表浏览时，一排「复制」分不清是哪条），
- * 截断块的标签先把「拿到的是半截」说在前头。成功 / 失败除了换图标，还写进旁边的
- * `role="status"` 活区——视力与读屏用户拿到同一句。
- */
-function CopyAction({ text, truncated, role, t }: CopyActionProps): ReactElement {
-  const label = t(COPY_LABEL[role][truncated ? 'truncated' : 'plain'])
-  const { state, message, copy } = useCopyAction(text, {
-    copied: t('detail.copy.copied'),
-    failed: t('detail.copy.failed'),
-  })
-  return (
-    <span className="sd-copy" data-dsh-session-delete="detail-copy" data-state={state}>
-      <Tooltip label={label} side="bottom">
-        <button type="button" className="sd-copy-btn" aria-label={label} onClick={copy}>
-          {state === 'copied' ? (
-            <IconCheckOutlineRegular size={14} />
-          ) : state === 'failed' ? (
-            <IconWarningOutlineRegular size={14} />
-          ) : (
-            <IconCopyOutlineRegular size={14} />
-          )}
-        </button>
-      </Tooltip>
-      <span className="sd-copy-status" role="status">
-        {message}
-      </span>
-    </span>
-  )
 }
 
 interface MetaRowProps {
@@ -173,7 +129,9 @@ function MetaRow({ role, time, text, truncated, t }: MetaRowProps): ReactElement
       <span style={META_LINE}>
         {`${t(role === 'user' ? 'detail.role.user' : 'detail.role.assistant')} · ${timeText(time)}`}
       </span>
-      {text === '' ? null : <CopyAction text={text} truncated={truncated} role={role} t={t} />}
+      {text === '' ? null : (
+        <CopyAction text={text} label={t(COPY_LABEL[role][truncated ? 'truncated' : 'plain'])} t={t} />
+      )}
     </div>
   )
 }
@@ -190,7 +148,7 @@ function markdownFold(block: TrashDetailTextBlockWire, label: string, context: B
       open={open.has(block.id)}
       onToggle={toggle}
     >
-      <MarkdownBody text={block.text} t={t} probe={probe} />
+      <MarkdownBody text={block.text} t={t} probe={probe} truncated={block.truncated} />
       {block.truncated ? <TruncatedNote t={t} /> : null}
     </Disclosure>
   )
@@ -254,7 +212,7 @@ export function renderBlock(block: TrashDetailBlockWire, context: BlockRenderCon
           style={ASSISTANT_ROW}
         >
           <MetaRow role="assistant" time={block.time} text={block.text} truncated={block.truncated} t={t} />
-          <MarkdownBody text={block.text} t={t} probe={probe} />
+          <MarkdownBody text={block.text} t={t} probe={probe} truncated={block.truncated} />
           {block.truncated ? <TruncatedNote t={t} /> : null}
           <AttachmentStrip attachments={block.attachments} t={t} align="start" />
         </div>
@@ -274,12 +232,22 @@ export function renderBlock(block: TrashDetailBlockWire, context: BlockRenderCon
           onToggle={toggle}
         >
           <div style={SECTION_LABEL}>{t('detail.block.args')}</div>
-          <pre style={CODE_BLOCK}>{block.args === '' ? '—' : block.args}</pre>
+          <CodeBlock
+            text={block.args}
+            label={t(block.argsTruncated ? 'detail.copy.toolArgsTruncated' : 'detail.copy.toolArgs')}
+            t={t}
+            preStyle={CODE_BLOCK}
+          />
           <div style={SECTION_LABEL}>{t('detail.block.result')}</div>
           {block.status === 'unfinished' && block.result === '' ? (
             <div style={META_LINE}>{t('detail.block.noResult')}</div>
           ) : (
-            <pre style={CODE_BLOCK}>{block.result === '' ? '—' : block.result}</pre>
+            <CodeBlock
+              text={block.result}
+              label={t(block.resultTruncated ? 'detail.copy.toolResultTruncated' : 'detail.copy.toolResult')}
+              t={t}
+              preStyle={CODE_BLOCK}
+            />
           )}
           <AttachmentStrip attachments={block.attachments} t={t} align="start" />
           {block.argsTruncated || block.resultTruncated ? <TruncatedNote t={t} /> : null}
