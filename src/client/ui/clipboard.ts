@@ -27,7 +27,7 @@ async function writeWithClipboardApi(text: string): Promise<boolean> {
 /**
  * 把文本写进宿主剪贴板：优先异步 Clipboard API，缺席或不接受时退回
  * `execCommand('copy')`。兜底只在触发它的用户手势仍有效时成功（选区被临时替换）。
- * @param text - 要放到剪贴板上的确切文本。
+ * @param text - 两条路径都传入原文，换行转换由浏览器或系统处理。
  * @returns 只有浏览器接受了这次写入才是 true。
  */
 export async function writeClipboard(text: string): Promise<boolean> {

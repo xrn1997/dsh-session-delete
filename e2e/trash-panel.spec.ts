@@ -7,6 +7,11 @@ async function clickRowAction(page: Page, title: string, name: string): Promise<
   await row.getByRole('button', { name }).click()
 }
 
+// Windows 剪贴板可能把 LF 转为 CRLF。只在读回时适配 CRLF，孤立 CR、空行与首尾空白仍要精确匹配。
+function readClipboard(page: Page): Promise<string> {
+  return page.evaluate(async () => (await navigator.clipboard.readText()).replace(/\r\n/g, '\n'))
+}
+
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('row').filter({ hasText: '会话甲' })).toBeVisible()
@@ -86,7 +91,7 @@ test('每条消息可复制：真实剪贴板拿到原文', async ({ page, conte
   await page.getByRole('button', { name: '复制助手这条消息' }).click()
   await expect(page.getByText('已复制')).toBeVisible()
 
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(assistantText)
+  await expect.poll(() => readClipboard(page)).toBe(assistantText)
 })
 
 test('围栏代码块可复制：真实剪贴板拿到这一块的原文', async ({ page, context }) => {
@@ -102,7 +107,7 @@ test('围栏代码块可复制：真实剪贴板拿到这一块的原文', async
   await page.getByRole('button', { name: '复制代码' }).click()
   await expect(page.getByText('已复制')).toBeVisible()
 
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('const answer = 42')
+  await expect.poll(() => readClipboard(page)).toBe('const answer = 42')
 })
 
 test('提问目录：点一条还没加载的提问，补页后落到那句并成为当前条', async ({ page }) => {

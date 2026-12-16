@@ -18,26 +18,31 @@ afterEach(() => {
 })
 
 describe('writeClipboard', () => {
-  it('有异步 Clipboard API 且它接受时，不碰 execCommand', async () => {
+  const text = ' 甲\r\n乙\r丙\n\n丁 \r\n'
+
+  it('异步 Clipboard API 收到原文，保留混合换行和首尾空白，成功后不碰 execCommand', async () => {
     const writeText = vi.fn(() => Promise.resolve())
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     const exec = vi.fn(() => true)
     Object.defineProperty(document, 'execCommand', { configurable: true, value: exec })
 
-    await expect(writeClipboard('甲')).resolves.toBe(true)
-    expect(writeText).toHaveBeenCalledWith('甲')
+    await expect(writeClipboard(text)).resolves.toBe(true)
+    expect(writeText).toHaveBeenCalledWith(text)
     expect(exec).not.toHaveBeenCalled()
   })
 
-  it('异步 API 被拒时退回 execCommand，且用完把临时 textarea 摘干净', async () => {
+  it('异步 API 被拒时把原文交给 textarea，复制后移除临时元素', async () => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: vi.fn(() => Promise.reject(new Error('denied'))) },
     })
+    // 读回 value 时浏览器已经转换了换行，只在赋值边界核对插件传入的文本。
+    const setValue = vi.spyOn(HTMLTextAreaElement.prototype, 'value', 'set')
     const exec = vi.fn(() => true)
     Object.defineProperty(document, 'execCommand', { configurable: true, value: exec })
 
-    await expect(writeClipboard('乙')).resolves.toBe(true)
+    await expect(writeClipboard(text)).resolves.toBe(true)
+    expect(setValue).toHaveBeenCalledWith(text)
     expect(exec).toHaveBeenCalledWith('copy')
     expect(document.querySelector('textarea')).toBeNull()
   })
