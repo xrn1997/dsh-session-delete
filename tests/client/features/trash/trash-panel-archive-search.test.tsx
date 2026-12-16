@@ -268,6 +268,28 @@ describe('两档共用检索框 · 归档档', () => {
     expect(archiveRow('归档一：附件边界')).toHaveAttribute('aria-selected', 'false')
   })
 
+  it('多选检索首屏无命中仍能续页，换词立即禁止全选旧结果', async () => {
+    await renderWide(
+      makeDeps({
+        search: vi.fn(async (input) =>
+          remoteOk(
+            input.cursor === 'c1'
+              ? page({ bodyHits: [hit('t1', 0)], scanned: 2, total: 2 })
+              : page({ cursor: 'c1', scanned: 1, total: 2 }),
+          ),
+        ),
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    const input = screen.getByRole('searchbox')
+    fireEvent.change(input, { target: { value: '甲' } })
+    fireEvent.click(await screen.findByRole('button', { name: '继续检索' }))
+    const all = () => screen.getByRole('button', { name: '全选' })
+    await waitFor(() => expect(all()).toBeEnabled())
+    fireEvent.change(input, { target: { value: '乙' } })
+    expect(all()).toBeDisabled()
+  })
+
   it('多选态「全选」只作用于当前检索命中的行；清空检索后勾选保留且未命中行不被带上', async () => {
     const deps = makeDeps({
       search: vi.fn(async () => remoteOk(page({ bodyHits: [hit('a2', 0)], total: 1 }))),
@@ -288,6 +310,9 @@ describe('两档共用检索框 · 归档档', () => {
     await waitFor(() => {
       expect(document.querySelectorAll('[data-dsh-session-delete="archive-row"]')).toHaveLength(1)
     })
+    fireEvent.change(input, { target: { value: '新词' } })
+    expect(screen.getByRole('button', { name: '全选' })).toBeDisabled()
+    await waitFor(() => expect(screen.getByRole('button', { name: '全选' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: '全选' }))
     expect(archiveRow('归档二：基线')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByText('已选 1 条')).toBeInTheDocument()

@@ -130,12 +130,17 @@ export function useTabSearch<Row, Saved>(facts: TabSearchFacts<Row, Saved>): Tab
   const latest = useLatest(facts)
 
   // 检索数据本身不因多选态停下：多选态要拿 `search.rows` 里的 groupId 过滤清单行。
-  const search = useSearch({
+  const current = useSearch({
     search: deps.search,
     scope: facts.scope,
     active: true,
     query: searchQuery,
   })
+  // 普通结果可保留到新请求发出，多选则必须在换词当帧撤下旧行和续页入口。
+  const search: SearchController =
+    facts.selectMode && current.state.status === 'ready' && current.state.query !== searchQuery.trim()
+      ? { ...current, state: { status: 'loading' }, resultQuery: null }
+      : current
   // 结果视图仍只在不选态时露面；多选态把结果收成清单上的过滤，不切走详情。
   const searching = searchQuery.trim() !== ''
   const active = !facts.selectMode && searching

@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
 import { assertNever } from '../../../shared/assert-never.js'
-import { CARD } from '../../ui/trash-view.js'
+import { CARD, ROW } from '../../ui/trash-view.js'
 import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
 import { IconSearchOutlineRegular, IconWarningOutlineRegular } from '../../ui/icons.js'
 import { Button } from '../../ui/Button.js'
@@ -33,17 +33,7 @@ const SECTION_HEAD: CSSProperties = {
 
 const GRID: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }
 
-const ROW: CSSProperties = {
-  display: 'flex',
-  alignItems: 'flex-start',
-  gap: 8,
-  minWidth: 0,
-  padding: '8px 10px',
-  borderRadius: 'var(--sd-radius-lg)',
-  cursor: 'pointer',
-}
-
-const ROW_SELECTED: CSSProperties = { ...ROW, background: 'var(--sd-button-ghost-active-fill)' }
+const RESULT_ROW: CSSProperties = { ...ROW, alignItems: 'flex-start', paddingRight: 10, cursor: 'pointer' }
 
 const CELL: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 auto', minWidth: 0 }
 
@@ -239,7 +229,7 @@ export function SearchResults({
   const hitCount = rows.reduce((sum, row) => sum + (row.kind === 'title' ? 1 : row.hits.length), 0)
   /** 「N 个会话」数的是**会话**不是行：同一会话可能既有标题命中又有正文命中，数行会把一条会话数两遍。 */
   const sessionCount = new Set(rows.map((row) => row.groupId)).size
-  const isEmpty = rows.length === 0 && page.cursor === null
+  const isEmpty = rows.length === 0 && page.cursor === null && page.incomplete !== true
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key === 'Escape') {
@@ -274,7 +264,8 @@ export function SearchResults({
       id={`sd-search-row-${row.key}`}
       aria-selected={row.key === selectedKey}
       tabIndex={-1}
-      style={row.key === selectedKey ? ROW_SELECTED : ROW}
+      data-active={row.key === selectedKey}
+      style={RESULT_ROW}
       className="sd-session-row"
       data-dsh-session-delete="search-row"
       data-search-row={row.key}
@@ -290,7 +281,9 @@ export function SearchResults({
         <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
           {/* 标题行画的是命中摘录本身（服务端在**这一串**上算的 ranges，套到完整标题或归档 label 上会错位）；
               正文行的 `ranges` 属于摘录，套到标题上同样是错位高亮——正文行只画纯标题。 */}
-          <span style={TITLE}>{row.kind === 'title' ? highlight(row.hit.snippet, row.hit.ranges) : row.title}</span>
+          <span className="sd-session-title" style={TITLE}>
+            {row.kind === 'title' ? highlight(row.hit.snippet, row.hit.ranges) : row.title}
+          </span>
           {row.kind === 'title' ? <span style={BADGE}>{t('search.tag.title')}</span> : null}
           {row.kind === 'body' && row.isChild ? <span style={BADGE}>{t('search.tag.child')}</span> : null}
           {row.kind === 'body' ? <span style={COUNT}>{t('search.hit.count', { count: row.hits.length })}</span> : null}
@@ -386,6 +379,18 @@ export function SearchResults({
         </div>
       )}
 
+      <SearchPageFooter controller={controller} t={t} />
+    </div>
+  )
+}
+
+/** 普通结果与多选清单共用续页、部分结果提示及失败重试。 */
+export function SearchPageFooter({ controller, t }: { controller: SearchController; t: Translate }) {
+  const { state } = controller
+  if (state.status !== 'ready') return null
+  const { page } = state
+  return (
+    <>
       {page.cursor !== null ? (
         <div style={{ ...SECTION_HEAD, paddingTop: 8 }} role="status" data-dsh-session-delete="search-scanning">
           <span>{t('search.scanning', { done: page.scanned, total: page.total })}</span>
@@ -452,6 +457,6 @@ export function SearchResults({
           </span>
         </div>
       ) : null}
-    </div>
+    </>
   )
 }

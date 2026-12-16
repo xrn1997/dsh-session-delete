@@ -47,7 +47,7 @@ import {
   type PanelTabControllerContext,
 } from './use-panel-tab.js'
 import { Button } from '../../ui/Button.js'
-import { SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
+import { SearchPageFooter, SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
 import { restorePersistOf, useTabSearch } from './use-tab-search.js'
 import { PanelSearchResults, SearchPreviewDetail } from './panel-search-results.js'
@@ -464,11 +464,11 @@ export function ArchiveTabView({
   /** 多选态检索过滤后，键盘序与 Shift 范围也只走可见命中行；勾选集合与页脚仍读全量。 */
   const setScopeGroups = selection.setScopeGroups
   useLayoutEffect(() => {
-    setScopeGroups(searchReady ? listGroups : null)
+    setScopeGroups(multiSearch ? (searchReady ? listGroups : []) : null)
     return () => {
       setScopeGroups(null)
     }
-  }, [setScopeGroups, searchReady, listGroups])
+  }, [setScopeGroups, multiSearch, searchReady, listGroups])
   const searchNotice: ReactNode = !multiSearch ? null : searchState.status === 'loading' ||
     searchState.status === 'idle' ? (
     <ListLoading label={t('search.loading')} />
@@ -492,7 +492,7 @@ export function ArchiveTabView({
       }}
       retryLabel={t('common.retry')}
     />
-  ) : search.rows.length === 0 ? (
+  ) : search.rows.length === 0 && searchState.page.cursor === null && searchState.page.incomplete !== true ? (
     <ListEmpty
       icon={<IconSearchOutlineRegular size={20} />}
       title={t('search.empty.title', { query: searchState.query })}
@@ -635,7 +635,12 @@ export function ArchiveTabView({
           />
         ) : null
       }
-      list={list}
+      list={
+        <>
+          {list}
+          {searchReady && listRows !== null ? <SearchPageFooter controller={search.controller} t={t} /> : null}
+        </>
+      }
       detail={detail}
       footer={
         <ArchiveFooter

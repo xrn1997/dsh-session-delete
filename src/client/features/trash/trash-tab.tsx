@@ -37,7 +37,7 @@ import {
   toolbarVisible,
   type PanelTabFrameLayout,
 } from './panel-tab.js'
-import { SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
+import { SearchPageFooter, SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
 import { NO_DETAIL_OUTLINE } from '../detail/index.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
 import { restorePersistOf, useTabSearch } from './use-tab-search.js'
@@ -336,11 +336,11 @@ export function TrashTabView({
   /** 多选态检索过滤后，键盘序与 Shift 范围也只走可见命中行；勾选集合与页脚仍读全量。 */
   const setScopeGroups = selection.setScopeGroups
   useLayoutEffect(() => {
-    setScopeGroups(searchReady ? listGroups : null)
+    setScopeGroups(multiSearch ? (searchReady ? listGroups : []) : null)
     return () => {
       setScopeGroups(null)
     }
-  }, [setScopeGroups, searchReady, listGroups])
+  }, [setScopeGroups, multiSearch, searchReady, listGroups])
   const searchNotice: ReactNode = !multiSearch ? null : searchState.status === 'loading' ||
     searchState.status === 'idle' ? (
     <ListLoading label={t('search.loading')} />
@@ -364,7 +364,7 @@ export function TrashTabView({
       }}
       retryLabel={t('common.retry')}
     />
-  ) : search.rows.length === 0 ? (
+  ) : search.rows.length === 0 && searchState.page.cursor === null && searchState.page.incomplete !== true ? (
     <ListEmpty
       icon={<IconSearchOutlineRegular size={20} />}
       title={t('search.empty.title', { query: searchState.query })}
@@ -581,7 +581,12 @@ export function TrashTabView({
       toolbarAttr="trash-toolbar"
       // 工具行出场判据住 `panel-tab.tsx` 的 `toolbarVisible`（清单没有行时整条退场；多选态 / 检索词例外）。
       toolbar={toolbarVisible({ hasRows: hasEntries, selectMode: selection.selectMode, searchQuery }) ? toolbar : null}
-      list={list}
+      list={
+        <>
+          {list}
+          {searchReady && entries !== null ? <SearchPageFooter controller={search.controller} t={t} /> : null}
+        </>
+      }
       detail={detail}
       footer={footer}
       t={t}
