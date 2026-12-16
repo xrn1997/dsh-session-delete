@@ -3,7 +3,7 @@
 [![CI](https://github.com/xrn1997/dsh-session-delete/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xrn1997/dsh-session-delete/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/@xrn1997/dsh-session-delete.svg)](https://www.npmjs.com/package/@xrn1997/dsh-session-delete)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Tested with DSH 0.2.2-rc.2 … 0.3.0-rc.2](https://img.shields.io/badge/DSH-0.2.2--rc.2%20%E2%80%A6%200.3.0--rc.2-brightgreen)](#兼容性)
+[![Tested with DSH 0.2.2-rc.2 … 0.3.0-rc.3](https://img.shields.io/badge/DSH-0.2.2--rc.2%20%E2%80%A6%200.3.0--rc.3-brightgreen)](#兼容性)
 
 **给 DeepSeek Harness（DSH）补上「删除」。** DSH 原生只有「归档」：本插件把会话移进本机回收站、随时还原；彻底删除是另一件显式动作，永不自动过期。
 
@@ -110,7 +110,7 @@ _可调项：孤儿附件预览条数、附件单次响应上限与附件引用�
 事实源：`package.json` 的 `engines.dsh` 与 `xrn1997.dshReleases`；本节是它们的投影。
 
 - **支持范围**：窗口是 **`>=0.2.2-rc.2 <0.4.0-0`**（预发布版本参与匹配）；请先升级 DSH 再更新插件。`0.2.1-alpha.4` 之前的安装器不检查 `engines.dsh`，即使安装成功也不受支持。
-- **真跑过**：DSH `0.2.2-rc.2` / `rc.3` / `rc.5`、`0.2.3-alpha.4`、`0.3.0-rc.1` / `rc.2`。其中 `0.2.2` 系列是桌面真机；`0.2.3-alpha.4` 与 `0.3.0-rc.1` / `rc.2` 是隔离 home 的 Web 真机（页面加载、入口挂载、通道 ping、控制台零 error/warn；`rc.2` 另验了无 cookie 打 exact 路由回 401，并走完移入 → 撤销提示 → 恢复 → 再移入 → 彻底删除，以及维护档逐项只读检查、可调项读取与按条件筛选预览）。窗口内其他版本没实测过。
+- **真跑过**：DSH `0.2.2-rc.2` / `rc.3` / `rc.5`、`0.2.3-alpha.4`、`0.3.0-rc.1` / `rc.2` / `rc.3`。其中 `0.2.2` 系列是桌面真机；`0.2.3-alpha.4` 与 `0.3.0-rc.1` / `rc.2` / `rc.3` 是隔离 home 的 Web 真机（页面加载、入口挂载、通道 ping、控制台零 error/warn；后两者另验了无 cookie 打 exact 路由回 401，并走完移入 → 撤销提示 → 恢复 → 再移入 → 彻底删除，以及维护档逐项只读检查、可调项读取与按条件筛选预览）。窗口内其他版本没实测过。
 
 **窗口内的行为差异**（按宿主版本，不是按插件版本）：
 
