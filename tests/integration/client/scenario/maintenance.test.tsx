@@ -251,12 +251,13 @@ describe('面板维护与设置 · 用户场景', () => {
     clickMaintNav('投影缓存')
 
     const pane = slotElement('maintenance-projection')
-    expect(within(pane).getByText('点右上角的「检查」开始。')).toBeInTheDocument()
+    const hint = within(pane).getByRole('status')
+    expect(hint).toHaveTextContent('检查')
     expect(document.querySelector('[data-dsh-session-delete="maintenance-actionbar"]')).toBeNull()
 
     fireEvent.click(within(pane).getByRole('button', { name: '检查' }))
     expect(await within(pane).findByText('发现 2 条没有对应会话的投影缓存记录')).toBeInTheDocument()
-    expect(within(pane).queryByText('点右上角的「检查」开始。')).toBeNull()
+    expect(hint).not.toBeInTheDocument()
 
     // 清理动作从横幅移到常驻底部操作条：查出结果后唯一入口在这里。
     const actionbar = slotElement('maintenance-actionbar')
@@ -278,6 +279,8 @@ describe('面板维护与设置 · 用户场景', () => {
 
     fireEvent.click(within(pane).getByRole('button', { name: '检查' }))
     expect(await within(pane).findByText('没有发现')).toBeInTheDocument()
+    expect(within(pane).getByRole('status')).toHaveTextContent('没有需要清理的项目')
+    expect(within(pane).queryByRole('button', { name: '清理这些记录' })).toBeNull()
   })
 
   it('可调项：点进维护左栏「可调项」才读一次，修改并保存后回填状态', async () => {

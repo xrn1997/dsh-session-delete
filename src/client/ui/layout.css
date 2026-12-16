@@ -1306,39 +1306,46 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   color: var(--sd-label-secondary);
 }
 
-.sd-maint-navstatus {
-  flex: none;
-  margin-left: auto;
-  padding: 0 5px;
-  border: 0;
+/* 左侧和页头共用状态色。小字混入前景色，避免浅色主题下黄底黄字。 */
+.sd-maint-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 1px 6px;
   border-radius: 999px;
   background: var(--sd-interactive-bg-hover);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.6;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
   color: var(--sd-label-secondary);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
-.sd-maint-navstatus[data-tone='busy'] {
-  background: color-mix(in srgb, var(--sd-link) 12%, transparent);
-  color: var(--sd-link);
+.sd-maint-navtop .sd-maint-status {
+  flex: none;
+  max-width: 56%;
+  margin-inline-start: auto;
 }
 
-.sd-maint-navstatus[data-tone='error'] {
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
-  color: var(--dsw-alias-state-error-primary);
+.sd-maint-status[data-tone='busy'] {
+  --dsh-session-delete-status-color: var(--sd-link);
 }
 
-.sd-maint-navstatus[data-tone='found'] {
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent);
-  color: var(--dsw-alias-state-warn-primary);
+.sd-maint-status[data-tone='error'] {
+  --dsh-session-delete-status-color: var(--dsw-alias-state-error-primary);
 }
 
-.sd-maint-navstatus[data-tone='done'] {
-  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent);
-  color: var(--dsw-alias-state-success-primary);
+.sd-maint-status[data-tone='found'] {
+  --dsh-session-delete-status-color: var(--dsw-alias-state-warn-primary);
+}
+
+.sd-maint-status[data-tone='done'] {
+  --dsh-session-delete-status-color: var(--dsw-alias-state-success-primary);
+}
+
+.sd-maint-status:not([data-tone='idle']) {
+  background: color-mix(in srgb, var(--dsh-session-delete-status-color) 12%, transparent);
+  color: color-mix(in srgb, var(--dsh-session-delete-status-color) 55%, var(--dsw-alias-label-primary));
 }
 
 .sd-maint-nav-foot {
@@ -1516,19 +1523,11 @@ div.sd-maint-note,
 
 .sd-maint-headside {
   flex: none;
+  max-width: 100%;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 12px;
-}
-
-.sd-maint-status {
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--sd-interactive-bg-hover);
-  font-size: 11px;
-  line-height: 17px;
-  color: var(--sd-label-secondary);
-  white-space: nowrap;
 }
 
 /* 补暖这类次级段：前面有内容才画分隔线——紧贴头部那条线时会出现双线。 */
@@ -1546,7 +1545,7 @@ div.sd-maint-note,
   padding-top: 0;
 }
 
-/* 还没检查的空态：虚线浅色块，说清「怎么开始」。 */
+/* 空态共用轻量提示，完成后用对勾区分检查结果。 */
 .sd-maint-empty {
   display: flex;
   align-items: flex-start;
@@ -1562,6 +1561,10 @@ div.sd-maint-note,
 .sd-maint-empty svg {
   flex: none;
   margin-top: 1px;
+}
+
+.sd-maint-empty[data-done='true'] svg {
+  color: var(--dsw-alias-state-success-primary);
 }
 
 .sd-maint-filter-grid {
@@ -1660,9 +1663,8 @@ div.sd-maint-note,
     font-size: 12px;
   }
 
-  .sd-maint-navstatus {
+  .sd-maint-navtop .sd-maint-status {
     padding: 0 4px;
-    font-size: 9.5px;
   }
 
   .sd-maint-head {

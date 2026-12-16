@@ -11,12 +11,14 @@ import { Checkbox } from '../../ui/Checkbox.js'
 import { ConfirmDialog } from '../../ui/confirm-dialog.js'
 import { Notice } from '../../ui/notice.js'
 import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
-import { CARD, displayNameOf, projectLabel } from '../../ui/trash-view.js'
+import { displayNameOf, projectLabel } from '../../ui/trash-view.js'
 import type { ProgressDeps } from '../../api/remote.js'
 import { useWriteProgress, WriteProgressLine } from '../write/index.js'
 import {
   MaintenanceActionBar,
   MaintenanceBanner,
+  MaintenanceEmpty,
+  type MaintenanceStatus,
   MaintenanceFailure,
   MaintenancePane,
   PaneHeader,
@@ -25,6 +27,7 @@ import type { FilterMoveView } from './use-filter-move.js'
 
 export interface FilterMovePaneProps {
   readonly filter: FilterMoveView
+  readonly status: MaintenanceStatus
   readonly deps: ProgressDeps
   readonly t: Translate
 }
@@ -44,7 +47,7 @@ function FilterMoveProgress({
   return <WriteProgressLine face={face} t={t} />
 }
 
-export function FilterMovePane({ filter, deps, t }: FilterMovePaneProps): ReactElement {
+export function FilterMovePane({ filter, status, deps, t }: FilterMovePaneProps): ReactElement {
   const inputIdPrefix = useId()
   const prefixInputId = `${inputIdPrefix}-prefix`
   const titleInputId = `${inputIdPrefix}-title`
@@ -59,7 +62,7 @@ export function FilterMovePane({ filter, deps, t }: FilterMovePaneProps): ReactE
         <PaneHeader
           title={t('maintenance.filter.title')}
           hint={t('maintenance.filter.hint')}
-          status={filter.scanning ? t('maintenance.filter.scanning') : undefined}
+          status={status}
           action={
             <Button
               variant="outline"
@@ -229,15 +232,8 @@ export function FilterMovePane({ filter, deps, t }: FilterMovePaneProps): ReactE
         <Notice slot="filter-result-failure" message={filter.resultFailure} tone="error" />
       )}
 
-      {!busy && report !== null && report.totalSessions === 0 ? (
-        <div
-          data-dsh-session-delete="filter-empty"
-          role="status"
-          className="sd-maint-row-text"
-          style={{ ...CARD, padding: '10px 12px', color: 'var(--dsw-alias-label-secondary)' }}
-        >
-          {t('maintenance.filter.none')}
-        </div>
+      {status.tone === 'done' ? (
+        <MaintenanceEmpty slot="filter-empty" message={t('maintenance.filter.none')} done />
       ) : null}
 
       {hasMatches ? (

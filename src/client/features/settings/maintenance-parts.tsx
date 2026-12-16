@@ -6,7 +6,7 @@ import type { ReactElement, ReactNode } from 'react'
 import type { Translate } from '../../lib/copy.js'
 import { BULK_DANGER, CARD } from '../../ui/trash-view.js'
 import { Button } from '../../ui/Button.js'
-import { IconSearchOutlineRegular, IconWarningOutlineRegular } from '../../ui/icons.js'
+import { IconCheckCircleOutlineRegular, IconSearchOutlineRegular, IconWarningOutlineRegular } from '../../ui/icons.js'
 
 /** 维护项共用外壳：滚动列按「头 / 正文 / 操作条」排，确认框挂在滚动域外（不跟着正文滚）。 */
 export function MaintenancePane({
@@ -36,6 +36,11 @@ export function MaintenancePane({
   )
 }
 
+export interface MaintenanceStatus {
+  readonly text: string
+  readonly tone: 'idle' | 'busy' | 'error' | 'done' | 'found'
+}
+
 /** 维护项共用的右区头：标题 + 说明 + 可选状态读数 + 可选动作（各段不再各抄一份头部）。 */
 export function PaneHeader({
   title,
@@ -45,7 +50,7 @@ export function PaneHeader({
 }: {
   title: string
   hint?: string | undefined
-  status?: string | undefined
+  status?: MaintenanceStatus | undefined
   action?: ReactNode | undefined
 }): ReactElement {
   return (
@@ -57,8 +62,8 @@ export function PaneHeader({
       {status === undefined && action === undefined ? null : (
         <div className="sd-maint-headside">
           {status === undefined ? null : (
-            <span data-dsh-session-delete="maintenance-status" className="sd-maint-status">
-              {status}
+            <span data-dsh-session-delete="maintenance-status" className="sd-maint-status" data-tone={status.tone}>
+              {status.text}
             </span>
           )}
           {action}
@@ -68,11 +73,19 @@ export function PaneHeader({
   )
 }
 
-/** 还没检查的空态：正文区不留白，说清怎么开始；检查动作仍住头部，这里不重复给按钮。 */
-export function MaintenanceEmpty({ message }: { message: string }): ReactElement {
+/** 初始提示与空报告共用版式。检查入口只在头部，空报告不再显示操作条。 */
+export function MaintenanceEmpty({
+  message,
+  done = false,
+  slot = 'maintenance-empty',
+}: {
+  message: string
+  done?: boolean
+  slot?: string
+}): ReactElement {
   return (
-    <div data-dsh-session-delete="maintenance-empty" className="sd-maint-empty">
-      <IconSearchOutlineRegular size={20} />
+    <div data-dsh-session-delete={slot} className="sd-maint-empty" data-done={done} role="status">
+      {done ? <IconCheckCircleOutlineRegular size={18} /> : <IconSearchOutlineRegular size={18} />}
       <div className="sd-maint-note">{message}</div>
     </div>
   )

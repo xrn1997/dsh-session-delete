@@ -35,6 +35,7 @@ import {
   MaintenanceEmpty,
   MaintenanceFailure,
   MaintenancePane,
+  type MaintenanceStatus,
   PaneHeader,
 } from './maintenance-parts.js'
 import { OrphanConfirm } from './orphan-confirm.js'
@@ -47,41 +48,20 @@ type MaintenanceCountKey =
   | 'maintenance.attachments.count'
   | 'maintenance.projection.count'
 
-function statusText(input: {
-  phase: MaintenancePhase | null
-  failure: string | null
-  count: number | null
-  countKey: MaintenanceCountKey
-  t: Translate
-}): string {
-  if (input.phase === 'cleaning') return input.t('maintenance.cleaning')
-  if (input.phase === 'scanning') return input.t('maintenance.scanning')
-  if (input.failure !== null) return input.t('maintenance.checkFailed')
-  if (input.count === null) return input.t('maintenance.notScanned')
-  if (input.count === 0) return input.t('maintenance.none')
-  return input.t(input.countKey, { count: input.count })
-}
-
 /** 左栏项目分三组：批量写、检查与清理、设置。分组只改导航的组织方式，不改变右栏的档位与状态归属。 */
 type NavGroup = 'write' | 'check' | 'config'
-type NavTone = 'idle' | 'busy' | 'error' | 'done' | 'found'
-interface NavStatus {
-  readonly text: string
-  readonly tone: NavTone
-}
 
-/** 检查三段的左栏状态：未检查 / 检查中 / 清理中 / 检查失败 / 没有发现 / N 个。 */
-function sectionNavStatus(input: {
+/** 导航与页头使用同一份检查状态。 */
+function sectionStatus(input: {
   phase: MaintenancePhase | null
   failure: string | null
   count: number | null
   countKey: MaintenanceCountKey
-  extraFailure?: boolean
   t: Translate
-}): NavStatus {
+}): MaintenanceStatus {
   if (input.phase === 'cleaning') return { text: input.t('maintenance.cleaning'), tone: 'busy' }
   if (input.phase === 'scanning') return { text: input.t('maintenance.scanning'), tone: 'busy' }
-  if (input.failure !== null || input.extraFailure === true) {
+  if (input.failure !== null) {
     return { text: input.t('maintenance.checkFailed'), tone: 'error' }
   }
   if (input.count === null) return { text: input.t('maintenance.nav.unchecked'), tone: 'idle' }
@@ -90,37 +70,36 @@ function sectionNavStatus(input: {
 }
 
 /** 按条件移入的左栏状态：筛选中 / 移入中 / 筛选失败 / 未筛选 / 命中 N 个。 */
-function filterNavStatus(filter: MaintenancePanelState['filter'], t: Translate): NavStatus {
+function filterStatus(filter: MaintenancePanelState['filter'], t: Translate): MaintenanceStatus {
   if (filter.scanning) return { text: t('maintenance.filter.scanning'), tone: 'busy' }
   if (filter.moving !== null) return { text: t('progress.working'), tone: 'busy' }
   if (filter.scanFailure !== null || filter.resultFailure !== null) {
     return { text: t('maintenance.filter.failed'), tone: 'error' }
   }
   if (filter.report === null) return { text: t('maintenance.filter.idle'), tone: 'idle' }
-  return { text: t('maintenance.filter.navCount', { count: filter.report.totalSessions }), tone: 'found' }
+  const count = filter.report.totalSessions
+  return { text: t('maintenance.filter.navCount', { count }), tone: count === 0 ? 'done' : 'found' }
 }
 
 /** 孤儿三段共用的头部装配：状态读数与「检查」按钮都由段自己的状态机给。 */
 function ScanHeader({
   title,
   hint,
-  count,
-  countKey,
+  status,
   section,
   t,
 }: {
   title: string
   hint: string
-  count: number | null
-  countKey: MaintenanceCountKey
-  section: Pick<MaintenanceSectionView<unknown>, 'busy' | 'phase' | 'failure' | 'scan'>
+  status: MaintenanceStatus
+  section: Pick<MaintenanceSectionView<unknown>, 'busy' | 'scan'>
   t: Translate
 }): ReactElement {
   return (
     <PaneHeader
       title={title}
       hint={hint}
-      status={statusText({ phase: section.phase, failure: section.failure, count, countKey, t })}
+      status={status.tone === 'idle' ? { ...status, text: t('maintenance.notScanned') } : status}
       action={
         <Button
           variant="outline"
@@ -138,16 +117,32 @@ function ScanHeader({
   )
 }
 
+function ScanEmpty({
+  section,
+  status,
+  t,
+}: {
+  section: MaintenanceSectionView<unknown>
+  status: MaintenanceStatus
+  t: Translate
+}): ReactElement | null {
+  if (section.idle) return <MaintenanceEmpty message={t('maintenance.notScannedHint')} />
+  if (status.tone !== 'done' || section.notice !== null || section.secondaryNotice !== null) return null
+  return <MaintenanceEmpty message={t('maintenance.noCleanup')} done />
+}
+
 function OrphansPane({
+  status,
   section,
   deps,
   t,
 }: {
+  status: MaintenanceStatus
   section: MaintenanceSectionView<OrphanReportWire>
   deps: OneShotDeps
   t: Translate
 }): ReactElement {
-  const { report, failure, notice, secondaryNotice, idle, confirm, busy } = section
+  const { report, failure, notice, secondaryNotice, confirm, busy } = section
   const hasMatches = !busy && report !== null && report.totalSessions > 0
   return (
     <MaintenancePane
@@ -156,8 +151,7 @@ function OrphansPane({
         <ScanHeader
           title={t('maintenance.orphans.title')}
           hint={t('maintenance.orphans.hint')}
-          count={report?.totalSessions ?? null}
-          countKey="maintenance.orphans.count"
+          status={status}
           section={section}
           t={t}
         />
@@ -204,7 +198,7 @@ function OrphansPane({
 
       <Notice message={secondaryNotice} />
 
-      {idle ? <MaintenanceEmpty message={t('maintenance.notScannedHint')} /> : null}
+      <ScanEmpty section={section} status={status} t={t} />
 
       {hasMatches ? (
         <>
@@ -260,13 +254,15 @@ function OrphansPane({
 }
 
 function AttachmentsPane({
+  status,
   section,
   t,
 }: {
+  status: MaintenanceStatus
   section: MaintenanceSectionView<AttachmentOrphanReportWire>
   t: Translate
 }): ReactElement {
-  const { report, failure, notice, idle, confirm, busy } = section
+  const { report, failure, notice, confirm, busy } = section
   const hasMatches = !busy && report !== null && report.count > 0
   const attachments =
     report === null
@@ -284,8 +280,7 @@ function AttachmentsPane({
         <ScanHeader
           title={t('maintenance.attachments.title')}
           hint={t('maintenance.attachments.hint')}
-          count={report?.count ?? null}
-          countKey="maintenance.attachments.count"
+          status={status}
           section={section}
           t={t}
         />
@@ -343,7 +338,7 @@ function AttachmentsPane({
 
       <Notice message={notice} />
 
-      {idle ? <MaintenanceEmpty message={t('maintenance.notScannedHint')} /> : null}
+      <ScanEmpty section={section} status={status} t={t} />
 
       {hasMatches ? (
         <>
@@ -420,15 +415,17 @@ function ProjectionWarmSection({ warm, t }: { warm: ProjectionWarmView; t: Trans
 }
 
 function ProjectionPane({
+  status,
   section,
   warm,
   t,
 }: {
+  status: MaintenanceStatus
   section: MaintenanceSectionView<ProjectionCacheOrphanReportWire>
   warm: ProjectionWarmView
   t: Translate
 }): ReactElement {
-  const { report, failure, notice, idle, confirm, busy } = section
+  const { report, failure, notice, confirm, busy } = section
   const hasMatches = !busy && report !== null && report.count > 0
 
   return (
@@ -438,8 +435,7 @@ function ProjectionPane({
         <ScanHeader
           title={t('maintenance.projection.title')}
           hint={t('maintenance.projection.hint')}
-          count={report?.count ?? null}
-          countKey="maintenance.projection.count"
+          status={status}
           section={section}
           t={t}
         />
@@ -488,7 +484,7 @@ function ProjectionPane({
 
       <Notice message={notice} tone="success" />
 
-      {idle ? <MaintenanceEmpty message={t('maintenance.notScannedHint')} /> : null}
+      <ScanEmpty section={section} status={status} t={t} />
 
       {hasMatches ? (
         <MaintenanceBanner slot="projection-banner">
@@ -520,12 +516,34 @@ interface NavItem {
   /** 一行短提示放在标签下：左栏不止靠名字猜每项做什么；完整说明在 title 悬停与右栏头部。 */
   readonly hint: string
   readonly title: string
-  readonly status: NavStatus | null
+  readonly status: MaintenanceStatus | null
   readonly pane: ReactNode
 }
 
 export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceViewProps): ReactElement {
   const hasConfig = deps.config !== undefined && deps.saveConfig !== undefined
+  const filter = filterStatus(state.filter, t)
+  const orphans = sectionStatus({
+    phase: state.orphans.phase,
+    failure: state.orphans.failure,
+    count: state.orphans.report?.totalSessions ?? null,
+    countKey: 'maintenance.orphans.count',
+    t,
+  })
+  const attachments = sectionStatus({
+    phase: state.attachments.phase,
+    failure: state.attachments.failure,
+    count: state.attachments.report?.count ?? null,
+    countKey: 'maintenance.attachments.count',
+    t,
+  })
+  const projection = sectionStatus({
+    phase: state.projection.phase,
+    failure: state.projection.failure,
+    count: state.projection.report?.count ?? null,
+    countKey: 'maintenance.projection.count',
+    t,
+  })
   const navItems: readonly NavItem[] = [
     {
       id: 'filter',
@@ -534,8 +552,8 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
       group: 'write',
       hint: t('maintenance.filter.navHint'),
       title: t('maintenance.filter.hint'),
-      status: filterNavStatus(state.filter, t),
-      pane: <FilterMovePane filter={state.filter} deps={deps} t={t} />,
+      status: filter,
+      pane: <FilterMovePane filter={state.filter} status={filter} deps={deps} t={t} />,
     },
     {
       id: 'orphans',
@@ -544,14 +562,8 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
       group: 'check',
       hint: t('maintenance.orphans.navHint'),
       title: t('maintenance.orphans.hint'),
-      status: sectionNavStatus({
-        phase: state.orphans.phase,
-        failure: state.orphans.failure,
-        count: state.orphans.report?.totalSessions ?? null,
-        countKey: 'maintenance.orphans.count',
-        t,
-      }),
-      pane: <OrphansPane section={state.orphans} deps={deps} t={t} />,
+      status: orphans,
+      pane: <OrphansPane status={orphans} section={state.orphans} deps={deps} t={t} />,
     },
     {
       id: 'attachments',
@@ -560,14 +572,8 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
       group: 'check',
       hint: t('maintenance.attachments.navHint'),
       title: t('maintenance.attachments.hint'),
-      status: sectionNavStatus({
-        phase: state.attachments.phase,
-        failure: state.attachments.failure,
-        count: state.attachments.report?.count ?? null,
-        countKey: 'maintenance.attachments.count',
-        t,
-      }),
-      pane: <AttachmentsPane section={state.attachments} t={t} />,
+      status: attachments,
+      pane: <AttachmentsPane status={attachments} section={state.attachments} t={t} />,
     },
     {
       id: 'projection',
@@ -576,15 +582,11 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
       group: 'check',
       hint: t('maintenance.projection.navHint'),
       title: t('maintenance.projection.hint'),
-      status: sectionNavStatus({
-        phase: state.projection.phase,
-        failure: state.projection.failure,
-        count: state.projection.report?.count ?? null,
-        countKey: 'maintenance.projection.count',
-        extraFailure: state.warm.failure !== null,
-        t,
-      }),
-      pane: <ProjectionPane section={state.projection} warm={state.warm} t={t} />,
+      status:
+        state.warm.failure !== null && projection.tone !== 'busy'
+          ? { text: t('maintenance.checkFailed'), tone: 'error' }
+          : projection,
+      pane: <ProjectionPane status={projection} section={state.projection} warm={state.warm} t={t} />,
     },
     ...(hasConfig
       ? [
@@ -647,7 +649,7 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
                             {item.label}
                           </span>
                           {item.status === null ? null : (
-                            <span className="sd-maint-navstatus" data-tone={item.status.tone} id={statusId}>
+                            <span className="sd-maint-status" data-tone={item.status.tone} id={statusId}>
                               {item.status.text}
                             </span>
                           )}
