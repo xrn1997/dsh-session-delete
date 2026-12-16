@@ -23,7 +23,7 @@
   background: var(--sd-interactive-bg-hover);
 }
 
-/* 选中行（样稿 hot）：白底卡片 + 细描边 + 轻投影 + 左侧 8px 缩进处 3px 色条，标题走品牌色加粗。 */
+/* 选中行：白底卡片 + 细描边 + 轻投影 + 左侧 8px 缩进处 3px 色条，标题走品牌色加粗。 */
 .sd-session-row[data-active='true'] {
   background: var(--dsw-alias-bg-layer-2);
   border-color: var(--dsw-alias-border-l2);
@@ -195,7 +195,7 @@
   margin: 1px 10px 5px;
 }
 
-/* 检索框：样稿的 35px 高 elevated 输入框，右侧带 Ctrl K 键帽（聚焦 / 有词时让位给清除钮）。 */
+/* 检索框：35px 高 elevated 输入框，右侧带 Ctrl K 键帽（聚焦 / 有词时让位给清除钮）。 */
 .sd-search-box {
   box-sizing: border-box;
   display: flex;
@@ -339,7 +339,7 @@
   cursor: not-allowed;
 }
 
-/* 详情栏：headline 固定槽 + 下方正文/目录行；容器查询给样稿的 clamp 留量。 */
+/* 详情栏：headline 固定槽 + 下方正文/目录行；容器查询给标题字级的 clamp 留量。 */
 .sd-detail-pane {
   container-type: inline-size;
 }
@@ -520,7 +520,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 面板头最右的「问题反馈」入口：样稿的 feedback sub 钮（图标 + 文字），常态低强调。 */
+/* 面板头最右的「问题反馈」入口：图标 + 文字，常态低强调。 */
 .sd-panel-issue {
   display: inline-flex;
   flex: none;
@@ -548,7 +548,7 @@
   outline-offset: 1px;
 }
 
-/* 面板头（`trash-panel.tsx`）：样稿的 tabs——52px 高、图标 + 档名 + 计数、占满整行并贴顶。 */
+/* 面板头（`trash-panel.tsx`）：页签——52px 高、图标 + 档名 + 计数、占满整行并贴顶。 */
 .sd-panel-head {
   display: flex;
   flex: none;
@@ -664,7 +664,7 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* 组头（样稿 group-name）：chevron + 文件夹 + 名字 + 纯数字计数；悬停整行浅底。 */
+/* 组头：chevron + 文件夹 + 名字 + 纯数字计数；悬停整行浅底。 */
 .sd-session-group + .sd-session-group {
   margin-top: 11px;
 }
@@ -714,7 +714,7 @@
 }
 
 /*
- * 提问目录（ADR-0112，样稿 v2 的时间轴形态）：详情右缘的常驻列 / 窄档抽屉。
+ * 提问目录（ADR-0112、ADR-0119 的时间轴形态）：详情右缘的常驻列 / 窄档抽屉。
  * 列宽由 `QuestionOutline` 按详情栏宽度流式给（[198, 236]），这里只画样子：圆点 + 竖线，
  * 当前句只变品牌色、加粗与实心圆点光晕，不铺整行底色。
  */
@@ -1020,7 +1020,7 @@
   padding-bottom: 22px;
 }
 
-/* 会话信息右缘 sheet 的头/体留白照样稿。 */
+/* 会话信息右缘 sheet 的头/体留白。 */
 .sd-modal-root:has(.sd-session-info-sheet) .sd-modal-header {
   padding: 16px 18px 8px;
 }
@@ -1166,7 +1166,7 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
 }
 
 /*
- * 「维护」档（样稿 v2）：左栏 238px 浅色导航（分组 / 图标 / 提示 / 状态胶囊 / 底部只读说明），
+ * 「维护」档（ADR-0119）：左栏 238px 浅色导航（分组 / 图标 / 提示 / 状态胶囊 / 底部只读说明），
  * 右区固定头 + 独立滚动正文（限宽 820）+ 固定底部操作条。
  */
 .sd-maint-shell {
@@ -1546,7 +1546,7 @@ div.sd-maint-note,
   padding-top: 0;
 }
 
-/* 还没检查的空态（样稿 maint-empty）：虚线浅色块，说清「怎么开始」。 */
+/* 还没检查的空态：虚线浅色块，说清「怎么开始」。 */
 .sd-maint-empty {
   display: flex;
   align-items: flex-start;
@@ -1882,7 +1882,7 @@ mark[data-dsh-session-delete="search-hit"] {
 }
 
 
-/* 下拉菜单（排序 / 对话显示模式，`PopupMenu.tsx`）：样稿的 .menu 表面。 */
+/* 下拉菜单（排序 / 对话显示模式，`PopupMenu.tsx`）：菜单表面。 */
 .sd-menu-anchor {
   position: relative;
   display: inline-flex;
@@ -1940,7 +1940,7 @@ mark[data-dsh-session-delete="search-hit"] {
 }
 
 
-/* 红色文字钮（样稿 danger-ghost）：悬停只带一层很浅的红底，不抢实心红的警告力。 */
+/* 红色文字钮：悬停只带一层很浅的红底，不抢实心红的警告力。 */
 .sd-danger-ghost:not(:disabled):hover {
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent);
   color: var(--dsw-alias-state-error-primary);

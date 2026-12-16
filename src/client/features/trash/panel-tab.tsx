@@ -11,7 +11,7 @@ import type { ListDom } from './session-list.js'
 import type { ColumnResizeHandleProps } from './use-column-resize.js'
 import type { DetailOutline } from '../detail/index.js'
 
-/** 页脚条的唯一版式：住清单货架底部，两档的清空/合计都落在这一条上（样稿的 shelf-bottom）。 */
+/** 页脚条的唯一版式：住清单货架底部，两档的清空/合计都落在这一条上。 */
 export const PANEL_FOOTER_STYLE: CSSProperties = {
   display: 'flex',
   flex: 'none',
@@ -26,7 +26,7 @@ export const PANEL_FOOTER_STYLE: CSSProperties = {
   color: 'var(--sd-label-tertiary)',
 }
 
-/** 多选态的批量条（样稿的 selection-bar）：比普通页脚高一档、带向上投影与白底，和「移入时共…」区分开。 */
+/** 多选态的批量条：比普通页脚高一档、带向上投影与白底，和「移入时共…」区分开。 */
 export const SELECTION_BAR_STYLE: CSSProperties = {
   display: 'flex',
   flex: 'none',
@@ -43,7 +43,7 @@ export const SELECTION_BAR_STYLE: CSSProperties = {
   color: 'var(--sd-label-tertiary)',
 }
 
-/** 清单货架：样稿里清单是一块浅色货架（搜索、工具、列表、页脚同住其中），不再是白底上摊开的一列。 */
+/** 清单货架：清单是一块浅色货架（搜索、工具、列表、页脚同住其中），不再是白底上摊开的一列。 */
 const SHELF: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',

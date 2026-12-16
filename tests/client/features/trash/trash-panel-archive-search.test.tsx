@@ -489,7 +489,7 @@ describe('两档共用检索框 · 归档档', () => {
     await typeSearch('附件')
     fireEvent.click(document.querySelector('[data-search-row="body:a2"]') as HTMLElement)
     await screen.findByText('解除归档')
-    // 窄档读数页不再挂搜索框（样稿的阅读页让给正文）：先返回结果清单，再清除检索。
+    // 窄档读数页不再挂搜索框（阅读页让给正文）：先返回结果清单，再清除检索。
     fireEvent.click(screen.getByRole('button', { name: '← 返回清单' }))
     await screen.findByLabelText('清除检索')
     fireEvent.click(screen.getByLabelText('清除检索'))

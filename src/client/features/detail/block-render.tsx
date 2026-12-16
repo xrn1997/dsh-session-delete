@@ -3,7 +3,7 @@
  * 以及「工作步骤」四档展开语义。块视图词汇（哪些块算过程内容、
  * 连续过程块怎么收组）住 `detail-blocks.ts`，这里只消费。
  *
- * 样稿 v2 的阅读排版：用户块是编号提问行（`ask`），助手块是「助手 + 时间 + 复制」行 + 左对齐回复；
+ * 阅读排版：用户块是编号提问行（`ask`），助手块是「助手 + 时间 + 复制」行 + 左对齐回复；
  * 折叠块沿用宿主 DisclosureRow 的折叠头，不再套对话气泡。
  */
 import type { ReactNode } from 'react'
@@ -112,7 +112,7 @@ interface BlockRenderContext {
   toggle: (id: string) => void
   probe: string
   t: Translate
-  /** 用户提问的序号（1 起，样稿的 01 / 02 徽标）。只有会话正文渲染会给。 */
+  /** 用户提问的序号（1 起，画成 01 / 02 徽标）。只有会话正文渲染会给。 */
   turn?: number | undefined
 }
 

@@ -50,11 +50,11 @@ export interface TrashPanelProps {
 const SPLIT_MIN_WIDTH = 900
 /** 左栏默认宽的目标上限：为「行内有动作」设计——动作已竖排，标题与元信息仍要读得开。 */
 const LIST_COLUMN_MAX = 340
-/** 样稿的清单列宽是面板的约 24%，夹在 [272, 340]：1440 宿主有侧栏时面板约 1160，取 278 可以给
+/** 清单列宽是面板的约 24%，夹在 [272, 340]：1440 宿主有侧栏时面板约 1160，取 278 可以给
  *  详情栏留出 760 的三栏门槛（清单 278 + 正文阅读区 + 提问目录）。用户拖过后以拖后的宽度为准。 */
 const LIST_COLUMN_FLUID_MIN = 272
 const LIST_COLUMN_FLUID_RATIO = 0.24
-/** 左栏拖动下限：样稿流体列的下限同档；再窄标题与元信息就会被省略号吃掉。 */
+/** 左栏拖动下限：与默认流体列的下限同档；再窄标题与元信息就会被省略号吃掉。 */
 const LIST_COLUMN_MIN = 272
 /** 拖到最右时给详情留的地板：正文可读下限 399 加余量、把手与分隔。 */
 const DETAIL_RESERVE = 489
@@ -102,7 +102,7 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const width = usePanelWidth(rootRef)
   const wide = width >= SPLIT_MIN_WIDTH
-  /** 未拖过时的清单宽：跟面板宽走（样稿的 24% 流体列），拖过后由 hook 记住拖后的值。 */
+  /** 未拖过时的清单宽：跟面板宽走（面板宽的 24% 流体列），拖过后由 hook 记住拖后的值。 */
   const defaultListWidth = Math.max(
     LIST_COLUMN_FLUID_MIN,
     Math.min(LIST_COLUMN_MAX, Math.round(width * LIST_COLUMN_FLUID_RATIO)),

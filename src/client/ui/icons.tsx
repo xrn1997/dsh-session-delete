@@ -361,7 +361,7 @@ export function IconSortFolderOutlineRegular({ size }: IconProps): ReactElement 
   )
 }
 
-/** 样稿 v2 的 24 格线性图标外框（1.7 描边、圆端点）：只给 v2 版式新增的面用。 */
+/** 24 格线性图标外框（1.7 描边、圆端点）：只给新增的图标面用。 */
 function DesignFrame({ size = 16, children }: IconProps & { children: ReactNode }): ReactElement {
   return (
     <svg
@@ -381,7 +381,7 @@ function DesignFrame({ size = 16, children }: IconProps & { children: ReactNode 
   )
 }
 
-/** 顶栏归档页签（v2 样稿字形）。 */
+/** 顶栏归档页签。 */
 export function IconArchiveOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <DesignFrame size={size}>
@@ -390,7 +390,7 @@ export function IconArchiveOutlineRegular({ size }: IconProps): ReactElement {
   )
 }
 
-/** 顶栏维护页签 / 可调项（v2 样稿字形）。 */
+/** 顶栏维护页签 / 可调项。 */
 export function IconToolsOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <DesignFrame size={size}>
@@ -399,7 +399,7 @@ export function IconToolsOutlineRegular({ size }: IconProps): ReactElement {
   )
 }
 
-/** 问题反馈入口（v2 样稿字形）。 */
+/** 问题反馈入口。 */
 export function IconFeedbackOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <DesignFrame size={size}>
@@ -408,7 +408,7 @@ export function IconFeedbackOutlineRegular({ size }: IconProps): ReactElement {
   )
 }
 
-/** 清单页脚合计前导（v2 样稿字形）。 */
+/** 清单页脚合计前导。 */
 export function IconDriveOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <DesignFrame size={size}>
@@ -417,7 +417,7 @@ export function IconDriveOutlineRegular({ size }: IconProps): ReactElement {
   )
 }
 
-/** 助手信息行的星标（v2 样稿字形）。 */
+/** 助手信息行的星标。 */
 export function IconSparkOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <DesignFrame size={size}>
@@ -426,7 +426,7 @@ export function IconSparkOutlineRegular({ size }: IconProps): ReactElement {
   )
 }
 
-/** 组头 / 清单里的素文件夹（v2 样稿字形）。 */
+/** 组头 / 清单里的素文件夹。 */
 export function IconFolderOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <DesignFrame size={size}>
@@ -435,7 +435,7 @@ export function IconFolderOutlineRegular({ size }: IconProps): ReactElement {
   )
 }
 
-/** 维护导航：按条件移入（v2 样稿字形）。 */
+/** 维护导航：按条件移入。 */
 export function IconFiltersOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <DesignFrame size={size}>
@@ -444,7 +444,7 @@ export function IconFiltersOutlineRegular({ size }: IconProps): ReactElement {
   )
 }
 
-/** 维护导航：孤儿会话（v2 样稿字形）。 */
+/** 维护导航：孤儿会话。 */
 export function IconFileOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <DesignFrame size={size}>
@@ -453,7 +453,7 @@ export function IconFileOutlineRegular({ size }: IconProps): ReactElement {
   )
 }
 
-/** 维护导航：孤儿附件（v2 样稿字形）。 */
+/** 维护导航：孤儿附件。 */
 export function IconLinkOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <DesignFrame size={size}>
@@ -462,7 +462,7 @@ export function IconLinkOutlineRegular({ size }: IconProps): ReactElement {
   )
 }
 
-/** 维护导航脚注 / 空态的信息图标（v2 样稿字形）。 */
+/** 维护导航脚注 / 空态的信息图标。 */
 export function IconInfoOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <DesignFrame size={size}>

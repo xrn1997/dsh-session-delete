@@ -10,10 +10,10 @@ import type { TrashDetailBlockWire, TrashDetailPromptWire } from '../../../share
 /** 一次跳转最多连续补多少页（每页 30 块）：防「点最老那句」把一次点击变成几十个串行请求。 */
 export const JUMP_PAGE_LIMIT = 20
 
-/** 跳转落位时目标行离滚动容器顶的距离（px）：样稿 headline 已固定在滚动容器外，正文只需自身顶留白。 */
+/** 跳转落位时目标行离滚动容器顶的距离（px）：标题区已固定在滚动容器外，正文只需自身顶留白。 */
 export const JUMP_SCROLL_MARGIN_PX = 18
 
-/** 滚动容器顶往下这么多像素内算「这一句已经在顶上」（样稿的 68px 口径）。
+/** 滚动容器顶往下这么多像素内算「这一句已经在顶上」（按 68px 的落位口径）。
  *  `update()` 若在目标那一行 `break`，当前这句会被判给上一句。 */
 export const ACTIVE_EDGE_PX = 68
 

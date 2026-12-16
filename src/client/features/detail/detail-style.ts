@@ -32,7 +32,7 @@ export const SHELL: CSSProperties = {
   minWidth: 0,
 }
 
-/** 固定标题区（样稿 headline）：返回条在窄档 / 子会话视图时挂在它上面。 */
+/** 固定标题区：返回条在窄档 / 子会话视图时挂在它上面。 */
 export const HEAD: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
@@ -142,10 +142,10 @@ export const METRIC_VALUE = {
   minWidth: 0,
 } as CSSProperties
 
-/** 正文线程：块之间的留白由各块的边距与轮次分隔线给（样稿的 turn + turn）。 */
+/** 正文线程：块之间的留白由各块的边距与轮次分隔线给。 */
 export const THREAD: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 0, minWidth: 0 }
 
-/** 提问行（样稿 ask）：编号徽标 + 提问标题 + 悬停复制的原文读写。 */
+/** 提问行：编号徽标 + 提问标题 + 悬停复制的原文读写。 */
 export const USER_ROW: CSSProperties = {
   display: 'flex',
   alignItems: 'flex-start',
@@ -188,7 +188,7 @@ export const ASK_TEXT: CSSProperties = {
   overflowWrap: 'anywhere',
 }
 
-/** 助手信息行（样稿 by）：星标 + 助手 + 时间 + 悬停在右侧的复制。 */
+/** 助手信息行：星标 + 助手 + 时间 + 悬停在右侧的复制。 */
 export const ASSISTANT_ROW: CSSProperties = { display: 'flex', flexDirection: 'column', minWidth: 0 }
 
 export const ASSISTANT_BY: CSSProperties = {

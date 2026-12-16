@@ -3,9 +3,9 @@
  * 两档各写一份就是「归档档工具行走形」那类漂移的温床；这里只收状态与回调。
  *
  * 图标语义：
- * - 折叠 / 展开：样稿的折叠按钮只在「按项目」且未检索时出现；
+ * - 折叠 / 展开：折叠按钮只在「按项目」且未检索时出现；
  * - 多选：非多选态只画叠层勾选框入口；已经进来后换「全选 / 取消全选 + 退出多选」两颗文字钮，折叠入口退场。
- * - 排序：触发钮显示当前方式，点开菜单选三种排序之一（与样稿的菜单形态一致）。
+ * - 排序：触发钮显示当前方式，点开菜单选三种排序之一。
  */
 import type { ReactElement } from 'react'
 import type { Translate } from '../../lib/copy.js'
@@ -25,7 +25,7 @@ import type { ListSortMode } from '../../ui/trash-view.js'
 export interface ViewSwitchesProps {
   readonly allCollapsed: boolean
   readonly selectMode: boolean
-  /** 折叠按钮出场：样稿只在按项目分组且没有检索词时画它。 */
+  /** 折叠按钮出场：只在按项目分组且没有检索词时画它。 */
   readonly showCollapse: boolean
   readonly collapseDisabled: boolean
   /** 没东西可选时不可进多选；**已经进来的**仍能退出（面板按 `!selectMode` 放行，与既有判据同一条）。 */

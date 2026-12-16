@@ -25,7 +25,7 @@ import { IconCloseOutlineRegular, IconListOutlineRegular } from '../../ui/icons.
 import type { OutlineNotice } from './use-question-outline.js'
 import type { TrashDetailPromptWire } from '../../../shared/wire.js'
 
-/** 目录列宽上限（px）：样稿的 clamp(198px, 20cqw, 236px)。 */
+/** 目录列宽上限（px）：按详情栏宽度的 20% 流式取值，夹在 198–236px。 */
 export const OUTLINE_WIDTH = 236
 export const OUTLINE_WIDTH_MIN = 198
 
@@ -132,7 +132,7 @@ export function QuestionOutline({
   const tabIndex = focusIndex >= 0 ? focusIndex : Math.max(0, activeIndex)
 
   const narrow = outlineIsNarrow(paneWidth)
-  /** 泳道列宽按详情栏宽度的 20% 流式取值，夹在样稿的 [198, 236]。 */
+  /** 泳道列宽按详情栏宽度的 20% 流式取值，夹在 [198, 236]。 */
   const columnWidth = Math.max(OUTLINE_WIDTH_MIN, Math.min(OUTLINE_WIDTH, Math.round(paneWidth * 0.2)))
   /** 窄面板不自动撑开抽屉（会盖住刚打开的正文）；宽面板的开合按本地记忆。 */
   const drawerShown = narrow && drawerOpen

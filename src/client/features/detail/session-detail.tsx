@@ -7,7 +7,7 @@
  *
  * 两档同守：动作留在清单行；正文是块（用户/助手常显，其余默认折叠；注入也铺进正文——对宿主 Chat 的有意偏离，删之前看全）；助手/思考走 Markdown，提问保持原话。
  *
- * 版式（样稿 v2）：标题与元信息行固定在详情栏顶部槽位（不随正文滚），正文与提问目录在下方各自滚动；
+ * 版式（ADR-0119）：标题与元信息行固定在详情栏顶部槽位（不随正文滚），正文与提问目录在下方各自滚动；
  * 用户提问是编号标题，助手回复左对齐、带「助手 + 时间」信息行；完整属性与计量收进右缘「会话信息」弹层。
  */
 import {
@@ -127,7 +127,7 @@ export interface SessionDetailProps<S, D extends SessionDetailWire> {
   onJumpDone?: (() => void) | undefined
   /** 详情头的一条明确提示（例：命中所在的子会话不在摘要里）：不静默把失败当成功。 */
   notice?: string | null
-  /** 多选态下的阅读页：标题旁挂一颗「多选预览」pill（样稿 v2）。 */
+  /** 多选态下的阅读页：标题旁挂一颗「多选预览」pill。 */
   previewing?: boolean | undefined
   t: Translate
 }
@@ -594,7 +594,7 @@ function ReadyBodyInner<S, D extends SessionDetailWire>({
   const probe = localeProbe(t)
   const disclosureBlocks = useMemo(() => detail.blocks.filter(isDisclosureBlock), [detail.blocks])
   const items = useMemo(() => threadItems(detail.blocks), [detail.blocks])
-  /** 用户块 → 样稿的提问序号（01 / 02 …）：有整本提问索引时按索引定号（索引外的附件-only 块不编号，
+  /** 用户块 → 提问序号（01 / 02 …）：有整本提问索引时按索引定号（索引外的附件-only 块不编号，
    *  不拿补计数撞已索引的号）；索引缺席时退回按已加载用户块顺序编号。 */
   const turnOf = useMemo(() => {
     const map = new Map<string, number>()
@@ -728,7 +728,7 @@ function ReadyBodyInner<S, D extends SessionDetailWire>({
   )
 }
 
-/** 「会话信息」弹层：把七行属性与计量从正文首屏收进来；样稿 v2 的右缘 sheet（标题 + 属性 + 计量）。 */
+/** 「会话信息」弹层：把七行属性与计量从正文首屏收进来；右缘 sheet（标题 + 属性 + 计量）。 */
 function SessionInfoModal({
   open,
   onClose,

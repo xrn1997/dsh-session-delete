@@ -1,6 +1,6 @@
 /**
  * 详情栏的**壳级控制面**：目录壳（`DetailPane`）把标题区槽位与提问目录的开合手柄交给 `SessionDetail`。
- * 标题区在滚动容器之外（样稿 v2 的 headline），所以由壳先留出固定槽；开合状态仍由 `QuestionOutline` 持有。
+ * 标题区在滚动容器之外（ADR-0119），所以由壳先留出固定槽；开合状态仍由 `QuestionOutline` 持有。
  */
 import { createContext, useContext, type RefObject } from 'react'
 

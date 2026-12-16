@@ -19,7 +19,7 @@ export const CARD: CSSProperties = {
   borderRadius: 'var(--sd-radius-lg)',
 }
 
-/** 清单条目行（样稿 v2 的 entry）：透明描边预留给选中卡片，行内动作绝对定位在右缘浮出。 */
+/** 清单条目行：透明描边预留给选中卡片，行内动作绝对定位在右缘浮出。 */
 export const ROW: CSSProperties = {
   position: 'relative',
   display: 'flex',
