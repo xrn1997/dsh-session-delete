@@ -56,7 +56,7 @@ export function ConfirmDialog({
       closeLabel={closeLabel}
       busy={busy}
       footer={
-        <>
+        <div className="sd-confirm-actions">
           <Button variant="outline" disabled={closeDisabled} onClick={close} data-modal-autofocus="">
             {cancelLabel}
           </Button>
@@ -75,7 +75,7 @@ export function ConfirmDialog({
               confirmLabel
             )}
           </Button>
-        </>
+        </div>
       }
     >
       {children}

@@ -1942,6 +1942,69 @@ mark[data-dsh-session-delete="search-hit"] {
 }
 
 
+/* 确认框在小窗口中只滚动说明与清单。按钮优先整颗换行，文案再长也能撑高。 */
+.sd-modal-dialog:has(.sd-confirm-actions) {
+  max-height: 100%;
+}
+
+.sd-modal-dialog:has(.sd-confirm-actions) .sd-modal-content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sd-modal-body:has(.sd-purge-warning) {
+  margin-top: 6px;
+}
+
+.sd-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sd-confirm-actions .sd-button {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 400px) {
+  .sd-confirm-actions,
+  .sd-confirm-actions .sd-button {
+    flex-grow: 1;
+  }
+}
+
+/* 永久删除：摘要、不可恢复提示、清理范围分别排版。 */
+.sd-purge-meta,
+.sd-purge-scope {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--sd-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.sd-purge-warning {
+  font-size: 13.5px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.sd-purge-warning strong {
+  display: inline-block;
+  max-width: 100%;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.sd-purge-scope {
+  margin-top: 6px;
+}
+
 /* 红色文字钮：悬停只带一层很浅的红底，不抢实心红的警告力。 */
 .sd-danger-ghost:not(:disabled):hover {
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent);

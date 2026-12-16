@@ -267,7 +267,7 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
         <TrashConfirm
           deps={deps}
           pending={trashTab.controller.pending}
-          restoreEntries={trashTab.controller.pendingEntries}
+          pendingEntries={trashTab.controller.pendingEntries}
           busy={trashTab.controller.busy}
           t={t}
           onCancel={trashTab.controller.cancelPending}

@@ -14,12 +14,11 @@ import { ELLIPSIS } from '../../ui/recipe.js'
 import { CARD, CARD_LIST, projectLabel } from '../../ui/trash-view.js'
 import type { PendingAction } from './use-trash-panel-controller.js'
 
-/** 两种批量动作共用确认框壳：批量恢复把条目列成卡片（去向是每条各自的旧项目目录）；批量彻底删除
- *  只给条数——"不可恢复"那句警告才是要读的。 */
+/** 批量确认展示完整勾选名单，包括当前检索词未命中的条目。 */
 export function TrashConfirm({
   deps,
   pending,
-  restoreEntries,
+  pendingEntries,
   busy,
   t,
   onCancel,
@@ -28,7 +27,7 @@ export function TrashConfirm({
 }: {
   deps: OneShotDeps & Pick<SessionDeleteRemote, 'releasePreview'>
   pending: PendingAction
-  restoreEntries: readonly TrashEntryLike[]
+  pendingEntries: readonly TrashEntryLike[]
   busy: boolean
   t: Translate
   onCancel: () => void
@@ -84,6 +83,30 @@ export function TrashConfirm({
     }
   }, [deps, entryId])
 
+  const cards =
+    pendingEntries.length === 0 ? null : (
+      <div style={CARD_LIST}>
+        {pendingEntries.map((entry) => (
+          <div
+            key={entry.id}
+            style={{ ...CARD, flexDirection: 'column', alignItems: 'stretch', gap: 2, padding: '9px 12px' }}
+          >
+            <div style={{ ...ELLIPSIS, fontSize: 13.5, lineHeight: '19px' }}>
+              {entry.title === '' ? t('common.untitled') : entry.title}
+            </div>
+            <div style={{ ...ELLIPSIS, fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
+              {projectLabel(entry.projectDir, t)}
+            </div>
+            {/* 逐条说清去向：这一条的原工作区不存在，回去后会在「未分组」。 */}
+            {pending.kind === 'restore' && entry.workspaceMissing === true ? (
+              <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
+                {t('trash.row.workspaceGone')}
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    )
   if (pending.kind === 'restore') {
     return (
       <ConfirmDialog
@@ -96,29 +119,7 @@ export function TrashConfirm({
         onCancel={onCancel}
         onConfirm={() => onConfirmRestore(pending.ids)}
       >
-        {restoreEntries.length === 0 ? null : (
-          <div style={CARD_LIST}>
-            {restoreEntries.map((entry) => (
-              <div
-                key={entry.id}
-                style={{ ...CARD, flexDirection: 'column', alignItems: 'stretch', gap: 2, padding: '9px 12px' }}
-              >
-                <div style={{ ...ELLIPSIS, fontSize: 13.5, lineHeight: '19px' }}>
-                  {entry.title === '' ? t('common.untitled') : entry.title}
-                </div>
-                <div style={{ ...ELLIPSIS, fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
-                  {projectLabel(entry.projectDir, t)}
-                </div>
-                {/* 逐条说清去向：这一条的原工作区不存在，回去后会在「未分组」。 */}
-                {entry.workspaceMissing === true ? (
-                  <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
-                    {t('trash.row.workspaceGone')}
-                  </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        )}
+        {cards}
         <p>{t('trash.confirm.restore.body')}</p>
         <WriteProgressLine face={face} t={t} />
       </ConfirmDialog>
@@ -145,6 +146,7 @@ export function TrashConfirm({
       onConfirm={onConfirmPurge}
       danger
     >
+      {cards}
       {pending.kind === 'entry' ? (
         <div
           style={{
@@ -159,7 +161,7 @@ export function TrashConfirm({
           <div style={{ ...ELLIPSIS, fontSize: 13.5, lineHeight: '19px' }}>
             {pending.entry.title === '' ? t('common.untitled') : pending.entry.title}
           </div>
-          <div style={{ ...ELLIPSIS, fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
+          <div className="sd-purge-meta">
             {t('trash.confirm.one.meta', {
               project: projectLabel(pending.entry.projectDir, t),
               at: absoluteText(pending.entry.deletedAt),
@@ -180,11 +182,12 @@ export function TrashConfirm({
           </div>
         </div>
       ) : null}
-      <p>
+      <div className="sd-purge-warning">
         {body[0]}
-        <b style={{ color: 'var(--dsw-alias-state-error-primary)' }}>{body[1]}</b>
+        <strong>{body[1]}</strong>
         {body[2]}
-      </p>
+      </div>
+      <div className="sd-purge-scope">{t('trash.confirm.scope')}</div>
       <WriteProgressLine face={face} t={t} />
     </ConfirmDialog>
   )

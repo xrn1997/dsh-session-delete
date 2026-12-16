@@ -50,7 +50,7 @@ export interface TrashPanelController extends PanelTabController<TrashEntryLike,
   readonly childView: TrashEntryWire | null
   readonly drilled: boolean
   readonly pending: PendingAction | null
-  /** 恢复确认框要摆的这一批（按勾选顺序；清单里已找不到的 id 滤掉）。 */
+  /** 批量确认框要摆的这一批（按勾选顺序；清单里已找不到的 id 滤掉）。 */
   readonly pendingEntries: readonly TrashEntryLike[]
   /** 下面是面板会**摘下来转交**的动作：属性声明而不是方法简写，实现体都不读 `this`——隐式 `this` 会让
    *  `unbound-method` 把转交报成可疑。 */
@@ -234,9 +234,9 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
     nav,
   })
 
-  /** 恢复确认框要摆的这一批：按勾选顺序，清单里已找不到的 id 滤掉；单条与整站确认框不摆条目。 */
+  /** 批量确认框要摆的这一批：按勾选顺序，清单里已找不到的 id 滤掉；单条与整站确认框不摆条目。 */
   const pendingEntries = useMemo(() => {
-    if (pending?.kind !== 'restore') return []
+    if (pending?.kind !== 'restore' && pending?.kind !== 'entries') return []
     const byId = new Map((entries ?? []).map((entry) => [entry.id, entry]))
     return pending.ids.map((id) => byId.get(id)).filter((entry): entry is TrashEntryLike => entry !== undefined)
   }, [entries, pending])
