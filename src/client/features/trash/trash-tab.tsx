@@ -576,8 +576,7 @@ export function TrashTabView({
     <PanelTabFrame
       split={tab.split}
       detailMounted={tab.detailMounted}
-      listWidth={layout.listWidth}
-      handleProps={layout.handleProps}
+      {...layout}
       toolbarAttr="trash-toolbar"
       // 工具行出场判据住 `panel-tab.tsx` 的 `toolbarVisible`（清单没有行时整条退场；多选态 / 检索词例外）。
       toolbar={toolbarVisible({ hasRows: hasEntries, selectMode: selection.selectMode, searchQuery }) ? toolbar : null}

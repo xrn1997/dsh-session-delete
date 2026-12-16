@@ -168,14 +168,17 @@ describe('场景实例 · Provider 下发', () => {
     expect(privateScene.snapshot.read()?.rows).toHaveLength(1)
   })
 
-  it('`scene.reset()` 收场：九份现场一起回初值', () => {
+  it('`scene.reset()` 收场：各份现场一起回初值', () => {
     const scene: ClientScene = createClientScene()
+    const searchTarget = (): void => {}
     scene.snapshot.reloadSucceeded([ROW])
     scene.undo.publishOne({ entryId: 'e1', title: '标题' })
     scene.batchSelection.enter()
     scene.hostRows.register('session-a', { title: '甲', live: false })
     scene.deleteAction.request({ sessionId: 'session-a', title: '标题' })
     scene.capabilities.setWarm(false)
+    scene.searchTarget.set(() => searchTarget)
+    scene.searchBinding.set({ keys: ['K'], aria: 'K' })
 
     scene.reset()
 
@@ -184,6 +187,8 @@ describe('场景实例 · Provider 下发', () => {
     expect(scene.batchSelection.get()).toEqual({ selecting: false, picks: [] })
     expect(scene.hostRows.readVisible()).toEqual([])
     expect(scene.capabilities.warm()).toBeUndefined()
+    expect(scene.searchTarget.get()).toBeNull()
+    expect(scene.searchBinding.get()).toBeNull()
     // 动作现场只能经 hook 读；`reset` 后没有待执行请求 → Provider 里的读数回初值。
     render(createElement(ClientSceneProvider, { scene }, createElement(Probe)))
     expect(probeText()).toBe('rev:0|notice:-|selecting:no|delete:-|rows:0')

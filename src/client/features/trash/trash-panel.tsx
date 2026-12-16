@@ -3,7 +3,8 @@
  * 一档的装配线住 `use-panel-tab.ts`，四格版面住 `panel-tab.tsx`，视图件与 adapter 住 `trash-tab.tsx`
  * / `archive-pane.tsx`。两个 `usePanelTab` 无条件调用：回收站 / 归档两档常驻挂载、同一次挂载内切档保留已读缓存。
  */
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useClientScene } from '../../scene.js'
 import { useBusyGate } from '../write/index.js'
 import { zhTranslate, type Translate } from '../../lib/copy.js'
 import { Notice } from '../../ui/notice.js'
@@ -16,7 +17,6 @@ import { usePanelWidth } from './use-panel-width.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
 import type { ConfigDeps } from '../../api/remote.js'
 import { MaintenanceView, useMaintenancePanel, type MaintenanceDeps } from '../settings/index.js'
-import { ELLIPSIS } from '../../ui/recipe.js'
 import {
   IconArchiveOutlineRegular,
   IconFeedbackOutlineRegular,
@@ -73,29 +73,35 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
    * 各档的取数状态机（`useSearch`）是各一份实例——同一份查询在两档的语料上各扫各的。
    */
   const [searchQuery, setSearchQuery] = useState('')
+  const [collapsed, setCollapsed] = useState(false)
+  const focusAfterExpand = useRef(false)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   /** 两档各自的「进入检索前」还原点：查询与它同住面板壳，切档卸载后仍活着。 */
   const trashSearchRestoreRef = useRef<TrashSearchView | null>(null)
   const archiveSearchRestoreRef = useRef<ArchiveSearchView | null>(null)
-  /** ⌘K / Ctrl+K 聚焦检索框：焦点在确认框里时不劫持。 */
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      // 只认 ⌘K / Ctrl+K，不把带 Shift 的宿主快捷键（Ctrl+Shift+K）一起吃掉。
-      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'k') return
-      // 顶层浮层（确认框 / 菜单）开着时不劫持：名单与清单的 Esc 收口同住 `ui/top-layer.ts`。
-      // 已被别人处理过的事件也不再抢；工具行退场时检索框不在 DOM（`current` 为空），什么都不做（不白 preventDefault）。
-      if (event.defaultPrevented || hasTopLayer(document)) return
+  useLayoutEffect(() => {
+    if (!collapsed && focusAfterExpand.current) {
+      focusAfterExpand.current = false
+      searchInputRef.current?.focus()
+    }
+  }, [collapsed])
+  const { searchTarget } = useClientScene()
+  useLayoutEffect(() => {
+    const resolve = () => {
       const input = searchInputRef.current
-      if (input === null) return
-      event.preventDefault()
-      event.stopPropagation()
-      input.focus()
+      if (!input?.isConnected || hasTopLayer(input.ownerDocument)) return null
+      return () => {
+        if (collapsed) {
+          focusAfterExpand.current = true
+          setCollapsed(false)
+        } else input.focus()
+      }
     }
-    window.addEventListener('keydown', onKeyDown)
+    searchTarget.set(resolve)
     return () => {
-      window.removeEventListener('keydown', onKeyDown)
+      if (searchTarget.get() === resolve) searchTarget.reset()
     }
-  }, [])
+  }, [collapsed, searchTarget])
   const onSearchQuery = useCallback((next: string) => {
     setSearchQuery(next)
   }, [])
@@ -140,7 +146,11 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   // 回收站页签计数取本档视图的行集；归档的惰性计数在 `archiveTab.query.count`，各档视图自己读取数。
   const entries = trashTab.view.rows
   /** 视图件要的布局事实在面板现拼（几何只有一个来源：断点与列宽都在本文件）。 */
-  const layout = { listWidth: resize.listWidth, handleProps: resize.handleProps }
+  const activeTab = tab === 'trash' ? trashTab : tab === 'archive' ? archiveTab : null
+  const canCollapse = activeTab?.split === true && !activeTab.selection.selectMode
+  const listHidden = canCollapse && collapsed
+  const listLabel = listHidden ? t('list.expand') : t('list.collapse')
+  const layout = { panelWidth: width, listHidden, listWidth: resize.listWidth, handleProps: resize.handleProps }
 
   /** 档注册表：分段按钮与视图只按这一份描述画；加一档 = 加一条，不再改三处 ternary。 */
   interface TrackDescriptor {
@@ -210,6 +220,7 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   const switchTab = (next: 'trash' | 'archive' | 'maintenance'): void => {
     if (tab === next) return
     for (const track of tracks) track.deactivate()
+    setCollapsed(false)
     setTab(next)
   }
 
@@ -221,7 +232,36 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
       style={PANEL_PAGE}
     >
       <div className="sd-panel-head">
-        <div style={{ ...ELLIPSIS, flex: '1 1 auto', minWidth: 0 }}>
+        {/* 宽屏为开关保留位置，清单首读、切档和进入多选时页签不横移。 */}
+        {wide ? (
+          <button
+            type="button"
+            className="sd-icon-btn"
+            style={canCollapse ? undefined : { visibility: 'hidden' }}
+            disabled={!canCollapse}
+            title={listLabel}
+            aria-label={listLabel}
+            aria-expanded={!listHidden}
+            onClick={() => setCollapsed(!listHidden)}
+          >
+            <svg
+              aria-hidden="true"
+              width="18"
+              height="18"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="2" y="3" width="16" height="14" rx="2.5" />
+              <path d="M7 3v14" />
+              <path d={listHidden ? 'm11 8 2 2-2 2' : 'm14 8-2 2 2 2'} />
+            </svg>
+          </button>
+        ) : null}
+        <div className="sd-tab-strip">
           {/* 平级页签：图标 + 档名 + 计数；计数画进各自按钮并由 `aria-describedby` 带进可及描述，
               组标签用中性名。N 与 M 都是惰性读数（读到行才显示，不摆假 0）。 */}
           <span className="sd-seg sd-seg-lg sd-panel-tabs" role="group" aria-label={t('panel.tabs.label')}>
@@ -251,7 +291,14 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
             ))}
           </span>
         </div>
-        <a className="sd-panel-issue" href={ISSUE_URL} target="_blank" rel="noopener noreferrer">
+        <a
+          className="sd-panel-issue"
+          aria-label={t('panel.issue')}
+          title={t('panel.issue')}
+          href={ISSUE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           <IconFeedbackOutlineRegular size={15} />
           <span>{t('panel.issue')}</span>
         </a>

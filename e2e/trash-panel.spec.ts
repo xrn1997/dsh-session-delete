@@ -80,6 +80,20 @@ test('维护档：左栏切项与可调项读写可用', async ({ page }) => {
   await expect(page.getByLabel('孤儿附件预览条数')).toBeVisible()
 })
 
+test('宽屏收起清单后仍可阅读同一条会话，宿主搜索键不展开清单', async ({ page }) => {
+  await page.getByRole('row').filter({ hasText: '会话甲' }).click()
+  const message = page.getByText(/这是一条冷会话：宿主投影缓存/)
+  await expect(message).toBeVisible()
+  await page.getByRole('button', { name: '收起会话列表' }).click()
+  await expect(page.getByRole('searchbox')).toBeHidden()
+  await expect(message).toBeVisible()
+  await page.keyboard.press('Control+Alt+k')
+  await expect(page.getByRole('searchbox')).toBeHidden()
+  await page.getByRole('button', { name: '展开会话列表' }).click()
+  await expect(page.getByRole('searchbox')).toBeVisible()
+  await expect(message).toBeVisible()
+})
+
 test('每条消息可复制：真实剪贴板拿到原文', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.getByRole('row').filter({ hasText: '会话甲' }).click()

@@ -117,19 +117,19 @@ export interface PanelTabDetail {
   readonly children: ReactNode
 }
 
-/** 一档视图要的布局事实（几何住面板：断点与列宽拖拽不搬进档里；帧与视图只消费这两格）。 */
+/** 一档视图要的布局事实（几何住面板：断点与列宽拖拽不搬进档里；帧与视图共用）。 */
 export interface PanelTabFrameLayout {
+  readonly panelWidth: number
+  readonly listHidden: boolean
   readonly listWidth: number
   readonly handleProps: ColumnResizeHandleProps
 }
 
-export interface PanelTabFrameProps {
+export interface PanelTabFrameProps extends PanelTabFrameLayout {
   /** 两栏成立（宽槽 + 清单有行）。 */
   readonly split: boolean
   /** 窄档下详情栏在 DOM 里（宽档恒真，本组件按 `split` 先用）。 */
   readonly detailMounted: boolean
-  readonly listWidth: number
-  readonly handleProps: ColumnResizeHandleProps
   /** 工具行的 DOM 身份（回收站档 `trash-toolbar`、归档档 `archive-toolbar`）：两档都交给帧这一层带，
    *  档自己的视图件只交内容——再包一层自宽 flex 会按内容宽收缩，把检索框与视图开关压窄。 */
   readonly toolbarAttr?: string
@@ -146,6 +146,8 @@ export interface PanelTabFrameProps {
 export function PanelTabFrame({
   split,
   detailMounted,
+  panelWidth,
+  listHidden,
   listWidth,
   handleProps,
   toolbarAttr,
@@ -156,7 +158,7 @@ export function PanelTabFrame({
   t,
 }: PanelTabFrameProps) {
   const detailNode = (
-    <DetailPane kind={detail.kind} scrollRef={detail.scrollRef} outline={detail.outline} t={t}>
+    <DetailPane panelWidth={panelWidth} kind={detail.kind} scrollRef={detail.scrollRef} outline={detail.outline} t={t}>
       {detail.children}
     </DetailPane>
   )
@@ -165,6 +167,7 @@ export function PanelTabFrame({
       className="sd-shelf"
       style={{
         ...SHELF,
+        ...(listHidden ? { display: 'none' } : {}),
         ...(split
           ? {
               flex: `0 0 ${listWidth}px`,
@@ -194,7 +197,7 @@ export function PanelTabFrame({
       {split ? (
         <>
           {shelf}
-          <span className="sd-width-handle" {...handleProps} />
+          {listHidden ? null : <span className="sd-width-handle" {...handleProps} />}
           {detailNode}
         </>
       ) : detailMounted ? (

@@ -8,7 +8,7 @@
  * `isPointerModality`）、`portal` 时挂到 `document.body`（宿主菜单有裁剪与层叠上下文，锚点在菜单里
  * 时必须 portal，否则气泡被裁掉）。
  *
- * **砍掉的**：`shortcutKeys`（本插件没有快捷键）、`openOnClick`/`pinned` 与随之而来的
+ * **砍掉的**：`shortcutKeys`（检索键帽由输入框显示）、`openOnClick`/`pinned` 与随之而来的
  * `useDismissOnOutsidePointer`、`aria-describedby` 关联（官方只在 pinned 时挂）、
  * `TooltipSuppression`（那是给 HoverCard 预览用的互相压制）、`delayMs`/`focusDelayMs`/`maxWidth`
  * （本插件唯一一处用的是零延迟默认值）。**没有砍掉 `side`/`gap`**：定位数学是三行分支，

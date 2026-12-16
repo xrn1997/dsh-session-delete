@@ -4,6 +4,7 @@
 // 未归档会话不会被归档检索命中（语料由 Node 半按归档集给，客户端只渲染回来的命中）。
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { getDefaultClientScene } from '../../../../src/client/scene.js'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
 import type { ArchiveListWire, SearchPageWire, SearchPreviewWire, TrashRowWire } from '../../../../src/shared/wire.js'
 import { installWidthObserver, type WidthObserver } from '../../support/observe-width.js'
@@ -266,6 +267,28 @@ describe('两档共用检索框 · 归档档', () => {
     })
     expect(archiveRow('归档二：基线')).toHaveAttribute('aria-selected', 'true')
     expect(archiveRow('归档一：附件边界')).toHaveAttribute('aria-selected', 'false')
+  })
+
+  it('没有宿主快捷键服务时不拦截桌面和 Web 会话搜索', async () => {
+    await renderWide(makeDeps())
+    const input = screen.getByRole('searchbox')
+    expect(input).not.toHaveAttribute('aria-keyshortcuts')
+    for (const altKey of [true, false]) {
+      expect(fireEvent.keyDown(window, { ctrlKey: true, altKey, key: 'k' })).toBe(true)
+      expect(input).not.toHaveFocus()
+    }
+  })
+
+  it('收起清单后保留详情，宿主命令展开清单并聚焦检索', async () => {
+    await renderWide(makeDeps())
+    const input = screen.getByRole('searchbox')
+    fireEvent.click(screen.getByRole('button', { name: '收起会话列表' }))
+    expect(input).not.toBeVisible()
+    expect(screen.getByRole('button', { name: '展开会话列表' })).toHaveAttribute('aria-expanded', 'false')
+    const run = must(getDefaultClientScene().searchTarget.get()?.(), '检索目标')
+    act(run)
+    await waitFor(() => expect(input).toHaveFocus())
+    expect(input).toBeVisible()
   })
 
   it('多选检索首屏无命中仍能续页，换词立即禁止全选旧结果', async () => {

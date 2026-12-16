@@ -198,9 +198,10 @@ describe('宿主要求声明与浏览器半声明', () => {
   // this.graphRows.get(packageName); if (dependency !== void 0) await this.arriveDependency(...) }`
   // ——名字取不到就静默跳过。locale 先到（客户端半要读 `locale` 服务）；0.2.2+ 的 context-menu
   // 先到（数据动作要读 `contextMenus` 服务）。
-  it('dsh.client.inject 只列 web 组合花名册里真实存在的 client 包（locale + context-menu）', () => {
+  it('dsh.client.inject 只列 web 组合花名册里真实存在的 client 包（locale + shortcuts + context-menu）', () => {
     expect(manifest.dsh.client.inject).toEqual([
       '@deepseek-ai/dsh-client-locale',
+      '@deepseek-ai/dsh-client-shortcuts',
       '@deepseek-ai/dsh-client-ui-context-menu',
     ])
     for (const name of manifest.dsh.client.inject) expect(FROZEN_PLATFORM_MODULES).not.toContain(name)

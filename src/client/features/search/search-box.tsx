@@ -9,6 +9,7 @@
  * `Escape` 只做一件事：有词就清空（回到清单），没词就还焦点给面板。浮层开着时由顶层浮层名单先收，
  * 不归这里（`src/client/ui/top-layer.ts` 的判据）。
  */
+import { useClientScene } from '../../scene.js'
 import type { ReactElement } from 'react'
 import { IconCloseOutlineRegular, IconSearchOutlineRegular } from '../../ui/icons.js'
 import { SEARCH_QUERY_MAX } from '../../../shared/wire.js'
@@ -27,6 +28,7 @@ export interface SearchBoxProps {
 }
 
 export function SearchBox({ query, onQuery, inputRef, t }: SearchBoxProps): ReactElement {
+  const binding = useClientScene().searchBinding.use()
   return (
     <span className="sd-search-box" data-dsh-session-delete="search-box">
       <IconSearchOutlineRegular size={17} />
@@ -40,6 +42,7 @@ export function SearchBox({ query, onQuery, inputRef, t }: SearchBoxProps): Reac
         maxLength={SEARCH_QUERY_MAX}
         placeholder={t('search.placeholder')}
         aria-label={t('search.placeholder')}
+        aria-keyshortcuts={binding?.aria}
         onChange={(event) => {
           onQuery(event.target.value)
         }}
@@ -55,7 +58,7 @@ export function SearchBox({ query, onQuery, inputRef, t }: SearchBoxProps): Reac
         }}
       />
       {query === '' ? (
-        <kbd className="sd-search-kbd">Ctrl K</kbd>
+        binding && <kbd className="sd-search-kbd">{binding.keys.join(' ')}</kbd>
       ) : (
         <button
           type="button"

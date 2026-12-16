@@ -22,7 +22,7 @@ import { createTranslate, type Translate } from './lib/copy.js'
 import { installFailureTranslator } from './lib/failure.js'
 import { DeleteActionHost, UndoToast } from './features/write/index.js'
 import { bindMainView } from './state/main-view.js'
-import { PLUGIN_ID } from './lib/plugin.js'
+import { PLUGIN_ID, PLUGIN_KEY_PREFIX } from './lib/plugin.js'
 import { createHttpRemote, probeCapabilities, probeChannel, type SessionDeleteRemote } from './api/remote.js'
 import { TrashPanelIcon, TrashPanel } from './features/trash/index.js'
 import { installClientScene, type ClientScene } from './scene.js'
@@ -141,6 +141,79 @@ function contributions(t: Translate): readonly SlotContribution[] {
   ]
 }
 
+interface Shortcuts {
+  register(command: {
+    id: string
+    label(): string
+    aliases: string[]
+    defaults: Record<string, never>
+    regions: string[]
+    modals: string[]
+    resolve(context: { region: string; modal: string | null }): { status: 'pass' } | { status: 'handled'; run(): void }
+  }): () => void
+  catalog: {
+    getSnapshot(): readonly {
+      id: string
+      keys: readonly string[]
+      aria: string | undefined
+      conflicts: readonly string[]
+      issue: unknown
+    }[]
+    subscribe(listener: () => void): () => void
+  }
+}
+
+/** 命令随插件注册，目标随面板挂载。宿主会话搜索占用桌面 Mod+K，不抢默认键。 */
+function installSearchShortcut(client: ClientContextLike, scene: ClientScene, t: Translate): void {
+  const id = PLUGIN_KEY_PREFIX + '.focusSearch'
+  const install = (ctx: ClientContextLike, service: Partial<Shortcuts>): void => {
+    ctx.effect?.(() => {
+      const { catalog } = service
+      if (typeof service.register !== 'function' || !catalog) return () => {}
+      const unregister = service.register({
+        id,
+        label: () => t('search.focus'),
+        aliases: ['trash search', 'archive search'],
+        defaults: {},
+        regions: ['page', 'editable'],
+        modals: [],
+        resolve({ region, modal }) {
+          if (modal !== null || region === 'terminal') return { status: 'pass' }
+          const run = scene.searchTarget.get()?.()
+          return run ? { status: 'handled', run } : { status: 'pass' }
+        },
+      })
+      const sync = () => {
+        const row = catalog.getSnapshot().find((entry) => entry.id === id)
+        scene.searchBinding.set(row && row.keys.length && row.issue === null && !row.conflicts.length ? row : null)
+      }
+      try {
+        sync()
+        const unsubscribe = catalog.subscribe(sync)
+        return () => {
+          unsubscribe()
+          unregister()
+          scene.searchBinding.reset()
+        }
+      } catch (error) {
+        unregister()
+        scene.searchBinding.reset()
+        throw error
+      }
+    }, 'session-delete: search shortcut')
+  }
+  function connect(ctx: ClientContextLike, wait: boolean): void {
+    try {
+      const service = ctx.get?.('shortcuts') as Partial<Shortcuts> | undefined
+      if (service) install(ctx, service)
+      else if (wait) ctx.inject?.(['shortcuts'], (child) => connect(child, false))
+    } catch (error) {
+      console.warn('[dsh-session-delete] 检索快捷键不可用', error)
+    }
+  }
+  connect(client, true)
+}
+
 /** 一个循环登记整张表；payload 的两种形状在这里收口，调用点不再各写一段 inject。 */
 function registerContributions(
   client: ClientContextLike,
@@ -211,6 +284,7 @@ async function activate(client: ClientContextLike): Promise<void> {
     client.effect(() => installArchiveHostWatch(client), 'session-delete: archive host watch')
   }
   registerContributions(client, deps, t, scene)
+  installSearchShortcut(client, scene, t)
 }
 
 /** 入口：**同步返回、绝不抛**。注册挂在探测的续拍上：前端启动自检只看 entry 声明的 `inject` 服务齐不齐，

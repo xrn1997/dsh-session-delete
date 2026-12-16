@@ -27,7 +27,7 @@
 .sd-session-row[data-active='true'] {
   background: var(--dsw-alias-bg-layer-2);
   border-color: var(--dsw-alias-border-l2);
-  box-shadow: var(--sd-elevation-prominent);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
 }
 
 .sd-session-row[data-active='true']:hover {
@@ -195,7 +195,7 @@
   margin: 1px 10px 5px;
 }
 
-/* 检索框：35px 高 elevated 输入框，右侧带 Ctrl K 键帽（聚焦 / 有词时让位给清除钮）。 */
+/* 检索框：35px 高 elevated 输入框，右侧显示宿主绑定的键帽（聚焦 / 有词时让位给清除钮）。 */
 .sd-search-box {
   box-sizing: border-box;
   display: flex;
@@ -208,7 +208,7 @@
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--sd-radius-lg);
   background: var(--dsw-alias-bg-layer-2);
-  box-shadow: var(--sd-elevation-prominent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
   color: var(--sd-label-tertiary);
 }
 
@@ -341,6 +341,7 @@
 
 /* 详情栏：headline 固定槽 + 下方正文/目录行；容器查询给标题字级的 clamp 留量。 */
 .sd-detail-pane {
+  --dsh-session-delete-reading-inset: clamp(16px, 3.7cqw, 32px);
   container-type: inline-size;
 }
 
@@ -550,6 +551,7 @@
 
 /* 面板头（`trash-panel.tsx`）：页签——52px 高、图标 + 档名 + 计数、占满整行并贴顶。 */
 .sd-panel-head {
+  container-type: inline-size;
   display: flex;
   flex: none;
   align-items: center;
@@ -558,6 +560,15 @@
   padding: 0 18px 0 20px;
   border-bottom: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-base);
+}
+
+/* 长译名或大计数仍能用触控和键盘访问末尾页签。 */
+.sd-tab-strip {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
 }
 
 .sd-seg.sd-panel-tabs {

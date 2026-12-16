@@ -15,7 +15,8 @@
 //    点一下就是运行期抛错；
 // 4. **菜单动作不寄生在行子树上**：`resolve` 只把移入现场写进 `state/delete-action.ts`，请求由 overlay 上的
 //    动作宿主发出；宿主收起菜单、动作那一行卸载，都带不走这条请求。
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { must } from '../support/fixture.js'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { type ComponentType, type ReactElement, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apply, inject as requiredServices } from '../../src/client/index.js'
@@ -281,6 +282,13 @@ async function bootstrap(
     registered,
     fetchCalls,
     lateInject,
+    provideShortcuts: (service: unknown) => {
+      const pending = must(
+        lateInject.find((row) => row.deps.includes('shortcuts')),
+        '等待 shortcuts',
+      )
+      pending.callback({ ...ctx, get: () => service })
+    },
     /** 手动让一个迟到的 `contextMenus` 就绪：模拟 `ui-context-menu` 晚于本条目激活。 */
     provideContextMenus: (menus: unknown): void => {
       const pending = lateInject.shift()
@@ -292,7 +300,7 @@ async function bootstrap(
       })
     },
     /** 卸载这一刻：真宿主按登记逆序调用清理函数（`bindMainView` 与激活守卫都挂在这上面）。 */
-    async disposeAll() {
+    disposeAll: async () => {
       for (const cleanup of cleanups.reverse()) await cleanup()
     },
     /** 取某个槽位贡献的组件与它的注入面 props。 */
@@ -742,6 +750,57 @@ describe('全局面板行（`sidebar.panellist` 的占用者）', () => {
 })
 
 describe('中央面板（`main` 的占用者）', () => {
+  it('迟到的检索命令跟随宿主改绑，仅在面板可检索时接管，卸载时撤销', async () => {
+    const { seat, provideShortcuts, disposeAll } = await bootstrap()
+    type Command = {
+      id: string
+      defaults: object
+      resolve(ctx: { region: string; modal: string | null }): { status: 'pass' } | { status: 'handled'; run(): void }
+    }
+    const unregister = vi.fn()
+    const unsubscribe = vi.fn()
+    let commands: Command[] = []
+    let listeners: (() => void)[] = []
+    let conflicts: string[] = []
+    provideShortcuts({
+      register(command: Command) {
+        commands = [command]
+        return unregister
+      },
+      catalog: {
+        getSnapshot: () => commands.map(({ id }) => ({ id, keys: ['⌘', 'J'], aria: 'Meta+J', issue: null, conflicts })),
+        subscribe(listener: () => void) {
+          listeners = [listener]
+          return unsubscribe
+        },
+      },
+    })
+    const command = must(commands.at(0), '检索命令')
+    expect(command.defaults).toEqual({})
+    const page = { region: 'page', modal: null }
+    expect(command.resolve(page).status).toBe('pass')
+    const { Component, props } = seat(MAIN_SLOT)
+    const view = render(<Component {...props} />)
+    const input = await screen.findByRole('searchbox')
+    expect(input).toHaveAttribute('aria-keyshortcuts', 'Meta+J')
+    expect(command.resolve({ ...page, modal: 'other' }).status).toBe('pass')
+    expect(command.resolve({ ...page, region: 'terminal' }).status).toBe('pass')
+    const result = command.resolve(page)
+    if (result.status !== 'handled') throw new Error('未接管检索')
+    act(() => result.run())
+    expect(input).toHaveFocus()
+    conflicts = ['session.search']
+    act(must(listeners.at(0), '目录监听'))
+    expect(input).not.toHaveAttribute('aria-keyshortcuts')
+    fireEvent.click(screen.getByRole('button', { name: '维护' }))
+    expect(command.resolve(page).status).toBe('pass')
+    view.unmount()
+    expect(command.resolve(page).status).toBe('pass')
+    await disposeAll()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    expect(unregister).toHaveBeenCalledOnce()
+  })
+
   it('渲染回收站清单本体：标题在、行读得到', async () => {
     const { seat } = await bootstrap()
     const { Component, props } = seat(MAIN_SLOT)
