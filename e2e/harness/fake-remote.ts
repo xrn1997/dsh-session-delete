@@ -26,9 +26,14 @@ const entryOf = (entryId: string, title: string): TrashEntryWire => ({
   sizeBytes: 2048,
 })
 
+const subagents = [entryOf('child-a', '检查标题回退规则'), entryOf('child-b', '核对列表和详情的数据来源')]
+const subagentsSizeBytes = subagents.reduce((sum, row) => sum + row.sizeBytes, 0)
+
 const rowOf = (entryId: string, title: string): TrashRowWire => ({
   ...entryOf(entryId, title),
-  groupBytes: 2048,
+  ...(entryId === 'entry-a'
+    ? { subagentCount: subagents.length, groupBytes: 2048 + subagentsSizeBytes }
+    : { groupBytes: 2048 }),
 })
 
 const archiveRowOf = (sessionId: string, title: string): ArchiveRowWire => ({
@@ -45,6 +50,7 @@ const detailOf = (entryId: string, before?: number): TrashDetailLike => {
   const createdAt = Date.now() - 86_400_000
   return {
     entryId,
+    ...(entryId === 'entry-a' ? { subagents, subagentsSizeBytes } : {}),
     cwd: '/work/project',
     createdAt,
     lastActivity: createdAt + 3_600_000,
@@ -53,7 +59,7 @@ const detailOf = (entryId: string, before?: number): TrashDetailLike => {
     turnCount: 1,
     userMessageCount: 1,
     assistantMessageCount: 1,
-    toolCallCount: 0,
+    toolCallCount: 1,
     injectedCount: 0,
     // 翻页台架：`before=0` 取更早一页（只有 `prompt-2` 那句），首读那一页带提问索引与更早游标。
     ...(before === 0
@@ -84,6 +90,27 @@ const detailOf = (entryId: string, before?: number): TrashDetailLike => {
               time: createdAt + 1_000,
               text: '帮我看一下这个会话，为什么清单里一直没有标题？',
               truncated: false,
+              attachments: [],
+            },
+            {
+              kind: 'reasoning',
+              id: 'step-reasoning',
+              time: createdAt + 1_200,
+              text: '先对照会话列表和详情页的标题来源。',
+              truncated: false,
+              attachments: [],
+            },
+            {
+              kind: 'tool',
+              id: 'step-lookup',
+              callId: 'lookup',
+              name: 'read_projection',
+              time: createdAt + 1_500,
+              status: 'ok',
+              args: JSON.stringify({ sessionId: 'session-entry-a' }),
+              result: '当前代次没有缓存记录。',
+              argsTruncated: false,
+              resultTruncated: false,
               attachments: [],
             },
             {
@@ -136,7 +163,8 @@ export const fakeRemote: SessionDeleteRemote = {
   ping: async () => ok('pong'),
   capabilities: async () => ok({ warm: true }),
   list: async () => ok(trash),
-  releasePreview: async (ids) => ok({ groups: ids.map((id) => ({ id, bytes: 2048 })) }),
+  releasePreview: async (ids) =>
+    ok({ groups: ids.map((id) => ({ id, bytes: trash.find((row) => row.id === id)?.groupBytes ?? 2048 })) }),
   // 直接取默认值：截图展示的是默认配置，手抄一份会悄悄漂（本次修的就是一次漂移）。
   config: async () => ok({ ...DEFAULT_CONFIG }),
   saveConfig: async (config) => ok(config),

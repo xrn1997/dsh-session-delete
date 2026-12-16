@@ -4,9 +4,10 @@
  * 连续过程块怎么收组）住 `detail-blocks.ts`，这里只消费。
  *
  * 阅读排版：用户块是编号提问行（`ask`），助手块是「助手 + 时间 + 复制」行 + 左对齐回复；
- * 折叠块沿用宿主 DisclosureRow 的折叠头，不再套对话气泡。
+ * 工作步骤与提问、回复左对齐，收起时显示摘要，展开时显示原文。
  */
 import type { ReactNode } from 'react'
+import { formatDateTime } from '../../lib/format.js'
 import { type CopyKey, type Translate } from '../../lib/copy.js'
 import {
   ASK_BODY,
@@ -14,23 +15,16 @@ import {
   ASK_TEXT,
   ASSISTANT_BY,
   ASSISTANT_ROW,
-  BLOCK,
-  BLOCK_BODY,
-  BLOCK_META,
-  BLOCK_ROW,
-  BLOCK_SUMMARY,
-  BLOCK_TITLE,
   BY_ROLE,
   BY_STAR,
   CODE_BLOCK,
-  ERROR_TEXT,
   META_LINE,
   PLAIN_BODY,
   SECTION_LABEL,
   TRUNCATED,
   USER_ROW,
 } from './detail-style.js'
-import { firstLine, injectionLabel, markdownSummary, timeText, toolStatus } from './detail-text.js'
+import { firstLine, injectionLabel, markdownSummary, timeText, toolStatus, toolSummary } from './detail-text.js'
 import {
   IconChevronDownOutlineRegular,
   IconChevronRightOutlineRegular,
@@ -44,6 +38,7 @@ import {
   type TrashDetailBlockWire,
   type TrashDetailInjectionBlockWire,
   type TrashDetailTextBlockWire,
+  type TrashDetailToolBlockWire,
 } from '../../../shared/wire.js'
 
 /** 工作步骤展示档位（学宿主那四档；回收站轮次都已结束，所以只落成「过程块显示多少」）；判据住本文件的 `VIEW_MODES` 与 `tests/client/features/detail/`。 */
@@ -57,49 +52,52 @@ export const VIEW_MODES: readonly { readonly key: ViewMode; readonly label: Copy
 ]
 
 interface DisclosureProps {
-  /** 折叠头只读块的 `kind` / `id`（`data-sd-block`、开合键）与 `time`（`data-block-time`，检索跳转按它说话）；
-   *  块内容由 `children` 给。 */
+  /** 折叠头只读类型、开合键和时间，块内容由 children 提供。 */
   block: { readonly kind: TrashDetailBlockWire['kind']; readonly id: string; readonly time: number }
   label: string
   /** 悬停原文（标签是映射后的人话时用）；缺省与 `label` 相同。 */
   title?: string | undefined
   summary: string
-  status?: { text: string; error: boolean }
-  time: string
+  status?: { text: string; kind: TrashDetailToolBlockWire['status'] }
   open: boolean
   onToggle: (id: string) => void
   children: ReactNode
 }
 
-function Disclosure({ block, label, title, summary, status, time, open, onToggle, children }: DisclosureProps) {
+function BlockTime({ time }: { time: number }) {
+  if (time === 0) return null
+  const timestamp = timeText(time)
   return (
-    <div data-sd-block={block.kind} data-block-id={block.id} data-block-time={block.time} style={BLOCK}>
-      <button
-        type="button"
-        className="sd-disclosure-row"
-        data-expandable=""
-        aria-expanded={open}
-        onClick={() => onToggle(block.id)}
-        style={BLOCK_ROW}
-      >
-        <span className="sd-disclosure-leading" style={{ marginRight: 0 }} aria-hidden="true">
-          {open ? <IconChevronDownOutlineRegular size={14} /> : <IconChevronRightOutlineRegular size={14} />}
-        </span>
-        <span style={BLOCK_TITLE} title={title ?? label}>
+    <time title={timestamp} aria-label={timestamp}>
+      {formatDateTime(time, 'clock')}
+    </time>
+  )
+}
+
+function Disclosure({ block, label, title, summary, status, open, onToggle, children }: DisclosureProps) {
+  return (
+    <div
+      className="sd-step"
+      data-sd-block={block.kind}
+      data-block-id={block.id}
+      data-block-time={block.time}
+      data-status={status?.kind}
+    >
+      <button type="button" className="sd-step-toggle" aria-expanded={open} onClick={() => onToggle(block.id)}>
+        <span className="sd-step-title" title={title ?? label}>
           {label}
         </span>
-        {summary === '' ? null : (
-          <span style={BLOCK_SUMMARY} title={summary}>
+        {open || summary === '' ? null : (
+          <span className="sd-step-summary" title={summary}>
             {summary}
           </span>
         )}
-        {status === undefined ? null : (
-          <span style={status.error ? { ...BLOCK_META, ...ERROR_TEXT } : BLOCK_META}>{status.text}</span>
-        )}
-        <span style={BLOCK_META}>{time}</span>
+        {status === undefined ? null : <span className="sd-step-status">{status.text}</span>}
+        <BlockTime time={block.time} />
+        {open ? <IconChevronDownOutlineRegular size={14} /> : <IconChevronRightOutlineRegular size={14} />}
       </button>
       {open ? (
-        <div data-sd-block-body style={BLOCK_BODY}>
+        <div data-sd-block-body className="sd-step-body">
           {children}
         </div>
       ) : null}
@@ -135,7 +133,6 @@ function markdownFold(block: TrashDetailTextBlockWire, label: string, context: B
       block={block}
       label={label}
       summary={markdownSummary(block.text)}
-      time={timeText(block.time)}
       open={open.has(block.id)}
       onToggle={toggle}
     >
@@ -159,7 +156,6 @@ function plainFold(
       label={label}
       title={title}
       summary={firstLine(block.text)}
-      time={timeText(block.time)}
       open={open.has(block.id)}
       onToggle={toggle}
     >
@@ -205,7 +201,7 @@ export function renderBlock(block: TrashDetailBlockWire, context: BlockRenderCon
         </div>
       )
     }
-    case 'assistant':
+    case 'assistant': {
       return (
         <div
           key={block.id}
@@ -216,11 +212,11 @@ export function renderBlock(block: TrashDetailBlockWire, context: BlockRenderCon
           style={ASSISTANT_ROW}
         >
           <div className="sd-by" style={ASSISTANT_BY}>
-            <span style={BY_STAR} aria-hidden="true">
-              <IconSparkOutlineRegular size={18} />
+            <span className="sd-by-star" style={BY_STAR} aria-hidden="true">
+              <IconSparkOutlineRegular size={16} />
             </span>
             <strong style={BY_ROLE}>{t('detail.role.assistant')}</strong>
-            {block.time === 0 ? null : <time>{timeText(block.time)}</time>}
+            <BlockTime time={block.time} />
             {block.text === '' ? null : (
               <CopyAction
                 text={block.text}
@@ -229,11 +225,14 @@ export function renderBlock(block: TrashDetailBlockWire, context: BlockRenderCon
               />
             )}
           </div>
-          <MarkdownBody text={block.text} t={t} probe={probe} truncated={block.truncated} />
-          {block.truncated ? <TruncatedNote t={t} /> : null}
-          <AttachmentStrip attachments={block.attachments} t={t} align="start" />
+          <div className="sd-turn-reply">
+            <MarkdownBody text={block.text} t={t} probe={probe} truncated={block.truncated} />
+            {block.truncated ? <TruncatedNote t={t} /> : null}
+            <AttachmentStrip attachments={block.attachments} t={t} align="start" />
+          </div>
         </div>
       )
+    }
     case 'reasoning':
       return markdownFold(block, t('detail.block.reasoning'), context)
     case 'tool':
@@ -242,9 +241,8 @@ export function renderBlock(block: TrashDetailBlockWire, context: BlockRenderCon
           key={block.id}
           block={block}
           label={block.name === '' ? t('detail.block.tool') : block.name}
-          summary={firstLine(block.result) || firstLine(block.args)}
-          status={{ text: toolStatus(block.status, t), error: block.status === 'error' }}
-          time={timeText(block.time)}
+          summary={toolSummary(block.result, block.args)}
+          status={{ text: toolStatus(block.status, t), kind: block.status }}
           open={open.has(block.id)}
           onToggle={toggle}
         >

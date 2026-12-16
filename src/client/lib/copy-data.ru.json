@@ -357,8 +357,6 @@
   "detail.subagents.label": "Сессии субагентов",
   "detail.subagents.note": "Восстанавливаются или удаляются вместе с этой сессией",
   "detail.subagents.expand": "Развернуть сессии субагентов",
-  "detail.subagents.collapse": "Свернуть сессии субагентов",
-  "detail.subagents.jump": "Развернуть и перейти к сессиям субагентов",
   "detail.subagents.open": "Открыть сессию субагента",
   "detail.subagents.truncated": "Показаны первые {shown} из {total} сессий субагентов",
   "detail.backToParent": "← Назад к родительской сессии",

@@ -170,6 +170,75 @@ test('详情：会话信息收进弹层，Esc 可关', async ({ page }) => {
   await expect(dialog).toBeHidden()
 })
 
+test('工作步骤可用键盘逐层打开，切换档位保留工具的查看和复制入口', async ({ page }) => {
+  await page.getByRole('row').filter({ hasText: '会话甲' }).click()
+  const group = page.getByRole('button', { name: /工作步骤.*2 步/ })
+  const tool = page.getByRole('button', { name: /read_projection.*成功/ })
+  const copy = page.getByRole('button', { name: '复制工具结果' })
+  const mode = async (name: string) => {
+    await page.getByRole('button', { name: '工作步骤展示' }).click()
+    await page.getByRole('menuitemradio', { name, exact: true }).click()
+  }
+  await expect(group).toHaveAttribute('aria-expanded', 'false')
+  await expect(tool).toHaveCount(0)
+  await group.press('Enter')
+  await expect(tool).toHaveAttribute('aria-expanded', 'false')
+  await tool.press('Space')
+  await expect(copy).toBeVisible()
+  await tool.press('Space')
+  await expect(copy).toHaveCount(0)
+  await mode('详细')
+  await expect(group).toHaveCount(0)
+  await expect(tool).toBeVisible()
+  await mode('完全展开')
+  await expect(copy).toBeVisible()
+  await mode('简洁')
+  await expect(tool).toHaveCount(0)
+  await expect(page.getByText(/这是一条冷会话/)).toBeVisible()
+})
+
+test('子会话列表只有一个入口，查看、关闭和返回均保留父会话的阅读位置', async ({ page }) => {
+  await page.setViewportSize({ width: 1160, height: 370 })
+  await page.getByRole('row').filter({ hasText: '会话甲' }).click()
+  const trigger = page.getByRole('button', { name: /^子会话\s*2$/ })
+  await expect(trigger).toBeVisible()
+  const steps = page.getByRole('button', { name: /工作步骤.*2 步/ })
+  const tool = page.getByRole('button', { name: /read_projection.*成功/ })
+  await steps.click()
+  await tool.click()
+  const reader = page.locator('[data-dsh-session-delete="trash-detail"]')
+  const position = () => reader.evaluate((el) => el.scrollTop)
+  await reader.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+  })
+  const before = await position()
+  expect(before).toBeGreaterThan(0)
+
+  await trigger.click()
+  const sheet = page.getByRole('dialog', { name: '子会话' })
+  await expect(sheet).toBeVisible()
+  expect(await position()).toBe(before)
+  await page.keyboard.press('Escape')
+  await expect(sheet).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  expect(await position()).toBe(before)
+
+  await trigger.click()
+  await sheet.getByRole('button', { name: /检查标题回退规则/ }).click()
+  await expect(sheet).toHaveCount(0)
+  await expect(steps).toHaveAttribute('aria-expanded', 'false')
+  await page.getByRole('button', { name: /返回父会话/ }).click()
+  await expect(trigger).toBeVisible()
+  await expect.poll(position).toBe(before)
+  await expect(steps).toHaveAttribute('aria-expanded', 'true')
+  await expect(tool).toHaveAttribute('aria-expanded', 'true')
+
+  await page.getByRole('row').filter({ hasText: '会话乙' }).click()
+  await expect(trigger).toHaveCount(0)
+  await expect(steps).toHaveAttribute('aria-expanded', 'false')
+  await expect.poll(position).toBe(0)
+})
+
 test('提问目录：展开与收起是同一颗开关，位置不换', async ({ page }) => {
   await page.getByRole('row').filter({ hasText: '会话甲' }).click()
   const outline = page.getByRole('navigation', { name: '提问目录' })
@@ -189,6 +258,63 @@ test('提问目录：展开与收起是同一颗开关，位置不换', async ({
   await toggle.click()
   await expect(outline).toBeVisible()
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+})
+
+test('开合提问目录时标题与正文不横移，收起两侧后正文在面板中央', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByRole('row').filter({ hasText: '会话甲' }).click()
+  const toggle = page.getByRole('button', { name: /^提问目录/ })
+  const outline = page.getByRole('navigation', { name: '提问目录' })
+  const title = page.locator('[data-dsh-session-delete="session-detail-head"]').getByText('会话甲', { exact: true })
+  const question = page.locator('[data-block-id="block-user"]')
+  const reply = page.getByText(/这是一条冷会话：宿主投影缓存/)
+  const leftEdges = () =>
+    Promise.all(
+      [title, question, reply].map((item) => item.evaluate((el) => Math.round(el.getBoundingClientRect().left))),
+    )
+
+  await expect(outline).toBeVisible()
+  const initial = await leftEdges()
+  await toggle.click()
+  await expect(outline).toHaveCount(0)
+  expect(await leftEdges()).toEqual(initial)
+
+  await page.getByRole('button', { name: '收起会话列表' }).click()
+  await expect(page.getByRole('searchbox')).toBeHidden()
+  const panel = page.locator('[data-dsh-session-delete="trash-panel"]')
+  const center = (el: Element) => {
+    const rect = el.getBoundingClientRect()
+    return rect.x + rect.width / 2
+  }
+  expect(Math.abs((await question.evaluate(center)) - (await panel.evaluate(center)))).toBeLessThan(1)
+  const reading = await leftEdges()
+  await toggle.click()
+  await expect(outline).toBeVisible()
+  expect(await leftEdges()).toEqual(reading)
+})
+
+test('收起、展开和调整会话列表后，在原来的位置仍能开关提问目录', async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1000 })
+  await page.getByRole('row').filter({ hasText: '会话甲' }).click()
+  const toggle = page.getByRole('button', { name: /^提问目录/ })
+  const outline = page.getByRole('navigation', { name: '提问目录' })
+  await expect(outline).toBeVisible()
+  const box = await toggle.boundingBox()
+  if (box === null) throw new Error('提问目录开关不可见')
+  const clickAtStart = () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+
+  await page.getByRole('button', { name: '收起会话列表' }).click()
+  await expect(page.getByRole('searchbox')).toBeHidden()
+  await clickAtStart()
+  await expect(outline).toHaveCount(0)
+  await page.getByRole('button', { name: '展开会话列表' }).click()
+  await clickAtStart()
+  await expect(outline).toBeVisible()
+
+  await page.getByRole('separator', { name: '调整左右分栏宽度' }).press('End')
+  await expect(outline).toHaveCount(0)
+  await clickAtStart()
+  await expect(outline).toBeVisible()
 })
 
 test('窄档提问目录：抽屉不盖住标题区，同一颗开关可再点收起', async ({ page }) => {

@@ -357,8 +357,6 @@
   "detail.subagents.label": "子会话",
   "detail.subagents.note": "随本条一起恢复或彻底删除",
   "detail.subagents.expand": "展开子会话列表",
-  "detail.subagents.collapse": "收起子会话列表",
-  "detail.subagents.jump": "展开并跳到子会话段",
   "detail.subagents.open": "查看子会话详情",
   "detail.subagents.truncated": "仅列出前 {shown} 条，共 {total} 条",
   "detail.backToParent": "← 返回父会话",

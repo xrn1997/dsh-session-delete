@@ -357,8 +357,6 @@
   "detail.subagents.label": "Subagent-Sitzungen",
   "detail.subagents.note": "Werden mit dieser Sitzung wiederhergestellt oder endgültig gelöscht",
   "detail.subagents.expand": "Subagent-Sitzungen ausklappen",
-  "detail.subagents.collapse": "Subagent-Sitzungen einklappen",
-  "detail.subagents.jump": "Ausklappen und zu den Subagent-Sitzungen springen",
   "detail.subagents.open": "Subagent-Sitzung öffnen",
   "detail.subagents.truncated": "Es werden die ersten {shown} von {total} Subagent-Sitzungen angezeigt",
   "detail.backToParent": "← Zurück zur Eltern-Sitzung",

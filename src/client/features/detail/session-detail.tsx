@@ -2,37 +2,23 @@
  * 会话详情的通用视图（只画状态，不取数）：状态壳、元信息行、工作步骤、提问目录、附件与分页；
  * 完整属性表与计量收在「会话信息」弹层里。
  *
- * 档差只在三个投影口里：`head`（与选中行配对）、`infoRows`（两档各自的行集，弹层内容）、`subagents`（子会话段）。
+ * 档差只在三个投影口里：`head`（与选中行配对）、`infoRows`（两档各自的行集，弹层内容）、`subagents`（子会话列表）。
  * 两档共用的接线（读路状态 + 分页读面 + 提问目录）由 `use-detail-frame.ts` 拼成详情帧，这里只消费 `state` / `pager`。
  *
  * 两档同守：动作留在清单行；正文是块（用户/助手常显，其余默认折叠；注入也铺进正文——对宿主 Chat 的有意偏离，删之前看全）；助手/思考走 Markdown，提问保持原话。
  *
- * 版式（ADR-0119）：标题与元信息行固定在详情栏顶部槽位（不随正文滚），正文与提问目录在下方各自滚动；
+ * 版式（ADR-0119 / 0120）：标题与元信息行固定在详情栏顶部槽位（不随正文滚），正文与提问目录在下方各自滚动；
  * 用户提问是编号标题，助手回复左对齐、带「助手 + 时间」信息行；完整属性与计量收进右缘「会话信息」弹层。
  */
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactElement,
-  type ReactNode,
-} from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { assertNever } from '../../../shared/assert-never.js'
 import { localeProbe, stepsText, type Translate } from '../../lib/copy.js'
 import {
-  BLOCK_ROW,
-  BLOCK_SUMMARY,
-  BLOCK_TITLE,
   HEAD,
-  HEAD_BACKBAR,
-  HEAD_CHILDBAR,
   HEAD_META,
   HEAD_META_FACT,
+  HEAD_TITLE_ROW,
   HOLD_NOTICE,
   HOLD_NOTICE_DELAY_MS,
   JUMP_MISSING,
@@ -42,13 +28,11 @@ import {
   META_VALUE,
   METRIC_LABEL,
   METRIC_VALUE,
-  PROCESS_BODY,
   SHELL,
   STATUS_BLOCK,
   THREAD,
   TITLE_LINE,
   TOOLBAR,
-  VIEW_TOOLS,
 } from './detail-style.js'
 import { renderBlock, VIEW_MODES, type ViewMode } from './block-render.js'
 import { spanText } from './detail-text.js'
@@ -67,6 +51,7 @@ import { Button } from '../../ui/Button.js'
 import { Modal } from '../../ui/Modal.js'
 import { PopupMenu } from '../../ui/PopupMenu.js'
 import { useDetailFramePager, type DetailFrame, type DetailFrameView } from './use-detail-frame.js'
+import { SubagentSection, type SubagentList } from './subagent-section.js'
 import { useDetailChrome } from './detail-chrome.js'
 import { type SessionDetailWire, type TrashDetailPromptWire } from '../../../shared/wire.js'
 
@@ -86,11 +71,6 @@ export interface DetailInfoRow {
   readonly value: string
   readonly title?: string
   readonly code?: boolean
-}
-
-export interface SubagentSectionProps {
-  readonly badge: ReactNode
-  readonly body: ReactNode
 }
 
 /**
@@ -115,7 +95,7 @@ export interface SessionDetailProps<S, D extends SessionDetailWire> {
   facts?: { readonly project: string; readonly models?: string }
   /** 完整属性表（七行 / 五行），在「会话信息」弹层里渲染；首屏只保留元信息行。 */
   infoRows: readonly DetailInfoRow[]
-  subagents?: SubagentSectionProps
+  subagents?: SubagentList
   busy: boolean
   wide: boolean
   onRetry: () => void
@@ -130,6 +110,18 @@ export interface SessionDetailProps<S, D extends SessionDetailWire> {
   /** 多选态下的阅读页：标题旁挂一颗「多选预览」pill。 */
   previewing?: boolean | undefined
   t: Translate
+}
+
+/** 工作步骤的档位和展开项决定正文高度，返回父会话时须先还原它们，再恢复滚动位置。 */
+interface ReadingState {
+  readonly subjectId: string
+  readonly mode: ViewMode
+  readonly openGroups: ReadonlySet<string>
+  readonly open: ReadonlySet<string>
+}
+
+function initialReading(subjectId: string): ReadingState {
+  return { subjectId, mode: 'standard', openGroups: new Set(), open: new Set() }
 }
 
 export function SessionDetail<S, D extends SessionDetailWire>({
@@ -157,15 +149,19 @@ export function SessionDetail<S, D extends SessionDetailWire>({
   const [holdNotice, setHoldNotice] = useState(false)
   /** 「会话信息」弹层：完整属性表与计量收在这里，正文首屏不再被它们占住。 */
   const [infoOpen, setInfoOpen] = useState(false)
-  /** 正文档位住在详情壳：元信息行右侧的「标准 ⌄」菜单控制；`ReadyBody` 只消费当前档位。
-   *  档位带主体 id：换条目这一帧就回「标准」，不靠 effect 追一帧（避免新主体先按旧档渲染）。 */
-  const [viewModeState, setViewModeState] = useState<{ readonly subjectId: string; readonly mode: ViewMode }>(() => ({
-    subjectId,
-    mode: 'standard',
-  }))
-  const viewMode = viewModeState.subjectId === subjectId ? viewModeState.mode : 'standard'
+  const [reading, setReading] = useState(() => initialReading(subjectId))
+  const [parent, setParent] = useState<{ reading: ReadingState; top: number } | null>(null)
+  // 单级导航只保留一个父会话。换主体时在正文挂载前切换，避免子会话里同名的块沿用父会话的展开状态。
+  if (reading.subjectId !== subjectId) {
+    setReading(parent?.reading.subjectId === subjectId ? parent.reading : initialReading(subjectId))
+  }
+  const viewMode = reading.mode
   const setViewMode = (mode: ViewMode): void => {
-    setViewModeState({ subjectId, mode })
+    if (mode === viewMode || (state.kind !== 'ready' && state.kind !== 'holding')) return
+    let open = reading.open
+    if (mode === 'verbose') open = new Set(state.detail.blocks.filter(isDisclosureBlock).map((block) => block.id))
+    else if (viewMode === 'verbose') open = new Set()
+    setReading({ ...reading, mode, open })
   }
   const chrome = useDetailChrome()
   const outlineControl = chrome?.outline ?? null
@@ -173,16 +169,24 @@ export function SessionDetail<S, D extends SessionDetailWire>({
     setInfoOpen(false)
   }, [subjectId])
 
-  // 换到另一条（含 holding → ready 的整帧换）时滚动回顶：容器共用，不复位就继承上一条的偏移。
-  // 只在 shown id 真的变了时复位：首挂不碰，也不覆盖分页补偿的初始读数。
+  // 从列表打开孩子前只记一次父会话的位置。返回时等父正文就绪再还原，切到其他会话仍从头读。
+  const { onOpenChild, parentContext } = detailNav
+  const viewingChild = parentContext !== undefined
   const previousShownId = useRef<string | null | undefined>(undefined)
   useLayoutEffect(() => {
     const previous = previousShownId.current
     previousShownId.current = shownId
-    if (previous === undefined || previous === shownId) return
     const element = scrollRef?.current
-    if (element !== null && element !== undefined) element.scrollTop = 0
-  }, [shownId, scrollRef])
+    if (!viewingChild && parent !== null) {
+      if (parent.reading.subjectId === shownId && state.kind === 'ready') {
+        if (element) element.scrollTop = parent.top
+        setParent(null)
+        return
+      }
+      if (parent.reading.subjectId !== shownId) setParent(null)
+    }
+    if (element && previous !== undefined && previous !== shownId) element.scrollTop = 0
+  }, [shownId, scrollRef, viewingChild, state.kind, parent])
 
   // 提示只在保持超过静默窗口后出现；`holdId` 从 A 换 B 时先收掉上一条的提示，从 B 自己的窗口重新计时。
   const holdId = holding ? subjectId : null
@@ -275,9 +279,9 @@ export function SessionDetail<S, D extends SessionDetailWire>({
         key={subjectId}
         frame={frame}
         detail={detail}
-        mode={viewMode}
+        reading={reading}
+        setReading={setReading}
         prompts={frame.outline.prompts}
-        subagentBody={subagents?.body}
         t={t}
       />
     )
@@ -285,7 +289,7 @@ export function SessionDetail<S, D extends SessionDetailWire>({
   const currentMode = VIEW_MODES.find(({ key }) => key === viewMode) ?? VIEW_MODES[1]
   const currentModeLabel = currentMode === undefined ? '' : t(currentMode.label)
 
-  /** 元信息行右侧的视图档位菜单与目录开关：同一颗节点不随目录开合换位置。 */
+  /** 标题区右上角的视图档位菜单与目录开关：同一颗节点不随目录开合换位置。 */
   const headerControls = (
     <>
       <PopupMenu
@@ -311,21 +315,21 @@ export function SessionDetail<S, D extends SessionDetailWire>({
           ref={outlineControl.toggleRef}
           className="sd-sub-btn sd-outline-opener"
           data-dsh-session-delete="detail-outline-toggle"
+          title={t('detail.outline.label')}
           aria-expanded={outlineControl.open}
           onClick={outlineControl.onToggle}
         >
           <IconListOutlineRegular size={15} aria-hidden="true" />
-          <span>{t('detail.outline.label')}</span>
+          <span className="sd-outline-opener-label">{t('detail.outline.label')}</span>
           <span className="sd-outline-opener-count">{outlineControl.count}</span>
         </button>
       )}
     </>
   )
 
-  const parentContext = detailNav.parentContext
   const backbar =
     !wide && parentContext === undefined ? (
-      <div data-dsh-session-delete="session-detail-backbar" style={HEAD_BACKBAR}>
+      <div data-dsh-session-delete="session-detail-backbar" className="sd-headline-back">
         <button type="button" className="sd-sub-btn" style={{ fontSize: 13 }} onClick={onBack}>
           {t('detail.back')}
         </button>
@@ -333,7 +337,7 @@ export function SessionDetail<S, D extends SessionDetailWire>({
     ) : null
   const childbar =
     parentContext === undefined ? null : (
-      <div data-dsh-session-delete="session-detail-childbar" style={HEAD_CHILDBAR}>
+      <div data-dsh-session-delete="session-detail-childbar" className="sd-headline-back">
         <button
           type="button"
           className="sd-sub-btn"
@@ -347,32 +351,29 @@ export function SessionDetail<S, D extends SessionDetailWire>({
     )
 
   const header = (
-    <>
+    <div data-dsh-session-delete="session-detail-head" className="sd-headline" style={HEAD}>
       {backbar}
       {childbar}
-      <div data-dsh-session-delete="session-detail-head" className="sd-headline" style={HEAD}>
-        <div
-          className="sd-headline-title-row"
-          style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}
-        >
-          <div className="sd-detail-title" style={TITLE_LINE}>
-            <span title={head.displayName}>{head.displayName}</span>
-          </div>
-          {previewing ? (
-            <span className="sd-preview-pill">
-              <IconMultiSelectStack size={13} aria-hidden="true" />
-              {t('detail.preview.pill')}
-            </span>
-          ) : null}
-          {holding && holdNotice ? (
-            <span data-dsh-session-delete="session-detail-hold" style={HOLD_NOTICE}>
-              {t('detail.loading')}
-            </span>
-          ) : null}
+      <div className="sd-headline-title-row" style={HEAD_TITLE_ROW}>
+        <div className="sd-detail-title" style={TITLE_LINE}>
+          <span title={head.displayName}>{head.displayName}</span>
         </div>
-        {/* 标题下只留定位读数、入口与视图工具：完整信息表、计量收进「会话信息」。 */}
-        {detail !== undefined && facts !== undefined ? (
-          <div data-dsh-session-delete="session-detail-meta" className="sd-metadata" style={HEAD_META}>
+        {previewing ? (
+          <span className="sd-preview-pill">
+            <IconMultiSelectStack size={13} aria-hidden="true" />
+            {t('detail.preview.pill')}
+          </span>
+        ) : null}
+        {holding && holdNotice ? (
+          <span data-dsh-session-delete="session-detail-hold" style={HOLD_NOTICE}>
+            {t('detail.loading')}
+          </span>
+        ) : null}
+      </div>
+      {/* 元信息与视图工具同进退，独立布局。完整信息表与计量收进「会话信息」。 */}
+      {detail !== undefined && facts !== undefined ? (
+        <div data-dsh-session-delete="session-detail-meta" className="sd-metadata">
+          <div style={HEAD_META}>
             <span
               className="sd-meta-project"
               style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, maxWidth: '38%' }}
@@ -382,50 +383,59 @@ export function SessionDetail<S, D extends SessionDetailWire>({
                 {facts.project}
               </span>
             </span>
-            <span aria-hidden="true">·</span>
             {facts.models === undefined || facts.models === '' ? null : (
               <>
+                <span aria-hidden="true">·</span>
                 <span className="sd-meta-model" style={HEAD_META_FACT} title={facts.models}>
                   {facts.models}
                 </span>
-                <span aria-hidden="true" className="sd-meta-dot">
-                  ·
-                </span>
               </>
             )}
-            <button
-              type="button"
-              className="sd-sub-btn sd-info-btn"
-              data-dsh-session-delete="detail-info-open"
-              aria-haspopup="dialog"
-              onClick={() => {
-                setInfoOpen(true)
-              }}
-            >
-              {t('detail.info')}
-              <IconChevronDownOutlineRegular size={12} aria-hidden="true" />
-            </button>
-            {subagents?.badge ?? null}
-            <span className="sd-view-tools" style={VIEW_TOOLS}>
-              {headerControls}
-            </span>
+            <div className="sd-meta-actions">
+              <button
+                type="button"
+                className="sd-sub-btn sd-info-btn"
+                data-dsh-session-delete="detail-info-open"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setInfoOpen(true)
+                }}
+              >
+                {t('detail.info')}
+                <IconChevronDownOutlineRegular size={12} aria-hidden="true" />
+              </button>
+              {subagents !== undefined && subagents.rows.length > 0 && onOpenChild !== undefined ? (
+                <SubagentSection
+                  key={subjectId}
+                  list={subagents}
+                  parentTitle={head.displayName}
+                  onPrefetchChild={detailNav.onPrefetchChild}
+                  onOpenChild={(id) => {
+                    setParent({ reading, top: scrollRef?.current?.scrollTop ?? 0 })
+                    onOpenChild(id)
+                  }}
+                  t={t}
+                />
+              ) : null}
+            </div>
           </div>
-        ) : null}
-        {notice !== undefined && notice !== null && notice !== '' ? (
-          <div data-dsh-session-delete="detail-notice" role="status" style={JUMP_MISSING}>
-            {notice}
-          </div>
-        ) : null}
-        {jumpMissing && detail !== undefined && (detail.olderCursor ?? null) !== null ? (
-          <div data-dsh-session-delete="detail-jump-missing" style={JUMP_MISSING}>
-            <span>{t('detail.jump.missing')}</span>
-            <Button variant="ghost" size="sm" disabled={frame.pager.loadingOlder} onClick={frame.pager.onLoadOlder}>
-              {t('detail.loadOlder')}
-            </Button>
-          </div>
-        ) : null}
-      </div>
-    </>
+          <span className="sd-view-tools">{headerControls}</span>
+        </div>
+      ) : null}
+      {notice !== undefined && notice !== null && notice !== '' ? (
+        <div data-dsh-session-delete="detail-notice" role="status" style={JUMP_MISSING}>
+          {notice}
+        </div>
+      ) : null}
+      {jumpMissing && detail !== undefined && (detail.olderCursor ?? null) !== null ? (
+        <div data-dsh-session-delete="detail-jump-missing" style={JUMP_MISSING}>
+          <span>{t('detail.jump.missing')}</span>
+          <Button variant="ghost" size="sm" disabled={frame.pager.loadingOlder} onClick={frame.pager.onLoadOlder}>
+            {t('detail.loadOlder')}
+          </Button>
+        </div>
+      ) : null}
+    </div>
   )
 
   const bodyNode = (
@@ -565,34 +575,30 @@ interface ReadyBodyProps<S, D extends SessionDetailWire> {
   /** 详情帧：这里只消费 `pager` 那一格（翻页入口与分页失败面挂在它上面）；正文由上层拆成 `detail`。 */
   frame: DetailFrameView<S, D>
   detail: D
-  /** 当前正文档位：由详情壳的固定控制面控制；这里只消费并用它驱动简洁档连翻 / 完全展开铺块。 */
-  mode: ViewMode
+  reading: ReadingState
+  setReading: (next: ReadingState) => void
   /** 整条会话的提问索引：用户块编号按它定（补入更早页后仍指同一句）。 */
   prompts?: readonly TrashDetailPromptWire[] | undefined
-  subagentBody: ReactNode
   t: Translate
 }
 
-/** 有内容：子会话段 + 工作步骤。两本账分开读：会话信息的计数是整条日志的，正文是分页取回的块
- *  （更早页由读者点「加载更早」，跳转走提问目录，ADR-0057）；折叠状态只活在这里，档位值住详情壳；切条目靠 `key={subjectId}` 重挂载。 */
+/** 有内容：正文与工作步骤。两本账分开读：会话信息的计数是整条日志的，正文是分页取回的块
+ *  （更早页由读者点「加载更早」，跳转走提问目录，ADR-0057）；切条目靠 `key={subjectId}` 重挂载分页状态。 */
 function ReadyBodyInner<S, D extends SessionDetailWire>({
   frame,
   detail,
-  mode,
+  reading,
+  setReading,
   prompts,
-  subagentBody,
   t,
 }: ReadyBodyProps<S, D>) {
   const { loadingOlder, olderFailure } = frame.pager
-  /** 标准档「工作步骤」组的开合（按组后那条对话块的 id 记，prepend 不换键）。 */
-  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set())
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
+  const { mode, openGroups, open } = reading
   /** 手动「加载更早」、简洁档自动连翻与 prepend 后的滚动锚点整块住在 hook 里。 */
   const { loadOlder } = useDetailFramePager(frame, detail, mode === 'compact')
 
   // memo 的语言探针：渲染时算好交给 MarkdownBody，切语言这一拍它跟着变（借哪句住 copy.ts 的 localeProbe）。
   const probe = localeProbe(t)
-  const disclosureBlocks = useMemo(() => detail.blocks.filter(isDisclosureBlock), [detail.blocks])
   const items = useMemo(() => threadItems(detail.blocks), [detail.blocks])
   /** 用户块 → 提问序号（01 / 02 …）：有整本提问索引时按索引定号（索引外的附件-only 块不编号，
    *  不拿补计数撞已索引的号）；索引缺席时退回按已加载用户块顺序编号。 */
@@ -617,62 +623,41 @@ function ReadyBodyInner<S, D extends SessionDetailWire>({
     return map
   }, [prompts, detail.blocks])
 
-  const toggle = useCallback((id: string): void => {
-    setOpen((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }, [])
-  const toggleGroup = useCallback((id: string): void => {
-    setOpenGroups((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }, [])
+  const toggleItem = (key: 'open' | 'openGroups', id: string): void => {
+    const next = new Set(reading[key])
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setReading({ ...reading, [key]: next })
+  }
+  const toggle = (id: string) => toggleItem('open', id)
 
-  /** 换档的副作用仍归正文：切进完全展开才铺开当前全部过程块（按住的档位不重开读者刚收起的），离开时收回；
-   *  切进简洁档且当前页全是过程块时先自动前翻，不留白。档位值本身由详情壳持有。 */
+  /** 切进简洁档且当前页全是过程块时先自动前翻，不留白。 */
   const previousMode = useRef<ViewMode>(mode)
   useEffect(() => {
     const previous = previousMode.current
     if (previous === mode) return
     previousMode.current = mode
-    if (mode === 'verbose') {
-      if (previous !== 'verbose') setOpen(new Set(disclosureBlocks.map((block) => block.id)))
-    } else if (previous === 'verbose') {
-      setOpen(new Set())
-    }
-    if (
-      mode === 'compact' &&
-      previous !== 'compact' &&
-      detail.blocks.length > 0 &&
-      !hasDialogue(detail.blocks) &&
-      detail.olderCursor !== null
-    )
+    if (mode === 'compact' && detail.blocks.length > 0 && !hasDialogue(detail.blocks) && detail.olderCursor !== null)
       loadOlder()
-  }, [mode, disclosureBlocks, detail, loadOlder])
+  }, [mode, detail, loadOlder])
 
   return (
     <>
-      <div style={TOOLBAR}>
-        {/* 分页只由读者点这里发起（ADR-0057）：滚到顶不替人取数；在飞禁用，失败原文落同一行状态格。 */}
-        {detail.olderCursor === null ? null : (
-          <Button variant="outline" size="sm" disabled={loadingOlder} onClick={loadOlder}>
-            {loadingOlder ? t('detail.loadOlder.loading') : t('detail.loadOlder')}
-          </Button>
-        )}
-        {olderFailure === null ? null : (
-          <span role="status" style={{ ...META_LINE, minWidth: 0, wordBreak: 'break-word' }}>
-            {olderFailure}
-          </span>
-        )}
-      </div>
-
-      {subagentBody}
+      {detail.olderCursor !== null || olderFailure !== null ? (
+        <div style={TOOLBAR}>
+          {/* 分页只由读者点这里发起（ADR-0057）：滚到顶不替人取数；在飞禁用，失败原文落同一行状态格。 */}
+          {detail.olderCursor === null ? null : (
+            <Button variant="outline" size="sm" disabled={loadingOlder} onClick={loadOlder}>
+              {loadingOlder ? t('detail.loadOlder.loading') : t('detail.loadOlder')}
+            </Button>
+          )}
+          {olderFailure === null ? null : (
+            <span role="status" style={{ ...META_LINE, minWidth: 0, wordBreak: 'break-word' }}>
+              {olderFailure}
+            </span>
+          )}
+        </div>
+      ) : null}
 
       {detail.blocks.length === 0 ? (
         <div style={META_LINE}>{t('detail.noBody')}</div>
@@ -686,30 +671,25 @@ function ReadyBodyInner<S, D extends SessionDetailWire>({
                   <div key={item.id} className="sd-process-group">
                     <button
                       type="button"
-                      className="sd-disclosure-row"
+                      className="sd-process-toggle"
                       data-dsh-session-delete="session-process-head"
-                      data-expandable=""
                       aria-expanded={openGroups.has(item.id)}
-                      onClick={() => {
-                        toggleGroup(item.id)
-                      }}
-                      style={BLOCK_ROW}
+                      onClick={() => toggleItem('openGroups', item.id)}
                     >
-                      <span className="sd-disclosure-leading" style={{ marginRight: 0 }} aria-hidden="true">
-                        {openGroups.has(item.id) ? (
-                          <IconChevronDownOutlineRegular size={14} />
-                        ) : (
-                          <IconChevronRightOutlineRegular size={14} />
-                        )}
+                      <span className="sd-process-icon" aria-hidden="true">
+                        <IconListOutlineRegular size={16} />
                       </span>
-                      <span style={BLOCK_TITLE}>{t('detail.process.header')}</span>
-                      <span style={BLOCK_SUMMARY}>{stepsText(item.blocks.length, t)}</span>
+                      <span>{t('detail.process.header')}</span>
+                      <span className="sd-process-count">{stepsText(item.blocks.length, t)}</span>
+                      {openGroups.has(item.id) ? (
+                        <IconChevronDownOutlineRegular size={14} />
+                      ) : (
+                        <IconChevronRightOutlineRegular size={14} />
+                      )}
                     </button>
-                    {openGroups.has(item.id) ? (
-                      <div style={PROCESS_BODY}>
-                        {item.blocks.map((block) => renderBlock(block, { open, toggle, probe, t }))}
-                      </div>
-                    ) : null}
+                    {openGroups.has(item.id)
+                      ? item.blocks.map((block) => renderBlock(block, { open, toggle, probe, t }))
+                      : null}
                   </div>
                 ),
               )

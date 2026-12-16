@@ -357,8 +357,6 @@
   "detail.subagents.label": "Sessões de subagente",
   "detail.subagents.note": "Restauradas ou excluídas permanentemente com esta sessão",
   "detail.subagents.expand": "Expandir as sessões de subagente",
-  "detail.subagents.collapse": "Recolher as sessões de subagente",
-  "detail.subagents.jump": "Expandir e ir para as sessões de subagente",
   "detail.subagents.open": "Abrir sessão de subagente",
   "detail.subagents.truncated": "Mostrando as primeiras {shown} de {total} sessões de subagente",
   "detail.backToParent": "← Voltar à sessão pai",

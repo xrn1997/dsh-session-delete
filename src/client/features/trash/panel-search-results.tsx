@@ -55,6 +55,7 @@ export function SearchPreviewDetail({
   const failed = status === 'failed'
   return (
     <p
+      className="sd-search-preview"
       style={{
         margin: 0,
         fontSize: 12,

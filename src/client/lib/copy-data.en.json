@@ -357,8 +357,6 @@
   "detail.subagents.label": "Subagent sessions",
   "detail.subagents.note": "Restored or permanently deleted with this session",
   "detail.subagents.expand": "Expand subagent sessions",
-  "detail.subagents.collapse": "Collapse subagent sessions",
-  "detail.subagents.jump": "Expand and jump to subagent sessions",
   "detail.subagents.open": "Open subagent session",
   "detail.subagents.truncated": "Showing the first {shown} of {total} subagent sessions",
   "detail.backToParent": "← Back to parent session",

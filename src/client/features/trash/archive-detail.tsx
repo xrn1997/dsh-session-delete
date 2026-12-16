@@ -6,7 +6,6 @@ import type { ArchiveDetailLike } from '../../api/remote.js'
 import {
   DetailProjection,
   timeText,
-  useSubagentSection,
   type ArchiveDetailSubject,
   type DetailInfoRow,
   type DetailFrame,
@@ -20,7 +19,7 @@ export interface ArchiveDetailProps extends DetailShellProps {
 }
 
 export function ArchiveDetail({ frame, ...shell }: ArchiveDetailProps) {
-  const { t, detailNav } = shell
+  const { t } = shell
   const { state } = frame
   const row = state.kind === 'idle' ? null : state.subject
   const detail = state.kind === 'ready' || state.kind === 'holding' ? state.detail : undefined
@@ -42,28 +41,19 @@ export function ArchiveDetail({ frame, ...shell }: ArchiveDetailProps) {
             value: detail.archived ? t('archive.detail.status') : t('archive.detail.statusChild'),
           },
         ]
-  const subagents = useSubagentSection({
-    subjectId: row?.sessionId ?? '',
-    // 单级：孩子视图里不再交出 `onOpenChild`，这一段整段不画（与回收站同一条，ADR-0055）。
-    children:
-      detailNav.onOpenChild === undefined
-        ? []
-        : (detail?.subagents ?? []).map((child) => ({
-            id: child.sessionId,
-            name: displayNameOf({ label: child.label ?? '', title: child.title, sessionId: child.sessionId }, t),
-            sizeBytes: child.sizeBytes,
-            at: child.updatedAt,
-            navigable: true,
-          })),
+  const subagents = {
+    rows: (detail?.subagents ?? []).map((child) => ({
+      id: child.sessionId,
+      name: displayNameOf({ label: child.label ?? '', title: child.title, sessionId: child.sessionId }, t),
+      sizeBytes: child.sizeBytes,
+      at: child.updatedAt,
+    })),
     total: detail?.subagentsTotal,
     totalSizeBytes: detail?.subagentsSizeBytes,
     // 大小可整批读不出：与清单行同用 `archive.size.absent`，缺席就是缺席，不拿 0 冒充。
     sizeAbsentText: t('archive.size.absent'),
     note: t('archive.subagents.note'),
-    ...(detailNav.onOpenChild === undefined ? {} : { onOpenChild: detailNav.onOpenChild }),
-    ...(detailNav.onPrefetchChild === undefined ? {} : { onPrefetchChild: detailNav.onPrefetchChild }),
-    t,
-  })
+  }
   return (
     <DetailProjection
       frame={frame}

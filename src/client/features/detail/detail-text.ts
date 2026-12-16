@@ -27,6 +27,13 @@ export function firstLine(text: string): string {
   return line.trim()
 }
 
+// 多行工具结果或参数常以单独的 { 或 [ 开头，预览取下一行，展开和复制仍读原文。
+export function toolSummary(result: string, args: string): string {
+  const text = result.trim() || args.trim()
+  const line = firstLine(text)
+  return line === '{' || line === '[' ? firstLine(text.slice(1)) || line : line
+}
+
 /** Markdown 块的摘要去掉粗体星号（与宿主 ReasoningRow 同一手法）；纯文本块照原样。 */
 export function markdownSummary(text: string): string {
   return firstLine(text).replaceAll('**', '')

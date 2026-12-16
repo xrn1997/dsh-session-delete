@@ -9,7 +9,7 @@
  * **来源（逐字抄，只改选择器、下面点名的四处，以及 token 引用走 `--sd-*` 别名层）**：
  * `app.asar` 里 `@deepseek-ai/dsh-client-ui-primitives/lib/markdown/MarkdownText.module.css`
  * （`.markdown` 那一支；`.compact` 一支我们不用）+ `lib/markdown/CodeBlock.module.css` 的 `pre`。
- * 字体简写 `--dsw-font-markdown-*` 与内容字号 `--dsh-content-font-*` 逐字保留：它们是宿主会话区
+ * 字体简写 `--dsw-font-markdown-*` 与内容字号 `--dsh-content-font-*` 保留（代码块缺少宿主字体时回退到等宽字）：它们是宿主会话区
  * 自己吃的那组，宿主调内容字号时这里跟着一起动。配色/几何的 `--dsw-alias-*` / `--dsw-radius-*`
  * 走 `ui.css` 头注那层 `--sd-*` 别名（私有 token 带公开兜底）；逐属性复核时按别名还原成它引用的
  * `--dsw-*` 再比，不把别名层算成抄本差异。
@@ -144,7 +144,7 @@
 /* 代码卡：宿主的卡片由 `.block`（底色+圆角）与其内 `pre`（字号+内边距）两层拼成。
    我们只有 `pre` 这一层，所以两层的声明合成在这里——见文件头差异②。 */
 .sd-md pre {
-  font: var(--dsw-font-markdown-code-block);
+  font: var(--dsw-font-markdown-code-block, 13px/1.6 var(--ds-font-family-code, monospace));
   margin: 16px 0;
   padding: 16px;
   color: var(--dsw-alias-label-primary);

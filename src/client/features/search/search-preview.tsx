@@ -9,56 +9,14 @@
  * ③ **危险档不用实心红**：整页唯一那块实心红留给页脚的不可恢复动作，
  *    这里的「彻底删除…」是安静的红（`QUIET_DANGER`），与行内动作同一档。
  */
-import type { CSSProperties, ReactElement, ReactNode } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { Button } from '../../ui/Button.js'
-import { ELLIPSIS, QUIET_DANGER, TABULAR_NUMS } from '../../ui/recipe.js'
-import { IconRestoreOutlineRegular } from '../../ui/icons.js'
+import { QUIET_DANGER } from '../../ui/recipe.js'
+import { IconRestoreOutlineRegular, IconSearchOutlineRegular, IconSparkOutlineRegular } from '../../ui/icons.js'
 import { highlight } from './search-text.js'
 import { agoText } from '../../lib/copy.js'
 import type { SearchPreviewMessageWire, SearchPreviewWire } from '../../../shared/wire.js'
 import type { Translate } from '../../lib/copy.js'
-
-const HEADER: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 3,
-  paddingBottom: 10,
-  borderBottom: '0.5px solid var(--dsw-alias-border-l2)',
-}
-
-const TITLE: CSSProperties = { ...ELLIPSIS, fontSize: 16, lineHeight: '22px', fontWeight: 600 }
-
-const META: CSSProperties = {
-  ...ELLIPSIS,
-  fontSize: 12,
-  lineHeight: '17px',
-  color: 'var(--sd-label-tertiary)',
-}
-
-const NAV: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, padding: '10px 0 4px' }
-
-const POSITION: CSSProperties = {
-  ...TABULAR_NUMS,
-  marginLeft: 'auto',
-  fontSize: 11,
-  lineHeight: '16px',
-  color: 'var(--sd-label-tertiary)',
-}
-
-const MESSAGE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4, padding: '8px 0' }
-
-const ROLE: CSSProperties = { ...TABULAR_NUMS, fontSize: 11, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }
-
-const BODY: CSSProperties = { fontSize: 13.5, lineHeight: '21px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }
-
-const HIT_BODY: CSSProperties = {
-  ...BODY,
-  padding: '8px 10px',
-  borderRadius: 'var(--sd-radius-md)',
-  background: 'var(--sd-button-ghost-active-fill)',
-}
-
-const ACTIONS: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, paddingTop: 12 }
 
 function roleLabel(role: SearchPreviewMessageWire['role'], t: Translate): string {
   return role === 'user' ? t('search.preview.roleUser') : t('search.preview.roleAssistant')
@@ -120,46 +78,53 @@ export function SearchPreview({
 }: SearchPreviewProps): ReactElement {
   const now = Date.now()
   return (
-    <div data-dsh-session-delete="search-preview" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+    <div data-dsh-session-delete="search-preview" className="sd-search-preview">
       {onBack === undefined ? null : (
-        <div style={{ paddingBottom: 6 }}>
+        <div>
           <Button variant="ghost" size="sm" onClick={onBack}>
             {t('detail.back')}
           </Button>
         </div>
       )}
-      <div style={HEADER}>
-        <span style={TITLE}>{groupTitle}</span>
-        {fromChild ? (
-          <span style={META} data-dsh-session-delete="search-preview-child">
-            {t('search.preview.fromChild')}
-          </span>
-        ) : null}
-      </div>
+      <div className="sd-detail-title">{groupTitle}</div>
+      {fromChild ? (
+        <div className="sd-search-meta" data-dsh-session-delete="search-preview-child">
+          {t('search.preview.fromChild')}
+        </div>
+      ) : null}
 
-      <div style={NAV}>
-        <Button variant="ghost" size="sm" disabled={busy || !canPrev} onClick={onPrev}>
-          {t('search.preview.prev')}
-        </Button>
-        <Button variant="ghost" size="sm" disabled={busy || !canNext} onClick={onNext}>
-          {t('search.preview.next')}
-        </Button>
-        <span style={POSITION}>{t('search.preview.position', { index: hitIndex + 1, count: hitCount })}</span>
+      <div className="sd-search-nav">
+        <span className="sd-search-position">
+          <IconSearchOutlineRegular size={15} />
+          {t('search.preview.position', { index: hitIndex + 1, count: hitCount })}
+        </span>
+        <div className="sd-search-pager">
+          <Button variant="ghost" size="sm" disabled={busy || !canPrev} onClick={onPrev}>
+            {t('search.preview.prev')}
+          </Button>
+          <Button variant="ghost" size="sm" disabled={busy || !canNext} onClick={onNext}>
+            {t('search.preview.next')}
+          </Button>
+        </div>
       </div>
 
       {preview.messages.map((message) => (
         <div
           key={message.messageIndex}
-          style={MESSAGE}
+          className="sd-search-message"
           data-dsh-session-delete={message.isHit ? 'search-preview-hit' : 'search-preview-neighbor'}
         >
-          <span style={ROLE}>
-            {roleLabel(message.role, t)}
-            {' · '}
+          <div className="sd-search-meta">
+            <span className="sd-search-role">
+              {message.role === 'assistant' ? <IconSparkOutlineRegular size={15} /> : null}
+              {roleLabel(message.role, t)}
+            </span>
             {agoText(message.time, now, t)}
             {message.truncated ? ` · ${t('search.preview.truncated')}` : ''}
-          </span>
-          <span style={message.isHit ? HIT_BODY : BODY}>{highlight(message.text, message.ranges)}</span>
+          </div>
+          <div className="sd-search-body" data-role={message.role}>
+            {highlight(message.text, message.ranges)}
+          </div>
         </div>
       ))}
 
@@ -173,7 +138,10 @@ export function SearchPreview({
         </p>
       )}
 
-      <div style={ACTIONS}>
+      <div className="sd-search-actions">
+        <Button variant="primary" size="sm" disabled={busy} onClick={onOpenDetail}>
+          {t('search.preview.openDetail')}
+        </Button>
         <Button
           variant="outline"
           size="sm"
@@ -183,20 +151,16 @@ export function SearchPreview({
         >
           {restoreLabel}
         </Button>
-        <Button variant="ghost" size="sm" disabled={busy} onClick={onOpenDetail}>
-          {t('search.preview.openDetail')}
+        <Button
+          variant="ghost"
+          size="sm"
+          className={purgeDanger ? 'sd-danger-ghost' : undefined}
+          {...(purgeDanger ? { style: QUIET_DANGER } : {})}
+          disabled={busy}
+          onClick={onPurge}
+        >
+          {purgeLabel}
         </Button>
-        <span style={{ marginLeft: 'auto' }}>
-          <Button
-            variant="ghost"
-            size="sm"
-            {...(purgeDanger ? { style: QUIET_DANGER } : {})}
-            disabled={busy}
-            onClick={onPurge}
-          >
-            {purgeLabel}
-          </Button>
-        </span>
       </div>
     </div>
   )

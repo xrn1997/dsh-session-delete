@@ -1,7 +1,7 @@
 /**
  * 归档详情投影（`archive-detail.tsx`）：信息表**恰五行**（项目 / 日志末条 / 会话 id / 大小 / 状态），
  * 无「回收站目录」「原本归档」；标题与大小与**选中行**配对（不重算）。
- * 子会话段走共享视图：父视图里孩子都可点开（未归档孩子由只读根校验），孩子视图里不再开下一层。
+ * 子会话列表走共享视图：父视图里孩子都可点开（未归档孩子由只读根校验），孩子视图里不再开下一层。
  */
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
@@ -14,7 +14,6 @@ import type { ArchiveRowWire } from '../../../../src/shared/wire.js'
 import type { DetailState } from '../../../../src/client/features/detail/use-detail-reader.js'
 import type { DetailFrame, DetailPager } from '../../../../src/client/features/detail/use-detail-frame.js'
 import type { DetailOutline } from '../../../../src/client/features/detail/use-detail-outline.js'
-import { must } from '../../../support/fixture.js'
 
 const row = (over: Partial<ArchiveRowWire> = {}): ArchiveRowWire => ({
   sessionId: 'session-a',
@@ -99,7 +98,7 @@ function detailElement(
 
 describe('归档详情投影（ArchiveDetail）', () => {
   it('会话信息弹层里信息表恰五行：项目/日志末条/会话 id/大小/状态（已归档）；正文首屏不铺表', () => {
-    const { container } = render(
+    render(
       detailElement({
         kind: 'ready',
         subject: row({ sizeBytes: 2048 }),
@@ -108,13 +107,13 @@ describe('归档详情投影（ArchiveDetail）', () => {
     )
     // 完整属性表默认收在「会话信息」弹层里；标题下只留项目 / 模型与入口。
     expect(document.querySelectorAll('dt')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: /^子会话/ })).toBeNull()
     const dialog = openInfo()
     const labels = [...dialog.querySelectorAll('dt')].map((dt) => dt.textContent)
     expect(labels).toEqual(['项目', '日志末条', '会话 id', '大小', '状态'])
     expect(within(dialog).getByText('已归档')).toBeInTheDocument()
     expect(within(dialog).queryByText('回收站目录')).not.toBeInTheDocument()
     expect(within(dialog).queryByText('原本归档')).not.toBeInTheDocument()
-    expect(container.querySelector('[data-dsh-session-delete="session-subagents"]')).toBeNull()
     // 标题与大小与选中行配对：显示名 = 行的 label/title，大小 = 行的 sizeBytes（详情不重算）。
     expect(screen.getAllByText('日志标题').length).toBeGreaterThanOrEqual(1)
     expect(within(dialog).getByText(fileSizeText(2048))).toBeInTheDocument()
@@ -171,7 +170,7 @@ describe('归档详情投影（ArchiveDetail）', () => {
     expect(screen.queryByText('清单标题')).not.toBeInTheDocument()
   })
 
-  it('子会话段：父视图里孩子都可点；摘要条念「随父只读查看」的边界', () => {
+  it('归档子会话列表按总数和合计显示，列出的孩子都可以只读查看', () => {
     const onOpenChild = vi.fn()
     const childA = {
       sessionId: 'kid-a',
@@ -190,29 +189,26 @@ describe('归档详情投影（ArchiveDetail）', () => {
       title: '孩子乙',
       sizeBytes: 20,
     }
-    const { container } = render(
+    render(
       detailElement(
         {
           kind: 'ready',
           subject: row(),
-          detail: detailOf({ subagents: [childA, childB], subagentsSizeBytes: 30 }),
+          detail: detailOf({ subagents: [childA, childB], subagentsTotal: 4, subagentsSizeBytes: 1024 }),
         },
         { detailNav: { onOpenChild } },
       ),
     )
 
-    expect(container.querySelector('[data-dsh-session-delete="session-subagents"]')).not.toBeNull()
-    fireEvent.click(
-      must(container.querySelector('[data-dsh-session-delete="session-subagents-toggle"]'), '子会话摘要条'),
-    )
-    expect(screen.getByText('甲')).toBeInTheDocument()
-    expect(screen.getByText('孩子乙')).toBeInTheDocument()
-    expect(screen.getByText('子会话随归档父会话只读查看；它们不会随之归档或取消归档。')).toBeInTheDocument()
-
-    const rows = container.querySelectorAll('[data-dsh-session-delete="session-subagent-row"]')
-    expect(rows).toHaveLength(2)
-    expect(container.querySelector('[data-dsh-session-delete="session-subagent-row-static"]')).toBeNull()
-    fireEvent.click(must(rows[0], '可点孩子行'))
+    expect(screen.queryByRole('dialog', { name: '子会话' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^子会话\s*4$/ }))
+    const sheet = within(screen.getByRole('dialog', { name: '子会话' }))
+    expect(sheet.getByText('子会话随归档父会话只读查看；它们不会随之归档或取消归档。')).toBeInTheDocument()
+    expect(sheet.getByText('仅列出前 2 条，共 4 条')).toBeInTheDocument()
+    expect(sheet.getByText(`合计 ${fileSizeText(1024)}`)).toBeInTheDocument()
+    expect(sheet.getByRole('button', { name: /孩子乙/ })).toBeEnabled()
+    fireEvent.click(sheet.getByRole('button', { name: /^甲/ }))
+    expect(screen.queryByRole('dialog', { name: '子会话' })).toBeNull()
     expect(onOpenChild).toHaveBeenCalledWith('kid-a')
   })
 
@@ -231,10 +227,10 @@ describe('归档详情投影（ArchiveDetail）', () => {
         },
       ),
     )
+    expect(screen.queryByRole('button', { name: /^子会话/ })).toBeNull()
     const dialog = openInfo()
     expect(within(dialog).getByText('随归档父会话查看')).toBeInTheDocument()
     expect(within(dialog).queryByText('已归档')).not.toBeInTheDocument()
-    expect(document.querySelector('[data-dsh-session-delete="session-subagents"]')).toBeNull()
   })
 
   it('孩子视图：状态行认这一读的归档态——已归档孩子照实说「已归档」', () => {

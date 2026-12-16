@@ -42,17 +42,21 @@ export function formatNumber(value: number): string {
   return format.format(value)
 }
 
-/** 绝对时刻按活跃语言排版；`Intl` 不可用时退回浏览器默认。 */
-export function formatDateTime(at: number): string {
+/** 完整日期时间与消息短时间各缓存一份，缺少 Intl 时保留完整时刻。 */
+export function formatDateTime(at: number, style: 'full' | 'clock' = 'full'): string {
   const locale = activeLocale()
-  let format = DATE_TIME_FORMATS.get(locale)
+  const key = `${locale}:${style}`
+  let format = DATE_TIME_FORMATS.get(key)
   if (format === undefined) {
     try {
-      format = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
+      format = new Intl.DateTimeFormat(
+        locale,
+        style === 'clock' ? { timeStyle: 'short' } : { dateStyle: 'medium', timeStyle: 'short' },
+      )
     } catch {
       return new Date(at).toLocaleString()
     }
-    DATE_TIME_FORMATS.set(locale, format)
+    DATE_TIME_FORMATS.set(key, format)
   }
   return format.format(at)
 }

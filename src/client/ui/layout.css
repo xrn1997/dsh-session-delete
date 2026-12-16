@@ -350,7 +350,7 @@
   min-width: 0;
 }
 
-/* 元信息行里的 sub 文字钮：会话信息 / 视图档位 / 提问目录开关共用同一副长相。 */
+/* 标题区里的 sub 文字钮：会话信息 / 视图档位 / 提问目录开关共用同一副长相。 */
 .sd-sub-btn {
   display: inline-flex;
   align-items: center;
@@ -383,8 +383,33 @@
   flex: none;
 }
 
+.sd-headline-back {
+  min-width: 0;
+  margin-bottom: 6px;
+}
+
+.sd-headline-back .sd-sub-btn {
+  text-align: start;
+  white-space: normal;
+}
+
+.sd-headline-back + .sd-headline-title-row {
+  grid-column: 1 / -1;
+}
+
+/* 让工具和元信息分别占据标题区的网格位置，避免长标题、模型名和徽标挤动目录开关。 */
+.sd-metadata {
+  display: contents;
+}
+
 .sd-view-tools {
-  margin-left: auto;
+  grid-area: 1 / 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 12px;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .sd-outline-opener[aria-expanded='true'] {
@@ -398,24 +423,279 @@
 }
 
 .sd-outline-opener-count {
+  min-width: 3ch;
+  text-align: center;
   font-size: inherit;
   font-variant-numeric: tabular-nums;
   color: inherit;
 }
 
+@container (max-width: 440px) {
+  /* 抽屉入口保留图标、计数和读屏名称，给返回按钮留出宽度。 */
+  .sd-outline-opener-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* 按正文可用宽度决定是否留出编号列。宿主侧栏、会话列表和提问目录都可能改变这一宽度。 */
+.sd-detail-thread {
+  container-type: inline-size;
+}
+
 .sd-detail-thread > .sd-turn-ask:not(:first-child) {
   border-top: 1px solid var(--dsw-alias-border-l2);
-  margin-top: 22px;
-  padding-top: 21px;
+  margin-top: 24px;
+  padding-top: 24px;
+}
+
+.sd-turn-reply {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 正文和检索上下文共用阅读字阶，工作步骤、代码和表格保留宿主字阶。 */
+.sd-turn-reply > .sd-md,
+.sd-search-body {
+  font-size: calc(var(--dsh-content-font-size, 14px) + 1px);
+  line-height: 1.74;
+}
+
+.sd-turn-reply > .sd-md > p {
+  margin-block: 8px;
+  text-wrap: pretty;
+}
+
+@container (min-width: 480px) {
+  /* 28px 编号列 + 12px 间距。星标后已有 8px 的信息行间距。 */
+  .sd-turn-assistant .sd-by-star {
+    flex: 0 0 28px;
+    margin-inline-end: 4px;
+  }
+
+  .sd-turn-reply,
+  .sd-turn-ask:not(:has(> .sd-turn-num)) {
+    padding-inline-start: 40px;
+  }
+
+  .sd-turn-reply {
+    position: relative;
+  }
+
+  .sd-turn-reply::before {
+    content: '';
+    position: absolute;
+    inset-block: 3px 5px;
+    inset-inline-start: 14px;
+    width: 1px;
+    background: color-mix(in srgb, var(--sd-link) 23%, var(--dsw-alias-border-l2));
+    pointer-events: none;
+  }
 }
 
 .sd-detail-thread .sd-by .sd-copy {
   margin-left: auto;
 }
 
-.sd-detail-thread .sd-process-group,
-.sd-detail-thread > [data-sd-block]:not([data-sd-msg]) {
-  margin: 10px 0;
+/* 与提问、助手共用左侧图标列。详细档直接列出步骤，沿用标准档展开后的排版。 */
+.sd-process-group,
+.sd-detail-thread > .sd-step:not(.sd-step + .sd-step) {
+  margin-block-start: 8px;
+}
+
+.sd-process-toggle,
+.sd-step-toggle {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  gap: 8px;
+  padding: 6px 4px 6px 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sd-label-secondary);
+  text-align: start;
+  font: inherit;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  font-weight: 550;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.sd-process-toggle:hover,
+.sd-step-toggle:hover {
+  background: var(--sd-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-process-toggle:focus-visible,
+.sd-step-toggle:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.sd-process-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.sd-process-count,
+.sd-step-summary,
+.sd-step-status,
+.sd-step-toggle time {
+  color: var(--sd-label-tertiary);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-process-toggle > svg,
+.sd-step-toggle > svg {
+  flex: none;
+  color: var(--sd-label-tertiary);
+}
+
+.sd-process-toggle[aria-expanded='true'] .sd-process-icon,
+.sd-process-toggle:hover .sd-process-icon {
+  color: var(--sd-link);
+}
+
+.sd-step {
+  position: relative;
+  min-width: 0;
+}
+
+.sd-step-toggle {
+  padding-inline-start: 24px;
+  font-weight: 500;
+}
+
+.sd-step-toggle::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 5px;
+  top: 13px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--sd-label-tertiary) 55%, var(--dsw-alias-border-l2));
+}
+
+/* 线在圆点前后断开，展开时随内容延长，最后一项不多画尾巴。 */
+.sd-step::after {
+  position: absolute;
+  inset-inline-start: 8px;
+  inset-block: 22px 10px;
+  width: 1px;
+  background: var(--dsw-alias-border-l2);
+  pointer-events: none;
+}
+
+.sd-step:has(> .sd-step-body)::after {
+  content: '';
+}
+
+.sd-step:has(+ .sd-step)::after {
+  content: '';
+  inset-block-end: -10px;
+}
+
+.sd-step-toggle[aria-expanded='true']::before,
+.sd-step-toggle:hover::before {
+  background: var(--sd-link);
+}
+
+.sd-step-title,
+.sd-step-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sd-step-title {
+  flex: 0 1 auto;
+  max-width: 52%;
+}
+
+.sd-step-summary {
+  flex: 1 1 0;
+}
+
+.sd-step-status,
+.sd-step-toggle time {
+  flex: none;
+  white-space: nowrap;
+}
+
+.sd-step[data-status='error'] .sd-step-status {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.sd-step-toggle[aria-expanded='true'] .sd-step-title {
+  max-width: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+
+.sd-step-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 6px;
+  padding: 2px 0 10px 24px;
+}
+
+@container (min-width: 480px) {
+  .sd-process-icon {
+    width: 28px;
+    margin-inline-end: 4px;
+  }
+
+  .sd-step-toggle,
+  .sd-step-body {
+    padding-inline-start: 40px;
+  }
+
+  .sd-step-toggle::before {
+    inset-inline-start: 11px;
+  }
+
+  .sd-step::after {
+    inset-inline-start: 14px;
+  }
+
+  .sd-step-title {
+    margin-inline-end: auto;
+  }
+
+}
+
+@container (width < 480px) {
+  .sd-step-toggle {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .sd-step-title {
+    flex: 1 1 0;
+    max-width: none;
+  }
+
+  .sd-step-summary {
+    flex-basis: 100%;
+    order: 1;
+  }
 }
 
 /* 禁用态要压过上一组的提亮（那一组是 0,3,0）：写入在飞时按钮不能看起来还能点。 */
@@ -646,33 +926,53 @@
   color: var(--sd-link);
 }
 
-/* 子会话段：摘要条与标题排徽标都是按钮，底色只能写在这里——内联底色会压过 `:hover`，
-   悬停就永远不可见（判据同文件头）。摘要条里的标签/计数取主色与品牌实心徽标，颜色走内联。
-   孩子导航行同一条判据：底色不内联，悬停才有反馈。 */
-[data-dsh-session-delete="session-subagents-toggle"],
-[data-dsh-session-delete="session-subagents-jump"],
-[data-dsh-session-delete="session-subagent-row"] {
-  background: transparent;
+@container (max-width: 520px) {
+  .sd-panel-issue span {
+    display: none;
+  }
+
+  .sd-seg.sd-panel-tabs {
+    gap: 12px;
+  }
+
+  .sd-seg.sd-panel-tabs button {
+    gap: 4px;
+  }
+
+  .sd-seg.sd-panel-tabs .sd-seg-count {
+    box-sizing: border-box;
+    padding-inline: 4px;
+  }
 }
 
-[data-dsh-session-delete="session-subagents-toggle"]:hover,
-[data-dsh-session-delete="session-subagents-jump"]:hover,
-[data-dsh-session-delete="session-subagent-row"]:hover {
-  background: var(--sd-interactive-bg-hover);
+@container (max-width: 340px) {
+  .sd-panel-tabs .sd-tab-icon {
+    display: none;
+  }
 }
 
-[data-dsh-session-delete="session-subagents-toggle"]:focus-visible,
-[data-dsh-session-delete="session-subagents-jump"]:focus-visible,
-[data-dsh-session-delete="session-subagent-row"]:focus-visible {
-  outline: 1px solid var(--dsw-alias-brand-primary);
-  outline-offset: 1px;
+/* 子会话入口与会话信息并排，计数保留提示，正文只承载对话。 */
+.sd-meta-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  max-width: 100%;
 }
 
-/* 子会话导航行：标题是主要信息，取 primary；折叠头那套类已不套在导航行上
-   （chevron 只留给原地展开）。大小/时间仍由各自的 `BLOCK_META` 保持 tertiary。 */
-[data-dsh-session-delete="session-subagent-row"],
-[data-dsh-session-delete="session-subagent-row"]:hover {
-  color: var(--dsw-alias-label-primary);
+.sd-subagents-trigger {
+  color: var(--sd-link);
+}
+
+.sd-subagents-count {
+  min-width: 18px;
+  padding-inline: 4px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--sd-link) 10%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 /* 组头：chevron + 文件夹 + 名字 + 纯数字计数；悬停整行浅底。 */
@@ -1014,31 +1314,39 @@
 }
 
 /*
- * 会话信息弹层（`session-detail.tsx`）：复用 `Modal` 的焦点 / Esc / 蒙层契约，但把卡片钉在右缘。
- * 居中的短卡片会落在正文视觉中心；核对读数是侧问，从右缘滑出、不遮那句正在读的正文。
- * 选择器靠弹层自己的 `sd-session-info-sheet` 标记：不改 Modal 的公开面，也不影响其他确认框的居中形态。
+ * 会话信息和子会话列表共用右侧弹层。只改变布局，焦点、Esc 和蒙层由 Modal 管理。
  */
-.sd-modal-root:has(.sd-session-info-sheet) {
+.sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) {
   align-items: stretch;
   justify-content: flex-end;
   padding: var(--dsh-frame-chrome-top, 0px) 0 0;
 }
 
-.sd-modal-root:has(.sd-session-info-sheet) .sd-modal-dialog {
+.sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-dialog {
   width: min(360px, 94%);
   height: 100%;
   border-radius: 0;
   padding-bottom: 22px;
 }
 
-/* 会话信息右缘 sheet 的头/体留白。 */
-.sd-modal-root:has(.sd-session-info-sheet) .sd-modal-header {
+.sd-modal-root:has(.sd-subagent-sheet) .sd-modal-dialog {
+  width: min(396px, 94%);
+  padding-bottom: 0;
+}
+
+.sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-content {
+  min-height: 0;
+}
+
+.sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-header {
+  flex: none;
   padding: 16px 18px 8px;
 }
 
-.sd-modal-root:has(.sd-session-info-sheet) .sd-modal-body {
+.sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-body {
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0 20px 22px;
 }
 
@@ -1055,6 +1363,98 @@
   font-weight: 600;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
+}
+
+.sd-modal-root:has(.sd-subagent-sheet) .sd-modal-body {
+  margin-top: 6px;
+}
+
+.sd-subagent-sheet .sd-sheet-title,
+.sd-subagent-name {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.sd-subagent-sheet .sd-sheet-title {
+  margin: 6px 0 4px;
+}
+
+.sd-subagent-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  color: var(--sd-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-subagent-meta > span + span::before {
+  content: '·';
+  margin-inline: 7px;
+  color: var(--sd-label-tertiary);
+}
+
+.sd-subagent-note {
+  margin-top: 6px;
+  color: var(--sd-label-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.sd-subagent-list {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.sd-subagent-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sd-label-tertiary);
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sd-subagent-row svg {
+  flex: none;
+}
+
+.sd-subagent-row:hover,
+.sd-subagent-row:focus-visible {
+  color: var(--sd-link);
+  background: var(--sd-interactive-bg-hover);
+}
+
+.sd-subagent-row:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.sd-subagent-content {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+}
+
+.sd-subagent-name {
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 21px;
 }
 
 .sd-sheet-dl {
@@ -1866,6 +2266,112 @@ div.sd-maint-note,
   -webkit-appearance: none;
 }
 
+/* 命中预览直接使用详情栏的列宽、左右留白和标题。 */
+.sd-search-preview {
+  padding: 20px var(--dsh-session-delete-reading-inset) 38px;
+  overflow-wrap: anywhere;
+}
+
+.sd-search-preview > .sd-detail-title:not(:first-child) {
+  margin-top: 8px;
+}
+
+.sd-search-nav,
+.sd-search-actions,
+.sd-search-pager,
+.sd-search-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sd-search-nav {
+  justify-content: space-between;
+  padding: 10px 0 13px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+
+.sd-search-position,
+.sd-search-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sd-label-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-search-position svg,
+.sd-search-role svg {
+  color: var(--sd-link);
+  flex: none;
+}
+
+.sd-search-pager {
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.sd-search-message {
+  padding-block: 12px;
+}
+
+.sd-search-message[data-dsh-session-delete='search-preview-hit'] {
+  margin-inline: -12px;
+  padding-inline: 12px;
+  background: color-mix(in srgb, var(--sd-link) 7%, transparent);
+  border-radius: 9px;
+}
+
+.sd-search-meta {
+  margin-block: 0 5px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--sd-label-tertiary);
+}
+
+.sd-detail-title + .sd-search-meta {
+  margin-top: 6px;
+}
+
+.sd-search-role,
+.sd-search-body[data-role='user'] {
+  font-weight: 600;
+}
+
+.sd-search-body {
+  white-space: pre-wrap;
+}
+
+.sd-search-actions {
+  padding-top: 16px;
+  margin-top: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.sd-search-actions > :last-child {
+  margin-inline-start: auto;
+}
+
+.sd-search-preview .sd-button {
+  max-width: 100%;
+  min-height: 28px;
+  height: auto;
+  padding-block: 4px;
+}
+
+@container (max-width: 440px) {
+  .sd-search-actions > :first-child {
+    flex-basis: 100%;
+  }
+
+  .sd-search-actions .sd-button {
+    min-height: 34px;
+  }
+}
+
 .sd-search-snippet {
   display: -webkit-box;
   overflow: hidden;
@@ -1885,13 +2391,11 @@ div.sd-maint-note,
   cursor: pointer;
 }
 
-/* 命中高亮（标题行 / 摘录 / 命中预览共用）：底色取宿主 warn 档的浅色，字色跟随正文，不另造配色。 */
-.sd-search-snippet mark,
+/* 关键词和当前消息分开标记：暖色只铺在字下，整段用阅读区的蓝色。 */
 mark[data-dsh-session-delete="search-hit"] {
-  background: var(--dsw-alias-state-warn-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 24%, transparent);
   color: var(--dsw-alias-label-primary);
-  border-radius: 2px;
-  padding: 0 1px;
+  border-radius: 3px;
 }
 
 
@@ -2025,6 +2529,11 @@ mark[data-dsh-session-delete="search-hit"] {
 
 /* 详情标题：长标题两行做视觉平衡。 */
 .sd-detail-title {
+  font-size: clamp(20px, 2.5cqw, 22px);
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.3px;
+  overflow-wrap: anywhere;
   text-wrap: balance;
 }
 

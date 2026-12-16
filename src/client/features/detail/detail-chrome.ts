@@ -4,7 +4,7 @@
  */
 import { createContext, useContext, type RefObject } from 'react'
 
-/** 目录壳交给元信息行按钮的控制面：当前开合、条数、切换动作与按钮 ref（收起 / Esc 后焦点归还）。 */
+/** 目录壳交给标题区按钮的控制面：当前开合、条数、切换动作与按钮 ref（收起 / Esc 后焦点归还）。 */
 export interface OutlineControl {
   readonly open: boolean
   readonly count: number
@@ -13,9 +13,9 @@ export interface OutlineControl {
 }
 
 export interface DetailChrome {
-  /** 详情栏顶部标题区槽位（挂载后才有）；标题与元信息行 portal 进来，不随正文滚走。 */
+  /** 详情栏顶部标题区槽位（挂载后才有）；标题与工具 portal 进来，不随正文滚走。 */
   readonly headSlot: HTMLElement | null
-  /** 没有提问时没有目录控制；视图档位仍住元信息行。 */
+  /** 没有提问时没有目录控制；视图档位仍住标题区。 */
   readonly outline: OutlineControl | null
   /** 详情栏是否窄到放不下常驻目录：窄档目录走抽屉。 */
   readonly narrow: boolean

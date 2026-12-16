@@ -1,5 +1,5 @@
 /**
- * 详情模块的入口：会话详情壳（块投影 / 工具配对 / 跳转）、右缘提问目录、读路与分页、子会话段，
+ * 详情模块的入口：会话详情壳（块投影 / 工具配对 / 跳转）、右缘提问目录、读路与分页、子会话列表，
  * 以及两档各自的详情读 hook（`useTrashDetailReader` / `useArchiveDetailReader`）。
  *
  * 外部只 import 本文件；`detail-blocks` 的切块、`markdown` 的渲染、分页这些是这一层的实现细节
@@ -11,7 +11,7 @@ export { DetailChromeContext, type DetailChrome, type OutlineControl } from './d
 export { type DetailInfoRow, type DetailJump, type DetailNav } from './session-detail.js'
 export { DetailProjection, type DetailShellProps } from './detail-projection.js'
 export { timeText } from './detail-text.js'
-export { rowName, useSubagentSection } from './subagent-section.js'
+export { rowName } from './subagent-section.js'
 export {
   childSubjectOf,
   useArchiveDetailReader,

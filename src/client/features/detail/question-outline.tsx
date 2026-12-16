@@ -1,7 +1,7 @@
 /**
  * 详情右缘的**提问目录**（取代 ADR-0054 的 30px 刻度轨）：一句用户提问一项，时间在下，
  * 点哪跳哪。宽面板是常驻右列（宽度按详情栏宽流式取，夹在 198–236px）；窄面板收成覆盖抽屉，
- * 从标题区下方开始。生产详情由外壳（`DetailPane`）在元信息行放同一颗开关（`hideOwnToggle`），
+ * 从标题区下方开始。生产详情由外壳（`DetailPane`）在标题区放同一颗开关（`hideOwnToggle`），
  * 收起后不留窄列；独立组件不传 `hideOwnToggle` 时保留药丸 / 44px 窄列形态。三种外壳共用同一份列表。
  *
  * 判据三条：**没有提问就不画目录**（也不留药丸）；**当前那句跟着正文走**（`aria-current` + 目录自己滚到
@@ -20,6 +20,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react'
+import { formatDateTime } from '../../lib/format.js'
 import { absoluteText, type Translate } from '../../lib/copy.js'
 import { IconCloseOutlineRegular, IconListOutlineRegular } from '../../ui/icons.js'
 import type { OutlineNotice } from './use-question-outline.js'
@@ -64,7 +65,7 @@ function writeColumnOpen(open: boolean): void {
   }
 }
 
-/** 目录壳（`DetailPane`）借给元信息行按钮的切换手柄：只做开 / 收，不复制目录状态。 */
+/** 目录壳（`DetailPane`）借给标题区按钮的切换手柄：只做开 / 收，不复制目录状态。 */
 export interface OutlineControlHandle {
   readonly toggle: () => void
 }
@@ -83,14 +84,14 @@ export interface QuestionOutlineProps {
   readonly paneWidth: number
   /** 详情保持期：目录跟着上一条的帧顶住；条目不接受跳转，但目录仍可开合（ADR-0049、ADR-0112 决定 5）。 */
   readonly disabled?: boolean
-  /** 生产详情：开关由外壳（`DetailPane`）摆在元信息行，这里不再画自己的药丸 / 浮动开关，
+  /** 生产详情：开关由外壳（`DetailPane`）摆在标题区，这里不再画自己的药丸 / 浮动开关，
    *  关掉后也不留 44px 窄列（正文直接铺满）。独立单测不传，保留药丸形态。 */
   readonly hideOwnToggle?: boolean
-  /** 当前是否展开（常驻列或抽屉）：外壳据此更新元信息行按钮的 aria-expanded。 */
+  /** 当前是否展开（常驻列或抽屉）：外壳据此更新标题区按钮的 aria-expanded。 */
   readonly onShownChange?: (shown: boolean) => void
   /** 外壳取切换手柄的槽；与 `hideOwnToggle` 配套。 */
   readonly controlRef?: RefObject<OutlineControlHandle | null>
-  /** 关闭后焦点归还的兜底（生产里是元信息行的「提问目录」按钮）；无药丸时不掉进 body。 */
+  /** 关闭后焦点归还的兜底（生产里是标题区的「提问目录」按钮）；无药丸时不掉进 body。 */
   readonly focusFallbackRef?: RefObject<HTMLButtonElement | null>
   readonly t: Translate
 }
@@ -162,12 +163,12 @@ export function QuestionOutline({
     writeColumnOpen(true)
   }, [narrow])
 
-  // 外壳（DetailPane）要的当前开合：元信息行按钮的 aria-expanded 与图标态跟着走。
+  // 外壳（DetailPane）要的当前开合：标题区按钮的 aria-expanded 与图标态跟着走。
   useEffect(() => {
     onShownChange?.(shown)
   }, [shown, onShownChange])
 
-  // 把开合手柄交给外壳：元信息行按钮点击时开 / 收当前这一形态（宽列或抽屉）。
+  // 把开合手柄交给外壳：标题区按钮点击时开 / 收当前这一形态（宽列或抽屉）。
   useEffect(() => {
     if (controlRef === undefined) return
     controlRef.current = { toggle: shown ? close : open }
@@ -263,6 +264,10 @@ export function QuestionOutline({
   const list = (
     <div className="sd-outline-list" ref={listRef} onKeyDown={onListKeyDown}>
       {prompts.map((prompt, index) => {
+        const previous = prompts[index - 1]
+        const sameDay =
+          previous !== undefined && new Date(previous.at).toDateString() === new Date(prompt.at).toDateString()
+        const timestamp = absoluteText(prompt.at)
         const loaded = loadedIds.has(prompt.id)
         const busy = prompt.id === busyId
         const label =
@@ -280,6 +285,7 @@ export function QuestionOutline({
             aria-current={prompt.id === activeId ? 'true' : undefined}
             aria-busy={busy ? 'true' : undefined}
             aria-label={label}
+            aria-description={timestamp}
             // 悬停给整句：未加载时说明点下去要先补页，别让人以为坏了。
             title={loaded ? (prompt.preview === '' ? undefined : prompt.preview) : t('detail.outline.unloaded')}
             disabled={disabled}
@@ -300,7 +306,9 @@ export function QuestionOutline({
             <span className="sd-outline-preview">
               {prompt.preview === '' ? t('detail.outline.noPreview') : prompt.preview}
             </span>
-            <span className="sd-outline-meta">{absoluteText(prompt.at)}</span>
+            <span className="sd-outline-meta" title={timestamp}>
+              {sameDay ? formatDateTime(prompt.at, 'clock') : timestamp}
+            </span>
           </button>
         )
       })}
@@ -386,7 +394,7 @@ export function QuestionOutline({
           }}
           onKeyDown={onKeyDown}
         >
-          {head}
+          {drawerShown || !hideOwnToggle ? head : null}
           {list}
           {status}
         </nav>

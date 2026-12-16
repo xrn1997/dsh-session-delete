@@ -9,7 +9,6 @@ import {
   timeText,
   DetailProjection,
   rowName,
-  useSubagentSection,
   type DetailInfoRow,
   type DetailFrame,
   type DetailState,
@@ -47,7 +46,7 @@ function trashInfoRows(entry: TrashEntryWire, detail: TrashDetailLike, t: Transl
 }
 
 export function TrashDetail({ frame, ...shell }: TrashDetailProps) {
-  const { t, detailNav } = shell
+  const { t } = shell
   const { state } = frame
   const shownId = state.kind === 'idle' ? null : state.subject.id
   const entry = state.kind === 'idle' ? null : state.subject
@@ -57,26 +56,18 @@ export function TrashDetail({ frame, ...shell }: TrashDetailProps) {
   const models = detail === undefined || detail.models.length === 0 ? undefined : detail.models.join(', ')
   const facts = detail === undefined ? undefined : { project, ...(models === undefined ? {} : { models }) }
 
-  /** 孩子视图里 `onOpenChild` 缺席：整段不画（详情不给孩子再开入口，ADR-0055 单级）。 */
-  const children = detailNav.onOpenChild === undefined ? [] : (detail?.subagents ?? [])
-  const subagents = useSubagentSection({
-    subjectId: shownId ?? '',
-    children: children.map((child) => ({
+  const subagents = {
+    rows: (detail?.subagents ?? []).map((child) => ({
       id: child.id,
       name: rowName(child, t),
       sizeBytes: child.sizeBytes,
       at: child.deletedAt,
-      navigable: true,
     })),
     // 合计与总数只念 Node 半那两份读数：这里不再自己求和。
     total: detail?.subagentsTotal,
     totalSizeBytes: detail?.subagentsSizeBytes,
     note: t('detail.subagents.note'),
-    ...(detailNav.onOpenChild === undefined ? {} : { onOpenChild: detailNav.onOpenChild }),
-    ...(detailNav.onPrefetchChild === undefined ? {} : { onPrefetchChild: detailNav.onPrefetchChild }),
-    t,
-  })
-
+  }
   return (
     <DetailProjection
       frame={frame}

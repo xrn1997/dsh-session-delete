@@ -9,7 +9,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderBlock } from '../../../../src/client/features/detail/block-render.js'
-import { localeProbe, zhTranslate } from '../../../../src/client/lib/copy.js'
+import { absoluteText, localeProbe, zhTranslate } from '../../../../src/client/lib/copy.js'
+import { activeLocale } from '../../../../src/client/lib/format.js'
 import { must } from '../../../support/fixture.js'
 import type {
   TrashDetailBlockWire,
@@ -54,6 +55,32 @@ const toolBlock = (over: Partial<TrashDetailToolBlockWire> = {}): TrashDetailBlo
 
 let writeText: ReturnType<typeof vi.fn>
 const originalExec = Object.getOwnPropertyDescriptor(document, 'execCommand')
+
+it('助手和工作步骤只显示时分，悬停和读屏仍能区分跨日期的同一时刻', () => {
+  const reply = new Date(2026, 11, 14, 14, 6).getTime()
+  const step = new Date(2026, 11, 15, 14, 6).getTime()
+  render(
+    <>
+      {renderBlock(textBlock('assistant', { time: reply }), context())}
+      {renderBlock(toolBlock({ time: step }), context())}
+    </>,
+  )
+  const clock = new Intl.DateTimeFormat(activeLocale(), { timeStyle: 'short' })
+  for (const time of [reply, step]) {
+    const stamp = screen.getByTitle(absoluteText(time))
+    expect(stamp).toHaveAccessibleName(absoluteText(time))
+    expect(stamp.textContent).toBe(clock.format(time))
+  }
+})
+
+it('未完成的工具调用用首个参数预览，仍能辨认状态', () => {
+  render(
+    <>
+      {renderBlock(toolBlock({ status: 'unfinished', args: '{\n  "path": "src/list.ts"\n}', result: '' }), context())}
+    </>,
+  )
+  expect(screen.getByRole('button', { name: /bash.*src\/list\.ts.*未完成/ })).toHaveAttribute('aria-expanded', 'false')
+})
 
 beforeEach(() => {
   writeText = vi.fn(() => Promise.resolve())

@@ -357,8 +357,6 @@
   "detail.subagents.label": "サブエージェントのセッション",
   "detail.subagents.note": "このセッションと一緒に復元・完全削除されます",
   "detail.subagents.expand": "サブエージェントのセッションを展開",
-  "detail.subagents.collapse": "サブエージェントのセッションを折りたたむ",
-  "detail.subagents.jump": "展開してサブエージェントのセッションへ移動",
   "detail.subagents.open": "サブエージェントのセッションを開く",
   "detail.subagents.truncated": "サブエージェントのセッション{total}件のうち先頭{shown}件を表示",
   "detail.backToParent": "← 親セッションに戻る",

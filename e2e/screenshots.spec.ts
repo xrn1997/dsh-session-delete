@@ -25,6 +25,9 @@ test('生成详情截图：提问目录、每条消息与代码块的复制', as
   await page.getByRole('row').filter({ hasText: '会话甲' }).click()
   await expect(page.getByRole('navigation', { name: '提问目录' })).toBeVisible()
 
+  await page.getByRole('button', { name: /工作步骤.*2 步/ }).click()
+  await expect(page.getByRole('button', { name: /read_projection/ })).toBeVisible()
+
   // 有 hover 的设备默认不画复制钮（代码块连底板一起藏）：先确认默认态，再停在代码块上截图。
   const codeChip = page
     .locator('[data-dsh-session-delete="detail-code"] [data-dsh-session-delete="detail-copy"]')

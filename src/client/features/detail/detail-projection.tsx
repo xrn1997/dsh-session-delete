@@ -2,7 +2,7 @@
  * 两档详情投影的**共用铺管**：`SessionDetail` 的公共面在这里映射一次。
  *
  * 回收站与归档各写一份「frame + 同一串 shell 属性」的 JSX，属性名一漂就得两处同步；这一层只做
- * 公共面的转发，投影差异（谁作 subjectId、标题怎么起、信息表几行、元信息读数、子会话段怎么造）仍归各自的
+ * 公共面的转发，投影差异（谁作 subjectId、标题怎么起、信息表几行、元信息读数、子会话列表怎么造）仍归各自的
  * `trash-detail.tsx` / `archive-detail.tsx`。
  */
 import type { ReactElement } from 'react'
@@ -15,7 +15,6 @@ import {
   type DetailNav,
   type SessionDetailProps,
 } from './session-detail.js'
-import type { useSubagentSection } from './subagent-section.js'
 
 /** 两档详情共用的 shell 面：帧之外的那九格，`TrashDetailProps` / `ArchiveDetailProps` 都从这里长。 */
 export interface DetailShellProps {
@@ -38,7 +37,7 @@ export interface DetailProjectionProps<S, D extends SessionDetailWire> {
   readonly head: SessionDetailProps<S, D>['head']
   readonly facts?: SessionDetailProps<S, D>['facts']
   readonly infoRows: readonly DetailInfoRow[]
-  readonly subagents?: ReturnType<typeof useSubagentSection>
+  readonly subagents?: SessionDetailProps<S, D>['subagents']
   readonly shell: DetailShellProps
 }
 

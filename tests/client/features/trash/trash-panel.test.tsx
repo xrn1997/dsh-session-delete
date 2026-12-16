@@ -506,7 +506,7 @@ describe('回收站面板 · 折叠 / 收起 / 拖栏（2026-10-15 视图三件�
 })
 
 describe('回收站面板 · 详情首屏控制面', () => {
-  it('视图档位与提问目录开关住在元信息行（同一颗节点不随目录开合换位）', async () => {
+  it('标题区的视图档位与提问目录开关随元信息一起显示，开合目录复用同一颗按钮', async () => {
     const { container, observer } = renderWide(
       makeDeps({
         detail: vi.fn(async () => remoteOk({ ...detailFixture, prompts: [{ id: '0', at: 1, preview: '先看改动' }] })),
@@ -538,7 +538,7 @@ describe('回收站面板 · 详情首屏控制面', () => {
       expect(toggle.getAttribute('aria-expanded')).toBe('false')
     })
     expect(screen.queryByRole('navigation', { name: '提问目录' })).toBeNull()
-    // 开关节点仍在元信息行：开合不让它换位置。
+    // 复用原来的按钮，开合目录不丢失焦点。
     expect(meta.contains(toggle)).toBe(true)
     fireEvent.click(toggle)
     await waitFor(() => {
@@ -779,30 +779,40 @@ function kidDeps(): FakeRemote {
 }
 
 describe('回收站面板 · 子会话详情', () => {
-  /** 子会话段默认收起（判据住 `src/client/features/trash/`）：点摘要条才展开出孩子行。 */
-  function openSubagents(): void {
-    fireEvent.click(
-      must(
-        document.querySelector<HTMLButtonElement>('[data-dsh-session-delete="session-subagents-toggle"]'),
-        '子会话摘要条',
-      ),
-    )
-  }
-
   it('宽档：父详情点子会话 → 孩子正文上屏，清单选中仍在父行；返回父会话可回', async () => {
     renderWide(kidDeps())
     await screen.findByText('先看改动')
-    // 子会话入口徽标从标题排挪到元信息行，仍在首屏一眼可见。
-    const jump = must(document.querySelector('[data-dsh-session-delete="session-subagents-jump"]'), '子会话徽标入口')
-    expect(jump.closest('[data-dsh-session-delete="session-detail-meta"]')).not.toBeNull()
-    openSubagents()
-    fireEvent.click(screen.getByText('孩子会话'))
+    const trigger = screen.getByRole('button', { name: /^子会话\s*1$/ })
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+    expect(screen.queryByText('孩子会话')).toBeNull()
+    fireEvent.click(trigger)
+    const sheet = within(screen.getByRole('dialog', { name: '子会话' }))
+    expect(sheet.getByText('随本条一起恢复或彻底删除')).toBeInTheDocument()
+    fireEvent.click(sheet.getByRole('button', { name: /孩子会话/ }))
+    expect(screen.queryByRole('dialog', { name: '子会话' })).toBeNull()
     expect(await screen.findByText('孩子的正文')).toBeInTheDocument()
     // 清单选中仍是父行
     const parentRow = screen.getByRole('row', { name: /code-review/ })
     expect(parentRow).toHaveAttribute('aria-selected', 'true')
     fireEvent.click(screen.getByRole('button', { name: '← 返回父会话' }))
     expect(await screen.findByText('先看改动')).toBeInTheDocument()
+  })
+
+  it('子会话从标准档开始，切换档位不改变返回后父会话的档位', async () => {
+    renderWide(kidDeps())
+    const mode = () => screen.getByRole('button', { name: '工作步骤展示' })
+    const trigger = await screen.findByRole('button', { name: /^子会话\s*1$/ })
+    fireEvent.click(mode())
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '完全展开' }))
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: /孩子会话/ }))
+    await screen.findByText('孩子的正文')
+    expect(mode()).toHaveTextContent('标准')
+    fireEvent.click(mode())
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '简洁' }))
+    fireEvent.click(screen.getByRole('button', { name: '← 返回父会话' }))
+    await screen.findByText('先看改动')
+    expect(mode()).toHaveTextContent('完全展开')
   })
 
   // 单级（ADR-0055）：下一层的入口只在主体是清单选中那条时交出。更深一代自己不折进父行、占清单行
@@ -942,11 +952,9 @@ describe('归档档（平级分段）', () => {
       expect(deps.archiveDetail).toHaveBeenCalledWith('session-x', undefined, undefined)
     })
 
-    fireEvent.click(
-      must(container.querySelector('[data-dsh-session-delete="session-subagents-toggle"]'), '子会话摘要条'),
-    )
-    const child = must(container.querySelector('[data-dsh-session-delete="session-subagent-row"]'), '可点孩子行')
-    fireEvent.click(child)
+    fireEvent.click(await screen.findByRole('button', { name: /^子会话\s*1$/ }))
+    const sheet = within(screen.getByRole('dialog', { name: '子会话' }))
+    fireEvent.click(sheet.getByRole('button', { name: /孩子一/ }))
     await waitFor(() => {
       expect(deps.archiveDetail).toHaveBeenCalledWith('kid-1', undefined, 'session-x')
     })
