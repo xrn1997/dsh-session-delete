@@ -10,12 +10,12 @@ import type { TrashDetailBlockWire, TrashDetailPromptWire } from '../../../share
 /** 一次跳转最多连续补多少页（每页 30 块）：防「点最老那句」把一次点击变成几十个串行请求。 */
 export const JUMP_PAGE_LIMIT = 20
 
-/** 跳转落位时目标行离视口顶的距离（px）：给 sticky 标题排让位；详情用户行以行内 `scrollMarginTop` 消费它。 */
-export const JUMP_SCROLL_MARGIN_PX = 44
+/** 跳转落位时目标行离滚动容器顶的距离（px）：样稿 headline 已固定在滚动容器外，正文只需自身顶留白。 */
+export const JUMP_SCROLL_MARGIN_PX = 18
 
-/** 视口顶往下这么多像素内算「这一句已经在顶上」。**必须大于跳转的落位偏移**（多留 4px 吸收亚像素）：
+/** 滚动容器顶往下这么多像素内算「这一句已经在顶上」（样稿的 68px 口径）。
  *  `update()` 若在目标那一行 `break`，当前这句会被判给上一句。 */
-export const ACTIVE_EDGE_PX = JUMP_SCROLL_MARGIN_PX + 4
+export const ACTIVE_EDGE_PX = 68
 
 export type OutlineNotice = 'tooFar'
 
@@ -80,7 +80,7 @@ export function useQuestionOutline({
         typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id.replace(/["\\]/gu, '\\$&')
       const node = container.querySelector<HTMLElement>(`[data-block-id="${escaped}"]`)
       if (node === null) return
-      // jsdom 没有 scrollIntoView；浏览器里 `scroll-margin-top` 让 sticky 标题排不让位。
+      // jsdom 没有 scrollIntoView；浏览器里 `scroll-margin-top` 给正文顶留白（标题区已在滚动容器外）。
       if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start' })
       pinnedId.current = id
       setActiveId(id)

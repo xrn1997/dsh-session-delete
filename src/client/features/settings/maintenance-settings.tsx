@@ -4,7 +4,7 @@
  * 直接内联铺在右侧滚动区里仔细查看，不再塞进小弹窗；确认框只做最终确认与进度展示。
  * 挂载与切档均零请求，四项状态由面板壳上的 `useMaintenancePanel` 持有。
  */
-import type { ReactElement, ReactNode } from 'react'
+import { useId, type ReactElement, type ReactNode } from 'react'
 import type {
   AttachmentOrphanReportWire,
   OrphanReportWire,
@@ -18,6 +18,14 @@ import { Button } from '../../ui/Button.js'
 import { ConfirmDialog } from '../../ui/confirm-dialog.js'
 import { Notice } from '../../ui/notice.js'
 import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
+import {
+  IconDriveOutlineRegular,
+  IconFileOutlineRegular,
+  IconFiltersOutlineRegular,
+  IconInfoOutlineRegular,
+  IconLinkOutlineRegular,
+  IconToolsOutlineRegular,
+} from '../../ui/icons.js'
 import { projectLabel } from '../../ui/trash-view.js'
 import { ConfigPane } from './config-settings.js'
 import { FilterMovePane } from './filter-move.js'
@@ -52,6 +60,44 @@ function statusText(input: {
   if (input.count === null) return input.t('maintenance.notScanned')
   if (input.count === 0) return input.t('maintenance.none')
   return input.t(input.countKey, { count: input.count })
+}
+
+/** 左栏项目分三组：批量写、检查与清理、设置。分组只改导航的组织方式，不改变右栏的档位与状态归属。 */
+type NavGroup = 'write' | 'check' | 'config'
+type NavTone = 'idle' | 'busy' | 'error' | 'done' | 'found'
+interface NavStatus {
+  readonly text: string
+  readonly tone: NavTone
+}
+
+/** 检查三段的左栏状态：未检查 / 检查中 / 清理中 / 检查失败 / 没有发现 / N 个。 */
+function sectionNavStatus(input: {
+  phase: MaintenancePhase | null
+  failure: string | null
+  count: number | null
+  countKey: MaintenanceCountKey
+  extraFailure?: boolean
+  t: Translate
+}): NavStatus {
+  if (input.phase === 'cleaning') return { text: input.t('maintenance.cleaning'), tone: 'busy' }
+  if (input.phase === 'scanning') return { text: input.t('maintenance.scanning'), tone: 'busy' }
+  if (input.failure !== null || input.extraFailure === true) {
+    return { text: input.t('maintenance.checkFailed'), tone: 'error' }
+  }
+  if (input.count === null) return { text: input.t('maintenance.nav.unchecked'), tone: 'idle' }
+  if (input.count === 0) return { text: input.t('maintenance.none'), tone: 'done' }
+  return { text: input.t(input.countKey, { count: input.count }), tone: 'found' }
+}
+
+/** 按条件移入的左栏状态：筛选中 / 移入中 / 筛选失败 / 未筛选 / 命中 N 个。 */
+function filterNavStatus(filter: MaintenancePanelState['filter'], t: Translate): NavStatus {
+  if (filter.scanning) return { text: t('maintenance.filter.scanning'), tone: 'busy' }
+  if (filter.moving !== null) return { text: t('progress.working'), tone: 'busy' }
+  if (filter.scanFailure !== null || filter.resultFailure !== null) {
+    return { text: t('maintenance.filter.failed'), tone: 'error' }
+  }
+  if (filter.report === null) return { text: t('maintenance.filter.idle'), tone: 'idle' }
+  return { text: t('maintenance.filter.navCount', { count: filter.report.totalSessions }), tone: 'found' }
 }
 
 /** 孤儿三段共用的头部装配：状态读数与「检查」按钮都由段自己的状态机给。 */
@@ -469,9 +515,12 @@ export interface MaintenanceViewProps {
 interface NavItem {
   readonly id: MaintenancePaneId
   readonly label: string
-  readonly count: number | null
-  readonly hasError: boolean
-  readonly sepBefore?: boolean
+  readonly icon: ReactNode
+  readonly group: NavGroup
+  /** 一行短提示放在标签下：左栏不止靠名字猜每项做什么；完整说明在 title 悬停与右栏头部。 */
+  readonly hint: string
+  readonly title: string
+  readonly status: NavStatus | null
   readonly pane: ReactNode
 }
 
@@ -481,29 +530,60 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
     {
       id: 'filter',
       label: t('maintenance.filter.title'),
-      count: state.filter.report?.totalSessions ?? null,
-      hasError: state.filter.scanFailure !== null || state.filter.resultFailure !== null,
+      icon: <IconFiltersOutlineRegular size={16} />,
+      group: 'write',
+      hint: t('maintenance.filter.navHint'),
+      title: t('maintenance.filter.hint'),
+      status: filterNavStatus(state.filter, t),
       pane: <FilterMovePane filter={state.filter} deps={deps} t={t} />,
     },
     {
       id: 'orphans',
       label: t('maintenance.orphans.title'),
-      count: state.orphans.report?.totalSessions ?? null,
-      hasError: state.orphans.failure !== null,
+      icon: <IconFileOutlineRegular size={16} />,
+      group: 'check',
+      hint: t('maintenance.orphans.navHint'),
+      title: t('maintenance.orphans.hint'),
+      status: sectionNavStatus({
+        phase: state.orphans.phase,
+        failure: state.orphans.failure,
+        count: state.orphans.report?.totalSessions ?? null,
+        countKey: 'maintenance.orphans.count',
+        t,
+      }),
       pane: <OrphansPane section={state.orphans} deps={deps} t={t} />,
     },
     {
       id: 'attachments',
       label: t('maintenance.attachments.title'),
-      count: state.attachments.report?.count ?? null,
-      hasError: state.attachments.failure !== null,
+      icon: <IconLinkOutlineRegular size={16} />,
+      group: 'check',
+      hint: t('maintenance.attachments.navHint'),
+      title: t('maintenance.attachments.hint'),
+      status: sectionNavStatus({
+        phase: state.attachments.phase,
+        failure: state.attachments.failure,
+        count: state.attachments.report?.count ?? null,
+        countKey: 'maintenance.attachments.count',
+        t,
+      }),
       pane: <AttachmentsPane section={state.attachments} t={t} />,
     },
     {
       id: 'projection',
       label: t('maintenance.projection.title'),
-      count: state.projection.report?.count ?? null,
-      hasError: state.projection.failure !== null || state.warm.failure !== null,
+      icon: <IconDriveOutlineRegular size={16} />,
+      group: 'check',
+      hint: t('maintenance.projection.navHint'),
+      title: t('maintenance.projection.hint'),
+      status: sectionNavStatus({
+        phase: state.projection.phase,
+        failure: state.projection.failure,
+        count: state.projection.report?.count ?? null,
+        countKey: 'maintenance.projection.count',
+        extraFailure: state.warm.failure !== null,
+        t,
+      }),
       pane: <ProjectionPane section={state.projection} warm={state.warm} t={t} />,
     },
     ...(hasConfig
@@ -511,44 +591,81 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
           {
             id: 'config' as const,
             label: t('config.title'),
-            count: null,
-            hasError: false,
-            sepBefore: true,
+            icon: <IconToolsOutlineRegular size={16} />,
+            group: 'config' as const,
+            hint: t('config.navHint'),
+            title: t('config.hint'),
+            status: null,
             pane: <ConfigPane deps={deps} t={t} />,
           },
         ]
       : []),
   ]
   const active = navItems.find((item) => item.id === state.activePane) ?? navItems[0]
+  const navId = useId()
+  const groups: readonly { readonly id: NavGroup; readonly label: string }[] = [
+    { id: 'write', label: t('maintenance.group.write') },
+    { id: 'check', label: t('maintenance.group.check') },
+    ...(hasConfig ? [{ id: 'config' as const, label: t('maintenance.group.config') }] : []),
+  ]
 
   return (
     <div data-dsh-session-delete="maintenance-view" className="sd-maint-shell">
       {/* 网格住这一层：容器查询匹配不到容器自身，窄档换栏只能落在外壳的内层。 */}
       <div className="sd-maint-frame">
         <nav className="sd-maint-nav" aria-label={t('maintenance.nav.label')}>
-          {navItems.map((item) => {
-            const current = item.id === active?.id
+          {groups.map((group) => {
+            const items = navItems.filter((item) => item.group === group.id)
+            if (items.length === 0) return null
             return (
-              <button
-                key={item.id}
-                type="button"
-                data-dsh-session-delete={`maintenance-nav-${item.id}`}
-                className={item.sepBefore === true ? 'sd-maint-navitem has-group-sep' : 'sd-maint-navitem'}
-                aria-current={current ? 'true' : undefined}
-                onClick={() => {
-                  state.setActivePane(item.id)
-                }}
-              >
-                <span style={ELLIPSIS}>{item.label}</span>
-                {item.count !== null || item.hasError ? (
-                  <span className="sd-maint-navmeta">
-                    {item.hasError ? <span className="sd-maint-navdot" aria-hidden="true" /> : null}
-                    {item.count === null ? null : <span className="sd-maint-navcount">{item.count}</span>}
-                  </span>
-                ) : null}
-              </button>
+              <div key={group.id} className="sd-maint-navgroup">
+                <div className="sd-maint-navgroup-label">{group.label}</div>
+                {items.map((item) => {
+                  const current = item.id === active?.id
+                  const hintId = `${navId}-${item.id}-hint`
+                  const statusId = `${navId}-${item.id}-status`
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-dsh-session-delete={`maintenance-nav-${item.id}`}
+                      className="sd-maint-navitem"
+                      aria-label={item.label}
+                      aria-describedby={item.status === null ? hintId : `${hintId} ${statusId}`}
+                      aria-current={current ? 'true' : undefined}
+                      title={item.title}
+                      onClick={() => {
+                        state.setActivePane(item.id)
+                      }}
+                    >
+                      <span className="sd-maint-navicon" aria-hidden="true">
+                        {item.icon}
+                      </span>
+                      <span className="sd-maint-navcopy">
+                        <span className="sd-maint-navtop">
+                          <span className="sd-maint-navlabel" style={ELLIPSIS}>
+                            {item.label}
+                          </span>
+                          {item.status === null ? null : (
+                            <span className="sd-maint-navstatus" data-tone={item.status.tone} id={statusId}>
+                              {item.status.text}
+                            </span>
+                          )}
+                        </span>
+                        <span className="sd-maint-navhint" id={hintId}>
+                          {item.hint}
+                        </span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
             )
           })}
+          <div className="sd-maint-nav-foot">
+            <IconInfoOutlineRegular size={13} />
+            <span>{t('maintenance.nav.foot')}</span>
+          </div>
         </nav>
         {active?.pane ?? null}
       </div>

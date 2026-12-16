@@ -17,7 +17,12 @@ import type { PanelTabDeps } from './use-panel-tab.js'
 import type { ConfigDeps } from '../../api/remote.js'
 import { MaintenanceView, useMaintenancePanel, type MaintenanceDeps } from '../settings/index.js'
 import { ELLIPSIS } from '../../ui/recipe.js'
-import { fileSizeText } from '../../lib/format.js'
+import {
+  IconArchiveOutlineRegular,
+  IconFeedbackOutlineRegular,
+  IconToolsOutlineRegular,
+  IconTrashOutlineRegular,
+} from '../../ui/icons.js'
 
 /** 页面骨架：撑满中央列，自收滚动。`boxSizing:'border-box'` 不是装饰：宿主没有全局 border-box reset，
  *  默认 content-box ⇒ `height:100%` 再加 20px 上边距会溢出，把页脚推到中央列底边之外。 */
@@ -27,7 +32,7 @@ const PANEL_PAGE: CSSProperties = {
   boxSizing: 'border-box',
   height: '100%',
   minWidth: 0,
-  padding: '20px 24px 12px',
+  minHeight: 0,
 }
 
 /** 面板的依赖面：两个读 + 一段 `apply` + 清空 + 归档两读 + 维护与可调项（可调项在测试替身缺席时隐藏）。
@@ -40,14 +45,18 @@ export interface TrashPanelProps {
   t?: Translate
 }
 
-/** 断点：盒子宽 ≥ 此值走两栏，窄于此走下钻。两栏要成立，详情列至少 399 + 两道 gap 32 + 把手 10 +
- *  页内边距 48 = 489；900 这一档清单为 411，刚好守住两边可读下限。改数字前同步 DETAIL_RESERVE 与 usePanelWidth。 */
+/** 断点：盒子宽 ≥ 此值走两栏，窄于此走下钻。两栏要成立，清单下限 272 + 把手 + 详情可读地板要放得下；
+ *  900 这一档给正文留出余量。改数字前同步 `useColumnResize` 的 reserve 与 `usePanelWidth`。 */
 const SPLIT_MIN_WIDTH = 900
-/** 左栏默认宽：为「行内有动作」设计——两颗 28px 图标按钮加间距与行内边距约 80px，剩下给标题与元信息。 */
-const LIST_COLUMN_DEFAULT = 420
-/** 左栏下限 330：再窄「3小时前移入回收站 · 224KB」那行就会被省略号截断；按钮 flex:none，不参与这个下限。 */
-const LIST_COLUMN_MIN = 330
-/** 拖到最右时给详情留的地板：正文 399 + 两道 gap 32 + 把手 10 + 页内边距 48 = 489。 */
+/** 左栏默认宽的目标上限：为「行内有动作」设计——动作已竖排，标题与元信息仍要读得开。 */
+const LIST_COLUMN_MAX = 340
+/** 样稿的清单列宽是面板的约 24%，夹在 [272, 340]：1440 宿主有侧栏时面板约 1160，取 278 可以给
+ *  详情栏留出 760 的三栏门槛（清单 278 + 正文阅读区 + 提问目录）。用户拖过后以拖后的宽度为准。 */
+const LIST_COLUMN_FLUID_MIN = 272
+const LIST_COLUMN_FLUID_RATIO = 0.24
+/** 左栏拖动下限：样稿流体列的下限同档；再窄标题与元信息就会被省略号吃掉。 */
+const LIST_COLUMN_MIN = 272
+/** 拖到最右时给详情留的地板：正文可读下限 399 加余量、把手与分隔。 */
 const DETAIL_RESERVE = 489
 /** 分隔线键盘一格的像素数（←→）。 */
 const HANDLE_STEP = 20
@@ -74,7 +83,7 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
       // 只认 ⌘K / Ctrl+K，不把带 Shift 的宿主快捷键（Ctrl+Shift+K）一起吃掉。
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'k') return
       // 顶层浮层（确认框 / 菜单）开着时不劫持：名单与清单的 Esc 收口同住 `ui/top-layer.ts`。
-      // 已被别人处理过的事件也不再抢；检索框不在 DOM（多选态 / 工具行退场）时 `current` 为空，什么都不做（不白 preventDefault）。
+      // 已被别人处理过的事件也不再抢；工具行退场时检索框不在 DOM（`current` 为空），什么都不做（不白 preventDefault）。
       if (event.defaultPrevented || hasTopLayer(document)) return
       const input = searchInputRef.current
       if (input === null) return
@@ -93,10 +102,15 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const width = usePanelWidth(rootRef)
   const wide = width >= SPLIT_MIN_WIDTH
+  /** 未拖过时的清单宽：跟面板宽走（样稿的 24% 流体列），拖过后由 hook 记住拖后的值。 */
+  const defaultListWidth = Math.max(
+    LIST_COLUMN_FLUID_MIN,
+    Math.min(LIST_COLUMN_MAX, Math.round(width * LIST_COLUMN_FLUID_RATIO)),
+  )
   /** 两栏之间那根可拖的把手（窄档不渲染它，但 hook 照样得在——不能在条件里调）。 */
   const resize = useColumnResize({
     panelWidth: width,
-    defaultValue: LIST_COLUMN_DEFAULT,
+    defaultValue: defaultListWidth,
     min: LIST_COLUMN_MIN,
     reserve: DETAIL_RESERVE,
     step: HANDLE_STEP,
@@ -123,45 +137,17 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   })
   const maintenance = useMaintenancePanel({ deps, t })
 
-  // 头部两档共用的读数：回收站侧行集来自本档查询的视图面；归档侧是惰性计数与四态清单。
+  // 回收站页签计数取本档视图的行集；归档的惰性计数在 `archiveTab.query.count`，各档视图自己读取数。
   const entries = trashTab.view.rows
-  const hasEntries = entries !== null && entries.length > 0
-  // 头部念清册快照合计（父 + 在册孩子，ADR-0094）：不递归量盘，文案标「移入时合计」。
-  const totalBytes = (entries ?? []).reduce((sum, entry) => sum + entry.groupBytes, 0)
-  const archiveList = archiveTab.query.list
   /** 视图件要的布局事实在面板现拼（几何只有一个来源：断点与列宽都在本文件）。 */
   const layout = { listWidth: resize.listWidth, handleProps: resize.handleProps }
 
-  /** 一档的头部读数（多选态先说勾了几条；没有行/还没读到就不摆假摘要）。 */
-  const trashSummary: ReactNode = trashTab.selection.selectMode ? (
-    <div style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>
-      {t('list.select.count', { count: trashTab.selection.checkedIds.length })}
-    </div>
-  ) : hasEntries ? (
-    <div style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>
-      {t('trash.summary', { count: entries.length, size: fileSizeText(totalBytes) })}
-    </div>
-  ) : null
-  const archiveSummary: ReactNode = archiveTab.selection.selectMode ? (
-    <div style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>
-      {t('list.select.count', { count: archiveTab.selection.checkedIds.length })}
-    </div>
-  ) : archiveList.status === 'ready' ? (
-    // 归档档副标题：不写「可释放」——解除归档不释放任何字节。
-    <div style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>
-      {t('archive.summary', { count: archiveList.rows.length, size: fileSizeText(archiveList.totalBytes) })}
-      {archiveList.missingSizeCount > 0
-        ? t('archive.summary.missingSize', { count: archiveList.missingSizeCount })
-        : ''}
-    </div>
-  ) : null
-
-  /** 档注册表：分段按钮、头部摘要与视图只按这一份描述画；加一档 = 加一条，不再改三处 ternary。 */
+  /** 档注册表：分段按钮与视图只按这一份描述画；加一档 = 加一条，不再改三处 ternary。 */
   interface TrackDescriptor {
     readonly id: 'trash' | 'archive' | 'maintenance'
     readonly label: string
+    readonly icon: ReactNode
     readonly count: number | null
-    readonly summary: ReactNode
     readonly view: ReactNode
     deactivate(): void
   }
@@ -169,8 +155,8 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
     {
       id: 'trash',
       label: t('trash.title'),
+      icon: <IconTrashOutlineRegular size={16} />,
       count: entries === null ? null : entries.length,
-      summary: trashSummary,
       view: (
         <TrashTabView
           tab={trashTab}
@@ -190,8 +176,8 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
     {
       id: 'archive',
       label: t('archive.tab'),
+      icon: <IconArchiveOutlineRegular size={16} />,
       count: archiveTab.query.count,
-      summary: archiveSummary,
       view: (
         <ArchiveTabView
           tab={archiveTab}
@@ -211,8 +197,8 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
     {
       id: 'maintenance',
       label: t('maintenance.title'),
+      icon: <IconToolsOutlineRegular size={16} />,
       count: null,
-      summary: null,
       view: <MaintenanceView state={maintenance} deps={deps} t={t} />,
       deactivate: () => {},
     },
@@ -234,44 +220,40 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
       className={[resize.resizing ? 'sd-resizing' : '', wide ? '' : 'sd-narrow'].filter(Boolean).join(' ') || undefined}
       style={PANEL_PAGE}
     >
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, paddingBottom: 14 }}>
+      <div className="sd-panel-head">
         <div style={{ ...ELLIPSIS, flex: '1 1 auto', minWidth: 0 }}>
-          {/* 平级分段（H1 让位）：`回收站 N | 归档 M`——M 是惰性读数，归档档首次成功读取前不显示。 */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {/* 拍板形态「回收站 N | 归档 M」：计数画进各自的分段按钮，并由 `aria-describedby`
-                带进可及描述；组标签用中性名，不拿「回收站」统称两档。N 与 M 都是惰性读数
-                （读到行才显示，不摆假 0）。 */}
-            <span className="sd-seg sd-seg-lg" role="group" aria-label={t('panel.tabs.label')}>
-              {tracks.map((track) => (
-                <button
-                  key={track.id}
-                  type="button"
-                  aria-label={track.label}
-                  {...(track.count === null ? {} : { 'aria-describedby': `${tabCountId}-${track.id}` })}
-                  aria-pressed={tab === track.id}
-                  onClick={() => {
-                    switchTab(track.id)
-                  }}
-                >
-                  {track.label}
-                  {track.count === null ? null : (
-                    <span
-                      id={`${tabCountId}-${track.id}`}
-                      className="sd-seg-count"
-                      data-dsh-session-delete={`${track.id}-count`}
-                      style={{ color: 'var(--sd-label-tertiary)' }}
-                    >
-                      {track.count}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </span>
-          </div>
-          {activeTrack.summary}
+          {/* 平级页签：图标 + 档名 + 计数；计数画进各自按钮并由 `aria-describedby` 带进可及描述，
+              组标签用中性名。N 与 M 都是惰性读数（读到行才显示，不摆假 0）。 */}
+          <span className="sd-seg sd-seg-lg sd-panel-tabs" role="group" aria-label={t('panel.tabs.label')}>
+            {tracks.map((track) => (
+              <button
+                key={track.id}
+                type="button"
+                aria-label={track.label}
+                {...(track.count === null ? {} : { 'aria-describedby': `${tabCountId}-${track.id}` })}
+                aria-pressed={tab === track.id}
+                onClick={() => {
+                  switchTab(track.id)
+                }}
+              >
+                <span className="sd-tab-icon">{track.icon}</span>
+                {track.label}
+                {track.count === null ? null : (
+                  <span
+                    id={`${tabCountId}-${track.id}`}
+                    className="sd-seg-count"
+                    data-dsh-session-delete={`${track.id}-count`}
+                  >
+                    {track.count}
+                  </span>
+                )}
+              </button>
+            ))}
+          </span>
         </div>
         <a className="sd-panel-issue" href={ISSUE_URL} target="_blank" rel="noopener noreferrer">
-          {t('panel.issue')}
+          <IconFeedbackOutlineRegular size={15} />
+          <span>{t('panel.issue')}</span>
         </a>
       </div>
 

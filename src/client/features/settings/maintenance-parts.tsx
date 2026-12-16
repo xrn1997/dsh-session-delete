@@ -24,11 +24,13 @@ export function MaintenancePane({
 }): ReactElement {
   return (
     <section data-dsh-session-delete={slot} className="sd-maint-pane">
+      {header}
       <div className="sd-maint-scroll">
-        {header}
-        <div className="sd-maint-body">{children}</div>
-        {action}
+        <div className="sd-maint-scroll-inner">
+          <div className="sd-maint-body">{children}</div>
+        </div>
       </div>
+      {action}
       {confirm}
     </section>
   )

@@ -47,8 +47,10 @@ export interface PreviewActions {
 }
 
 export interface SearchViewStateInput<TSelection> {
-  /** 检索态是否活动（查询词非空）。 */
+  /** 结果视图是否露面（查询词非空且不在多选态）：自动选中与预览只在这时跑。 */
   readonly active: boolean
+  /** 检索会话是否开着（查询词非空）：还原点只在进入 / 退出检索时捕获与还原，多选态让结果视图退场不算退出检索。 */
+  readonly searching: boolean
   readonly rows: readonly ResultRow[]
   readonly searchPreview: SessionDeleteRemote['searchPreview']
   readonly scope: SearchScopeWire
@@ -121,20 +123,20 @@ export function useSearchViewState<TSelection>(input: SearchViewStateInput<TSele
 
   /** 「是否还原」：检索会临时改变控制器选中，清空时必须还原。值本身不住这里。 */
   const restoreOnExitRef = useRef(false)
-  const prevActiveRef = useRef<boolean | null>(null)
+  const prevSearchingRef = useRef<boolean | null>(null)
   useLayoutEffect(() => {
-    const was = prevActiveRef.current
-    prevActiveRef.current = input.active
+    const was = prevSearchingRef.current
+    prevSearchingRef.current = input.searching
     // 视图在检索态挂载（切档往返）：还原点住面板壳；没有它才拿当前选中记一次。
     if (was === null) {
-      if (input.active) {
+      if (input.searching) {
         if (latest.current.restorePoint.read() === null) latest.current.restorePoint.capture()
         restoreOnExitRef.current = true
       }
       return
     }
-    if (input.active === was) return
-    if (input.active) {
+    if (input.searching === was) return
+    if (input.searching) {
       latest.current.restorePoint.capture()
       restoreOnExitRef.current = true
       return
@@ -142,7 +144,7 @@ export function useSearchViewState<TSelection>(input: SearchViewStateInput<TSele
     if (!restoreOnExitRef.current) return
     restoreOnExitRef.current = false
     latest.current.restorePoint.restore()
-  }, [input.active, latest])
+  }, [input.searching, latest])
 
   /** 结果集换了（首次到达 / 重跑 / 续页）：在首帧绘制前（layout 阶段，同 ADR-0050）把选中落到第一条并对齐预览目标，避免空选闪烁及事件处理与滞后效果互相覆写。 */
   useLayoutEffect(() => {

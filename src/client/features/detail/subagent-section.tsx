@@ -7,7 +7,7 @@ import { agoText, type Translate } from '../../lib/copy.js'
 import { preferredNameOf } from '../../../shared/display-name.js'
 import { fileSizeText } from '../../lib/format.js'
 import { intentPrefetchHandlers, useDelayedPrefetch } from '../../state/use-prefetch.js'
-import { BLOCK_META, HEAD_MIN_HEIGHT, HEAD_PAD_BOTTOM, SECTION_LABEL } from './detail-style.js'
+import { BLOCK_META, SECTION_LABEL } from './detail-style.js'
 import type { SubagentSectionProps } from './session-detail.js'
 import {
   IconBranchOutlineRegular,
@@ -20,10 +20,10 @@ const SUBAGENTS: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   gap: 6,
-  borderTop: '1px solid var(--sd-border-l4)',
-  paddingTop: 10,
-  marginTop: 2,
-  scrollMarginTop: HEAD_MIN_HEIGHT + HEAD_PAD_BOTTOM,
+  borderBottom: '1px solid var(--sd-border-l4)',
+  paddingBottom: 12,
+  marginBottom: 8,
+  scrollMarginTop: 12,
 }
 
 const SUBAGENT_STRIP: CSSProperties = {
@@ -44,13 +44,13 @@ const SUBAGENT_STRIP: CSSProperties = {
 const SUBAGENT_LEAD: CSSProperties = {
   display: 'inline-flex',
   flex: 'none',
-  color: 'var(--dsw-alias-brand-primary)',
+  color: 'var(--sd-link)',
 }
 
 const SUBAGENT_LABEL: CSSProperties = {
   flex: 'none',
-  fontSize: 13,
-  lineHeight: '20px',
+  fontSize: 12.5,
+  lineHeight: '19px',
   fontWeight: 600,
   color: 'var(--dsw-alias-label-primary)',
 }
@@ -63,7 +63,7 @@ const SUBAGENT_COUNT: CSSProperties = {
   height: 20,
   padding: '0 7px',
   borderRadius: 999,
-  background: 'var(--dsw-alias-brand-primary)',
+  background: 'var(--sd-link)',
   color: 'var(--sd-label-primary-foreground)',
   fontSize: 11,
   fontWeight: 600,
@@ -77,29 +77,38 @@ const JUMP_BADGE: CSSProperties = {
   flex: 'none',
   display: 'inline-flex',
   alignItems: 'center',
-  gap: 6,
-  border: '0.5px solid var(--dsw-alias-border-l2)',
-  color: 'var(--dsw-alias-label-secondary)',
+  gap: 4,
+  border: 'none',
+  color: 'var(--sd-link)',
+  background: 'color-mix(in srgb, var(--sd-link) 12%, transparent)',
   borderRadius: 999,
-  padding: '2px 6px 2px 9px',
+  padding: '0 8px',
+  minHeight: 24,
   font: 'inherit',
-  fontSize: 11,
-  lineHeight: '16px',
+  fontSize: 11.5,
+  fontWeight: 600,
+  lineHeight: '18px',
   cursor: 'pointer',
 }
 
 const JUMP_BADGE_ICON: CSSProperties = {
   display: 'inline-flex',
   flex: 'none',
-  color: 'var(--dsw-alias-label-secondary)',
+  color: 'var(--sd-link)',
 }
 
 const JUMP_BADGE_COUNT: CSSProperties = {
-  ...SUBAGENT_COUNT,
-  minWidth: 16,
-  height: 16,
-  padding: '0 5px',
-  fontSize: 10,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  minWidth: 0,
+  height: 'auto',
+  padding: 0,
+  background: 'transparent',
+  color: 'inherit',
+  fontSize: 'inherit',
+  fontWeight: 'inherit',
+  lineHeight: 'inherit',
 }
 
 const SUBAGENT_CHEVRON: CSSProperties = {

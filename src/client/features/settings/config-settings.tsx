@@ -41,21 +41,29 @@ function ConfigCard({ config, saveConfig, t }: ConfigCardProps): ReactElement {
   switch (state.kind) {
     case 'loading':
       return (
-        <div className="sd-maint-body">
-          <div className="sd-maint-note">{t('config.loading')}</div>
+        <div className="sd-maint-scroll">
+          <div className="sd-maint-scroll-inner">
+            <div className="sd-maint-body">
+              <div className="sd-maint-note">{t('config.loading')}</div>
+            </div>
+          </div>
         </div>
       )
     case 'failed':
       return (
-        <div className="sd-maint-body">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div role="alert" className="sd-maint-note" style={{ color: 'var(--dsw-alias-state-error-primary)' }}>
-              {t('config.loadFailed', { message: state.message })}
-            </div>
-            <div>
-              <Button variant="outline" size="sm" onClick={retryLoad}>
-                {t('config.retry')}
-              </Button>
+        <div className="sd-maint-scroll">
+          <div className="sd-maint-scroll-inner">
+            <div className="sd-maint-body">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div role="alert" className="sd-maint-note" style={{ color: 'var(--dsw-alias-state-error-primary)' }}>
+                  {t('config.loadFailed', { message: state.message })}
+                </div>
+                <div>
+                  <Button variant="outline" size="sm" onClick={retryLoad}>
+                    {t('config.retry')}
+                  </Button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -70,48 +78,53 @@ function ConfigCard({ config, saveConfig, t }: ConfigCardProps): ReactElement {
             event.preventDefault()
             submit()
           }}
+          className="sd-maint-form"
           style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0 }}
         >
-          <div className="sd-maint-body">
-            {CONFIG_FIELDS.map(({ key, label, unit }) => {
-              const { min, max } = CONFIG_LIMITS[key]
-              const id = `${idPrefix}-${key}`
-              const bad = !parsed.ok && parsed.bad === key
-              return (
-                <div key={key} data-dsh-session-delete={`config-${key}`} className="sd-settings-row">
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-                    <label htmlFor={id} className="sd-maint-subtitle" style={{ cursor: 'pointer' }}>
-                      {t(label)}
-                    </label>
-                    {bad ? (
-                      <div
-                        role="alert"
-                        className="sd-maint-note"
-                        style={{ color: 'var(--dsw-alias-state-error-primary)' }}
-                      >
-                        {t('config.invalid', { min, max })}
+          <div className="sd-maint-scroll">
+            <div className="sd-maint-scroll-inner">
+              <div className="sd-maint-body">
+                {CONFIG_FIELDS.map(({ key, label, unit }) => {
+                  const { min, max } = CONFIG_LIMITS[key]
+                  const id = `${idPrefix}-${key}`
+                  const bad = !parsed.ok && parsed.bad === key
+                  return (
+                    <div key={key} data-dsh-session-delete={`config-${key}`} className="sd-settings-row">
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                        <label htmlFor={id} className="sd-maint-subtitle" style={{ cursor: 'pointer' }}>
+                          {t(label)}
+                        </label>
+                        {bad ? (
+                          <div
+                            role="alert"
+                            className="sd-maint-note"
+                            style={{ color: 'var(--dsw-alias-state-error-primary)' }}
+                          >
+                            {t('config.invalid', { min, max })}
+                          </div>
+                        ) : null}
                       </div>
-                    ) : null}
-                  </div>
-                  <input
-                    id={id}
-                    className="sd-config-input"
-                    type="number"
-                    inputMode="numeric"
-                    step={1}
-                    min={min}
-                    max={max}
-                    disabled={saving}
-                    value={state.draft[key]}
-                    aria-invalid={bad || undefined}
-                    onChange={(event) => {
-                      editField(key, event.target.value)
-                    }}
-                  />
-                  <span className="sd-settings-unit">{t(unit)}</span>
-                </div>
-              )
-            })}
+                      <input
+                        id={id}
+                        className="sd-config-input"
+                        type="number"
+                        inputMode="numeric"
+                        step={1}
+                        min={min}
+                        max={max}
+                        disabled={saving}
+                        value={state.draft[key]}
+                        aria-invalid={bad || undefined}
+                        onChange={(event) => {
+                          editField(key, event.target.value)
+                        }}
+                      />
+                      <span className="sd-settings-unit">{t(unit)}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
           </div>
 
           <div className="sd-maint-actionbar">
@@ -143,10 +156,8 @@ export function ConfigPane({ deps, t = zhTranslate }: ConfigSettingsProps): Reac
   if (config === undefined || saveConfig === undefined) return null
   return (
     <section data-dsh-session-delete="config-card" className="sd-maint-pane">
-      <div className="sd-maint-scroll">
-        <PaneHeader title={t('config.title')} hint={t('config.hint')} />
-        <ConfigCard config={config} saveConfig={saveConfig} t={t} />
-      </div>
+      <PaneHeader title={t('config.title')} hint={t('config.hint')} />
+      <ConfigCard config={config} saveConfig={saveConfig} t={t} />
     </section>
   )
 }

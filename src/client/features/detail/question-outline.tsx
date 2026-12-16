@@ -1,13 +1,14 @@
 /**
- * 详情右缘的**提问目录**（取代 ADR-0054 的 30px 刻度轨）：一句用户提问一项，提问预览在上，时间在下，
- * 点哪跳哪。宽面板是常驻右列（`OUTLINE_WIDTH`，收起后留 44px 窄列放回药丸），窄面板收成右缘药丸、
- * 点开是覆盖抽屉——三种外壳共用同一份列表，开合只换外壳。
+ * 详情右缘的**提问目录**（取代 ADR-0054 的 30px 刻度轨）：一句用户提问一项，时间在下，
+ * 点哪跳哪。宽面板是常驻右列（宽度按详情栏宽流式取，夹在 198–236px）；窄面板收成覆盖抽屉，
+ * 从标题区下方开始。生产详情由外壳（`DetailPane`）在元信息行放同一颗开关（`hideOwnToggle`），
+ * 收起后不留窄列；独立组件不传 `hideOwnToggle` 时保留药丸 / 44px 窄列形态。三种外壳共用同一份列表。
  *
  * 判据三条：**没有提问就不画目录**（也不留药丸）；**当前那句跟着正文走**（`aria-current` + 目录自己滚到
  * 可见，不带动正文）；**保持期条目禁用、外壳仍可开合**（ADR-0049：跳转会把别人的游标补进这一页）。
  * 当前哪句、补页循环与「太远」的账都在 `use-question-outline.ts`；这里只管画与开合。
  *
- * 几何只有一个来源：列宽住 `OUTLINE_WIDTH`，详情栏宽度由面板量好传进来（`paneWidth`）；样式表不抄第二份。
+ * 几何只有一个来源：列宽上限住 `OUTLINE_WIDTH` / `OUTLINE_WIDTH_MIN`，详情栏宽度由面板量好传进来（`paneWidth`）；样式表不抄第二份。
  */
 import {
   useCallback,
@@ -17,16 +18,18 @@ import {
   useState,
   type FocusEvent as ReactFocusEvent,
   type KeyboardEvent,
+  type RefObject,
 } from 'react'
 import { absoluteText, type Translate } from '../../lib/copy.js'
 import { IconCloseOutlineRegular, IconListOutlineRegular } from '../../ui/icons.js'
 import type { OutlineNotice } from './use-question-outline.js'
 import type { TrashDetailPromptWire } from '../../../shared/wire.js'
 
-/** 目录列宽（px）：正文列的右邻居，详情栏的可用宽度从它扣。 */
-export const OUTLINE_WIDTH = 240
+/** 目录列宽上限（px）：样稿的 clamp(198px, 20cqw, 236px)。 */
+export const OUTLINE_WIDTH = 236
+export const OUTLINE_WIDTH_MIN = 198
 
-/** 详情栏至少这么宽才放得下常驻列：列 240 + 正文 520。再窄就收成药丸 + 抽屉，不压正文。
+/** 详情栏至少这么宽才放得下常驻列：目录列（198–236）+ 正文可读宽。再窄就收成抽屉，不压正文。
  *  760 这一档是 1280px 窗口分栏后详情栏的实测宽度（770），再高一级就把常见笔记本挡在常驻列之外。 */
 export const OUTLINE_MIN_PANE_WIDTH = 760
 
@@ -61,6 +64,11 @@ function writeColumnOpen(open: boolean): void {
   }
 }
 
+/** 目录壳（`DetailPane`）借给元信息行按钮的切换手柄：只做开 / 收，不复制目录状态。 */
+export interface OutlineControlHandle {
+  readonly toggle: () => void
+}
+
 export interface QuestionOutlineProps {
   /** 整本会话的提问索引（首次读就过线，翻页不重复搬）。 */
   readonly prompts: readonly TrashDetailPromptWire[]
@@ -75,6 +83,15 @@ export interface QuestionOutlineProps {
   readonly paneWidth: number
   /** 详情保持期：目录跟着上一条的帧顶住；条目不接受跳转，但目录仍可开合（ADR-0049、ADR-0112 决定 5）。 */
   readonly disabled?: boolean
+  /** 生产详情：开关由外壳（`DetailPane`）摆在元信息行，这里不再画自己的药丸 / 浮动开关，
+   *  关掉后也不留 44px 窄列（正文直接铺满）。独立单测不传，保留药丸形态。 */
+  readonly hideOwnToggle?: boolean
+  /** 当前是否展开（常驻列或抽屉）：外壳据此更新元信息行按钮的 aria-expanded。 */
+  readonly onShownChange?: (shown: boolean) => void
+  /** 外壳取切换手柄的槽；与 `hideOwnToggle` 配套。 */
+  readonly controlRef?: RefObject<OutlineControlHandle | null>
+  /** 关闭后焦点归还的兜底（生产里是元信息行的「提问目录」按钮）；无药丸时不掉进 body。 */
+  readonly focusFallbackRef?: RefObject<HTMLButtonElement | null>
   readonly t: Translate
 }
 
@@ -87,6 +104,10 @@ export function QuestionOutline({
   onJump,
   paneWidth,
   disabled = false,
+  hideOwnToggle = false,
+  onShownChange,
+  controlRef,
+  focusFallbackRef,
   t,
 }: QuestionOutlineProps) {
   const [columnOpen, setColumnOpen] = useState(readColumnOpen)
@@ -111,6 +132,8 @@ export function QuestionOutline({
   const tabIndex = focusIndex >= 0 ? focusIndex : Math.max(0, activeIndex)
 
   const narrow = outlineIsNarrow(paneWidth)
+  /** 泳道列宽按详情栏宽度的 20% 流式取值，夹在样稿的 [198, 236]。 */
+  const columnWidth = Math.max(OUTLINE_WIDTH_MIN, Math.min(OUTLINE_WIDTH, Math.round(paneWidth * 0.2)))
   /** 窄面板不自动撑开抽屉（会盖住刚打开的正文）；宽面板的开合按本地记忆。 */
   const drawerShown = narrow && drawerOpen
   const columnShown = !narrow && columnOpen
@@ -139,14 +162,29 @@ export function QuestionOutline({
     writeColumnOpen(true)
   }, [narrow])
 
+  // 外壳（DetailPane）要的当前开合：元信息行按钮的 aria-expanded 与图标态跟着走。
+  useEffect(() => {
+    onShownChange?.(shown)
+  }, [shown, onShownChange])
+
+  // 把开合手柄交给外壳：元信息行按钮点击时开 / 收当前这一形态（宽列或抽屉）。
+  useEffect(() => {
+    if (controlRef === undefined) return
+    controlRef.current = { toggle: shown ? close : open }
+    return () => {
+      controlRef.current = null
+    }
+  }, [controlRef, shown, close, open])
+
   // 目录整块卸载时把焦点交还药丸：关闭钮、Esc、点条目、点抽屉外，以及宽窄形态切换都走这里。
   // 只有「读者刚刚还在目录里」或「确实按了收起」才接焦点，别处的一律不抢。
   useEffect(() => {
     if (shown || (!refocusPill.current && !focusInside.current)) return
     refocusPill.current = false
     focusInside.current = false
-    pillRef.current?.focus()
-  }, [shown])
+    const target = pillRef.current ?? focusFallbackRef?.current
+    target?.focus()
+  }, [shown, focusFallbackRef])
 
   // 换主体（prompts 换身份）时收起抽屉、忘掉上一条聚焦的条目：落点不该留到新的一条上。
   useEffect(() => {
@@ -171,9 +209,10 @@ export function QuestionOutline({
   useEffect(() => {
     if (!shown || !focusListOnOpen.current) return
     focusListOnOpen.current = false
-    // 保持期条目全是禁用的：焦点交给人能操作的关闭钮，不落在不可用节点上。
+    // 保持期条目全是禁用的：焦点交给人能操作的开关（窄档是抽屉关闭钮，宽档是常驻药丸），不落在不可用节点上。
     if (disabled) {
-      closeRef.current?.focus()
+      const target = narrow ? closeRef.current : pillRef.current
+      target?.focus()
       return
     }
     const list = listRef.current
@@ -261,7 +300,7 @@ export function QuestionOutline({
             <span className="sd-outline-preview">
               {prompt.preview === '' ? t('detail.outline.noPreview') : prompt.preview}
             </span>
-            <span className="sd-outline-meta">{t('detail.outline.meta', { time: absoluteText(prompt.at) })}</span>
+            <span className="sd-outline-meta">{absoluteText(prompt.at)}</span>
           </button>
         )
       })}
@@ -272,15 +311,18 @@ export function QuestionOutline({
     <div className="sd-outline-head">
       <span className="sd-outline-title">{t('detail.outline.label')}</span>
       <span className="sd-outline-count">{prompts.length}</span>
-      <button
-        ref={closeRef}
-        type="button"
-        className="sd-outline-close"
-        aria-label={t('detail.outline.close')}
-        onClick={close}
-      >
-        <IconCloseOutlineRegular size={12} />
-      </button>
+      {/* 宽面板的开关固定在详情栏右上角（同一颗药丸开/收）；抽屉里才需要框内关闭钮。 */}
+      {narrow ? (
+        <button
+          ref={closeRef}
+          type="button"
+          className="sd-outline-close"
+          aria-label={t('detail.outline.close')}
+          onClick={close}
+        >
+          <IconCloseOutlineRegular size={12} />
+        </button>
+      ) : null}
     </div>
   )
 
@@ -306,6 +348,23 @@ export function QuestionOutline({
     </button>
   )
 
+  /** 宽面板唯一的目录开关：展开时它浮在目录列头右侧，收起时回到 44px 窄列的同一位置；
+   *  不再用「列头一个关闭钮 + 窄列一个药丸」两颗控件，位置与名字都不再跳。 */
+  const wideToggle = (
+    <button
+      ref={pillRef}
+      type="button"
+      className="sd-outline-pill sd-outline-toggle-wide"
+      aria-expanded={columnShown}
+      aria-label={columnShown ? t('detail.outline.close') : t('detail.outline.open')}
+      title={columnShown ? t('detail.outline.close') : t('detail.outline.open')}
+      onClick={columnShown ? close : open}
+    >
+      <IconListOutlineRegular size={14} />
+      <span className="sd-outline-pill-count">{prompts.length}</span>
+    </button>
+  )
+
   return (
     <>
       {drawerShown ? (
@@ -317,7 +376,7 @@ export function QuestionOutline({
           aria-label={t('detail.outline.label')}
           data-variant={drawerShown ? 'drawer' : undefined}
           data-disabled={disabled ? 'true' : undefined}
-          style={drawerShown ? undefined : { width: OUTLINE_WIDTH }}
+          style={drawerShown ? undefined : { width: columnWidth }}
           onFocusCapture={() => {
             focusInside.current = true
           }}
@@ -331,12 +390,13 @@ export function QuestionOutline({
           {list}
           {status}
         </nav>
-      ) : narrow ? (
+      ) : hideOwnToggle ? null : narrow ? (
         pill
       ) : (
-        // 宽面板收起：留一条 44px 窄列放药丸，正文仍是 flex 兄弟，不从药丸底下穿过去。
-        <div className="sd-outline sd-outline-stub">{pill}</div>
+        // 宽面板收起：留一条 44px 窄列给正文让位；药丸本身固定浮在详情栏右上角。
+        <div className="sd-outline sd-outline-stub" />
       )}
+      {narrow || hideOwnToggle ? null : wideToggle}
     </>
   )
 }

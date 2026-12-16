@@ -19,25 +19,23 @@ export const CARD: CSSProperties = {
   borderRadius: 'var(--sd-radius-lg)',
 }
 
-/** 清单条目行：与 `CARD` 同族但不铺底、不描边——`CARD` 借给读数失败块与附件回执块（要打断视线），
- *  清单行是"一列可以扫的东西"。悬停底色住在 `ui/layout.css`：inline style 表达不了 `:hover`。 */
+/** 清单条目行（样稿 v2 的 entry）：透明描边预留给选中卡片，行内动作绝对定位在右缘浮出。 */
 export const ROW: CSSProperties = {
+  position: 'relative',
   display: 'flex',
   alignItems: 'center',
-  gap: 12,
   minWidth: 0,
-  padding: '8px 10px',
-  borderRadius: 'var(--sd-radius-lg)',
+  paddingTop: 8,
+  paddingRight: 36,
+  paddingBottom: 8,
+  paddingLeft: 25,
+  border: '1px solid transparent',
+  borderRadius: 9,
+  margin: '2px 1px',
+  boxSizing: 'border-box',
 }
 
-/** 选中行：底色用 inline style 故意压在 `layout.css` 的悬停底色之上——元素声明优先于 `:hover`，
- *  选中与悬停同时成立时看到选中那一档。 */
-export const ROW_SELECTED: CSSProperties = {
-  ...ROW,
-  background: 'var(--sd-button-ghost-active-fill)',
-}
-
-/** **整页唯一那块实心红**：`variant="primary"` + 在元素上覆盖 primary 那对填充 token（宿主
+/** 整页唯一那块实心红：`variant="primary"` + 在元素上覆盖 primary 那对填充 token（宿主
  *  `@deepseek-ai/dsh-client-ui-plugin-manager` 的 `.dangerButton` 同写法，所以 hover 仍走 `.primary:hover`）。
  *  覆盖的是**本插件别名层**（`--sd-*`）：别名在 `body` 上已把 `var(--dsw-…)` 算完，元素上再覆盖
  *  底层私有 token 传不进继承值。 */
@@ -174,6 +172,18 @@ export function groupRows<R>(
 ): ProjectGroup<R>[] {
   if (mode === 'folder') return groupByProject(rows, t, keys)
   return groupByTime(rows, keys, mode === 'time-asc' ? 'asc' : 'desc')
+}
+
+/** 按「命中的根行 id」过滤分组：多的组直接消失，组内保留命中的行。多选态里检索结果收成清单时共用这一份。 */
+export function filterGroups<R>(
+  groups: readonly ProjectGroup<R>[],
+  idOf: (row: R) => string,
+  ids: ReadonlySet<string>,
+): ProjectGroup<R>[] {
+  return groups.flatMap((group) => {
+    const rows = group.rows.filter((row) => ids.has(idOf(row)))
+    return rows.length === 0 ? [] : [{ ...group, rows }]
+  })
 }
 
 /** 归档行显示名：都空回落「未命名 · <短 id>」；清单行、详情标题与撤销提示共用这一条。 */

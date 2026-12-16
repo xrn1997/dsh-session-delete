@@ -20,7 +20,7 @@
       :root {
         --dsw-alias-bg-base: #ffffff;
         --dsw-alias-bg-layer-1: #ffffff;
-        --dsw-alias-bg-layer-2: #f5f6f8;
+        --dsw-alias-bg-layer-2: #ffffff;
         --dsw-alias-bg-overlay: rgba(17, 24, 39, 0.45);
         --dsw-alias-bg-mask-1: rgba(17, 24, 39, 0.08);
         --dsw-alias-bg-skeleton: #eceef2;
@@ -31,8 +31,8 @@
         --dsw-alias-brand-primary: #4d6bfe;
         --dsw-alias-button-primary-fill: #4d6bfe;
         --dsw-alias-button-primary-hover: #3f5ae0;
-        --dsw-alias-button-ghost-active-fill: #eef1ff;
-        --dsw-alias-button-ghost-active-border: #d7defe;
+        --dsw-alias-button-ghost-active-fill: #ebeef2;
+        --dsw-alias-button-ghost-active-border: #d5d9e0;
         --dsw-alias-interactive-bg-hover: #f4f5f7;
         --dsw-alias-interactive-bg-active: #eceef2;
         --dsw-alias-interactive-bg-hover-danger: #fdecec;
@@ -71,6 +71,56 @@
         --dsw-mask-blur: blur(8px);
         --dsw-focus-ring-color: #4d6bfe;
         --dsw-focus-ring-width: 2px;
+      }
+
+      /* 宿主 0.3.0-rc.2 深色主题的对应 token 镜像：默认不启用（body 加 data-ds-dark-theme 才生效）。 */
+      body[data-ds-dark-theme] {
+        background: #151517;
+        color: #f9fafb;
+        --dsw-alias-bg-base: #151517;
+        --dsw-alias-bg-layer-1: #232324;
+        --dsw-alias-bg-layer-2: #2c2c2e;
+        --dsw-alias-bg-overlay: rgba(53, 54, 56, 0.7);
+        --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.5);
+        --dsw-alias-bg-skeleton: rgba(255, 255, 255, 0.08);
+        --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+        --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+        --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+        --dsw-alias-border-l4: rgba(255, 255, 255, 0.2);
+        --dsw-alias-brand-primary: #f9fafb;
+        --dsw-alias-button-primary-fill: #f9fafb;
+        --dsw-alias-button-primary-hover: #ebeef2;
+        --dsw-alias-button-ghost-active-fill: #43454a;
+        --dsw-alias-button-ghost-active-border: #81858c;
+        --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+        --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+        --dsw-alias-interactive-bg-hover-danger: rgba(242, 90, 90, 0.15);
+        --dsw-alias-label-primary: #f9fafb;
+        --dsw-alias-label-secondary: #cfd3d6;
+        --dsw-alias-label-tertiary: #adb2b8;
+        --dsw-alias-label-caption: #81858c;
+        --dsw-alias-label-primary-foreground: #0f1115;
+        --dsw-alias-label-on-color: #ffffff;
+        --dsw-alias-link: #7aaaff;
+        --dsw-alias-state-error-primary: #f25a5a;
+        --dsw-alias-state-success-primary: #22c55e;
+        --dsw-alias-state-warn-primary: #f59e0b;
+        --dsw-alias-state-warn-label: #dd8629;
+        --dsw-alias-state-business-primary: #7aaaff;
+        --dsw-alias-markdown-code-block: #1b1b1c;
+        --dsw-alias-markdown-inline-code: #353638;
+        --dsw-alias-scrollbar-bg-l1: #61666b;
+        --dsw-alias-scrollbar-bg-l2: #81858c;
+        --dsw-alias-scrollbar-hover-l2: #979da6;
+        --dsw-alias-toast-bg: #43454a;
+        --dsw-alias-toast-label: #ffffff;
+        --dsw-alias-tooltip-bg: #43454a;
+        --dsw-specific-sidebar-fill: #1b1b1c;
+        --dsw-specific-bubble: #2c2c2e;
+        --dsw-static-deepseek-400: #7aaaff;
+        --dsw-static-neutral-bluish-00: #ffffff;
+        --dsw-elevation-prominent: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 3px 8px 0 rgba(0, 0, 0, 0.4), 0 0 20px 0 rgba(0, 0, 0, 0.3);
+        --dsw-shadow-lv3: 0 0 1px 0 rgba(0, 0, 0, 0.3), 0 12px 32px 0 rgba(0, 0, 0, 0.35);
       }
     </style>
   </head>

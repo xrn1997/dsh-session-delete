@@ -2,12 +2,17 @@
  * 回收站档：adapter（两档差异的回收站那一半）+ 本档四个视图件（清单行读数 / 详情投影 / 工具行 / 页脚）。
  * 装配线住 `use-panel-tab.ts`，四格版面住 `panel-tab.tsx`；判据与 DOM 身份不变。
  */
-import { useCallback, useMemo, type ReactElement, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useMemo, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { TRASH_DIR_LABEL, type SearchPreviewWire, type TrashEntryWire } from '../../../shared/wire.js'
 import type { Translate } from '../../lib/copy.js'
-import { absoluteText, minuteBucket, splitOn, unitWord } from '../../lib/copy.js'
+import { absoluteText, minuteBucket, unitWord } from '../../lib/copy.js'
 import { fileSizeText, relativeTime } from '../../lib/format.js'
-import { IconRestoreOutlineRegular, IconTrashOutlineRegular } from '../../ui/icons.js'
+import {
+  IconDriveOutlineRegular,
+  IconRestoreOutlineRegular,
+  IconSearchOutlineRegular,
+  IconTrashOutlineRegular,
+} from '../../ui/icons.js'
 import { Button } from '../../ui/Button.js'
 import { Tooltip } from '../../ui/Tooltip.js'
 import { TrashDetail } from './trash-detail.js'
@@ -15,7 +20,8 @@ import type { TrashDetailLike } from '../../api/remote.js'
 import type { TrashEntryLike } from '../../api/remote.js'
 import { rowsOf, useTrashQuery, type TrashQuery } from './use-trash-query.js'
 import { useTrashPanelController, type TrashPanelController } from './use-trash-panel-controller.js'
-import { BULK_DANGER, groupRows, groupsCollapsible, type GroupKeys } from '../../ui/trash-view.js'
+import { filterGroups, groupRows, groupsCollapsible, type GroupKeys } from '../../ui/trash-view.js'
+import { QUIET_DANGER } from '../../ui/recipe.js'
 import { ListEmpty, ListLoading, ListNotice, SessionList, type ListDom, type SessionRowView } from './session-list.js'
 import {
   usePanelTab,
@@ -24,7 +30,13 @@ import {
   type PanelTabContext,
   type PanelTabControllerContext,
 } from './use-panel-tab.js'
-import { PANEL_FOOTER_STYLE, PanelTabFrame, toolbarVisible, type PanelTabFrameLayout } from './panel-tab.js'
+import {
+  PANEL_FOOTER_STYLE,
+  PanelTabFrame,
+  SELECTION_BAR_STYLE,
+  toolbarVisible,
+  type PanelTabFrameLayout,
+} from './panel-tab.js'
 import { SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
 import { NO_DETAIL_OUTLINE } from '../detail/index.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
@@ -147,8 +159,9 @@ export function TrashTabView({
   const persist = useMemo(() => restorePersistOf(searchRestoreRef), [searchRestoreRef])
 
   /**
-   * 检索态：多选时不出现（两套批量心智不并存）。`query` 非空即把清单列换成结果视图，
-   * 清空后回到原来的清单与选中（选中归控制器，检索不动它）。接线本身两档共用。
+   * 检索态：结果视图只在不选态时出现；多选态里同一份检索结果被用来过滤清单行（勾选与检索可以并存）。
+   * `query` 非空即把清单列换成结果视图，清空后回到原来的清单与选中（选中归控制器，检索不动它）。
+   * 接线本身两档共用。
    */
   const search = useTabSearch<TrashEntryLike, TrashSearchView>({
     deps: { search: deps.search, searchPreview: deps.searchPreview },
@@ -215,11 +228,10 @@ export function TrashTabView({
    */
   /** 行读数的时刻桶：行是 memo 的，分钟粒度与 `relativeTime` 一致，别让每帧的 `Date.now()` 换掉整列读数。 */
   const nowMinute = minuteBucket()
-  /**
-   * 页脚那句两种模式共用：多选态能删也能恢复，"选中的 N 条不可恢复"是假话——具体警告归确认框，
-   * 这里只留两件事：回收站在哪、不自动过期。
-   */
-  const noteParts = splitOn(t('trash.footer.note', { dir: TRASH_DIR }), TRASH_DIR)
+  /** 清单页脚读数：清册快照合计（父 + 在册孩子，ADR-0094）；不递归量盘，文案标「移入时共」。 */
+  const totalBytes = (entries ?? []).reduce((sum, entry) => sum + entry.groupBytes, 0)
+  /** 页脚 title 里的完整说明：回收站在哪、不自动过期、清空后不可恢复。 */
+  const footerNote = t('trash.footer.note', { dir: TRASH_DIR })
 
   /**
    * 清单列：grid 容器、组头、行壳与三张状态卡住 `session-list.tsx`，这一档只交行读数与动作。
@@ -282,20 +294,7 @@ export function TrashTabView({
           <>
             <button
               type="button"
-              className="sd-icon-btn"
-              title={t('trash.row.restore')}
-              aria-label={t('trash.row.restore')}
-              disabled={rowBusy}
-              onClick={(event) => {
-                event.stopPropagation()
-                void restoreEntry(entry)
-              }}
-            >
-              <IconRestoreOutlineRegular size={14} />
-            </button>
-            <button
-              type="button"
-              className="sd-icon-btn sd-icon-btn-danger"
+              className="sd-icon-btn sd-row-action sd-icon-btn-danger"
               title={t('trash.row.purge')}
               aria-label={t('trash.row.purgeOne', { title })}
               disabled={rowBusy}
@@ -306,12 +305,73 @@ export function TrashTabView({
             >
               <IconTrashOutlineRegular size={14} />
             </button>
+            <button
+              type="button"
+              className="sd-icon-btn sd-row-action"
+              title={t('trash.row.restore')}
+              aria-label={t('trash.row.restore')}
+              disabled={rowBusy}
+              onClick={(event) => {
+                event.stopPropagation()
+                void restoreEntry(entry)
+              }}
+            >
+              <IconRestoreOutlineRegular size={14} />
+            </button>
           </>
         ),
       }
     },
     [t, nowMinute, rowFailures, rowBusy, selectEntry, restoreEntry, requestAction, tab.split],
   )
+  /** 多选态 + 检索词：结果视图让位给清单，但检索结果里的 groupId 用来过滤清单行，勾选语义原样保留。 */
+  const multiSearch = selection.selectMode && searchQuery.trim() !== ''
+  const searchState = search.controller.state
+  const searchReady = multiSearch && searchState.status === 'ready'
+  const searchMatchIds = useMemo(() => new Set(search.rows.map((row) => row.groupId)), [search.rows])
+  const listGroups = useMemo(
+    () => (searchReady ? filterGroups(tab.groups, entryIdOf, searchMatchIds) : tab.groups),
+    [searchReady, tab.groups, searchMatchIds],
+  )
+  /** 多选态检索过滤后，键盘序与 Shift 范围也只走可见命中行；勾选集合与页脚仍读全量。 */
+  const setScopeGroups = selection.setScopeGroups
+  useLayoutEffect(() => {
+    setScopeGroups(searchReady ? listGroups : null)
+    return () => {
+      setScopeGroups(null)
+    }
+  }, [setScopeGroups, searchReady, listGroups])
+  const searchNotice: ReactNode = !multiSearch ? null : searchState.status === 'loading' ||
+    searchState.status === 'idle' ? (
+    <ListLoading label={t('search.loading')} />
+  ) : searchState.status === 'failed' ? (
+    <ListNotice
+      title={t('search.failed')}
+      detail={searchState.message}
+      tone="error"
+      onRetry={() => {
+        search.controller.refresh()
+      }}
+      retryLabel={t('common.retry')}
+    />
+  ) : entries === null ? (
+    <ListNotice
+      title={t('search.failed')}
+      detail={t('search.listNotReady')}
+      tone="muted"
+      onRetry={() => {
+        void query.reload()
+      }}
+      retryLabel={t('common.retry')}
+    />
+  ) : search.rows.length === 0 ? (
+    <ListEmpty
+      icon={<IconSearchOutlineRegular size={20} />}
+      title={t('search.empty.title', { query: searchState.query })}
+      hint={t('search.empty.hint')}
+    />
+  ) : null
+
   const list = search.active ? (
     <PanelSearchResults
       search={search}
@@ -327,8 +387,8 @@ export function TrashTabView({
       dom={TRASH_LIST_DOM}
       gridLabel={t('detail.list.label')}
       refreshing={view.refreshing}
-      notice={notice}
-      groups={tab.groups}
+      notice={multiSearch ? searchNotice : notice}
+      groups={listGroups}
       selection={selection}
       nav={tab.nav}
       prefetch={tab.prefetch}
@@ -338,17 +398,25 @@ export function TrashTabView({
     />
   )
 
+  /** 「全选」作用域 = 屏幕当前可见的行：展开组 + 渲染窗口；多选检索时只含命中行；加载/空态没有可选行。 */
+  const searchBlocked = multiSearch && searchNotice !== null
+  const { isCollapsed, visibleRowsOf } = selection
+  const visibleRows = useMemo(() => {
+    if (searchBlocked) return []
+    return listGroups.filter((group) => !isCollapsed(group.projectDir)).flatMap((group) => visibleRowsOf(group))
+  }, [searchBlocked, listGroups, isCollapsed, visibleRowsOf])
+  const allVisibleChecked = visibleRows.length > 0 && visibleRows.every((row) => selection.checked.has(entryIdOf(row)))
   /**
    * 视图开关住面板体顶端，不进滚动容器；宽度上限跟清单列走。**清单没有行时整条不画**（空表 /
    * 读失败 / 首读在飞；多选态与带检索词是例外，判据住 `panel-tab.tsx` 的 `toolbarVisible`）。
-   * 检索框排最左（这一行里唯一可编辑的控件）；多选态整条退场（两套批量心智不并存）。
+   * 检索框排最左（这一行里唯一可编辑的控件），多选态也留在原处；排序开关多选态退场。
    * 不设「刷新」按钮：每次读清单都会先对账。
    */
   const toolbar = (
     <PanelToolbar
       selection={selection}
       sortMode={tab.sortMode}
-      onCycleSort={tab.cycleSortMode}
+      onSelectSort={tab.setSortMode}
       searchQuery={searchQuery}
       onSearchQuery={onSearchQuery}
       searchInputRef={searchInputRef}
@@ -356,30 +424,41 @@ export function TrashTabView({
       collapseDisabled={!hasEntries || !groupsCollapsible(tab.sortMode)}
       // 多选态永远留出口：清单被清空或读失败后 `hasEntries` 为假，退出按钮仍要能点。
       selectDisabled={!hasEntries && !selection.selectMode}
+      selectAllDisabled={visibleRows.length === 0}
+      selectAllChecked={allVisibleChecked}
+      onSelectAll={() => {
+        selection.toggleVisible(visibleRows)
+      }}
       t={t}
     />
   )
 
   /**
-   * 页脚：非多选态「清空回收站…」，多选态「恢复 N 条」+ 彻底删除（实心红，永远排最后）。
+   * 页脚：非多选态「移入合计 + 清空回收站…」，多选态「已选 N 条」+ 恢复（主色）+ 彻底删除（红字钮）。
    */
   const footer = !hasEntries ? null : (
-    <div style={PANEL_FOOTER_STYLE}>
-      {/* 「不自动过期」必须完整可见，所以不用 ELLIPSIS；句子整体一个 key，渲染时按 {dir} 切一刀把目录包成 code。 */}
-      <span style={{ minWidth: 0, fontSize: 11, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
-        {noteParts[0]}
-        <span style={{ fontFamily: 'var(--ds-font-family-code)', fontSize: 11 }}>{noteParts[1]}</span>
-        {noteParts[2]}
+    <div style={selection.selectMode ? SELECTION_BAR_STYLE : PANEL_FOOTER_STYLE} title={footerNote}>
+      {/* 清单页脚：非多选态是 drive 图标 + 移入时合计，多选态念已选条数；完整说明（数据目录、不自动过期、
+          清空不可恢复）留在 title 里，窄货架不被长句占满。 */}
+      {selection.selectMode ? null : (
+        <span style={{ display: 'inline-flex', flex: 'none', alignItems: 'center' }} aria-hidden="true">
+          <IconDriveOutlineRegular size={15} />
+        </span>
+      )}
+      <span style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        {selection.selectMode
+          ? t('list.select.count', { count: selection.checkedIds.length })
+          : t('trash.footer.total', { size: fileSizeText(totalBytes) })}
       </span>
       <span style={{ marginLeft: 'auto', flex: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>
-        {/* 多选态两颗：恢复（描边款，带确认框）与彻底删除（实心红）；一条没勾时置灰，原因走 Tooltip——
+        {/* 多选态两颗：恢复（主色 CTA，带确认框）与彻底删除（红色文字钮）；一条没勾时置灰，原因走 Tooltip——
             置灰按钮自己不吃 hover，anchor 用一层 span。 */}
         {selection.selectMode ? (
           <>
             <Tooltip label={t('list.select.needOne')} side="top" portal disabled={selection.checkedIds.length > 0}>
               <span>
                 <Button
-                  variant="outline"
+                  variant="primary"
                   size="sm"
                   disabled={selection.checkedIds.length === 0 || controller.busy}
                   onClick={() => controller.request({ kind: 'restore', ids: selection.checkedIds })}
@@ -391,10 +470,10 @@ export function TrashTabView({
             <Tooltip label={t('list.select.needOne')} side="top" portal disabled={selection.checkedIds.length > 0}>
               <span>
                 <Button
-                  variant="primary"
+                  variant="ghost"
                   size="sm"
-                  style={BULK_DANGER}
-                  icon={<IconTrashOutlineRegular size={13} />}
+                  className="sd-danger-ghost"
+                  style={QUIET_DANGER}
                   disabled={selection.checkedIds.length === 0 || controller.busy}
                   onClick={() => controller.request({ kind: 'entries', ids: selection.checkedIds })}
                 >
@@ -405,10 +484,9 @@ export function TrashTabView({
           </>
         ) : (
           <Button
-            variant="primary"
+            variant="ghost"
             size="sm"
-            style={BULK_DANGER}
-            icon={<IconTrashOutlineRegular size={13} />}
+            style={{ color: 'var(--sd-label-secondary)' }}
             disabled={controller.busy}
             onClick={() => controller.request({ kind: 'all', ids: entries.map((entry) => entry.id) })}
           >
@@ -482,6 +560,7 @@ export function TrashTabView({
               frame={tab.frame}
               busy={controller.busy}
               wide={tab.split}
+              previewing={selection.selectMode}
               onRetry={() => controller.retry()}
               onBack={() => controller.back()}
               detailNav={controller.detailNav}

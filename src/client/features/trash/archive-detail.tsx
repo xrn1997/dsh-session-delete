@@ -25,6 +25,8 @@ export function ArchiveDetail({ frame, ...shell }: ArchiveDetailProps) {
   const row = state.kind === 'idle' ? null : state.subject
   const detail = state.kind === 'ready' || state.kind === 'holding' ? state.detail : undefined
   const project = detail === undefined || detail.cwd === '' ? t('trash.project.unknown') : detail.cwd
+  const models = detail === undefined || detail.models.length === 0 ? undefined : detail.models.join(', ')
+  const facts = detail === undefined ? undefined : { project, ...(models === undefined ? {} : { models }) }
   const sizeText = row?.sizeBytes === undefined ? null : fileSizeText(row.sizeBytes)
   const infoRows: readonly DetailInfoRow[] =
     row === null || detail === undefined
@@ -68,6 +70,7 @@ export function ArchiveDetail({ frame, ...shell }: ArchiveDetailProps) {
       subjectId={row?.sessionId ?? ''}
       // 大小只住信息表那一行；标题排的 head 只交显示名（计量行不再重复同一个数）。
       head={{ displayName: row === null ? '' : detailNameOf(row, detail, displayNameOf(row, t)), sizeText: null }}
+      {...(facts === undefined ? {} : { facts })}
       infoRows={infoRows}
       subagents={subagents}
       shell={shell}

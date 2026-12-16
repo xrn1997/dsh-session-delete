@@ -6,7 +6,8 @@
  * （ADR-0047 / ADR-0054 / ADR-0061）。**详情账本不在这一层**：`src/client/state/detail-ledger.ts` 与首帧快照
  * 同属跨槽位协议，两档读路都经它记账。边界由 `eslint.config.ts` 的 boundaries 判据钉住。
  */
-export { outlineIsNarrow, QuestionOutline } from './question-outline.js'
+export { outlineIsNarrow, QuestionOutline, type OutlineControlHandle } from './question-outline.js'
+export { DetailChromeContext, type DetailChrome, type OutlineControl } from './detail-chrome.js'
 export { type DetailInfoRow, type DetailJump, type DetailNav } from './session-detail.js'
 export { DetailProjection, type DetailShellProps } from './detail-projection.js'
 export { timeText } from './detail-text.js'

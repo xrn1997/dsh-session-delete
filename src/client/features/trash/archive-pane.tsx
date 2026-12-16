@@ -2,10 +2,25 @@
  * 归档档的三个纯视图件（清单列 / 工具行 / 页脚）与 adapter：状态面来自 `useArchiveQuery`，
  * 装配线住 `use-panel-tab.ts`、四格版面住 `panel-tab.tsx`；这里只回答归档档与回收站不同的那几格。
  */
-import { useCallback, useMemo, useState, type ReactElement, type RefObject } from 'react'
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { absoluteText, agoText, minuteBucket, type Translate } from '../../lib/copy.js'
 import type { ArchiveRowWire, SearchPreviewWire } from '../../../shared/wire.js'
-import { displayNameOf, groupRows, groupsCollapsible, type GroupKeys, type ProjectGroup } from '../../ui/trash-view.js'
+import {
+  displayNameOf,
+  filterGroups,
+  groupRows,
+  groupsCollapsible,
+  type GroupKeys,
+  type ProjectGroup,
+} from '../../ui/trash-view.js'
 import { ListEmpty, ListLoading, ListNotice, SessionList, type ListDom, type SessionRowView } from './session-list.js'
 import type { ArchiveDetailLike } from '../../api/remote.js'
 import { NO_DETAIL_OUTLINE, type ArchiveDetailSubject } from '../detail/index.js'
@@ -17,7 +32,13 @@ import { useArchivePanelController, type ArchivePanelController } from './use-ar
 import type { TrashNav } from './trash-nav.js'
 import type { DelayedPrefetch } from '../../state/use-prefetch.js'
 import { ArchiveDetail } from './archive-detail.js'
-import { PANEL_FOOTER_STYLE, PanelTabFrame, toolbarVisible, type PanelTabFrameLayout } from './panel-tab.js'
+import {
+  PANEL_FOOTER_STYLE,
+  PanelTabFrame,
+  SELECTION_BAR_STYLE,
+  toolbarVisible,
+  type PanelTabFrameLayout,
+} from './panel-tab.js'
 import {
   usePanelTab,
   type PanelTab,
@@ -33,7 +54,13 @@ import { PanelSearchResults, SearchPreviewDetail } from './panel-search-results.
 import { PanelToolbar } from './panel-toolbar.js'
 import { Tooltip } from '../../ui/Tooltip.js'
 import { fileSizeText } from '../../lib/format.js'
-import { IconFolderOpenRegular, IconTrashOutlineRegular, IconUnarchiveOutlineRegular } from '../../ui/icons.js'
+import {
+  IconDriveOutlineRegular,
+  IconFolderOpenRegular,
+  IconSearchOutlineRegular,
+  IconTrashOutlineRegular,
+  IconUnarchiveOutlineRegular,
+} from '../../ui/icons.js'
 
 /** 这一档进 DOM 的身份：行身份是会话 id（回收站那边是条目 id）。 */
 export const ARCHIVE_LIST_DOM: ListDom = { kind: 'archive', idAttr: 'data-session-id' }
@@ -69,6 +96,8 @@ export interface ArchiveListProps {
   /** 当前活动行（选中优先，回落光标）：只在非多选态参与 `aria-selected`。 */
   activeId: string | null
   onRetry: () => void
+  /** 多选态里按检索命中的清单：检索状态卡的覆盖层（undefined = 走归档清单自己的状态卡）。 */
+  noticeOverride?: ReactNode
   t: Translate
 }
 
@@ -82,6 +111,7 @@ export function ArchiveList({
   nav,
   activeId,
   onRetry,
+  noticeOverride,
   t,
 }: ArchiveListProps) {
   const state = query.list
@@ -111,6 +141,7 @@ export function ArchiveList({
         hint={t('archive.empty.hint')}
       />
     ) : null
+  const listNotice = noticeOverride !== undefined ? noticeOverride : notice
   /** 行读数的时刻桶：行是 memo 的，分钟粒度与 `agoText` 一致（选中/勾选不重算整列）。 */
   const nowMinute = minuteBucket()
   /** 行读数：`useCallback` 按真实依赖收住，`SessionList` 才敢按行缓存。 */
@@ -148,20 +179,7 @@ export function ArchiveList({
           <>
             <button
               type="button"
-              className="sd-icon-btn"
-              aria-label={t('archive.row.unarchive')}
-              title={t('archive.row.unarchive')}
-              disabled={rowBusy}
-              onClick={(event) => {
-                event.stopPropagation()
-                void unarchiveRows([row.sessionId]).catch(logSettledWriteError)
-              }}
-            >
-              <IconUnarchiveOutlineRegular size={14} />
-            </button>
-            <button
-              type="button"
-              className="sd-icon-btn sd-icon-btn-danger"
+              className="sd-icon-btn sd-row-action sd-icon-btn-danger"
               aria-label={t('archive.row.delete')}
               title={t('archive.row.deleteHint')}
               disabled={rowBusy}
@@ -171,6 +189,19 @@ export function ArchiveList({
               }}
             >
               <IconTrashOutlineRegular size={14} />
+            </button>
+            <button
+              type="button"
+              className="sd-icon-btn sd-row-action"
+              aria-label={t('archive.row.unarchive')}
+              title={t('archive.row.unarchive')}
+              disabled={rowBusy}
+              onClick={(event) => {
+                event.stopPropagation()
+                void unarchiveRows([row.sessionId]).catch(logSettledWriteError)
+              }}
+            >
+              <IconUnarchiveOutlineRegular size={14} />
             </button>
           </>
         ),
@@ -184,7 +215,7 @@ export function ArchiveList({
       dom={ARCHIVE_LIST_DOM}
       gridLabel={t('archive.tab')}
       refreshing={query.refreshing}
-      notice={notice}
+      notice={listNotice}
       groups={groups}
       selection={selection}
       nav={nav}
@@ -199,14 +230,17 @@ export function ArchiveList({
 export interface ArchiveFooterProps {
   selection: ListSelection<ArchiveRowWire>
   controller: Pick<ArchivePanelController, 'unarchive' | 'deleteMany' | 'busy'>
+  /** 归档清单的合计读数（`ready` 才有）；非多选态页脚用它，缺席就不摆假 0。 */
+  readonly totalBytes?: number
+  readonly missingSizeCount?: number
   t: Translate
 }
 
-/** 页脚随档位：多选态 = 「解除所选」（无确认框）/「移入回收站所选」（普通主按钮，可恢复动作不用实心红）。
- *  勾中行读 `checkedRows` 派生，不从 groups 重算。 */
-export function ArchiveFooter({ selection, controller, t }: ArchiveFooterProps) {
+/** 页脚随档位：多选态 = 「解除所选」（无确认框）/「移入回收站所选」（普通主按钮，可恢复动作不用实心红）；
+ *  非多选态 = 归档合计（大小缺席条数另标）。勾中行读 `checkedRows` 派生，不从 groups 重算。 */
+export function ArchiveFooter({ selection, controller, totalBytes, missingSizeCount = 0, t }: ArchiveFooterProps) {
   const [moving, setMoving] = useState(false)
-  if (!selection.selectMode) return null
+  if (!selection.selectMode && totalBytes === undefined) return null
   const checkedRows = selection.checkedRows
   const runDelete = async (): Promise<void> => {
     setMoving(true)
@@ -217,45 +251,60 @@ export function ArchiveFooter({ selection, controller, t }: ArchiveFooterProps) 
     }
   }
   return (
-    <div style={PANEL_FOOTER_STYLE}>
-      <span style={{ marginLeft: 'auto', flex: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>
-        <Tooltip label={t('list.select.needOne')} side="top" portal disabled={checkedRows.length > 0}>
-          <span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={checkedRows.length === 0 || controller.busy}
-              onClick={() => {
-                void controller.unarchive(checkedRows.map((row) => row.sessionId)).catch(logSettledWriteError)
-              }}
-            >
-              {t('archive.select.unarchive', { count: checkedRows.length })}
-            </Button>
-          </span>
-        </Tooltip>
-        <Tooltip label={t('list.select.needOne')} side="top" portal disabled={checkedRows.length > 0}>
-          <span>
-            <Button
-              variant="primary"
-              size="sm"
-              icon={moving ? undefined : <IconTrashOutlineRegular size={13} />}
-              disabled={checkedRows.length === 0 || controller.busy}
-              onClick={() => {
-                void runDelete().catch(logSettledWriteError)
-              }}
-            >
-              {moving ? (
-                <>
-                  <span className="sd-spinner" aria-hidden="true" />
-                  {t('progress.action.delete')}
-                </>
-              ) : (
-                t('archive.select.delete', { count: checkedRows.length })
-              )}
-            </Button>
-          </span>
-        </Tooltip>
+    <div style={selection.selectMode ? SELECTION_BAR_STYLE : PANEL_FOOTER_STYLE}>
+      {selection.selectMode ? null : (
+        <span style={{ display: 'inline-flex', flex: 'none', alignItems: 'center' }} aria-hidden="true">
+          <IconDriveOutlineRegular size={15} />
+        </span>
+      )}
+      <span style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        {selection.selectMode
+          ? t('list.select.count', { count: checkedRows.length })
+          : totalBytes === undefined
+            ? null
+            : `${t('archive.footer.total', { size: fileSizeText(totalBytes) })}${
+                missingSizeCount > 0 ? t('archive.summary.missingSize', { count: missingSizeCount }) : ''
+              }`}
       </span>
+      {selection.selectMode ? (
+        <span style={{ marginLeft: 'auto', flex: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Tooltip label={t('list.select.needOne')} side="top" portal disabled={checkedRows.length > 0}>
+            <span>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={checkedRows.length === 0 || controller.busy}
+                onClick={() => {
+                  void controller.unarchive(checkedRows.map((row) => row.sessionId)).catch(logSettledWriteError)
+                }}
+              >
+                {t('archive.select.unarchive', { count: checkedRows.length })}
+              </Button>
+            </span>
+          </Tooltip>
+          <Tooltip label={t('list.select.needOne')} side="top" portal disabled={checkedRows.length > 0}>
+            <span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={checkedRows.length === 0 || controller.busy}
+                onClick={() => {
+                  void runDelete().catch(logSettledWriteError)
+                }}
+              >
+                {moving ? (
+                  <>
+                    <span className="sd-spinner" aria-hidden="true" />
+                    {t('progress.action.delete')}
+                  </>
+                ) : (
+                  t('archive.select.delete', { count: checkedRows.length })
+                )}
+              </Button>
+            </span>
+          </Tooltip>
+        </span>
+      ) : null}
     </div>
   )
 }
@@ -403,6 +452,54 @@ export function ArchiveTabView({
     t,
   })
 
+  /** 多选态 + 检索词：结果视图让位给清单，用命中 groupId 过滤行；勾选与已选集合不动。 */
+  const multiSearch = selection.selectMode && searchQuery.trim() !== ''
+  const searchState = search.controller.state
+  const searchReady = multiSearch && searchState.status === 'ready'
+  const searchMatchIds = useMemo(() => new Set(search.rows.map((row) => row.groupId)), [search.rows])
+  const listGroups = useMemo(
+    () => (searchReady ? filterGroups(groups, archiveRowIdOf, searchMatchIds) : groups),
+    [searchReady, groups, searchMatchIds],
+  )
+  /** 多选态检索过滤后，键盘序与 Shift 范围也只走可见命中行；勾选集合与页脚仍读全量。 */
+  const setScopeGroups = selection.setScopeGroups
+  useLayoutEffect(() => {
+    setScopeGroups(searchReady ? listGroups : null)
+    return () => {
+      setScopeGroups(null)
+    }
+  }, [setScopeGroups, searchReady, listGroups])
+  const searchNotice: ReactNode = !multiSearch ? null : searchState.status === 'loading' ||
+    searchState.status === 'idle' ? (
+    <ListLoading label={t('search.loading')} />
+  ) : searchState.status === 'failed' ? (
+    <ListNotice
+      title={t('search.failed')}
+      detail={searchState.message}
+      tone="error"
+      onRetry={() => {
+        search.controller.refresh()
+      }}
+      retryLabel={t('common.retry')}
+    />
+  ) : listRows === null ? (
+    <ListNotice
+      title={t('search.failed')}
+      detail={t('search.listNotReady')}
+      tone="muted"
+      onRetry={() => {
+        void query.reload()
+      }}
+      retryLabel={t('common.retry')}
+    />
+  ) : search.rows.length === 0 ? (
+    <ListEmpty
+      icon={<IconSearchOutlineRegular size={20} />}
+      title={t('search.empty.title', { query: searchState.query })}
+      hint={t('search.empty.hint')}
+    />
+  ) : null
+
   const list = search.active ? (
     <PanelSearchResults
       search={search}
@@ -416,7 +513,8 @@ export function ArchiveTabView({
     <ArchiveList
       query={query}
       selection={selection}
-      groups={groups}
+      groups={listGroups}
+      noticeOverride={multiSearch ? searchNotice : undefined}
       controller={controller}
       prefetch={tab.prefetch}
       listRef={tab.listRef}
@@ -489,6 +587,7 @@ export function ArchiveTabView({
               frame={tab.frame}
               busy={controller.busy}
               wide={tab.split}
+              previewing={selection.selectMode}
               detailNav={controller.detailNav}
               onRetry={() => controller.retry()}
               onBack={() => controller.back()}
@@ -499,6 +598,15 @@ export function ArchiveTabView({
             />
           ),
         }
+  /** 「全选」作用域 = 屏幕当前可见的行：展开组 + 渲染窗口；多选检索时只含命中行；加载/空态没有可选行。 */
+  const searchBlocked = multiSearch && searchNotice !== null
+  const { isCollapsed, visibleRowsOf } = selection
+  const visibleRows = useMemo(() => {
+    if (searchBlocked) return []
+    return listGroups.filter((group) => !isCollapsed(group.projectDir)).flatMap((group) => visibleRowsOf(group))
+  }, [searchBlocked, listGroups, isCollapsed, visibleRowsOf])
+  const allVisibleChecked =
+    visibleRows.length > 0 && visibleRows.every((row) => selection.checked.has(archiveRowIdOf(row)))
   return (
     <PanelTabFrame
       split={tab.split}
@@ -512,19 +620,33 @@ export function ArchiveTabView({
           <PanelToolbar
             selection={selection}
             sortMode={tab.sortMode}
-            onCycleSort={tab.cycleSortMode}
+            onSelectSort={tab.setSortMode}
             searchQuery={searchQuery}
             onSearchQuery={onSearchQuery}
             searchInputRef={searchInputRef}
             collapseDisabled={groups.length === 0 || !groupsCollapsible(tab.sortMode)}
             selectDisabled={groups.length === 0 && !selection.selectMode}
+            selectAllDisabled={visibleRows.length === 0}
+            selectAllChecked={allVisibleChecked}
+            onSelectAll={() => {
+              selection.toggleVisible(visibleRows)
+            }}
             t={t}
           />
         ) : null
       }
       list={list}
       detail={detail}
-      footer={<ArchiveFooter selection={selection} controller={controller} t={t} />}
+      footer={
+        <ArchiveFooter
+          selection={selection}
+          controller={controller}
+          {...(query.list.status === 'ready'
+            ? { totalBytes: query.list.totalBytes, missingSizeCount: query.list.missingSizeCount }
+            : {})}
+          t={t}
+        />
+      }
       t={t}
     />
   )

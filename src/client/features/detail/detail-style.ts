@@ -25,37 +25,87 @@ export const SHELL: CSSProperties = {
   flexDirection: 'column',
   gap: 12,
   boxSizing: 'border-box',
-  // 只给下限、不给定高：`HEAD` 的 sticky 包含块是这一层，定高会被滚动容器拉成首屏高，返回键跟着滚走。
-  minHeight: '100%',
+  width: '100%',
+  maxWidth: 860,
+  margin: '0 auto',
+  padding: '21px clamp(20px, 3.2cqw, 36px) 38px',
   minWidth: 0,
 }
 
-/** 返回键排在标题之后；标题排按紧凑按钮预留高度（父子切换不跳 6px）。`position: sticky`：长会话中段返回键仍在（触屏没有 Esc）。 */
-export const HEAD_MIN_HEIGHT = 28
-export const HEAD_PAD_BOTTOM = 6
-
+/** 固定标题区（样稿 headline）：返回条在窄档 / 子会话视图时挂在它上面。 */
 export const HEAD: CSSProperties = {
   display: 'flex',
-  alignItems: 'flex-start',
-  gap: 10,
-  minHeight: HEAD_MIN_HEIGHT,
-  position: 'sticky',
-  top: 0,
-  zIndex: 1,
-  background: 'var(--dsw-alias-bg-base)',
-  paddingBottom: HEAD_PAD_BOTTOM,
+  flexDirection: 'column',
+  gap: 4,
+  minWidth: 0,
+  padding: '18px clamp(20px, 3.2cqw, 32px) 12px',
 }
 
 export const TITLE_LINE: CSSProperties = {
-  ...ELLIPSIS,
   flex: '1 1 auto',
   minWidth: 0,
-  fontSize: 15,
-  fontWeight: 600,
-  lineHeight: '22px',
+  fontSize: 'clamp(19px, 2.2cqw, 22px)',
+  fontWeight: 650,
+  lineHeight: 1.35,
+  letterSpacing: '-0.3px',
+  overflowWrap: 'anywhere',
 }
 
-export const BACK: CSSProperties = { flex: 'none' }
+/** 标题下的元信息行：项目 · 模型 · 会话信息 · 子会话 · 右侧视图工具。 */
+export const HEAD_META: CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: '0 8px',
+  minWidth: 0,
+  minHeight: 27,
+  marginTop: 5,
+  fontSize: 12,
+  lineHeight: '18px',
+  color: 'var(--sd-label-secondary)',
+}
+
+/** 元信息行里的视图工具组：钉在行尾，目录开合不改 headline 宽度，所以位置不换。 */
+export const VIEW_TOOLS: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 3,
+  marginLeft: 'auto',
+  minWidth: 0,
+}
+
+/** 窄档 / 子会话视图的返回条：挂在固定标题区顶部。 */
+export const HEAD_BACKBAR: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  minHeight: 46,
+  padding: '0 14px',
+  borderBottom: '1px solid var(--dsw-alias-border-l2)',
+  background: 'var(--dsw-alias-bg-base)',
+}
+
+export const HEAD_CHILDBAR: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: 8,
+  minHeight: 42,
+  padding: '6px 16px',
+  borderBottom: '1px solid var(--dsw-alias-border-l2)',
+  background: 'color-mix(in srgb, var(--dsw-specific-sidebar-fill) 55%, var(--dsw-alias-bg-base))',
+  fontSize: 11,
+  lineHeight: '16px',
+  color: 'var(--sd-label-tertiary)',
+}
+
+/** 元信息行里的项目 / 模型值：长路径与长模型串在行内收口，全文走 title。 */
+export const HEAD_META_FACT: CSSProperties = {
+  ...ELLIPSIS,
+  minWidth: 0,
+  maxWidth: '100%',
+  color: 'var(--dsw-alias-label-secondary)',
+}
 
 /** 保持超过 300ms 才出「正在读…」：本地读数通常在这之前落地；与宿主慢扫描提示同档。 */
 export const HOLD_NOTICE_DELAY_MS = 300
@@ -67,16 +117,7 @@ export const HOLD_NOTICE: CSSProperties = {
   color: 'var(--sd-label-tertiary)',
 }
 
-/** 会话信息表：行序按「认出 → 时间定位 → 精确核对 → 调试属性」排；长串省略、全称走 `title`。 */
-export const META: CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: 'auto 1fr',
-  gap: '3px 12px',
-  margin: '8px 0 0',
-  fontSize: 12,
-  lineHeight: '18px',
-}
-
+/** 会话信息弹层属性表的一行（标签 + 值）：长串省略、全称走 `title`。 */
 export const META_LABEL = { color: 'var(--sd-label-tertiary)', whiteSpace: 'nowrap' } as CSSProperties
 
 export const META_VALUE = {
@@ -92,19 +133,7 @@ export const META_CODE = {
   color: 'var(--dsw-alias-label-secondary)',
 } as CSSProperties
 
-/** 计量行：可横着扫的数字，与表分开；不插中点分隔符——那是各语言自己的标点。 */
-export const METRICS: CSSProperties = {
-  display: 'flex',
-  flexWrap: 'wrap',
-  gap: '2px 14px',
-  marginTop: 8,
-  minWidth: 0,
-  fontSize: 12,
-  lineHeight: '18px',
-}
-
-export const METRIC = { display: 'inline-flex', gap: 6, minWidth: 0, maxWidth: '100%' } as CSSProperties
-
+/** 会话信息弹层的计量网格格（标签 + 值）。 */
 export const METRIC_LABEL = { flex: 'none', color: 'var(--sd-label-tertiary)', whiteSpace: 'nowrap' } as CSSProperties
 
 export const METRIC_VALUE = {
@@ -113,38 +142,77 @@ export const METRIC_VALUE = {
   minWidth: 0,
 } as CSSProperties
 
-/** 行距取宿主 `--dsh-chat-flow-gap` 的换轮档 12px（我们相邻两条必然换轮）。 */
-export const THREAD: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }
+/** 正文线程：块之间的留白由各块的边距与轮次分隔线给（样稿的 turn + turn）。 */
+export const THREAD: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 0, minWidth: 0 }
 
-/**
- * 消息行照宿主 `MessageItem` / `AssistantMarkdown` 抄（来源 `app.asar` 里 `@deepseek-ai/dsh-client-ui-chat/lib/client.js`
- * 内联的 `MessageItem.module.css` 与 `AssistantMarkdown.module.css`，逐字声明）：只有用户有气泡，助手正文铺满栏（给助手画卡片会走形）；
- * 字号走 `--dsh-content-font-size`，宿主调内容字号时这里一起动。
- */
-/** 提问目录跳过来的落位让位（`JUMP_SCROLL_MARGIN_PX`）：目标行停在 sticky 标题排之下而不是被它盖住。 */
+/** 提问行（样稿 ask）：编号徽标 + 提问标题 + 悬停复制的原文读写。 */
 export const USER_ROW: CSSProperties = {
   display: 'flex',
-  flexDirection: 'column',
-  alignItems: 'flex-end',
-  gap: 6,
+  alignItems: 'flex-start',
+  gap: 10,
   minWidth: 0,
+  color: 'var(--dsw-alias-label-primary)',
   scrollMarginTop: JUMP_SCROLL_MARGIN_PX,
 }
 
+export const ASK_BODY: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 6,
+  flex: '1 1 auto',
+  minWidth: 0,
+}
+
+export const ASK_NUM: CSSProperties = {
+  display: 'inline-grid',
+  placeContent: 'center',
+  flex: 'none',
+  minWidth: 24,
+  height: 23,
+  marginTop: 2,
+  padding: '0 5px',
+  borderRadius: 6,
+  background: 'color-mix(in srgb, var(--sd-link) 12%, transparent)',
+  color: 'var(--sd-link)',
+  fontSize: 11.5,
+  fontWeight: 650,
+  lineHeight: 1.1,
+  fontVariantNumeric: 'tabular-nums',
+}
+
+export const ASK_TEXT: CSSProperties = {
+  fontSize: 'calc(var(--dsh-content-font-size, 14px) + 2px)',
+  lineHeight: 1.55,
+  fontWeight: 600,
+  color: 'var(--dsw-alias-label-primary)',
+  overflowWrap: 'anywhere',
+}
+
+/** 助手信息行（样稿 by）：星标 + 助手 + 时间 + 悬停在右侧的复制。 */
 export const ASSISTANT_ROW: CSSProperties = { display: 'flex', flexDirection: 'column', minWidth: 0 }
 
-/** 宿主是 `.userRow > .userStack > .bubble` 三层，宽度上限在中间层；这里一行一气泡，直接挂在气泡上（少一层）。 */
-export const BUBBLE: CSSProperties = {
-  background: 'var(--sd-specific-bubble)',
-  borderRadius: 'var(--sd-radius-xl)',
-  maxWidth: 'min(calc(var(--dsh-chat-content-width, 748px) * .702), 82%)',
-  fontSize: 'var(--dsh-content-font-size, 14px)',
-  lineHeight: 'calc(22px + var(--dsh-content-font-delta, 0px))',
-  color: 'var(--dsw-alias-label-primary)',
-  whiteSpace: 'pre-wrap',
-  wordBreak: 'break-word',
-  padding: '10px 16px',
-  boxSizing: 'border-box',
+export const ASSISTANT_BY: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 7,
+  minHeight: 23,
+  margin: '14px 0 7px',
+  fontSize: 12,
+  lineHeight: '18px',
+  color: 'var(--sd-label-tertiary)',
+}
+
+export const BY_STAR: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  padding: '0 2px',
+  color: 'var(--sd-link)',
+}
+
+export const BY_ROLE: CSSProperties = {
+  fontSize: 12.5,
+  fontWeight: 550,
+  color: 'var(--sd-label-secondary)',
 }
 
 /** 宿主的次级行字阶（`.referenceSummary` / `.retryRow` 那一族）：角色与时间就归它，不再自造 11px。 */
@@ -152,16 +220,6 @@ export const META_LINE: CSSProperties = {
   fontSize: 'var(--dsh-content-font-size-secondary, 13px)',
   lineHeight: 'calc(18px + var(--dsh-content-font-delta-secondary, 0px))',
   color: 'var(--sd-label-tertiary)',
-}
-
-/** 对话块的信息行：角色 · 时间 + 行内复制。按 24px 的复制按钮撑行高（命中格下限），
- *  用户行靠父级的 `align-items: flex-end` 自己贴右，助手行铺左。 */
-export const META_ROW: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 4,
-  minHeight: 24,
-  minWidth: 0,
 }
 
 /** 读失败与写失败共用的那块（`role="status"`；播报口径与其未验证的边界以代码与测试为准）。 */

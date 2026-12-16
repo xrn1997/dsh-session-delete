@@ -8,16 +8,18 @@
  * 私有 token 兜底；几何走别名层已有的圆角。
  */
 .sd-config-input {
-  width: 132px;
-  padding: 4px 8px;
+  width: 112px;
+  height: 36px;
+  padding: 0 9px;
   font: inherit;
   font-size: 13px;
   line-height: 19px;
   color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-layer-1);
-  border: 0.5px solid var(--dsw-alias-border-l1);
-  border-radius: var(--sd-radius-md);
+  background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
   box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
 }
 
 .sd-config-input:focus-visible {

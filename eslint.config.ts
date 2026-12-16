@@ -192,6 +192,8 @@ export default tseslint.config(
       '.superpowers/**',
       '.task-scratch/**',
       '.seed-scratch/**',
+      // `.tmp/` 是本机过程工件（见 .gitignore）；交接资料里的采样脚本不能进类型感知语料。
+      '.tmp/**',
       '.worktrees/**',
       '.agents/**',
       '.dsh-vision-toolkit/**',

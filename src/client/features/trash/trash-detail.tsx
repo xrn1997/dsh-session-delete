@@ -53,6 +53,9 @@ export function TrashDetail({ frame, ...shell }: TrashDetailProps) {
   const entry = state.kind === 'idle' ? null : state.subject
   const detail = state.kind === 'ready' || state.kind === 'holding' ? state.detail : undefined
   const title = entry === null ? '' : headerName(entry, detail, t)
+  const project = detail === undefined || detail.cwd === '' ? t('trash.project.unknown') : detail.cwd
+  const models = detail === undefined || detail.models.length === 0 ? undefined : detail.models.join(', ')
+  const facts = detail === undefined ? undefined : { project, ...(models === undefined ? {} : { models }) }
 
   /** 孩子视图里 `onOpenChild` 缺席：整段不画（详情不给孩子再开入口，ADR-0055 单级）。 */
   const children = detailNav.onOpenChild === undefined ? [] : (detail?.subagents ?? [])
@@ -79,6 +82,7 @@ export function TrashDetail({ frame, ...shell }: TrashDetailProps) {
       frame={frame}
       subjectId={shownId ?? ''}
       head={{ displayName: title, sizeText: entry === null ? null : fileSizeText(entry.sizeBytes) }}
+      {...(facts === undefined ? {} : { facts })}
       infoRows={entry === null || detail === undefined ? [] : trashInfoRows(entry, detail, t)}
       subagents={subagents}
       shell={shell}

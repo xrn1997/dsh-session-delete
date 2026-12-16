@@ -45,7 +45,7 @@ export interface TabSearchFacts<Row, Saved> {
   /** 受控查询串（归面板壳）。 */
   readonly query: string
   readonly onQuery: (next: string) => void
-  /** 多选态：检索整体退场（两套批量心智不并存）。 */
+  /** 多选态：检索结果视图暂时让位给清单；查询仍继续跑，供多选态按命中过滤清单。 */
   readonly selectMode: boolean
   /** 两栏成立（宽档）：结果行单击走右栏，窄档单击即下钻。 */
   readonly split: boolean
@@ -129,13 +129,33 @@ export function useTabSearch<Row, Saved>(facts: TabSearchFacts<Row, Saved>): Tab
   const { deps, query: searchQuery, onQuery } = facts
   const latest = useLatest(facts)
 
+  // 检索数据本身不因多选态停下：多选态要拿 `search.rows` 里的 groupId 过滤清单行。
   const search = useSearch({
     search: deps.search,
     scope: facts.scope,
-    active: !facts.selectMode,
+    active: true,
     query: searchQuery,
   })
-  const active = !facts.selectMode && searchQuery.trim() !== ''
+  // 结果视图仍只在不选态时露面；多选态把结果收成清单上的过滤，不切走详情。
+  const searching = searchQuery.trim() !== ''
+  const active = !facts.selectMode && searching
+  /** 多选态里清单换过版（例如批量写后重读）时，退出多选后结果页必须重跑一次；否则会把已写走的行留在结果里。 */
+  const refreshSearch = search.refresh
+  const selectEntryListVersion = useRef<unknown>(null)
+  const prevSelectMode = useRef(facts.selectMode)
+  useEffect(() => {
+    const was = prevSelectMode.current
+    prevSelectMode.current = facts.selectMode
+    if (!was && facts.selectMode) {
+      selectEntryListVersion.current = facts.listVersion
+      return
+    }
+    if (was && !facts.selectMode) {
+      const changed = selectEntryListVersion.current !== facts.listVersion
+      selectEntryListVersion.current = null
+      if (changed && searchQuery.trim() !== '') refreshSearch()
+    }
+  }, [facts.selectMode, facts.listVersion, searchQuery, refreshSearch])
   // 进 effect 依赖的只有**本档身份**这几格；回调一律经 `latest` 现读，facts 的身份不进依赖。
   const { split, previewMounted, selectedId, canNavigate, detailFailed, detailSubjectId, t: translate } = facts
 
@@ -179,6 +199,7 @@ export function useTabSearch<Row, Saved>(facts: TabSearchFacts<Row, Saved>): Tab
 
   const viewState = useSearchViewState<Saved>({
     active,
+    searching,
     rows,
     searchPreview: deps.searchPreview,
     scope: facts.scope,
@@ -213,17 +234,17 @@ export function useTabSearch<Row, Saved>(facts: TabSearchFacts<Row, Saved>): Tab
     // 判据只认这三格翻转；回调经 `useLatest` 现读（facts 逐渲染换身份，进依赖会让 effect 每帧重跑）。
   }, [active, split, previewMounted, latest])
 
-  /** 检索期间不写跨挂载快照：临时选中不该在面板重开后冒充「上次看的那条」。 */
+  /** 检索期间不写跨挂载快照：临时选中不该在面板重开后冒充「上次看的那条」；多选态让结果视图退场不算退出检索。 */
   useEffect(() => {
-    latest.current.pauseSnapshot?.(active)
-  }, [active, latest])
+    latest.current.pauseSnapshot?.(searching)
+  }, [searching, latest])
 
-  /** 检索词在另一档被清掉（本视图当时已卸载）时，补做一次还原。 */
+  /** 检索词在另一档被清掉（本视图当时已卸载）时，补做一次还原；多选态让结果视图退场不算清掉检索。 */
   useEffect(() => {
-    if (active) return
+    if (searching) return
     if (savedRef.current === null) return
     restorePoint.restore()
-  }, [active, restorePoint])
+  }, [searching, restorePoint])
 
   /** 换选中 = 上一次「开不了孩子」的提示不再适用。 */
   useEffect(() => {

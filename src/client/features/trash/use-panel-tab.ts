@@ -16,7 +16,7 @@ import {
 } from '../detail/index.js'
 import { useRowFocus, type ListDom } from './session-list.js'
 import { useTrashNav, type TrashNav } from './trash-nav.js'
-import { nextListSortMode, type ListSortMode, type ProjectGroup } from '../../ui/trash-view.js'
+import type { ListSortMode, ProjectGroup } from '../../ui/trash-view.js'
 import { useDelayedPrefetch, type DelayedPrefetch } from '../../state/use-prefetch.js'
 import { useListSelection, type ListSelection } from './use-list-selection.js'
 
@@ -144,7 +144,7 @@ export interface PanelTab<Q, R, S, D extends OutlineDetailLike, C extends PanelT
   readonly activeId: string | null
   /** 清单排序方式：按文件夹分组（默认）/ 按时间倒序 / 按时间正序。两档各一份，切档不丢。 */
   readonly sortMode: ListSortMode
-  readonly cycleSortMode: () => void
+  readonly setSortMode: (mode: ListSortMode) => void
 }
 
 export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends PanelTabController<R, S, D>>(
@@ -157,9 +157,6 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
   /** 排序方式是**视图偏好**，不是面板壳的跨档状态：两台装配线各持一份，切档往返仍记得自己那一份。 */
   const [sortMode, setSortMode] = useState<ListSortMode>('folder')
   const groups = useMemo(() => adapter.groupsOf(rows ?? [], ctx.t, sortMode), [adapter, rows, ctx.t, sortMode])
-  const cycleSortMode = useCallback((): void => {
-    setSortMode(nextListSortMode)
-  }, [])
 
   /** 选择面（多选/折叠/勾选）：两档各一台实例，读同一份实现。 */
   const selection = useListSelection({ rows, groups, idOf: adapter.idOf })
@@ -236,7 +233,7 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
     detailMounted,
     activeId,
     sortMode,
-    cycleSortMode,
+    setSortMode,
   }
 }
 

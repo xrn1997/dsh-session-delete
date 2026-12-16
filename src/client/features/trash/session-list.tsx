@@ -5,7 +5,7 @@
  * 底色（详情正画这一条）与 `aria-selected`（勾选集）是两套判据，互不冒充；行 id 在这侧编码，原始身份留 `dom.idAttr`。
  */
 import { Fragment, memo, useCallback, useMemo, type CSSProperties, type ReactNode, type RefObject } from 'react'
-import { CARD, ROW, ROW_SELECTED, type ProjectGroup } from '../../ui/trash-view.js'
+import { CARD, ROW, type ProjectGroup } from '../../ui/trash-view.js'
 import type { ListSelection } from './use-list-selection.js'
 import type { TrashNav } from './trash-nav.js'
 import type { DelayedPrefetch } from '../../state/use-prefetch.js'
@@ -13,38 +13,67 @@ import { intentPrefetchHandlers } from '../../state/use-prefetch.js'
 import { Button } from '../../ui/Button.js'
 import { Checkbox } from '../../ui/Checkbox.js'
 import {
-  IconFolderCloseRegular,
-  IconFolderOpenRegular,
-  IconTriangleRightFillRegular,
+  IconChevronDownOutlineRegular,
+  IconChevronRightOutlineRegular,
+  IconFolderOutlineRegular,
   IconWarningOutlineRegular,
 } from '../../ui/icons.js'
 import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
 import type { Translate } from '../../lib/copy.js'
 
-const GROUP_ROW: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, marginBottom: 4 }
+const GROUP_ROW: CSSProperties = { display: 'flex', alignItems: 'center', minWidth: 0, marginBottom: 2 }
 const GROUP_CELL: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 auto', minWidth: 0 }
 const GROUP_HEAD: CSSProperties = {
   background: 'none',
   border: 'none',
-  padding: 0,
+  padding: '6px 8px',
   font: 'inherit',
+  height: 'auto',
   textAlign: 'start',
   flex: '1 1 auto',
   gap: 6,
+  borderRadius: 6,
+  color: 'var(--dsw-alias-label-secondary)',
 }
-const GROUP_TITLE: CSSProperties = { ...ELLIPSIS, minWidth: 0, flex: '1 1 auto', fontWeight: 500 }
-const GROUP_COUNT: CSSProperties = { marginLeft: 'auto', flex: 'none', fontSize: 11, color: 'var(--sd-label-tertiary)' }
+const GROUP_TITLE: CSSProperties = {
+  ...ELLIPSIS,
+  minWidth: 0,
+  flex: '1 1 auto',
+  fontWeight: 600,
+  fontSize: 12.5,
+  lineHeight: '19px',
+}
+const GROUP_COUNT: CSSProperties = {
+  ...TABULAR_NUMS,
+  marginLeft: 'auto',
+  flex: 'none',
+  fontSize: 11.5,
+  fontWeight: 400,
+  color: 'var(--sd-label-tertiary)',
+}
+const GROUP_LEAD: CSSProperties = {
+  display: 'inline-flex',
+  flex: 'none',
+  alignItems: 'center',
+  color: 'var(--sd-label-tertiary)',
+}
 const ROW_CELL: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 1, flex: '1 1 auto', minWidth: 0 }
-const ROW_TITLE: CSSProperties = { ...ELLIPSIS, fontSize: 14, lineHeight: '20px' }
+const ROW_TITLE: CSSProperties = { ...ELLIPSIS, fontSize: 13.5, lineHeight: '20px' }
 const ROW_META: CSSProperties = {
   ...ELLIPSIS,
   ...TABULAR_NUMS,
-  fontSize: 12,
-  lineHeight: '16px',
-  color: 'var(--dsw-alias-label-secondary)',
+  fontSize: 11.5,
+  lineHeight: '17px',
+  color: 'var(--sd-label-tertiary)',
 }
 const CHECK_CELL: CSSProperties = { display: 'flex', alignItems: 'center' }
-const ACTION_CELL: CSSProperties = { display: 'flex', gap: 2, flex: 'none' }
+const ACTION_CELL: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  gap: 1,
+  flex: 'none',
+}
 const LIST_COLUMN: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 16, flex: '1 1 auto', minWidth: 0 }
 const FAILURE_ICON: CSSProperties = {
   display: 'inline-flex',
@@ -168,8 +197,11 @@ function SessionRowInner<R>({
       tabIndex={tabStop ? 0 : -1}
       data-dsh-session-delete={`${dom.kind}-row`}
       className="sd-session-row"
+      data-active={selected ? 'true' : undefined}
+      data-checking={selectMode ? 'true' : undefined}
+      data-checked={selectMode && checked ? 'true' : undefined}
       {...{ [dom.idAttr]: view.id }}
-      style={selected ? ROW_SELECTED : ROW}
+      style={selectMode ? { ...ROW, paddingLeft: 33, paddingRight: 12 } : ROW}
       {...intentPrefetchHandlers(prefetch, row)}
       onMouseDown={(event) => {
         // 浏览器原生 Shift+点选字发生在 mousedown；多选态拦住它以免拉出大面积文字选中。
@@ -190,7 +222,7 @@ function SessionRowInner<R>({
       }}
     >
       {selectMode ? (
-        <div role="gridcell" style={CHECK_CELL}>
+        <div role="gridcell" className="sd-row-check-cell" style={CHECK_CELL}>
           <Checkbox
             checked={checked}
             label={view.checkLabel}
@@ -209,7 +241,7 @@ function SessionRowInner<R>({
         </div>
       ) : null}
       <div role="gridcell" style={ROW_CELL}>
-        <div style={ROW_TITLE} title={view.titleTip ?? undefined}>
+        <div style={ROW_TITLE} className="sd-session-title" title={view.titleTip ?? undefined}>
           {view.title}
         </div>
         <div style={ROW_META} title={view.metaTip}>
@@ -225,9 +257,9 @@ function SessionRowInner<R>({
           </div>
         )}
       </div>
-      {/* 动作住右侧自己的格子：常驻低强调，悬停/聚焦/选中提亮，窄档常亮；多选态整排退场。 */}
+      {/* 动作浮在行右：纵向（彻底删除在上、恢复/解除归档在下），默认藏起，悬停 / 聚焦 / 选中时露出；多选态整排退场。 */}
       {selectMode ? null : (
-        <div role="gridcell" style={ACTION_CELL}>
+        <div role="gridcell" style={ACTION_CELL} className="sd-row-actions">
           {view.actions}
         </div>
       )}
@@ -351,6 +383,7 @@ export function SessionList<R>({
                 key={group.projectDir}
                 role="rowgroup"
                 data-dsh-session-delete={`${dom.kind}-group`}
+                className="sd-session-group"
                 aria-label={group.label}
                 // 行之间不留缝：无边框行靠 padding 撑节奏，组头与首行的 4px 挂在组头行上，这里的 gap 只管行。
                 style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}
@@ -377,7 +410,7 @@ export function SessionList<R>({
                       ② 多选勾选框住在按钮外（`<input>` 不能嵌进 `<button>`）。组头不跟着收掉，计数仍可见。 */}
                     <button
                       type="button"
-                      className="sd-disclosure-row"
+                      className="sd-disclosure-row sd-group-head"
                       data-dsh-session-delete={`${dom.kind}-group-head`}
                       data-expandable=""
                       aria-expanded={!collapsed}
@@ -386,18 +419,20 @@ export function SessionList<R>({
                       }}
                       style={GROUP_HEAD}
                     >
-                      <span className="sd-disclosure-leading sd-group-folder" aria-hidden="true">
-                        {collapsed ? <IconFolderCloseRegular size={14} /> : <IconFolderOpenRegular size={14} />}
+                      <span style={GROUP_LEAD} aria-hidden="true">
+                        {collapsed ? (
+                          <IconChevronRightOutlineRegular size={13} />
+                        ) : (
+                          <IconChevronDownOutlineRegular size={13} />
+                        )}
                       </span>
-                      <span className="sd-disclosure-leading sd-group-chevron" aria-hidden="true">
-                        <span className={collapsed ? 'sd-group-arrow' : 'sd-group-arrow sd-group-arrow-open'}>
-                          <IconTriangleRightFillRegular size={14} />
-                        </span>
+                      <span style={{ ...GROUP_LEAD, color: 'var(--sd-label-tertiary)' }} aria-hidden="true">
+                        <IconFolderOutlineRegular size={15} />
                       </span>
                       <span className="sd-disclosure-title" style={GROUP_TITLE} title={group.title}>
                         {group.label}
                       </span>
-                      <span style={GROUP_COUNT}>{t('list.group.count', { count: group.rows.length })}</span>
+                      <span style={GROUP_COUNT}>{group.rows.length}</span>
                     </button>
                   </div>
                 </div>
@@ -470,28 +505,22 @@ export function ListEmpty({ icon, title, hint }: ListEmptyProps) {
         justifyContent: 'center',
         gap: 10,
         flex: '1 1 auto',
-        padding: '24px',
+        minHeight: 180,
+        padding: '26px',
         textAlign: 'center',
+        color: 'var(--sd-label-tertiary)',
+        fontSize: 13,
+        lineHeight: '20px',
       }}
     >
       <span
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          width: 46,
-          height: 46,
-          flex: 'none',
-          borderRadius: 999,
-          background: 'var(--dsw-alias-bg-layer-2)',
-          color: 'var(--sd-label-tertiary)',
-        }}
+        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}
         aria-hidden="true"
       >
         {icon}
       </span>
-      <div style={{ fontSize: 14, color: 'var(--dsw-alias-label-secondary)' }}>{title}</div>
-      <div style={{ maxWidth: 340, fontSize: 12, lineHeight: '18px', color: 'var(--sd-label-tertiary)' }}>{hint}</div>
+      <strong style={{ fontSize: 15, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' }}>{title}</strong>
+      <span style={{ maxWidth: 340 }}>{hint}</span>
     </div>
   )
 }

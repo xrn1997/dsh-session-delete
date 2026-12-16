@@ -770,6 +770,17 @@ describe('中央面板（`main` 的占用者）', () => {
     expect(nav.getByRole('button', { name: '孤儿附件' })).toBeInTheDocument()
     expect(nav.getByRole('button', { name: '投影缓存' })).toBeInTheDocument()
     expect(nav.getByRole('button', { name: '可调项' })).toBeInTheDocument()
+    // 左栏按用途分组，每个项目带一行提示与状态；提示不进可及名（按钮名仍是项目名），但视觉上随项目展示。
+    expect(nav.getByText('批量操作')).toBeInTheDocument()
+    expect(nav.getByText('检查与清理')).toBeInTheDocument()
+    expect(nav.getByText('设置')).toBeInTheDocument()
+    expect(nav.getByRole('button', { name: '孤儿会话' })).toHaveAttribute(
+      'title',
+      '父会话已不在会话列表或回收站里的子会话。检查只读，不会自动运行。',
+    )
+    expect(nav.getByText('缺少父会话的子会话')).toBeInTheDocument()
+    expect(nav.getAllByText('未检查')).toHaveLength(3)
+    expect(nav.getByText('未筛选')).toBeInTheDocument()
     expect(fetchCalls.map((call) => call.path)).toEqual([
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.ping.path}`,
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.capabilities.path}`,

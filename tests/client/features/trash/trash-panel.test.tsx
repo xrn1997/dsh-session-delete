@@ -98,7 +98,7 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve }
 }
 
-/** 宽档：RO 交回 1100 ⇒ 左右两栏（清单默认 420 + 详情吃余下）。 */
+/** 宽档：RO 交回 1100 ⇒ 左右两栏（清单流体默认 272 + 详情吃余下）。 */
 function renderWide(deps: FakeRemote) {
   const observer: WidthObserver = installWidthObserver()
   const view = render(<TrashPanel deps={deps} />)
@@ -182,25 +182,26 @@ describe('回收站面板', () => {
 })
 
 describe('回收站面板 · 两栏与下钻', () => {
-  it('宽档：清单在左（420 定宽、动作在行右侧）、详情在右', async () => {
+  it('宽档：清单在左（流体默认 272、动作纵向叠在行右）、详情在右', async () => {
     const { container } = renderWide(makeDeps())
     const row = await screen.findByRole('row', { name: /code-review/ })
     // 两颗动作住在行里（图标按钮，无文字），且点击它们不许把"选中"改掉（选中是点行，不是点按钮）
     const actions = within(row).getAllByRole('button')
     expect(actions).toHaveLength(2)
-    // 判语义不判皮肤：第一颗恢复、第二颗彻底删除。
-    expect(must(actions[0], '恢复按钮')).toHaveAccessibleName(/^恢复/)
-    expect(must(actions[1], '彻底删除按钮')).toHaveAccessibleName(/^彻底删除/)
+    // 判语义不判皮肤：彻底删除在上、恢复在下（DOM 序 = 纵向视觉序）。
+    expect(must(actions[0], '彻底删除按钮')).toHaveAccessibleName(/^彻底删除/)
+    expect(must(actions[1], '恢复按钮')).toHaveAccessibleName(/^恢复/)
     expect(row).toHaveAttribute('aria-selected', 'true') // 宽档自动选中就是这一条
     expect(container.querySelector('[data-dsh-session-delete="trash-list"]')).toBeInTheDocument()
     expect(container.querySelector('[data-dsh-session-delete="trash-detail"]')).toBeInTheDocument()
     // 左栏的定宽 = 面板常量（box-sizing:border-box，含给滚动条的 10px 内边距）
     expect(
       (
-        must(container.querySelector('[data-dsh-session-delete="trash-list"]'), 'trash-list 元素')
-          .parentElement as HTMLElement
+        must(container.querySelector('[data-dsh-session-delete="trash-list"]'), 'trash-list 元素').closest(
+          '.sd-shelf',
+        ) as HTMLElement
       ).style.width,
-    ).toBe('420px')
+    ).toBe('272px')
   })
 
   it('窄档：先只有清单（动作照样在行右侧），点行才下钻出详情；「← 返回清单」回得去且选中还在', async () => {
@@ -216,6 +217,22 @@ describe('回收站面板 · 两栏与下钻', () => {
     expect(screen.getByRole('row', { name: /code-review/ })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('button', { name: '← 返回清单' })).not.toBeInTheDocument()
     expect(deps.detail).toHaveBeenCalledTimes(1)
+  })
+
+  it('详情首屏：标题下只留项目/模型与「会话信息」入口，完整属性表与计量收在弹层里', async () => {
+    renderWide(makeDeps())
+    await screen.findByText('先看改动')
+    expect(screen.getByText('C:/develop/p')).toBeInTheDocument()
+    expect(screen.getByText('m-1')).toBeInTheDocument()
+    // 七行属性与计量不在首屏正文；点入口才打开。
+    expect(screen.queryByText('回收站目录')).not.toBeInTheDocument()
+    expect(screen.queryByText('工具调用')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '会话信息' }))
+    const dialog = await screen.findByRole('dialog', { name: '会话信息' })
+    expect(within(dialog).getByText('回收站目录')).toBeInTheDocument()
+    expect(within(dialog).getByText('工具调用')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }))
+    expect(screen.queryByRole('dialog', { name: '会话信息' })).not.toBeInTheDocument()
   })
 
   it('宽档首读完成后自动选中第一条（右栏不该空着）', async () => {
@@ -299,9 +316,10 @@ describe('回收站面板 · 键盘', () => {
 })
 
 describe('回收站面板 · 其余行为', () => {
-  it('头部给出条数与移入时合计（不是「可释放」，也不是盘上实测）', async () => {
+  it('清单页脚给出移入时合计（不在页签下再摆摘要；也不是「可释放」或盘上实测）', async () => {
     render(<TrashPanel deps={makeDeps()} />)
-    expect(await screen.findByText('1 个会话 · 移入时合计 224KB')).toBeInTheDocument()
+    expect(await screen.findByText('移入时共 224KB')).toBeInTheDocument()
+    expect(screen.queryByText('1 个会话 · 移入时合计 224KB')).not.toBeInTheDocument()
   })
 
   // 「刷新」图标 2026-10-16 按用户裁定删除（清单每次读都对账，它没有别人替代不了的活）；
@@ -447,9 +465,9 @@ describe('回收站面板 · 折叠 / 收起 / 拖栏（2026-10-15 视图三件�
 
   // 开合指示学宿主工作区行：默认官方文件夹图标（开/闭随状态），悬停换成实心三角并旋转（条件住 layout.css）。
 
-  // 排序开关（检索框右侧）：文件夹 → 时间倒序 → 时间正序。平铺时没有组头、折叠不适用；
+  // 排序菜单（检索框下方）：按项目 / 时间倒序 / 时间正序。平铺时没有组头、折叠钮退场；
   // 行序必须真的跨项目按时间走，不能只是把组头藏掉。
-  it('排序开关：时间倒序 / 正序都不画组头、跨项目按删除时间走，折叠钮置灰；切回分组恢复原序', async () => {
+  it('排序菜单：时间倒序 / 正序都不画组头、跨项目按删除时间走，折叠钮退场；切回分组恢复原序', async () => {
     const interleaved = [
       { ...pick(rows, 0), id: 'a', projectDir: '--P-one--', title: '甲组较早', deletedAt: 100 },
       { ...pick(rows, 0), id: 'b', projectDir: '--P-two--', title: '乙组最新', deletedAt: 300 },
@@ -457,29 +475,123 @@ describe('回收站面板 · 折叠 / 收起 / 拖栏（2026-10-15 视图三件�
     ]
     const { container } = renderNarrow(makeDeps({ list: vi.fn(async () => remoteOk(interleaved)) }))
     await screen.findByText('甲组较早')
+    const chooseSort = (current: string, next: string) => {
+      fireEvent.click(screen.getByRole('button', { name: current }))
+      fireEvent.click(screen.getByRole('menuitemradio', { name: next }))
+    }
 
     expect(heads(container)).toHaveLength(2)
     expect(visibleRows(container)).toEqual(['c', 'a', 'b'])
     expect(screen.getByRole('button', { name: '全部折叠' })).toBeEnabled()
 
-    fireEvent.click(screen.getByRole('button', { name: '按时间倒序' }))
+    chooseSort('按项目', '时间倒序')
     expect(heads(container)).toHaveLength(0)
     expect(visibleRows(container)).toEqual(['b', 'c', 'a'])
-    expect(screen.getByRole('button', { name: '全部折叠' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '全部折叠' })).toBeNull()
     // 清单仍是 grid（平铺组不包无名 rowgroup，但行本身没退场）。
     expect(screen.getByRole('grid', { name: '回收站清单' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: '按时间正序' }))
+    chooseSort('时间倒序', '时间正序')
     expect(heads(container)).toHaveLength(0)
     expect(visibleRows(container)).toEqual(['a', 'c', 'b'])
-    expect(screen.getByRole('button', { name: '全部折叠' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '全部折叠' })).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: '按文件夹排序' }))
+    chooseSort('时间正序', '按项目')
     expect(heads(container)).toHaveLength(2)
     expect(visibleRows(container)).toEqual(['c', 'a', 'b'])
+    expect(screen.getByRole('button', { name: '全部折叠' })).toBeEnabled()
   })
 
   // 那一排住面板体顶端、不住清单列里：它原先在滚动容器内，长清单滚到底会把开关滚走。
+})
+
+describe('回收站面板 · 详情首屏控制面', () => {
+  it('视图档位与提问目录开关住在元信息行（同一颗节点不随目录开合换位）', async () => {
+    const { container, observer } = renderWide(
+      makeDeps({
+        detail: vi.fn(async () => remoteOk({ ...detailFixture, prompts: [{ id: '0', at: 1, preview: '先看改动' }] })),
+      }),
+    )
+    await screen.findAllByText('/code-review')
+    await screen.findByText('先看改动')
+    const meta = must(
+      container.querySelector<HTMLElement>('[data-dsh-session-delete="session-detail-meta"]'),
+      '会话元信息行',
+    )
+    act(() => {
+      observer.pump(1100)
+    })
+    const toggle = await screen.findByRole<HTMLButtonElement>('button', { name: /提问目录/ })
+    const mode = await screen.findByRole<HTMLButtonElement>('button', { name: '工作步骤展示' })
+    expect(meta.contains(toggle)).toBe(true)
+    expect(meta.contains(mode)).toBe(true)
+    await waitFor(() => {
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    })
+
+    fireEvent.click(mode)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '详细' }))
+    expect(mode).toHaveTextContent('详细')
+
+    fireEvent.click(toggle)
+    await waitFor(() => {
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    })
+    expect(screen.queryByRole('navigation', { name: '提问目录' })).toBeNull()
+    // 开关节点仍在元信息行：开合不让它换位置。
+    expect(meta.contains(toggle)).toBe(true)
+    fireEvent.click(toggle)
+    await waitFor(() => {
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    })
+  })
+
+  it('保持期：标题下的元信息行与控制面不断供', async () => {
+    const gate = deferred<RemoteOutcome<TrashDetailLike>>()
+    const deps = makeDeps({
+      list: vi.fn(async () =>
+        remoteOk([
+          { ...pick(rows, 0), id: 'a', sessionId: 'session-a', title: '会话甲' },
+          { ...pick(rows, 0), id: 'b', sessionId: 'session-b', title: '会话乙' },
+        ]),
+      ),
+      detail: vi.fn((entryId: string) =>
+        entryId === 'a' ? Promise.resolve(remoteOk({ ...detailFixture, entryId: 'a' })) : gate.promise,
+      ),
+    })
+    renderWide(deps)
+    await screen.findByRole('row', { name: /会话甲/ })
+    fireEvent.click(await screen.findByRole('row', { name: /会话乙/ }))
+    await waitFor(() => {
+      expect(document.querySelector('[data-dsh-session-delete="session-detail-hold-body"]')).not.toBeNull()
+    })
+    expect(document.querySelector('[data-dsh-session-delete="session-detail-meta"]')).not.toBeNull()
+    expect(screen.getByRole('button', { name: '会话信息' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '工作步骤展示' })).toBeInTheDocument()
+    await act(async () => {
+      gate.resolve(remoteOk({ ...detailFixture, entryId: 'b' }))
+      await Promise.resolve()
+    })
+  })
+
+  it('提问编号按索引定号：索引外的附件-only 块不编号，不撞已索引的号', async () => {
+    const numberedDetail: TrashDetailLike = {
+      ...detailFixture,
+      prompts: [
+        { id: 'u1', at: 1, preview: '第一句' },
+        { id: 'u3', at: 3, preview: '第三句' },
+      ],
+      blocks: [
+        { kind: 'user', id: 'u1', time: 1, text: '第一句', truncated: false, attachments: [] },
+        { kind: 'user', id: 'u2', time: 2, text: '', truncated: false, attachments: [] },
+        { kind: 'user', id: 'u3', time: 3, text: '第三句', truncated: false, attachments: [] },
+      ],
+    }
+    renderWide(makeDeps({ detail: vi.fn(async () => remoteOk(numberedDetail)) }))
+    await screen.findAllByText('第一句')
+    expect(screen.getAllByText('01')).toHaveLength(1)
+    expect(screen.getAllByText('02')).toHaveLength(1)
+  })
 })
 
 describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17 补恢复）', () => {
@@ -570,6 +682,29 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
     expect(screen.getByRole('button', { name: '退出多选' })).toBeInTheDocument()
   })
 
+  it('多选态「全选」只勾当前可见行：折叠组里的行不被带上，再点一次取消这些可见行', async () => {
+    const grouped = [
+      { ...pick(rows, 0), id: 'a', projectDir: '--P-one--', title: '甲组第一条', deletedAt: 300 },
+      { ...pick(rows, 0), id: 'b', projectDir: '--P-one--', title: '甲组第二条', deletedAt: 200 },
+      { ...pick(rows, 0), id: 'c', projectDir: '--P-two--', title: '乙组第一条', deletedAt: 100 },
+    ]
+    const { container } = renderWide(makeDeps({ list: vi.fn(async () => remoteOk(grouped)) }))
+    await screen.findAllByText('甲组第一条')
+    const heads = () => [...container.querySelectorAll<HTMLElement>('[data-dsh-session-delete="trash-group-head"]')]
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    // 折掉甲组（两条）：可见的只剩乙组那一条。
+    fireEvent.click(must(heads()[0], '甲组组头'))
+    fireEvent.click(screen.getByRole('button', { name: '全选' }))
+    expect(screen.getByText('已选 1 条')).toBeInTheDocument()
+    fireEvent.click(must(heads()[0], '甲组组头'))
+    expect(boxes(container).map((box) => box.checked)).toEqual([false, false, true])
+    // 再点全选：把当前三条可见行都带上；再点一次取消它们。
+    fireEvent.click(screen.getByRole('button', { name: '全选' }))
+    expect(screen.getByText('已选 3 条')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '取消全选' }))
+    expect(screen.getByText('已选 0 条')).toBeInTheDocument()
+  })
+
   it('多选态：grid 声明可多选，aria-selected 说的是勾选；退出后回到"选中看详情"那套', async () => {
     // 用宽档：窄档点行会下钻，清单整块离开 DOM，那时候量不到 grid 的 aria。
     const { container } = renderWide(depsOf())
@@ -653,6 +788,9 @@ describe('回收站面板 · 子会话详情', () => {
   it('宽档：父详情点子会话 → 孩子正文上屏，清单选中仍在父行；返回父会话可回', async () => {
     renderWide(kidDeps())
     await screen.findByText('先看改动')
+    // 子会话入口徽标从标题排挪到元信息行，仍在首屏一眼可见。
+    const jump = must(document.querySelector('[data-dsh-session-delete="session-subagents-jump"]'), '子会话徽标入口')
+    expect(jump.closest('[data-dsh-session-delete="session-detail-meta"]')).not.toBeNull()
     openSubagents()
     fireEvent.click(screen.getByText('孩子会话'))
     expect(await screen.findByText('孩子的正文')).toBeInTheDocument()
@@ -808,10 +946,18 @@ describe('归档档（平级分段）', () => {
     await waitFor(() => {
       expect(deps.archiveDetail).toHaveBeenCalledWith('kid-1', undefined, 'session-x')
     })
-    expect(await screen.findByText('随归档父会话查看')).toBeInTheDocument()
+    // 归档态是「会话信息」里的一行读数：默认收在弹层里，正文首屏不再铺信息表。
+    fireEvent.click(await screen.findByRole('button', { name: '会话信息' }))
+    const childInfo = await screen.findByRole('dialog', { name: '会话信息' })
+    expect(within(childInfo).getByText('随归档父会话查看')).toBeInTheDocument()
+    fireEvent.click(within(childInfo).getByRole('button', { name: '关闭' }))
 
     fireEvent.click(screen.getByRole('button', { name: /返回父会话/ }))
-    expect(await screen.findByText('已归档')).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: '会话信息' }))
+    const parentInfo = await screen.findByRole('dialog', { name: '会话信息' })
+    expect(within(parentInfo).getByText('已归档')).toBeInTheDocument()
+    expect(within(parentInfo).queryByText('随归档父会话查看')).not.toBeInTheDocument()
+    fireEvent.click(within(parentInfo).getByRole('button', { name: '关闭' }))
     expect(screen.queryByText('随归档父会话查看')).not.toBeInTheDocument()
   })
 

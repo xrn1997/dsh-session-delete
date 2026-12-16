@@ -1,5 +1,4 @@
 {
-  "archive.summary": "count",
   "batch.bar.kids": "k",
   "list.group.count": "count",
   "list.select.group": "count",
@@ -29,7 +28,6 @@
   "trash.orphans.meta": "parents",
   "trash.row.strandedSubagents": "n",
   "trash.row.subagents": "n",
-  "trash.summary": "count",
   "undo.failedBatch": "n",
   "undo.movedBatch": "n",
   "undo.movedBatchArchived": "n"

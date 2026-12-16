@@ -194,6 +194,13 @@ describe('面板维护与设置 · 用户场景', () => {
     })
     expect(await within(slotElement('orphan-banner')).findByText(/回收站之外发现 2 个无主子会话/)).toBeInTheDocument()
     expect(within(pane).getByText('p · 2 个 · 4.0KB')).toBeInTheDocument()
+    // 左栏状态跟着这一档的检查结果走（不必切进右栏也能看见有没有查、查出几条）。
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole('navigation', { name: '维护项目' })).getByRole('button', { name: '孤儿会话' })
+          .textContent,
+      ).toContain('2 个')
+    })
 
     // 切到回收站再切回来，当前左栏项目（「孤儿会话」）与已查报告一起保留。
     fireEvent.click(screen.getByRole('button', { name: /^回收站/ }))

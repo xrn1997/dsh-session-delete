@@ -60,7 +60,6 @@ describe('宽面板：提问目录', () => {
     expect(list).toHaveLength(3)
     expect(list[0]).toHaveTextContent('先看改动')
     expect(list[1]).toHaveTextContent('再看一层')
-    expect(list[1]).toHaveTextContent('你')
     // 没有预览的那句仍占一格，写「无预览」而不是空白格
     expect(list[2]).toHaveTextContent(zhTranslate('detail.outline.noPreview'))
     // 第三句还没加载：数据钩子给样式留判据，不用类名判
@@ -90,7 +89,8 @@ describe('宽面板：提问目录', () => {
     const root = nav()
     expect(root).not.toHaveAttribute('inert')
     for (const entry of entries()) expect(entry).toBeDisabled()
-    expect(within(root).getByRole('button', { name: zhTranslate('detail.outline.close') })).toBeEnabled()
+    // 宽面板的开关固定在详情栏右上角（不在目录列里）：保持期仍可点它收起。
+    expect(screen.getByRole('button', { name: zhTranslate('detail.outline.close') })).toBeEnabled()
   })
 
   it('太远时在目录里播报一句 status', () => {
@@ -106,14 +106,26 @@ describe('宽面板：提问目录', () => {
 
   it('收起后只剩药丸，再点回到目录', () => {
     renderOutline()
-    fireEvent.click(within(nav()).getByRole('button', { name: zhTranslate('detail.outline.close') }))
+    fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.outline.close') }))
     expect(screen.queryByRole('navigation')).toBeNull()
     const pill = screen.getByRole('button', { name: zhTranslate('detail.outline.open') })
     expect(pill).toHaveTextContent('3')
-    // 关闭钮已随常驻列卸载：焦点必须落到重新挂上的药丸，而不是掉进 body。
+    // 开合是同一颗按钮：列头卸载后焦点仍落回它，而不是掉进 body。
     expect(pill).toHaveFocus()
     fireEvent.click(pill)
     expect(nav()).toBeInTheDocument()
+  })
+
+  it('开关是同一颗：展开与收起都在详情栏右上角，按钮节点不换', () => {
+    renderOutline()
+    const toggle = screen.getByRole('button', { name: zhTranslate('detail.outline.close') })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(toggle)
+    expect(screen.queryByRole('navigation')).toBeNull()
+    expect(screen.getByRole('button', { name: zhTranslate('detail.outline.open') })).toBe(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: zhTranslate('detail.outline.close') })).toBe(toggle)
   })
 
   it('键盘焦点在目录里时把面板缩窄：焦点交给药丸，不掉到 body', () => {
@@ -247,7 +259,7 @@ describe('窄面板：药丸 + 抽屉', () => {
 
   it('宽面板里手动收起后，药丸点开回到常驻列而不是抽屉', () => {
     renderOutline()
-    fireEvent.click(within(nav()).getByRole('button', { name: zhTranslate('detail.outline.close') }))
+    fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.outline.close') }))
     fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.outline.open') }))
     expect(nav()).not.toHaveAttribute('data-variant')
   })
@@ -263,7 +275,7 @@ describe('开合状态', () => {
     })
     try {
       const first = renderOutline()
-      fireEvent.click(within(nav()).getByRole('button', { name: zhTranslate('detail.outline.close') }))
+      fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.outline.close') }))
       first.unmount()
       // 宿主 webview 的 origin 是不透明 null：存储读写都抛，内存兜底要让重挂出来的目录仍是收起的。
       renderOutline()

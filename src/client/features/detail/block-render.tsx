@@ -2,10 +2,17 @@
  * 详情正文的**块渲染**：用户 / 助手 / 折叠块（思考、工具、注入、系统、压缩摘要）怎么画，
  * 以及「工作步骤」四档展开语义。块视图词汇（哪些块算过程内容、
  * 连续过程块怎么收组）住 `detail-blocks.ts`，这里只消费。
+ *
+ * 样稿 v2 的阅读排版：用户块是编号提问行（`ask`），助手块是「助手 + 时间 + 复制」行 + 左对齐回复；
+ * 折叠块沿用宿主 DisclosureRow 的折叠头，不再套对话气泡。
  */
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { type CopyKey, type Translate } from '../../lib/copy.js'
 import {
+  ASK_BODY,
+  ASK_NUM,
+  ASK_TEXT,
+  ASSISTANT_BY,
   ASSISTANT_ROW,
   BLOCK,
   BLOCK_BODY,
@@ -13,18 +20,22 @@ import {
   BLOCK_ROW,
   BLOCK_SUMMARY,
   BLOCK_TITLE,
-  BUBBLE,
+  BY_ROLE,
+  BY_STAR,
   CODE_BLOCK,
   ERROR_TEXT,
   META_LINE,
-  META_ROW,
   PLAIN_BODY,
   SECTION_LABEL,
   TRUNCATED,
   USER_ROW,
 } from './detail-style.js'
 import { firstLine, injectionLabel, markdownSummary, timeText, toolStatus } from './detail-text.js'
-import { IconChevronDownOutlineRegular, IconChevronRightOutlineRegular } from '../../ui/icons.js'
+import {
+  IconChevronDownOutlineRegular,
+  IconChevronRightOutlineRegular,
+  IconSparkOutlineRegular,
+} from '../../ui/icons.js'
 import { MarkdownBody } from './markdown.js'
 import { CodeBlock } from './code-block.js'
 import { CopyAction } from './copy-action.js'
@@ -101,6 +112,8 @@ interface BlockRenderContext {
   toggle: (id: string) => void
   probe: string
   t: Translate
+  /** 用户提问的序号（1 起，样稿的 01 / 02 徽标）。只有会话正文渲染会给。 */
+  turn?: number | undefined
 }
 
 /** 单块载荷闸截断后的提示：各块共用同一句，别有的画省略号、有的只画字。 */
@@ -112,28 +125,6 @@ function TruncatedNote({ t }: { t: Translate }) {
 const COPY_LABEL: Readonly<Record<'user' | 'assistant', Readonly<Record<'plain' | 'truncated', CopyKey>>>> = {
   user: { plain: 'detail.copy.user', truncated: 'detail.copy.userTruncated' },
   assistant: { plain: 'detail.copy.assistant', truncated: 'detail.copy.assistantTruncated' },
-}
-
-interface MetaRowProps {
-  readonly role: 'user' | 'assistant'
-  readonly time: number
-  readonly text: string
-  readonly truncated: boolean
-  readonly t: Translate
-}
-
-/** 对话块的信息行：角色 · 时间 + 行内复制（角色名与复制标签同源）。纯附件块没有可复制的话，只画前半。 */
-function MetaRow({ role, time, text, truncated, t }: MetaRowProps): ReactElement {
-  return (
-    <div style={META_ROW}>
-      <span style={META_LINE}>
-        {`${t(role === 'user' ? 'detail.role.user' : 'detail.role.assistant')} · ${timeText(time)}`}
-      </span>
-      {text === '' ? null : (
-        <CopyAction text={text} label={t(COPY_LABEL[role][truncated ? 'truncated' : 'plain'])} t={t} />
-      )}
-    </div>
-  )
 }
 
 function markdownFold(block: TrashDetailTextBlockWire, label: string, context: BlockRenderContext): ReactNode {
@@ -186,22 +177,34 @@ function unhandledBlock(block: never): null {
 }
 
 export function renderBlock(block: TrashDetailBlockWire, context: BlockRenderContext): ReactNode {
-  const { open, toggle, probe, t } = context
+  const { open, toggle, probe, t, turn } = context
   switch (block.kind) {
-    case 'user':
+    case 'user': {
       return (
-        <div key={block.id} data-sd-msg="user" data-block-id={block.id} data-block-time={block.time} style={USER_ROW}>
-          <MetaRow role="user" time={block.time} text={block.text} truncated={block.truncated} t={t} />
-          <AttachmentStrip attachments={block.attachments} t={t} align="end" />
-          {/* 纯附件块没有可说的话 ⇒ 不铺一只空气泡；图/文件名就是这一条的内容。 */}
-          {block.text === '' ? null : (
-            <div data-sd-bubble style={BUBBLE}>
-              {block.text}
-            </div>
+        <div
+          key={block.id}
+          data-sd-msg="user"
+          data-block-id={block.id}
+          data-block-time={block.time}
+          className="sd-turn-ask"
+          style={USER_ROW}
+        >
+          {turn === undefined ? null : (
+            <span className="sd-turn-num" style={ASK_NUM} aria-hidden="true">
+              {String(turn).padStart(2, '0')}
+            </span>
           )}
-          {block.truncated ? <TruncatedNote t={t} /> : null}
+          <div style={ASK_BODY}>
+            {block.text === '' ? null : <div style={ASK_TEXT}>{block.text}</div>}
+            <AttachmentStrip attachments={block.attachments} t={t} align="start" />
+            {block.truncated ? <TruncatedNote t={t} /> : null}
+          </div>
+          {block.text === '' ? null : (
+            <CopyAction text={block.text} label={t(COPY_LABEL.user[block.truncated ? 'truncated' : 'plain'])} t={t} />
+          )}
         </div>
       )
+    }
     case 'assistant':
       return (
         <div
@@ -209,9 +212,23 @@ export function renderBlock(block: TrashDetailBlockWire, context: BlockRenderCon
           data-sd-msg="assistant"
           data-block-id={block.id}
           data-block-time={block.time}
+          className="sd-turn-assistant"
           style={ASSISTANT_ROW}
         >
-          <MetaRow role="assistant" time={block.time} text={block.text} truncated={block.truncated} t={t} />
+          <div className="sd-by" style={ASSISTANT_BY}>
+            <span style={BY_STAR} aria-hidden="true">
+              <IconSparkOutlineRegular size={18} />
+            </span>
+            <strong style={BY_ROLE}>{t('detail.role.assistant')}</strong>
+            {block.time === 0 ? null : <time>{timeText(block.time)}</time>}
+            {block.text === '' ? null : (
+              <CopyAction
+                text={block.text}
+                label={t(COPY_LABEL.assistant[block.truncated ? 'truncated' : 'plain'])}
+                t={t}
+              />
+            )}
+          </div>
           <MarkdownBody text={block.text} t={t} probe={probe} truncated={block.truncated} />
           {block.truncated ? <TruncatedNote t={t} /> : null}
           <AttachmentStrip attachments={block.attachments} t={t} align="start" />

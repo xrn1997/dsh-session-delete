@@ -72,6 +72,7 @@ function SearchViewRaceHarness({
 
   const state = useSearchViewState<null>({
     active: true,
+    searching: true,
     rows: page.rows,
     searchPreview,
     scope: 'trash',
@@ -128,6 +129,7 @@ function setup<T = null>(over: Partial<SearchViewStateInput<T>> = {}) {
   const searchPreview = vi.fn<Preview>(async (input) => ok(previewOf({ rowId: input.rowId })))
   const base: SearchViewStateInput<T> = {
     active: true,
+    searching: true,
     rows: [bodyRow()],
     searchPreview,
     scope: 'trash',
@@ -181,11 +183,39 @@ describe('useSearchViewState', () => {
     await act(async () => {
       await Promise.resolve()
     })
-    view.rerender({ ...base, active: false })
+    view.rerender({ ...base, active: false, searching: false })
     await act(async () => {
       await Promise.resolve()
     })
     expect(restorePoint.capture).toHaveBeenCalledTimes(1)
+    expect(restorePoint.restore).toHaveBeenCalledTimes(1)
+  })
+
+  it('结果视图让位（多选态）不算退出检索：不还原、不重记还原点；清空检索词才还原一次', async () => {
+    const restorePoint = {
+      read: vi.fn((): { readonly id: string } | null => null),
+      capture: vi.fn(),
+      restore: vi.fn(),
+    }
+    const { view, base } = setup<{ readonly id: string }>({ restorePoint })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(restorePoint.capture).toHaveBeenCalledTimes(1)
+    view.rerender({ ...base, active: false })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(restorePoint.restore).not.toHaveBeenCalled()
+    view.rerender({ ...base, active: true })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(restorePoint.capture).toHaveBeenCalledTimes(1)
+    view.rerender({ ...base, active: false, searching: false })
+    await act(async () => {
+      await Promise.resolve()
+    })
     expect(restorePoint.restore).toHaveBeenCalledTimes(1)
   })
 

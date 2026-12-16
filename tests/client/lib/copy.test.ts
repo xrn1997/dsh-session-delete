@@ -73,9 +73,7 @@ describe('文案接线', () => {
     // 宿主那条路与内置 zh 查到同一句话，且不是回退键名；只钉接线，不钉文案本身。
     expect(t('trash.title')).toBe(zhTranslate('trash.title'))
     expect(t('trash.title')).not.toBe('trash.title')
-    expect(t('trash.summary', { count: 3, size: '22KB' })).toBe(
-      zhTranslate('trash.summary', { count: 3, size: '22KB' }),
-    )
+    expect(t('trash.confirm.bulk', { count: 3 })).toBe(zhTranslate('trash.confirm.bulk', { count: 3 }))
   })
 
   it('服务缺席（或老宿主没有 ctx.get）：退回内置 zh，不抛、不进 inject', () => {

@@ -169,7 +169,34 @@ export const fakeRemote: SessionDeleteRemote = {
     }),
   rowTitles: async () => ok({ available: false }),
   warmProjectionCache: async () => ok({ available: true, filled: 0, failed: 0 }),
-  search: async () => ok({ titleHits: [], bodyHits: [], cursor: null, scanned: 0, total: 0, skipped: [] }),
+  search: async ({ scope, query }) => {
+    const source =
+      scope === 'archive'
+        ? archive.map((row) => ({ rowId: row.sessionId, groupId: row.sessionId, title: row.title }))
+        : trash.map((row) => ({ rowId: row.id, groupId: row.id, title: row.title }))
+    const titleHits = source.flatMap(({ rowId, groupId, title }) => {
+      const at = title.indexOf(query)
+      if (query === '' || at < 0) return []
+      return [
+        {
+          rowId,
+          groupId,
+          kind: 'title' as const,
+          snippet: title,
+          ranges: [[at, at + query.length]] as const,
+          isChild: false,
+        },
+      ]
+    })
+    return ok({
+      titleHits,
+      bodyHits: [],
+      cursor: null,
+      scanned: source.length,
+      total: source.length,
+      skipped: [],
+    })
+  },
   searchPreview: async () => ({
     ok: false,
     failure: { code: 'sessiondelete/io', message: '台架不提供检索预览' },

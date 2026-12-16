@@ -19,6 +19,7 @@ const SKIP_DIRS = [
   '.pnpm-store',
   '.superpowers',
   '.task-scratch',
+  '.tmp',
   'coverage',
   'lib',
   'node_modules',

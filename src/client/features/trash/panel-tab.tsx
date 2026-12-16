@@ -1,59 +1,90 @@
 /**
- * 一档的**四格版面**：工具行 / 清单 / 详情 / 页脚。两档共用容器与分栏/下钻分支，视图件只交四个槽位与
- * 三格布局事实。版面事实：工具行住在 body **之外**（长清单滚到底也不滚走）；
+ * 一档的版面：**清单货架 / 详情 / 页脚**。两档共用容器与分栏/下钻分支，视图件只交槽位与布局事实。
+ * 版面事实：搜索、工具、清单与页脚同住浅色货架；只有列表在货架内滚动，搜索/工具/页脚不随长清单滚走。
  * 两栏成立时清单可拖定宽、详情吃余下，否则铺满。工具行**不是常驻格**：清单没有行时整条不画
- * （{@link toolbarVisible}），视图交 `null`，本组件连容器一起不渲染。返回 **fragment**（不新增 DOM 容器）。
+ * （{@link toolbarVisible}），视图交 `null`，本组件连容器一起不渲染。
  */
 import type { CSSProperties, ReactNode, RefObject } from 'react'
 import type { Translate } from '../../lib/copy.js'
-import { DetailPane, ListPane } from './detail-pane.js'
+import { DetailPane } from './detail-pane.js'
 import type { ListDom } from './session-list.js'
 import type { ColumnResizeHandleProps } from './use-column-resize.js'
 import type { DetailOutline } from '../detail/index.js'
 
-/** 页脚条的唯一版式：两档的清空/批量/解除归档/移入都落在这一条上（高度与分隔线同源）。 */
+/** 页脚条的唯一版式：住清单货架底部，两档的清空/合计都落在这一条上（样稿的 shelf-bottom）。 */
 export const PANEL_FOOTER_STYLE: CSSProperties = {
   display: 'flex',
+  flex: 'none',
   alignItems: 'center',
-  gap: 12,
-  padding: '12px 2px',
-  borderTop: '0.5px solid var(--dsw-alias-border-l2)',
+  flexWrap: 'wrap',
+  gap: 6,
+  minHeight: 48,
+  padding: '8px 10px 8px 14px',
+  borderTop: '1px solid var(--dsw-alias-border-l2)',
+  fontSize: 11.5,
+  lineHeight: '17px',
+  color: 'var(--sd-label-tertiary)',
 }
 
-/** 两栏/下钻那一行（页脚之上，自收滚动）。 */
-const BODY: CSSProperties = {
+/** 多选态的批量条（样稿的 selection-bar）：比普通页脚高一档、带向上投影与白底，和「移入时共…」区分开。 */
+export const SELECTION_BAR_STYLE: CSSProperties = {
   display: 'flex',
-  flex: '1 1 auto',
-  gap: 16,
-  minHeight: 0,
-  minWidth: 0,
+  flex: 'none',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: 6,
+  minHeight: 52,
+  padding: '9px 10px',
+  borderTop: '1px solid var(--dsw-alias-border-l2)',
+  background: 'var(--dsw-alias-bg-layer-2)',
+  boxShadow: 'var(--sd-elevation-prominent)',
+  fontSize: 12,
+  lineHeight: '18px',
+  color: 'var(--sd-label-tertiary)',
 }
 
-/**
- * 清单那一栏的**布局**（宽与 `flex` 由本组件按 `split` 现给）。两栏不成立时同一个配方直接铺满：
- * **不再限宽 760 居中**（那条只适用于正文，见 `DETAIL_TEXT_MAX_WIDTH`）；滚动配方住 `SCROLL_COLUMN`。
- */
-const LIST_COLUMN: CSSProperties = {
+/** 清单货架：样稿里清单是一块浅色货架（搜索、工具、列表、页脚同住其中），不再是白底上摊开的一列。 */
+const SHELF: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   boxSizing: 'border-box',
-  gap: 7,
   minWidth: 0,
   minHeight: 0,
+  overflow: 'hidden',
+  background: 'var(--dsw-specific-sidebar-fill)',
+}
+
+/** 货架内滚动层：只有列表滚，搜索/工具/页脚留在原位。 */
+const SHELF_SCROLL: CSSProperties = {
+  flex: '1 1 auto',
+  minHeight: 0,
+  overflow: 'auto',
+  padding: '0 9px 10px',
+  // 自定义属性不在 csstype 的属性表里，走断言（与详情滚动列同一处写法）。
+  '--dsh-scrollbar-thumb': 'var(--sd-scrollbar-bg-l2)',
+  '--dsh-scrollbar-thumb-hover': 'var(--sd-scrollbar-hover-l2)',
+} as CSSProperties
+
+/** 两栏/下钻那一行（货架与详情并排，自收滚动）。 */
+const BODY: CSSProperties = {
+  display: 'flex',
+  flex: '1 1 auto',
+  minHeight: 0,
+  minWidth: 0,
 }
 
 /**
- * 视图开关（全部折叠 / 全部展开、多选）的容器：住面板体顶端、不进滚动容器，长清单滚到底也不滚走；
- * 宽度上限由 `split` 现给（两栏时跟清单列宽，单列时不设上限）。
+ * 工具行（搜索行 + 排序/折叠/多选行）：住货架顶部、不进滚动容器，长清单滚到底也不滚走。
+ * 内容由 `PanelToolbar` 分两行交进来。
  */
 const TOOLBAR: CSSProperties = {
   display: 'flex',
-  alignItems: 'center',
-  gap: 6,
+  flexDirection: 'column',
+  alignItems: 'stretch',
+  gap: 0,
   flex: 'none',
   minWidth: 0,
   width: '100%',
-  paddingBottom: 8,
 }
 
 /** 工具行出场判据的三个事实：清单这一帧有没有行、是否在多选态、有没有检索词。 */
@@ -129,32 +160,49 @@ export function PanelTabFrame({
       {detail.children}
     </DetailPane>
   )
-  return (
-    <>
+  const shelf = (
+    <div
+      className="sd-shelf"
+      style={{
+        ...SHELF,
+        ...(split
+          ? {
+              flex: `0 0 ${listWidth}px`,
+              width: listWidth,
+              borderRight: '1px solid var(--dsw-alias-border-l2)',
+            }
+          : { flex: '1 1 auto' }),
+      }}
+    >
       {toolbar === null ? null : (
         <div
-          className="sd-toolbar"
-          style={{ ...TOOLBAR, maxWidth: split ? listWidth : 'none' }}
+          className="sd-toolbar sd-shelf-head"
+          style={TOOLBAR}
           {...(toolbarAttr === undefined ? {} : { 'data-dsh-session-delete': toolbarAttr })}
         >
           {toolbar}
         </div>
       )}
-      <div style={BODY}>
-        {split ? (
-          <>
-            <ListPane style={{ ...LIST_COLUMN, flex: `0 0 ${listWidth}px`, width: listWidth }}>{list}</ListPane>
-            <span className="sd-width-handle" {...handleProps} />
-            {detailNode}
-          </>
-        ) : detailMounted ? (
-          detailNode
-        ) : (
-          // 单列时铺满 BODY：不给 flex，这一栏会按内容宽缩在行的左边（空态时约 390px）
-          <ListPane style={{ ...LIST_COLUMN, flex: '1 1 auto' }}>{list}</ListPane>
-        )}
+      <div className="sd-stable-scroll sd-shelf-scroll" style={SHELF_SCROLL}>
+        {list}
       </div>
       {footer}
-    </>
+    </div>
+  )
+  return (
+    <div style={BODY}>
+      {split ? (
+        <>
+          {shelf}
+          <span className="sd-width-handle" {...handleProps} />
+          {detailNode}
+        </>
+      ) : detailMounted ? (
+        detailNode
+      ) : (
+        // 单列时铺满 BODY：不给 flex，这一列会按内容宽缩在行的左边（空态时约 390px）
+        shelf
+      )}
+    </div>
   )
 }

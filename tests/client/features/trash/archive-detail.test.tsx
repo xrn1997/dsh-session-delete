@@ -3,7 +3,7 @@
  * 无「回收站目录」「原本归档」；标题与大小与**选中行**配对（不重算）。
  * 子会话段走共享视图：父视图里孩子都可点开（未归档孩子由只读根校验），孩子视图里不再开下一层。
  */
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ArchiveDetail, type ArchiveDetailProps } from '../../../../src/client/features/trash/archive-detail.js'
 import { zhTranslate } from '../../../../src/client/lib/copy.js'
@@ -75,6 +75,11 @@ function frameOf(
   return { state, pager, outline: EMPTY_OUTLINE }
 }
 
+function openInfo(): HTMLElement {
+  fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.info') }))
+  return screen.getByRole('dialog', { name: zhTranslate('detail.info') })
+}
+
 function detailElement(
   state: DetailState<ArchiveDetailSubject, ArchiveDetailLike>,
   over: Partial<ArchiveDetailProps> = {},
@@ -93,7 +98,7 @@ function detailElement(
 }
 
 describe('归档详情投影（ArchiveDetail）', () => {
-  it('信息表恰五行：项目/日志末条/会话 id/大小/状态（已归档）；无回收站目录、无原本归档', () => {
+  it('会话信息弹层里信息表恰五行：项目/日志末条/会话 id/大小/状态（已归档）；正文首屏不铺表', () => {
     const { container } = render(
       detailElement({
         kind: 'ready',
@@ -101,15 +106,18 @@ describe('归档详情投影（ArchiveDetail）', () => {
         detail: detailOf(),
       }),
     )
-    const labels = [...container.querySelectorAll('dt')].map((dt) => dt.textContent)
+    // 完整属性表默认收在「会话信息」弹层里；标题下只留项目 / 模型与入口。
+    expect(document.querySelectorAll('dt')).toHaveLength(0)
+    const dialog = openInfo()
+    const labels = [...dialog.querySelectorAll('dt')].map((dt) => dt.textContent)
     expect(labels).toEqual(['项目', '日志末条', '会话 id', '大小', '状态'])
-    expect(screen.getByText('已归档')).toBeInTheDocument()
-    expect(screen.queryByText('回收站目录')).not.toBeInTheDocument()
-    expect(screen.queryByText('原本归档')).not.toBeInTheDocument()
+    expect(within(dialog).getByText('已归档')).toBeInTheDocument()
+    expect(within(dialog).queryByText('回收站目录')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('原本归档')).not.toBeInTheDocument()
     expect(container.querySelector('[data-dsh-session-delete="session-subagents"]')).toBeNull()
     // 标题与大小与选中行配对：显示名 = 行的 label/title，大小 = 行的 sizeBytes（详情不重算）。
-    expect(screen.getByText('日志标题')).toBeInTheDocument()
-    expect(screen.getAllByText(fileSizeText(2048)).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('日志标题').length).toBeGreaterThanOrEqual(1)
+    expect(within(dialog).getByText(fileSizeText(2048))).toBeInTheDocument()
   })
 
   it('sizeText 缺席 ⇒ 大小显式「—」、计量行不摆大小（详情不重算、不拿 0 冒充）', () => {
@@ -120,9 +128,10 @@ describe('归档详情投影（ArchiveDetail）', () => {
         detail: detailOf(),
       }),
     )
+    const dialog = openInfo()
     // 信息表的「大小」行显式「—」；计量行没有「大小」那一格（没有可信读数就不摆）。
-    expect(screen.getByText('—')).toBeInTheDocument()
-    expect(screen.getAllByText('大小')).toHaveLength(1)
+    expect(within(dialog).getByText('—')).toBeInTheDocument()
+    expect(within(dialog).getAllByText('大小')).toHaveLength(1)
   })
 
   it('sizeText 由行给 ⇒ 只有信息表那一行显示，计量行不重复', () => {
@@ -133,8 +142,9 @@ describe('归档详情投影（ArchiveDetail）', () => {
         detail: detailOf(),
       }),
     )
-    expect(screen.getAllByText('大小')).toHaveLength(1)
-    expect(screen.getAllByText(fileSizeText(2048))).toHaveLength(1)
+    const dialog = openInfo()
+    expect(within(dialog).getAllByText('大小')).toHaveLength(1)
+    expect(within(dialog).getAllByText(fileSizeText(2048))).toHaveLength(1)
   })
 
   it('标题排：行 label 最优先，其次详情自己的 label（独立子会话没有父行兜底）', () => {
@@ -221,8 +231,9 @@ describe('归档详情投影（ArchiveDetail）', () => {
         },
       ),
     )
-    expect(screen.getByText('随归档父会话查看')).toBeInTheDocument()
-    expect(screen.queryByText('已归档')).not.toBeInTheDocument()
+    const dialog = openInfo()
+    expect(within(dialog).getByText('随归档父会话查看')).toBeInTheDocument()
+    expect(within(dialog).queryByText('已归档')).not.toBeInTheDocument()
     expect(document.querySelector('[data-dsh-session-delete="session-subagents"]')).toBeNull()
   })
 
@@ -241,7 +252,8 @@ describe('归档详情投影（ArchiveDetail）', () => {
         },
       ),
     )
-    expect(screen.getByText('已归档')).toBeInTheDocument()
-    expect(screen.queryByText('随归档父会话查看')).not.toBeInTheDocument()
+    const dialog = openInfo()
+    expect(within(dialog).getByText('已归档')).toBeInTheDocument()
+    expect(within(dialog).queryByText('随归档父会话查看')).not.toBeInTheDocument()
   })
 })

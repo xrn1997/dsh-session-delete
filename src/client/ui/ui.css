@@ -85,6 +85,7 @@
  * 新增私有 token 时先在这张表里找等价公开 token；找不到就别进别名层，并在头注记一笔。
  */
 body {
+  --sd-label-secondary: var(--dsw-alias-label-secondary, var(--dsw-alias-label-primary));
   --sd-label-tertiary: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
   --sd-label-caption: var(--dsw-alias-label-caption, var(--dsw-alias-label-secondary));
   --sd-label-primary-foreground: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-base));
@@ -109,7 +110,6 @@ body {
   --sd-toast-bg: var(--dsw-alias-toast-bg, var(--dsw-alias-bg-overlay));
   --sd-toast-label: var(--dsw-alias-toast-label, var(--dsw-alias-label-primary));
   --sd-tooltip-bg: var(--dsw-alias-tooltip-bg, var(--dsw-alias-bg-overlay));
-  --sd-specific-bubble: var(--dsw-specific-bubble, var(--dsw-alias-bg-layer-2));
   --sd-bg-mask-1: var(
     --dsw-alias-bg-mask-1,
     color-mix(in srgb, var(--dsw-alias-label-primary) 35%, transparent)
@@ -129,7 +129,6 @@ body {
   --sd-radius-sm: var(--dsw-radius-sm, 4px);
   --sd-radius-md: var(--dsw-radius-md, 6px);
   --sd-radius-lg: var(--dsw-radius-lg, 8px);
-  --sd-radius-xl: var(--dsw-radius-xl, 12px);
   --sd-radius-panel: var(--dsw-radius-panel, 12px);
   --sd-mask-blur: var(--dsw-mask-blur, blur(2px));
   --sd-focus-ring-width: var(--dsw-focus-ring-width, 2px);

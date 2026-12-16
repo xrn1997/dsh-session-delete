@@ -44,6 +44,11 @@ export interface ListSelection<R> {
   rangeCheck: (id: string) => void
   /** 组头那颗：说的是"这个项目的全部会话"，折叠起来的行也算。勾满再点 = 整组取消。 */
   toggleGroupCheck: (group: { rows: readonly R[] }) => void
+  /** 「全选」只作用于清单当前可见的行（展开组 + 当前渲染窗口；多选检索时是命中行）。勾满再点 = 取消这些行。 */
+  toggleVisible: (rows: readonly R[]) => void
+  /** 视图交回当前可见的分组范围（多选态检索命中的过滤结果）；`null` = 按完整分组算。只影响可见序与范围勾选，
+   *  勾选集合与页脚仍读全量。 */
+  setScopeGroups: (groups: readonly ProjectGroup<R>[] | null) => void
   groupFullyChecked: (group: { rows: readonly R[] }) => boolean
   groupPartiallyChecked: (group: { rows: readonly R[] }) => boolean
 }
@@ -62,6 +67,9 @@ export function useListSelection<R>({
   const pageSize = Math.max(1, Math.floor(rawPageSize ?? GROUP_PAGE_SIZE))
   const [selectMode, setSelectMode] = useState(false)
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
+  /** 视图过滤后的可见分组（多选态检索命中）；不在视图里时用完整分组。 */
+  const [scopeGroups, setScopeGroups] = useState<readonly ProjectGroup<R>[] | null>(null)
+  const visibleGroups = scopeGroups ?? groups
   /** `idOf` 允许调用方内联传箭头（逐渲染换新引用）：经 `useLatest` 归一成恒稳回调（判据住 `state/value-store.ts`）。 */
   const idOfLatest = useLatest(idOf)
   const keyOf = useCallback((row: R): string => idOfLatest.current(row), [idOfLatest])
@@ -139,7 +147,7 @@ export function useListSelection<R>({
    */
   const rowPosition = useMemo(() => {
     const position = new Map<string, { readonly group: ProjectGroup<R>; readonly at: number }>()
-    for (const group of groups) {
+    for (const group of visibleGroups) {
       group.rows.forEach((row, at) => {
         const id = keyOf(row)
         // 同一行重复出现在两个组时不改判据：仍认第一个组（与旧 `findIndex` 的扫描序一致）。
@@ -147,7 +155,7 @@ export function useListSelection<R>({
       })
     }
     return position
-  }, [groups, keyOf])
+  }, [visibleGroups, keyOf])
 
   const revealRow = useCallback(
     (id: string): void => {
@@ -174,8 +182,8 @@ export function useListSelection<R>({
   )
 
   const ordered = useMemo(
-    () => groups.filter((group) => !collapsedOf(group)).flatMap((group) => visibleRowsOf(group)),
-    [groups, collapsedOf, visibleRowsOf],
+    () => visibleGroups.filter((group) => !collapsedOf(group)).flatMap((group) => visibleRowsOf(group)),
+    [visibleGroups, collapsedOf, visibleRowsOf],
   )
 
   const groupFullyChecked = (group: { rows: readonly R[] }): boolean =>
@@ -260,6 +268,19 @@ export function useListSelection<R>({
         return next
       })
     },
+    toggleVisible: (rows) => {
+      const ids = rows.map(keyOf)
+      setChecked((current) => {
+        const clear = ids.length > 0 && ids.every((id) => current.has(id))
+        const next = new Set(current)
+        for (const id of ids) {
+          if (clear) next.delete(id)
+          else next.add(id)
+        }
+        return next
+      })
+    },
+    setScopeGroups,
     groupFullyChecked,
     groupPartiallyChecked,
   }

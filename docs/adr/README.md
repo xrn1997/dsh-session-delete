@@ -77,7 +77,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0052`](./0052-confirm-dialog-shell.md) | 生效中 | 各张确认框共用一个页脚壳 |
 | [`0053`](./0053-client-channel-single-outcome.md) | 生效中 | 浏览器半的取数通道只有一种落地面 |
 | [`0054`](./0054-prompt-rail-replaces-load-older.md) | 被 0057 取代 | 详情的分页按钮为什么换成右缘的提问轨 |
-| [`0055`](./0055-subagent-section-collapsed-by-default.md) | 生效中 | 子会话段默认收起，标题排挂常驻计数徽标 |
+| [`0055`](./0055-subagent-section-collapsed-by-default.md) | 被 0116 取代 | 子会话段默认收起，标题排挂常驻计数徽标 |
 | [`0056`](./0056-gate-run-discriminated-union.md) | 生效中 | 写闸的落地面用判别联合，不用 `undefined` 兼职「没跑」 |
 | [`0057`](./0057-load-older-button-returns.md) | 生效中 | 「加载更早」为什么回到工具栏、滚到顶为什么不再自动补页（30px 提问轨的形态一条被 0112 取代） |
 | [`0058`](./0058-subagent-display-name-is-label.md) | 生效中 | 子会话的回收站显示名按 `subagent` label 起，与工作中同名 |
@@ -97,7 +97,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0072`](./0072-trash-move-is-immediate.md) | 生效中 | 移入回收站的直接入口统一即执行，不弹确认框 |
 | [`0073`](./0073-directory-move-transient-retry.md) | 生效中 | 会话目录搬移对瞬态占用做有界重试 |
 | [`0074`](./0074-search-scans-on-demand.md) | 生效中 | 检索按需扫日志，不建索引 |
-| [`0075`](./0075-search-state-is-a-panel-view.md) | 生效中 | 检索态是面板的一个视图，不是新入口 |
+| [`0075`](./0075-search-state-is-a-panel-view.md) | 被 0117 取代 | 检索态是面板的一个视图，不是新入口 |
 | [`0076`](./0076-list-group-order-follows-workspace.md) | 生效中 | 清单的组间顺序跟工作区顺序，不跟组内事件 |
 | [`0077`](./0077-failed-purge-restores-workspace-for-disk-members.md) | 生效中 | 失败的永久删除要把盘上成员的工作区归属补回去 |
 | [`0078`](./0078-dir-measure-race-split-read-vs-write.md) | 生效中 | 目录测量的 ENOENT 竞态：读路径折叠成「不在」，写计划复核根目录后响亮失败 |
@@ -134,7 +134,11 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0109`](./0109-session-menu-actions-only.md) | 生效中 | 会话菜单只注册数据动作与图标（取代 0059） |
 | [`0110`](./0110-config-through-native-schemastery.md) | 生效中 | 可调项 Config 为什么改回 native Schemastery：宿主投影、激活校验与自绘表单各归哪一层（取代 0037；未知键拒绝一条被 0111 反转） |
 | [`0111`](./0111-config-unknown-keys-strip-and-warn.md) | 生效中 | 激活期剥离未知配置项并告警，已知值仍响亮失败（反转 0110 决定 3 的未知键拒绝） |
-| [`0112`](./0112-question-outline-replaces-rail.md) | 生效中 | 详情右缘从 30px 刻度轨换成文字提问目录：宽面板常驻列、窄面板药丸 + 抽屉（取代 0057 决定 3 的轨道形态；气泡与限行一条被 0114 取代） |
+| [`0112`](./0112-question-outline-replaces-rail.md) | 部分被 0118 取代 | 详情右缘从 30px 刻度轨换成文字提问目录：宽面板常驻列、窄面板药丸 + 抽屉（取代 0057 决定 3 的轨道形态；气泡与限行一条被 0114 取代） |
 | [`0113`](./0113-detail-message-copy.md) | 生效中 | 详情每条消息一颗复制：复制 `block.text` 原文、两级写入、三档活区反馈 |
 | [`0114`](./0114-outline-preview-height.md) | 生效中 | 提问目录按预览自然增高（取代 0112 的气泡与限行） |
 | [`0115`](./0115-detail-block-copy.md) | 生效中 | 详情围栏代码块与工具参数 / 结果各一颗复制：取 hast 原文、去解析器尾换行、按块露出 |
+| [`0116`](./0116-detail-first-screen-prioritizes-body.md) | 部分被 0118、0119 取代 | 详情首屏让给正文：会话信息收进右缘弹层，子会话徽标随元信息行进 sticky 标题区（取代 0055） |
+| [`0117`](./0117-search-and-multiselect-coexist.md) | 生效中 | 检索与多选并存：多选态保留检索框，命中收成可勾选清单，勾选跨筛选保留（取代 0075） |
+| [`0118`](./0118-list-shelf-and-fixed-detail-controls.md) | 部分被 0119 取代 | 回收站清单收成浅色货架、清单列流式 24%，详情档位与提问目录开关钉在固定槽位（部分取代 0112 / 0116） |
+| [`0119`](./0119-layout-aligned-with-v2-mockup.md) | 生效中 | 布局按 v2 样稿对齐：固定标题区、编号提问、时间轴目录、浮出行内动作与维护固定头尾（部分取代 0116 / 0118） |

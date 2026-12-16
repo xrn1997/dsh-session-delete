@@ -75,7 +75,7 @@ function mergePage(previous: SearchPageLike | null, next: SearchPageLike): Searc
 export interface UseSearchOptions {
   readonly search: SessionDeleteRemote['search']
   readonly scope: SearchScopeWire
-  /** 检索态是否活动（这一档在眼前、且不在多选态）：不活动时不发请求，也不保留旧结果。 */
+  /** 检索是否启用：不启用时不发请求，也不保留旧结果。 */
   readonly active: boolean
   /** 受控查询串：面板壳持有（两档共用一个检索框）。 */
   readonly query: string
