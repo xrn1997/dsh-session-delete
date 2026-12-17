@@ -101,6 +101,31 @@ function useModalLayer(dialog: RefObject<HTMLDivElement | null>, open: boolean, 
   }, [dialog, open])
 }
 
+/**
+ * 宿主移动端的顶栏 / 悬浮控件占住视口顶部，插件面板从它下面开始：把面板顶缘写进
+ * `--dsh-session-delete-modal-top`，弹层据此避让（sheet 从面板顶缘放下，居中框的顶部留白也不压住宿主控件）；
+ * 面板不在时写 0，独立渲染的弹层与旧行为一致。
+ */
+function usePanelTopInset(dialog: RefObject<HTMLDivElement | null>, open: boolean): void {
+  useLayoutEffect(() => {
+    if (!open) return
+    const root = dialog.current?.parentElement
+    if (root === null || root === undefined) return
+    const doc = root.ownerDocument
+    const update = (): void => {
+      const panel = doc.querySelector<HTMLElement>('[data-dsh-session-delete="trash-panel"]')
+      const top = panel === null ? 0 : Math.max(0, Math.round(panel.getBoundingClientRect().top))
+      root.style.setProperty('--dsh-session-delete-modal-top', `${top}px`)
+    }
+    update()
+    const view = doc.defaultView
+    view?.addEventListener('resize', update)
+    return () => {
+      view?.removeEventListener('resize', update)
+    }
+  }, [dialog, open])
+}
+
 export interface ModalProps {
   open: boolean
   /** 应用侧关闭（蒙层点击、Escape、关闭钮都走它）。 */
@@ -119,6 +144,7 @@ export interface ModalProps {
 export function Modal({ open, onClose, title, closeLabel, footer, busy, children }: ModalProps): ReactElement | null {
   const dialog = useRef<HTMLDivElement>(null)
   useModalLayer(dialog, open, onClose)
+  usePanelTopInset(dialog, open)
   if (!open) return null
   return createPortal(
     <div className="sd-modal-root" role="presentation">

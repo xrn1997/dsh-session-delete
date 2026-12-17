@@ -67,13 +67,6 @@ const ROW_META: CSSProperties = {
   color: 'var(--sd-label-tertiary)',
 }
 const CHECK_CELL: CSSProperties = { display: 'flex', alignItems: 'center' }
-const ACTION_CELL: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  alignItems: 'center',
-  gap: 1,
-  flex: 'none',
-}
 const LIST_COLUMN: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 16, flex: '1 1 auto', minWidth: 0 }
 const FAILURE_ICON: CSSProperties = {
   display: 'inline-flex',
@@ -257,9 +250,10 @@ function SessionRowInner<R>({
           </div>
         )}
       </div>
-      {/* 动作浮在行右：纵向（彻底删除在上、恢复/解除归档在下），默认藏起，悬停 / 聚焦 / 选中时露出；多选态整排退场。 */}
+      {/* 动作浮在行右：桌面纵向（彻底删除在上、恢复/解除归档在下），悬停 / 聚焦 / 选中时露出；
+          触屏横排在行尾（layout.css）。多选态整排退场。 */}
       {selectMode ? null : (
-        <div role="gridcell" style={ACTION_CELL} className="sd-row-actions">
+        <div role="gridcell" className="sd-row-actions">
           {view.actions}
         </div>
       )}

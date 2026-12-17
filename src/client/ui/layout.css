@@ -14,6 +14,12 @@
  * `bg-layer-1` / `bg-layer-2` 在浅色主题下与页面底色同值，拿它们做悬停等于没变色（2026-11-07 真机反馈）。
  */
 
+/* 行右留白：桌面给竖排的两颗动作留一列（24px + 4px 边距 + 8px 呼吸）；触屏横排时加宽，见文件下方的
+   `@media (hover: none)`。搜索结果是另一种行，自己覆盖自己的留白。 */
+.sd-session-row {
+  padding-right: 36px;
+}
+
 /* 悬停档为什么是 `--sd-interactive-bg-hover`：判据住文件头注。
    选中态由 `data-active='true'` 的容器底色与白卡规则承担，压过 `:hover`，
    所以选中 + 悬停同时成立时看到的是选中那一档，不会在鼠标经过时闪回浅色。
@@ -92,6 +98,10 @@
   position: absolute;
   top: 50%;
   right: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
   padding: 1px;
   border-radius: 6px;
   background: var(--sd-interactive-bg-hover);
@@ -114,13 +124,6 @@
 
 .sd-session-row[data-checking='true'] .sd-row-actions {
   display: none;
-}
-
-@media (hover: none) {
-  .sd-row-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 
 /*
@@ -173,6 +176,36 @@
 .sd-session-row .sd-row-action.sd-icon-btn-danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, transparent);
   color: var(--dsw-alias-state-error-primary);
+}
+
+/*
+ * 触屏没有悬停那一层：动作常亮，横排在行尾（两颗 28px 目标 + 4px 间距）。
+ * 竖排的浮层药丸在触屏上会一直占着整行高度、相邻两行的药丸连成一根长条；横排后去掉底板，
+ * 行右留白同步加宽到 68px（搜索结果的另一种行不受影响）。
+ */
+@media (hover: none) {
+  .sd-row-actions {
+    flex-direction: row;
+    right: 6px;
+    gap: 4px;
+    padding: 0;
+    background: transparent;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .sd-session-row[data-active='true'] .sd-row-actions {
+    background: transparent;
+  }
+
+  .sd-session-row {
+    padding-right: 68px;
+  }
+
+  .sd-session-row .sd-row-action {
+    width: 28px;
+    height: 28px;
+  }
 }
 
 /* 清单货架（`panel-tab.tsx`）：搜索/工具在货架顶部两行；排序显示当前方式，文字钮只在多选态出现。 */
@@ -1289,9 +1322,17 @@
   right: 0;
   bottom: 0;
   z-index: 6;
+  box-sizing: border-box;
   width: min(360px, 94%);
   background: var(--dsw-alias-bg-layer-2);
   box-shadow: var(--sd-elevation-prominent);
+}
+
+/* 手机宽度下抽屉铺满详情栏：400px 左右的屏幕再留 6% 的缝，只会露出被遮住的正文碎片。 */
+@media (max-width: 480px) {
+  .sd-outline-drawer {
+    width: 100%;
+  }
 }
 
 .sd-outline-backdrop {
@@ -1319,7 +1360,13 @@
 .sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) {
   align-items: stretch;
   justify-content: flex-end;
-  padding: var(--dsh-frame-chrome-top, 0px) 0 0;
+  /* 宿主移动端顶栏 / 悬浮控件占住视口顶部：sheet 从插件面板的顶缘（`--dsh-session-delete-modal-top`）开始，
+     标题不再压到系统状态栏与宿主控件底下；桌面没有这两档时退回宿主标题栏内缩。 */
+  padding: max(var(--dsh-frame-chrome-top, 0px), var(--dsh-session-delete-modal-top, 0px)) 0 0;
+}
+
+.sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-mask {
+  inset: max(var(--dsh-frame-chrome-top, 0px), var(--dsh-session-delete-modal-top, 0px)) 0 0;
 }
 
 .sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-dialog {
@@ -1332,6 +1379,14 @@
 .sd-modal-root:has(.sd-subagent-sheet) .sd-modal-dialog {
   width: min(396px, 94%);
   padding-bottom: 0;
+}
+
+/* 手机宽度下 sheet 铺满：360px / 396px 的固定上限在 400px 屏上留出的窄缝只露出被遮住的页签与正文。
+   放在子会话的 396px 规则之后：两条选择器特异性相同，先写会被后写的宽度盖回去。 */
+@media (max-width: 480px) {
+  .sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-dialog {
+    width: 100%;
+  }
 }
 
 .sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-content {

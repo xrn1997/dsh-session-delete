@@ -371,3 +371,61 @@ test('维护档窄屏：左栏全部项目在自适应网格里，不被横向�
   await expect(nav.getByRole('button', { name: '按条件移入回收站' })).toBeVisible()
   await expect(nav.getByRole('button', { name: '可调项' })).toBeVisible()
 })
+
+test.describe('手机触屏版面', () => {
+  test.use({ viewport: { width: 402, height: 870 }, hasTouch: true })
+
+  test('清单行：动作横排在行尾，不压住标题', async ({ page }) => {
+    const row = page.getByRole('row').filter({ hasText: '会话甲' })
+    const purge = await row.getByRole('button', { name: '彻底删除「会话甲」' }).boundingBox()
+    const restore = await row.getByRole('button', { name: '恢复' }).boundingBox()
+    const title = await row.getByText('会话甲', { exact: true }).boundingBox()
+    if (purge === null || restore === null || title === null) throw new Error('行内动作或标题不可见')
+    expect(Math.abs(purge.y - restore.y)).toBeLessThan(1)
+    expect(restore.x).toBeGreaterThan(purge.x)
+    expect(restore.x + restore.width).toBeLessThanOrEqual(402)
+    expect(title.x + title.width).toBeLessThanOrEqual(purge.x)
+  })
+
+  test('提问目录抽屉与会话信息 / 子会话弹层在手机上铺满，并避让宿主顶栏', async ({ page }) => {
+    // 模拟宿主在插件面板上方留出的顶栏带（真机是状态栏 / 悬浮控件）：面板顶缘从 0 挪到 56。
+    await page.evaluate(() => {
+      const root = document.getElementById('root')
+      if (root === null) throw new Error('台架缺少 #root')
+      root.style.boxSizing = 'border-box'
+      root.style.paddingTop = '56px'
+    })
+    await page.getByRole('row').filter({ hasText: '会话甲' }).click()
+    const toggle = page.getByRole('button', { name: /^提问目录/ })
+    await expect(toggle).toBeVisible()
+    await toggle.click()
+    const outline = page.getByRole('navigation', { name: '提问目录' })
+    await expect(outline).toBeVisible()
+    const drawer = await outline.boundingBox()
+    if (drawer === null) throw new Error('提问目录抽屉不可见')
+    expect(drawer.x).toBeCloseTo(0, 0)
+    expect(drawer.width).toBeCloseTo(402, 0)
+    await toggle.click()
+    await expect(outline).toHaveCount(0)
+
+    await page.getByRole('button', { name: '会话信息' }).click()
+    const dialog = page.getByRole('dialog', { name: '会话信息' })
+    await expect(dialog).toBeVisible()
+    const sheet = await dialog.boundingBox()
+    if (sheet === null) throw new Error('会话信息弹层不可见')
+    expect(sheet.y).toBeGreaterThanOrEqual(56)
+    expect(sheet.x).toBeCloseTo(0, 0)
+    expect(sheet.width).toBeCloseTo(402, 0)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+
+    await page.getByRole('button', { name: /^子会话\s*2$/ }).click()
+    const subagent = page.getByRole('dialog', { name: '子会话' })
+    await expect(subagent).toBeVisible()
+    const subagentSheet = await subagent.boundingBox()
+    if (subagentSheet === null) throw new Error('子会话弹层不可见')
+    expect(subagentSheet.y).toBeGreaterThanOrEqual(56)
+    expect(subagentSheet.x).toBeCloseTo(0, 0)
+    expect(subagentSheet.width).toBeCloseTo(402, 0)
+  })
+})

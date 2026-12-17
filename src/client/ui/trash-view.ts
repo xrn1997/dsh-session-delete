@@ -19,14 +19,14 @@ export const CARD: CSSProperties = {
   borderRadius: 'var(--sd-radius-lg)',
 }
 
-/** 清单条目行：透明描边预留给选中卡片，行内动作绝对定位在右缘浮出。 */
+/** 清单条目行：透明描边预留给选中卡片，行内动作绝对定位在右缘浮出。右留白归 `.sd-session-row`
+ *  （桌面 36px、触屏横排动作加宽到 68px）；搜索结果覆盖自己的右留白。 */
 export const ROW: CSSProperties = {
   position: 'relative',
   display: 'flex',
   alignItems: 'center',
   minWidth: 0,
   paddingTop: 8,
-  paddingRight: 36,
   paddingBottom: 8,
   paddingLeft: 25,
   border: '1px solid transparent',

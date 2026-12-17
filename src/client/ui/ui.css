@@ -8,7 +8,8 @@
  * `ConversationRoot.module.css` 的 `.widthHandle` 那一族——宿主自己那根可拖的宽度把手；
  * 2026-10-17 又加一张，也是首张来自 ui-primitives 之外的包：`dsh-client-ui-workspace` 的
  * `Rows.module.css` 的 `.iconButton` 那一族——会话行尾悬停排那颗按钮的基底（行尾兜底勾选开关
- * 要跟宿主自己的归档/置顶同形）。
+ * 要跟宿主自己的归档/置顶同形）。`lib/Checkbox.module.css` 在 2026-12-17 换成
+ * `@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.2` 的自绘方框版本（`appearance: none`）。
  * 这是官方给第三方 UI 插件的处方：
  * 「copy markup, CSS, and behavior from the primitive into the plugin … Rename copied classes under
  * your plugin's prefix, keep only `--dsw-alias-*` token references」（宿主技能
@@ -241,7 +242,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: max(24px, var(--dsh-frame-overlay-top, 24px)) 24px;
+  /* 顶部同时避让宿主窗口标题栏与移动端顶栏：`--dsh-session-delete-modal-top` 由 Modal 按插件面板的顶缘写入
+     （宿主在主面板上方留出的控件带 / 状态栏内缩），面板不在时退回 0。 */
+  padding: max(24px, var(--dsh-frame-overlay-top, 24px), calc(var(--dsh-session-delete-modal-top, 0px) + 16px)) 24px;
   /* 原生 `<dialog>` 的 inert 由浏览器给；我们是手搓的固定层，滚动链要显式收口，否则滚轮 / 空格
      会把框后面的清单带着滚（指南 `dialog` 的 `dialog:modal` 与 `::backdrop` 两条）。
      `overscroll-behavior` 覆盖不到时行为退回今天这样，是渐进增强，不做特性检测。 */
@@ -539,8 +542,10 @@ body {
 }
 
 /* ────────────────────────── Checkbox ────────────────────────── */
-/* 抄 `lib/Checkbox.module.css` 全部四条声明，逐字。勾选框本体是**原生 input** + `accent-color`，
-   不是自绘的圆框——回收站多选态用它（清单行左侧那一格）。 */
+/* 抄 `lib/Checkbox.module.css`（`@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.2`）：本体是**原生
+   `input[type=checkbox]` + `appearance: none` 自绘方框**，对勾与半选横杠是叠在框上的两层。
+   2026-10 初版抄的是 0.2.0-rc.2 的 `accent-color` 原生款；真机上原生勾选框会被部分移动端浏览器
+   按系统比例放大（2026-12 手机反馈），宿主新版也换成了自绘方框，这里同步对齐。 */
 
 .sd-checkbox {
   display: inline-flex;
@@ -552,13 +557,72 @@ body {
   cursor: pointer;
 }
 
+.sd-checkbox-control {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
 .sd-checkbox input {
+  appearance: none;
+  box-sizing: border-box;
   flex: 0 0 auto;
   width: 16px;
   height: 16px;
   margin: 0;
-  accent-color: var(--dsw-alias-brand-primary);
+  border: 0.5px solid var(--sd-border-l4);
+  border-radius: var(--sd-radius-xs);
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base));
   cursor: inherit;
+}
+
+.sd-checkbox input:checked,
+.sd-checkbox input:indeterminate {
+  border-color: var(--sd-button-primary-fill);
+  background: var(--sd-button-primary-fill);
+}
+
+.sd-checkbox-mark {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: flex;
+  width: 12px;
+  height: 12px;
+  visibility: hidden;
+  pointer-events: none;
+  color: var(--sd-label-primary-foreground);
+}
+
+.sd-checkbox input:checked:not(:indeterminate) + .sd-checkbox-mark {
+  visibility: visible;
+}
+
+.sd-checkbox-dash {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 8px;
+  height: 2px;
+  border-radius: 1px;
+  visibility: hidden;
+  pointer-events: none;
+  background: var(--sd-label-primary-foreground);
+}
+
+.sd-checkbox input:indeterminate ~ .sd-checkbox-dash {
+  visibility: visible;
+}
+
+@media (forced-colors: active) {
+  .sd-checkbox input {
+    appearance: auto;
+  }
+
+  .sd-checkbox input:checked:not(:indeterminate) + .sd-checkbox-mark,
+  .sd-checkbox input:indeterminate ~ .sd-checkbox-dash {
+    visibility: hidden;
+  }
 }
 
 .sd-checkbox input:focus-visible {

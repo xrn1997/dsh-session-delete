@@ -1,10 +1,11 @@
 /**
  * 勾选框，回收站多选态用。
  *
- * 样式与行为抄自 `@deepseek-ai/dsh-client-ui-primitives` 的 `lib/Checkbox.module.css`
- * （那四条声明逐字进了 `ui.css` 的 `.sd-checkbox`）：**本体是原生 `input[type=checkbox]` +
- * `accent-color`，不是自绘的圆框**。参考稿上那种圆形勾选框是别家 App 的形状，抄进来就成了
- * "宿主界面里长出一个外来控件"；原生这一款在深浅两套主题下都跟宿主同形，键盘与读屏也白送。
+ * 样式与行为抄自 `@deepseek-ai/dsh-client-ui-primitives` 的 `lib/Checkbox.module.css` 与 `Checkbox.tsx`
+ * （`@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.2`）：**本体是原生 `input[type=checkbox]` +
+ * `appearance: none` 自绘方框，对勾与半选横杠是叠在框上的两层**，不再靠系统勾选框的 `accent-color`。
+ * 部分移动端浏览器会忽略原生控件的尺寸、按系统比例放大勾选框（2026-12 真机反馈）；
+ * 自绘方框把 16px 钉在 CSS 里，键盘与读屏语义仍是原生的。
  *
  * 一处与官方 `Checkbox` 的差异是**结构上的**：官方那版是 `<label>` 包 input + 可见文字，
  * 我们这一格只有框、名字走 `aria-label`（行本身就是可点的整块，再挂一份可见文字是重复）。
@@ -13,6 +14,7 @@
  * 勾选框住在行里。不拦住冒泡，点框这一下会被行再处理一次 ⇒ 勾上又立刻取消，看起来像"点不动"。
  */
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
+import { IconCheckOutlineRegular } from './icons.js'
 
 export interface CheckboxProps {
   checked: boolean
@@ -50,18 +52,24 @@ export function Checkbox({
         event.stopPropagation()
       }}
     >
-      <input
-        ref={input}
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        aria-label={label}
-        aria-checked={indeterminate ? 'mixed' : checked}
-        onChange={(event) => {
-          onChange(event.target.checked)
-        }}
-        onClick={onClick}
-      />
+      <span className="sd-checkbox-control">
+        <input
+          ref={input}
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          aria-label={label}
+          aria-checked={indeterminate ? 'mixed' : checked}
+          onChange={(event) => {
+            onChange(event.target.checked)
+          }}
+          onClick={onClick}
+        />
+        <span className="sd-checkbox-mark" aria-hidden="true">
+          <IconCheckOutlineRegular size={12} />
+        </span>
+        <span className="sd-checkbox-dash" aria-hidden="true" />
+      </span>
     </span>
   )
 }
