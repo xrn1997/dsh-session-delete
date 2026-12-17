@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { makeEntryId, parseEntryId, sessionDirOf, trashDirOf } from '../../../../src/server/services/trash/entry.js'
+import {
+  makeEntryId,
+  parseEntryId,
+  sessionDirOf,
+  sessionIdCandidatesOfTrashDirName,
+  trashDirOf,
+} from '../../../../src/server/services/trash/entry.js'
+import { encodeSessionSegment } from '../../../../src/shared/session-path.js'
 import type { TrashEntry } from '../../../../src/server/services/trash/entry.js'
 import { forAll } from '../../../support/prng.js'
 
@@ -59,6 +66,28 @@ describe('条目命名', () => {
       if (bad !== '') expect(() => sessionDirOf('--p--', bad, HOME)).toThrow(/不是单段/)
     }
     expect(sessionDirOf('--p--', '', HOME)).toBe('C:/Users/x/.dsh/sessions/--p--/')
+  })
+})
+
+describe('回收站目录名的保护面候选', () => {
+  it('历史原始目录名含字面转义串 ⇒ 原始 id 与解码后的 id 都算候选', () => {
+    const legacy = makeEntryId(Date.UTC(2026, 8, 30, 13, 5, 0), 'session-a~0041')
+    expect(sessionIdCandidatesOfTrashDirName(legacy)).toEqual(['session-a~0041', 'session-aA'])
+  })
+
+  it('新版编码目录段 ⇒ 原始段与解码回的真实 id 都算候选', () => {
+    const encoded = encodeSessionSegment('session-a~b')
+    expect(encoded).toBe('session-a~007Eb')
+    expect(sessionIdCandidatesOfTrashDirName(makeEntryId(1, encoded))).toEqual(['session-a~007Eb', 'session-a~b'])
+  })
+
+  it('普通目录段不含转义 ⇒ 只有一个候选（去重）', () => {
+    expect(sessionIdCandidatesOfTrashDirName(makeEntryId(1, 'session-plain'))).toEqual(['session-plain'])
+  })
+
+  it('认不出的名字 / 带分隔符的段 ⇒ 空表', () => {
+    expect(sessionIdCandidatesOfTrashDirName('backup')).toEqual([])
+    expect(sessionIdCandidatesOfTrashDirName(makeEntryId(1, 'a/b'))).toEqual([])
   })
 })
 

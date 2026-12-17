@@ -112,15 +112,19 @@ export function isSinglePathSegment(value: string): boolean {
   return value !== '' && value !== '.' && value !== '..' && !/[\\/\0]/u.test(value)
 }
 
-/** 回收站目录名（条目 id）→ 原始会话 id：反解宿主编码段；认不出的名字回 `undefined`（外人目录对账也不认，保护面跳过）。
- *  投影缓存的目录名保护与孤儿会话扫描共用这一份反解。 */
-export function sessionIdOfTrashDirName(name: string): string | undefined {
+/** 回收站目录名（条目 id）→ 保护面候选会话 id：**原始目录段**与**解码后的 id** 都算候选。
+ *  目录段编码之前的存量条目目录名就是原始会话 id；从名字无法判断是哪一代（如 `session-a~0041`：
+ *  旧版原始 id 就是它，新版编码段解码为 `session-aA`），清理保护（投影缓存 / 孤儿会话扫描）把两者都当父会话。
+ *  只用于清理保护，不用于会话身份解析与恢复。认不出的名字回空表（外人目录对账也不认，保护面跳过）。 */
+export function sessionIdCandidatesOfTrashDirName(name: string): string[] {
   try {
     const { sessionDirName } = parseEntryId(name)
-    if (!isSinglePathSegment(sessionDirName)) return undefined
-    return decodeSessionSegment(sessionDirName)
+    if (!isSinglePathSegment(sessionDirName)) return []
+    const candidates = new Set<string>([sessionDirName, decodeSessionSegment(sessionDirName)])
+    candidates.delete('')
+    return [...candidates]
   } catch {
-    return undefined
+    return []
   }
 }
 

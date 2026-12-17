@@ -177,6 +177,36 @@ describe('扫描报告与清理', () => {
     expect(fs.listDirs).toHaveBeenCalledWith(trashRootOf(HOME))
   })
 
+  it('历史目录名是原始会话 id 且含字面转义串 ⇒ 原始父 id 仍受保护', async () => {
+    const { d, fs } = deps([s('session-root', { parentSessionId: 'session-a~0041' })])
+    // 编码机制之前的存量条目：目录段原样是原始 id，按新规则解码会变成 `session-aA`。
+    const legacyDir = makeEntryId(1, 'session-a~0041')
+    fs.listDirs.mockImplementation(async (p: string) => (p === trashRootOf(HOME) ? [legacyDir] : []))
+
+    expect(await loadOrphanGroups(d, [])).toEqual([])
+  })
+
+  it('新版编码目录段 ⇒ 解码后的真实父 id 受保护', async () => {
+    const { d, fs } = deps([s('session-root', { parentSessionId: 'session-a~b' })])
+    const trashedDir = makeEntryId(1, sessionDirSegmentOf('session-a~b'))
+    fs.listDirs.mockImplementation(async (p: string) => (p === trashRootOf(HOME) ? [trashedDir] : []))
+
+    expect(await loadOrphanGroups(d, [])).toEqual([])
+  })
+
+  it('歧义历史目录名只保护对应父会话，真正无主的子会话照常成组', async () => {
+    const { d, fs } = deps([
+      s('session-child', { parentSessionId: 'session-a~0041' }),
+      s('session-orphan', { parentSessionId: 'session-missing' }),
+    ])
+    const legacyDir = makeEntryId(1, 'session-a~0041')
+    fs.listDirs.mockImplementation(async (p: string) => (p === trashRootOf(HOME) ? [legacyDir] : []))
+
+    const groups = await loadOrphanGroups(d, [])
+
+    expect(groups.map((group) => group.root.sessionId)).toEqual(['session-orphan'])
+  })
+
   it('回收站目录读不出 ⇒ io（不拿「没看见」当「没有父」）', async () => {
     const { d, fs } = deps([s('session-root', { parentSessionId: 'session-trashed' })])
     fs.listDirs.mockImplementation(async (p: string) => {
