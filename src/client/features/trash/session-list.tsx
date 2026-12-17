@@ -4,7 +4,7 @@
  * 只有真有行才挂 grid 与它的 aria（ADR-0028）：失败/加载/空是一块普通内容；`aria-busy` 在容器上（刷新不是第四态，ADR-0048）。
  * 底色（详情正画这一条）与 `aria-selected`（勾选集）是两套判据，互不冒充；行 id 在这侧编码，原始身份留 `dom.idAttr`。
  */
-import { Fragment, memo, useCallback, useMemo, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { memo, useCallback, useMemo, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { CARD, ROW, type ProjectGroup } from '../../ui/trash-view.js'
 import type { ListSelection } from './use-list-selection.js'
 import type { TrashNav } from './trash-nav.js'
@@ -67,7 +67,10 @@ const ROW_META: CSSProperties = {
   color: 'var(--sd-label-tertiary)',
 }
 const CHECK_CELL: CSSProperties = { display: 'flex', alignItems: 'center' }
-const LIST_COLUMN: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 16, flex: '1 1 auto', minWidth: 0 }
+/** 清单行的纵向叠放（分组 section 与平铺壳共用）：行间距只由这一列的 gap 与行自身边距承担。 */
+const GROUP_STACK: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }
+/** 容器不留 gap：组间距归 `.sd-session-group + .sd-session-group`，叠在容器 gap 上会把组间空隙撑大。 */
+const LIST_COLUMN: CSSProperties = { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0 }
 const FAILURE_ICON: CSSProperties = {
   display: 'inline-flex',
   flex: 'none',
@@ -312,7 +315,7 @@ export function SessionList<R>({
       {notice}
       {gridActive
         ? groups.map((group) => {
-            // 平铺组没有组头，折叠与组勾选都不适用：行直接挂在 grid 下。
+            // 平铺组没有组头，折叠与组勾选都不适用：行只住 presentation 壳（见下），不冒充 rowgroup。
             const flat = group.flat === true
             // 「折没折」只问选择面（平铺组恒不折，判据住 `use-list-selection.ts`）：这里不再抄一遍 flat 判断。
             const collapsed = selection.isCollapsed(group.projectDir)
@@ -364,12 +367,13 @@ export function SessionList<R>({
                 </div>
               ) : null
             if (flat) {
-              // 不包无名 `rowgroup`：平铺组本来就不是一个工作区，行与「显示更多」直接是 grid 的 row。
+              // 不包无名 rowgroup：平铺组本来就不是一个工作区。presentation 壳只为共用分组内的行间距，
+              // 不进可访问性树，行与「显示更多」仍是 grid 的 row。
               return (
-                <Fragment key={group.projectDir}>
+                <div key={group.projectDir} role="presentation" style={GROUP_STACK}>
                   {rowsNode}
                   {moreNode}
-                </Fragment>
+                </div>
               )
             }
             return (
@@ -379,8 +383,7 @@ export function SessionList<R>({
                 data-dsh-session-delete={`${dom.kind}-group`}
                 className="sd-session-group"
                 aria-label={group.label}
-                // 行之间不留缝：无边框行靠 padding 撑节奏，组头与首行的 4px 挂在组头行上，这里的 gap 只管行。
-                style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}
+                style={GROUP_STACK}
               >
                 <div
                   role="row"

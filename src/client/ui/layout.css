@@ -1008,7 +1008,8 @@
   text-align: center;
 }
 
-/* 组头：chevron + 文件夹 + 名字 + 纯数字计数；悬停整行浅底。 */
+/* 组头：chevron + 文件夹 + 名字 + 纯数字计数；悬停整行浅底。组间距只住这里——清单容器不留 gap，
+   叠在容器 gap 上会把收起后的组头之间撑出近一倍的空白。 */
 .sd-session-group + .sd-session-group {
   margin-top: 11px;
 }
