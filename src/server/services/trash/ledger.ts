@@ -21,7 +21,13 @@ import type { FsPort, FsReconcilePort } from '../../adapters/ports/fs-port.js'
 import { projectDirOfCwd } from '../../adapters/ports/host-port.js'
 import { mapLimit } from '../domain/map-limit.js'
 import type { TrashEntry } from './entry.js'
-import { isSinglePathSegment, parseEntryId, trashDirOf, trashRootOf } from './entry.js'
+import {
+  isSinglePathSegment,
+  parseEntryId,
+  sessionIdCandidatesOfTrashDirName,
+  trashDirOf,
+  trashRootOf,
+} from './entry.js'
 import type { ManifestPort } from './manifest.js'
 import { pickSessionLog, readSessionHeader } from '../log/session-log.js'
 import { decodeSessionSegment } from '../../../shared/session-path.js'
@@ -51,6 +57,19 @@ function isEntryId(name: string): boolean {
   } catch {
     return false
   }
+}
+
+/** 回收站根下每个条目目录对应的保护面候选会话 id（原始目录段与解码后的 id 都算，去重；认不出的外人目录跳过）。
+ *  **目录是外部真相**：手工搬入、崩溃半途或对账认不出的条目还没有清册行，保护面仍要按目录名认这条会话；
+ *  历史目录名有歧义时保守多保护一个候选（见 `sessionIdCandidatesOfTrashDirName`）。读不出照抛，由调用方折成自己的失败面。 */
+export async function listTrashDirSessionIds(fs: Pick<FsPort, 'exists' | 'listDirs'>, home: string): Promise<string[]> {
+  const root = trashRootOf(home)
+  if (!(await fs.exists(root))) return []
+  const ids = new Set<string>()
+  for (const name of await fs.listDirs(root)) {
+    for (const sessionId of sessionIdCandidatesOfTrashDirName(name)) ids.add(sessionId)
+  }
+  return [...ids]
 }
 
 /**

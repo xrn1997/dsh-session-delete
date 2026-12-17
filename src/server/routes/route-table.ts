@@ -333,7 +333,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'raw',
     response: 'json',
-    // 纯读：语料 + 清册 raw 索引，量「父既不在语料也不在回收站」的组字节，不动任何字节。
+    // 纯读：语料 + 清册 raw 索引 + 回收站目录，量「父既不在语料也不在回收站」的组字节，不动任何字节。
     // 清理走 `/apply` 的 `orphan-clean`（先对账再扫，写动作必须进链）。
     run: async (deps, _body, read) => reportOrphans(await loadOrphanGroups(deps, await read.rows())),
   }),

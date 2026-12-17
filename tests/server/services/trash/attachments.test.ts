@@ -64,6 +64,17 @@ const logWith = (...content: unknown[]) =>
       'utf8',
     ),
   )
+/** 任意事件形状的日志：只钉日志里有没有读出引用，header 版本随用例（旧格式用 v3）。 */
+const logWithEvents = (version: number, ...events: unknown[]) =>
+  zlib.zstdCompressSync(
+    Buffer.from(
+      [
+        JSON.stringify({ type: 'session', version, id: 'session-x', createdAt: 1, cwd: 'C:/p' }),
+        ...events.map((event) => JSON.stringify(event)),
+      ].join('\n') + '\n',
+      'utf8',
+    ),
+  )
 
 /** 中间夹一行坏 JSON：`walkSessionLog` 不抛，只把坏行计数（`unparsedLines`）。 */
 const logWithBadLine = (id: string) =>
@@ -139,6 +150,28 @@ describe('附件内容块', () => {
       { kind: 'file', id: ID2, name: 'a.pdf', bytes: 9 },
     ])
   })
+
+  it('下探旧格式嵌套的内容块（tool-result 包装）：内层附件按原序读出', () => {
+    expect(
+      attachmentsInContent([
+        { type: 'text', text: 'x' },
+        {
+          type: 'tool-result',
+          toolCallId: 'c1',
+          content: [
+            { type: 'text', text: 'inner' },
+            imageBlock(ID),
+            { type: 'tool-result', toolCallId: 'c2', content: [fileBlock(ID2)] },
+          ],
+        },
+        imageBlock(ID3),
+      ]),
+    ).toEqual([
+      { kind: 'image', id: ID, mediaType: 'image/png', bytes: 3, width: 1, height: 1 },
+      { kind: 'file', id: ID2, name: 'a.pdf', bytes: 9 },
+      { kind: 'image', id: ID3, mediaType: 'image/png', bytes: 3, width: 1, height: 1 },
+    ])
+  })
 })
 
 describe('路径闸', () => {
@@ -158,6 +191,106 @@ describe('日志提取', () => {
     const made = makeWorld({
       logs: { [`${dir}/session.v4.jsonl.zstd`]: log(ID) },
       files: (p) => (p === dir ? ['session.v4.jsonl.zstd'] : []),
+    })
+    const read = await imageIdsOfDir(made.deps, dir)
+    expect(read.unreadable).toBeUndefined()
+    expect([...read.ids]).toEqual([ID])
+  })
+
+  it('队列消息（agent/inbox/spliced）的 inserted[].content 也读出图片 id', async () => {
+    const dir = '/h/sessions/--p--/session-x'
+    const made = makeWorld({
+      logs: {
+        [`${dir}/session.v4.jsonl.zstd`]: logWithEvents(4, {
+          type: 'agent/inbox/spliced',
+          time: 2,
+          data: {
+            target: 'next-turn',
+            start: 0,
+            inserted: [{ id: 'm-1', role: 'user', source: { kind: 'user' }, content: [imageBlock(ID)] }],
+          },
+        }),
+      },
+      files: (p) => (p === dir ? ['session.v4.jsonl.zstd'] : []),
+    })
+    const read = await imageIdsOfDir(made.deps, dir)
+    expect(read.unreadable).toBeUndefined()
+    expect([...read.ids]).toEqual([ID])
+  })
+
+  it('v3 工具结果的嵌套 tool-result 块里也读出图片 id', async () => {
+    const dir = '/h/sessions/--p--/session-x'
+    const made = makeWorld({
+      logs: {
+        [`${dir}/session.v3.jsonl.zstd`]: logWithEvents(3, {
+          type: 'tool/result',
+          time: 2,
+          data: {
+            message: {
+              id: 'm-tool',
+              role: 'user',
+              source: { kind: 'tool', callId: 'c1' },
+              content: [{ type: 'tool-result', toolCallId: 'c1', content: [imageBlock(ID)] }],
+            },
+          },
+        }),
+      },
+      files: (p) => (p === dir ? ['session.v3.jsonl.zstd'] : []),
+    })
+    const read = await imageIdsOfDir(made.deps, dir)
+    expect(read.unreadable).toBeUndefined()
+    expect([...read.ids]).toEqual([ID])
+  })
+
+  it('标题请求（messages[].content）与压缩摘要（summary / rawOutput）的图片 id 也读出', async () => {
+    const dir = '/h/sessions/--p--/session-x'
+    const made = makeWorld({
+      logs: {
+        [`${dir}/session.v4.jsonl.zstd`]: logWithEvents(
+          4,
+          { type: 'session/title-llm-request', time: 2, data: { messages: [{ content: [imageBlock(ID)] }] } },
+          { type: 'compaction/summary', time: 3, data: { summary: [imageBlock(ID2)], rawOutput: [imageBlock(ID3)] } },
+        ),
+      },
+      files: (p) => (p === dir ? ['session.v4.jsonl.zstd'] : []),
+    })
+    const read = await imageIdsOfDir(made.deps, dir)
+    expect(read.unreadable).toBeUndefined()
+    expect([...read.ids].sort()).toEqual([ID, ID2, ID3].sort())
+  })
+
+  it('assistant/attempt 的 stream 里 block-end 的图片 id 也读出', async () => {
+    const dir = '/h/sessions/--p--/session-x'
+    const made = makeWorld({
+      logs: {
+        [`${dir}/session.v4.jsonl.zstd`]: logWithEvents(4, {
+          type: 'assistant/attempt',
+          time: 2,
+          data: {
+            turn: 1,
+            step: 1,
+            stream: [{ type: 'chunk', time: 2, chunk: { type: 'block-end', index: 0, block: imageBlock(ID) } }],
+          },
+        }),
+      },
+      files: (p) => (p === dir ? ['session.v4.jsonl.zstd'] : []),
+    })
+    const read = await imageIdsOfDir(made.deps, dir)
+    expect(read.unreadable).toBeUndefined()
+    expect([...read.ids]).toEqual([ID])
+  })
+
+  it('v1 顶层 assistant/chunk 的 block-end 图片 id 也读出', async () => {
+    const dir = '/h/sessions/--p--/session-x'
+    const made = makeWorld({
+      logs: {
+        [`${dir}/session.v1.jsonl.zstd`]: logWithEvents(1, {
+          type: 'assistant/chunk',
+          time: 2,
+          data: { turn: 1, step: 1, chunk: { type: 'block-end', index: 0, block: imageBlock(ID) } },
+        }),
+      },
+      files: (p) => (p === dir ? ['session.v1.jsonl.zstd'] : []),
     })
     const read = await imageIdsOfDir(made.deps, dir)
     expect(read.unreadable).toBeUndefined()

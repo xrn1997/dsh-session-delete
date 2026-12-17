@@ -38,7 +38,7 @@ export const ROUTES = {
   releasePreview: { path: '/release-preview', method: 'POST', body: 'releasePreview' },
   /** 清空回收站。 */
   empty: { path: '/empty', method: 'POST', body: 'none' },
-  /** 纯读：扫描回收站之外的无主子会话（父已不在语料/清册）。 */
+  /** 纯读：扫描回收站之外的无主子会话（父已不在语料/回收站）。 */
   orphans: { path: '/orphans', method: 'GET', body: 'none' },
   /** 附件字节（图片/普通文件）：全仓唯一的二进制响应段，按查询串寻址。 */
   attachment: { path: '/attachment', method: 'GET', body: 'query' },

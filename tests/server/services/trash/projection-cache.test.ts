@@ -75,6 +75,34 @@ describe('孤儿投影缓存 · 报告', () => {
     await expect(reportProjectionCacheOrphans(deps, [])).resolves.toEqual({ count: 1 })
   })
 
+  it('历史原始目录名含字面转义串 ⇒ 原始 id 与解码 id 的缓存都受保护，真正孤儿照报', async () => {
+    // 存量条目目录段原样是原始 id `session-a~0041`；按新规则解码会得到 `session-aA`。
+    // 无法判断是哪一代 ⇒ 两个候选都保护；不相关的缓存仍按孤儿报。
+    const legacy = makeEntryId(5, 'session-a~0041')
+    const { deps } = makeWorld({
+      seed: [],
+      corpus: [],
+      projectionCache: ['session-a~0041', 'session-aA', 'session-orphan'],
+      fs: { dirs: (p: string) => (p === TRASH_ROOT ? [legacy] : []) },
+    })
+
+    await expect(reportProjectionCacheOrphans(deps, [])).resolves.toEqual({ count: 1 })
+  })
+
+  it('歧义历史目录名对应缓存不会被清理调用带走，真正孤儿正常清掉', async () => {
+    const legacy = makeEntryId(5, 'session-a~0041')
+    const { deps } = makeWorld({
+      seed: [],
+      corpus: [],
+      projectionCache: ['session-a~0041', 'session-aA', 'session-orphan'],
+      dropProjectionCache: (ids) => ids.length,
+      fs: { dirs: (p: string) => (p === TRASH_ROOT ? [legacy] : []) },
+    })
+
+    await expect(cleanProjectionCacheOrphans(deps, [])).resolves.toEqual({ removed: 1, failed: 0 })
+    expect(deps.host.dropProjectionCache).toHaveBeenCalledWith(['session-orphan'])
+  })
+
   it('语料缺席 ⇒ io：活体只有语料看得见，持久化列表不是全集，不拿它当唯一真相', async () => {
     // 就算持久化列表能读，它也只覆盖磁盘持久化：没落盘的活体会话的缓存会被误报成孤儿删掉。
     const { deps } = makeWorld({
@@ -131,6 +159,28 @@ describe('孤儿投影缓存 · 报告', () => {
     const error = await failureOf(reportProjectionCacheOrphans(deps, []))
     expect(error).toMatchObject({ code: 'sessiondelete/io' })
     expect(error.message).toMatch(/投影缓存/)
+  })
+
+  it('回收站目录读不出 ⇒ 报告与清理都回 io，不误删缓存', async () => {
+    const { deps } = makeWorld({
+      seed: [],
+      corpus: [],
+      projectionCache: ['session-orphan'],
+      fs: {
+        dirs: (p: string) => {
+          if (p === TRASH_ROOT) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+          return []
+        },
+      },
+    })
+
+    const reportError = await failureOf(reportProjectionCacheOrphans(deps, []))
+    expect(reportError).toMatchObject({ code: 'sessiondelete/io' })
+    expect(reportError.message).toMatch(/回收站目录/)
+
+    const cleanError = await failureOf(cleanProjectionCacheOrphans(deps, []))
+    expect(cleanError).toMatchObject({ code: 'sessiondelete/io' })
+    expect(deps.host.dropProjectionCache).not.toHaveBeenCalled()
   })
 })
 

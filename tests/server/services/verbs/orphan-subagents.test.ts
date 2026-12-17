@@ -17,7 +17,13 @@ import { attachmentPathOf, planBatchImageAttachmentRemoval } from '../../../../s
 import { executeAttachmentTail } from '../../../../src/server/services/verbs/permanent-removal.js'
 import { synthesizeAttachmentReadings } from '../../../../src/server/services/verbs/batch.js'
 import type { DeleteDeps } from '../../../../src/server/deps.js'
-import { sessionDirOf, type TrashEntry } from '../../../../src/server/services/trash/entry.js'
+import {
+  makeEntryId,
+  sessionDirOf,
+  sessionDirSegmentOf,
+  trashRootOf,
+  type TrashEntry,
+} from '../../../../src/server/services/trash/entry.js'
 import { createLogWorld, trashEntry } from '../../../support/world.js'
 
 const HOME = '/h'
@@ -160,6 +166,55 @@ describe('扫描报告与清理', () => {
     const { d } = deps([s('session-root', { parentSessionId: 'session-trashed' })])
     expect(await loadOrphanGroups(d, [])).toHaveLength(1)
     expect(await loadOrphanGroups(d, [trashEntry('session-trashed')])).toEqual([])
+  })
+
+  it('回收站目录（还没进清册行）也保护父会话：它的孩子不算孤儿', async () => {
+    const { d, fs } = deps([s('session-root', { parentSessionId: 'session-trashed' })])
+    const trashDir = makeEntryId(1, sessionDirSegmentOf('session-trashed'))
+    fs.listDirs.mockImplementation(async (p: string) => (p === trashRootOf(HOME) ? [trashDir, 'not-an-entry-dir'] : []))
+
+    expect(await loadOrphanGroups(d, [])).toEqual([])
+    expect(fs.listDirs).toHaveBeenCalledWith(trashRootOf(HOME))
+  })
+
+  it('历史目录名是原始会话 id 且含字面转义串 ⇒ 原始父 id 仍受保护', async () => {
+    const { d, fs } = deps([s('session-root', { parentSessionId: 'session-a~0041' })])
+    // 编码机制之前的存量条目：目录段原样是原始 id，按新规则解码会变成 `session-aA`。
+    const legacyDir = makeEntryId(1, 'session-a~0041')
+    fs.listDirs.mockImplementation(async (p: string) => (p === trashRootOf(HOME) ? [legacyDir] : []))
+
+    expect(await loadOrphanGroups(d, [])).toEqual([])
+  })
+
+  it('新版编码目录段 ⇒ 解码后的真实父 id 受保护', async () => {
+    const { d, fs } = deps([s('session-root', { parentSessionId: 'session-a~b' })])
+    const trashedDir = makeEntryId(1, sessionDirSegmentOf('session-a~b'))
+    fs.listDirs.mockImplementation(async (p: string) => (p === trashRootOf(HOME) ? [trashedDir] : []))
+
+    expect(await loadOrphanGroups(d, [])).toEqual([])
+  })
+
+  it('歧义历史目录名只保护对应父会话，真正无主的子会话照常成组', async () => {
+    const { d, fs } = deps([
+      s('session-child', { parentSessionId: 'session-a~0041' }),
+      s('session-orphan', { parentSessionId: 'session-missing' }),
+    ])
+    const legacyDir = makeEntryId(1, 'session-a~0041')
+    fs.listDirs.mockImplementation(async (p: string) => (p === trashRootOf(HOME) ? [legacyDir] : []))
+
+    const groups = await loadOrphanGroups(d, [])
+
+    expect(groups.map((group) => group.root.sessionId)).toEqual(['session-orphan'])
+  })
+
+  it('回收站目录读不出 ⇒ io（不拿「没看见」当「没有父」）', async () => {
+    const { d, fs } = deps([s('session-root', { parentSessionId: 'session-trashed' })])
+    fs.listDirs.mockImplementation(async (p: string) => {
+      if (p === trashRootOf(HOME)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+      return []
+    })
+
+    await expect(loadOrphanGroups(d, [])).rejects.toMatchObject({ code: 'sessiondelete/io' })
   })
 
   it('清册行是必填：不交行在类型面就过不去（读面由调用方选好）', () => {

@@ -2,6 +2,7 @@ import { bareSessionId, orphanRootsOf } from '../domain/closure.js'
 import { mapLimit } from '../domain/map-limit.js'
 import type { SessionIdentity } from '../../adapters/ports/host-port.js'
 import type { TrashEntry } from '../trash/entry.js'
+import { listTrashDirSessionIds } from '../trash/ledger.js'
 import type { OrphanReportWire } from '../../../shared/wire.js'
 import type { CoreDeps, RemovalDeps } from '../../deps.js'
 import { failureText, verbErrorText } from '../../errors.js'
@@ -35,8 +36,8 @@ interface RawGroup {
 }
 
 /**
- * 无主子会话 = `origin:"subagent"`、父**既不在当前语料（live ∪ persisted）也不在回收站清册里**的会话。
- * 清册里的父不算孤儿（那是 **stranded**：孩子本该跟父一起恢复或一起永久删除，组语义见 `src/server/services/trash/groups.ts`）——
+ * 无主子会话 = `origin:"subagent"`、父**既不在当前语料（live ∪ persisted）也不在回收站（清册行或 `session-trash/` 目录）里**的会话。
+ * 回收站里的父不算孤儿（那是 **stranded**：孩子本该跟父一起恢复或一起永久删除，组语义见 `src/server/services/trash/groups.ts`）——
  * 把它的根当孤儿删掉就是替用户做了没人点过的决定；父被彻底删掉才是孤儿唯一的来路。
  *
  * 根按**传递闭包**收全部 subagent 后代（核心住 `orphanRootsOf`：孩子与孙代都算，普通 fork 不算也不穿过），
@@ -44,13 +45,13 @@ interface RawGroup {
  * 归堆与去重**两边都去 `session-` 前缀**：同一个父在两代宿主里写法不同。
  */
 export function orphanGroupsOf(corpus: readonly SessionIdentity[], trashSessionIds: readonly string[]): RawGroup[] {
-  // 薄包装：known 的口径（语料里的父 + 清册里的父）留在这里，闭包、防环与成组次序都在纯核心里。
+  // 薄包装：known 的口径（语料里的父 + 回收站里的父）留在这里，闭包、防环与成组次序都在纯核心里。
   const known = [...corpus.map((session) => session.sessionId), ...trashSessionIds]
   return orphanRootsOf(corpus, known)
 }
 
 /** **纯扫描，不对账、不写清册行**（`/orphans` 声明为 pure）：清册行由调用方选好交进来（`/orphans` 交 raw 索引、
- *  `orphan-clean` 交对账后的行），否则刚被手工搬进 `session-trash/` 的父目录还没行，会被当成"父没了"直接删盘。
+ *  `orphan-clean` 交对账后的行）；手工搬入 / 崩溃半途尚未成行的条目另按 `session-trash/` 目录名保护。
  *  `listSessions()` 回 `{ available: false }` 时**必须抛**：那是宿主的会话语料服务没挂，拿缺席当空语料会报"零条孤儿"的假话；
  *  `roots` 只收请求点名的组、**在量字节之前过滤**，否则点一组会把整个家所有孤儿的树都递归量一遍。 */
 export async function loadOrphanGroups(
@@ -69,10 +70,20 @@ export async function loadOrphanGroups(
     )
   }
   const corpus = read.value
-  const all = orphanGroupsOf(
-    corpus,
-    trash.map((entry) => entry.sessionId),
-  )
+  // 回收站目录是外部真相：还没进清册行（手工搬入 / 批写尚未落盘 / 对账没认出的行）的条目也保护其父会话，
+  // 否则孩子会被当成"父没了"直接删盘。目录读不出照旧响亮失败，不能拿"没看见"当"没有父"。
+  let trashDirSessionIds: string[]
+  try {
+    trashDirSessionIds = await listTrashDirSessionIds(deps.fs, deps.home)
+  } catch (error) {
+    throw verbErrorText(
+      'io',
+      failureText('operation-failed', { cause: String(error) }),
+      `读取回收站目录失败，无法判断无主子会话：${String(error)}`,
+      error,
+    )
+  }
+  const all = orphanGroupsOf(corpus, [...trash.map((entry) => entry.sessionId), ...trashDirSessionIds])
   const wanted = roots === undefined ? undefined : new Set(roots.map((root) => bareSessionId(root)))
   const groups = wanted === undefined ? all : all.filter((group) => wanted.has(bareSessionId(group.root.sessionId)))
   const out: OrphanGroup[] = await mapLimit(groups, 8, async (group): Promise<OrphanGroup> => {

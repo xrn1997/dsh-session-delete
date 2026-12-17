@@ -18,6 +18,7 @@ import type { FakeHostOptions } from '../../support/fake-deps.js'
 import { pick } from '../../support/fixture.js'
 import { createWorld, entryOutcomeOf, okValue, purgeOutcomeOf, type IntegrationWorld } from './support/api.js'
 import {
+  CWD,
   PROJECT_DIR,
   WORKSPACE_ID,
   imageIdOf,
@@ -26,6 +27,7 @@ import {
   seedImage,
   seedSession,
   sessionDirOf,
+  zstdFrame,
   type SessionSpec,
 } from './support/world.js'
 
@@ -63,6 +65,55 @@ async function trashSession(w: IntegrationWorld, spec: SessionSpec): Promise<{ i
 /** 彻底删除单条并交回读数字段（用例只关心附件那一格时也走这里）。 */
 async function purge(w: IntegrationWorld, entryId: string) {
   return purgeOutcomeOf(pick(await w.apply('purge', [entryId]), 0))
+}
+
+const imageBlock = (id: string) => ({
+  type: 'image',
+  attachment: { attachmentId: id, mediaType: 'image/png', bytes: 3 },
+})
+
+/** 只把图片放进队列消息（`agent/inbox/spliced`）的 v4 日志：没有 user/message，引用只在队列事件里。 */
+function inboxImageLogLines(sessionId: string, image: string): string[] {
+  return [
+    JSON.stringify({ type: 'session', version: 4, id: sessionId, createdAt: 1, cwd: CWD }),
+    JSON.stringify({
+      type: 'agent/inbox/spliced',
+      time: 2,
+      data: {
+        target: 'next-turn',
+        start: 0,
+        inserted: [{ id: 'queued-1', role: 'user', source: { kind: 'user' }, content: [imageBlock(image)] }],
+      },
+    }),
+  ]
+}
+
+/** v3 旧格式：工具结果装在嵌套 `tool-result` 块里（`content` 内层才是消息内容块）。 */
+function v3ToolResultLogLines(sessionId: string, images: readonly string[]): string[] {
+  return [
+    JSON.stringify({ type: 'session', version: 3, id: sessionId, createdAt: 1, cwd: CWD }),
+    JSON.stringify({
+      type: 'tool/result',
+      time: 2,
+      data: {
+        message: {
+          id: 'm-tool',
+          role: 'user',
+          source: { kind: 'tool', callId: 'c1' },
+          content: [{ type: 'tool-result', toolCallId: 'c1', content: images.map(imageBlock) }],
+        },
+      },
+    }),
+  ]
+}
+
+async function writeSessionLog(
+  w: IntegrationWorld,
+  spec: SessionSpec,
+  fileName: string,
+  lines: readonly string[],
+): Promise<void> {
+  await seedFile(join(sessionDirOf(w.home, spec), fileName), zstdFrame(lines))
 }
 
 const EXCLUSIVE = imageIdOf('exclusive')
@@ -218,5 +269,57 @@ describe('集成 · 附件只随永久删除清独占副本（真盘）', () => 
     expect(cleaned).toMatchObject({ removed: 1, freedBytes: 3, failed: 0 })
     expect(await pathExists(orphanPath)).toBe(false)
     expect(await pathExists(sharedPath)).toBe(true)
+  })
+
+  it('只在队列消息（agent/inbox/spliced）里引用的独占图片随彻底删除清掉', async () => {
+    const spec = sessionA()
+    const w = await world({ host: hostOptions([spec]) })
+    const imagePath = await seedImage(w.home, EXCLUSIVE)
+    await writeSessionLog(w, spec, 'session.v4.jsonl.zstd', inboxImageLogLines(spec.sessionId, EXCLUSIVE))
+    const entry = entryOutcomeOf(pick(await w.apply('delete', [spec.sessionId]), 0))
+
+    expect((await purge(w, entry.id)).attachments).toMatchObject({ removed: 1, freedBytes: 3, failed: 0 })
+    expect(await pathExists(imagePath)).toBe(false)
+  })
+
+  it('存活会话只在队列消息里引用的图片：彻底删除另一条共享会话时保留，孤儿检查也不算它', async () => {
+    const live = sessionA({ sessionId: 'session-live' })
+    const spec = sessionA({ images: [SHARED] })
+    const w = await world({ host: hostOptions([spec, live]) })
+    const imagePath = await seedImage(w.home, SHARED)
+    await writeSessionLog(w, live, 'session.v4.jsonl.zstd', inboxImageLogLines(live.sessionId, SHARED))
+    const entry = await trashSession(w, spec)
+
+    expect((await purge(w, entry.id)).attachments).toMatchObject({ removed: 0, freedBytes: 0 })
+    expect(await pathExists(imagePath)).toBe(true)
+    const report = okValue(await w.request(ROUTES.attachmentOrphans.path)) as AttachmentOrphanReportWire
+    expect(report.count).toBe(0)
+  })
+
+  it('v3 旧格式嵌套 tool-result：待删会话独占图清掉，存活会话共享引用的图保留并在最后引用消失后释放', async () => {
+    const live = sessionA({ sessionId: 'session-v3-live' })
+    const spec = sessionA()
+    const w = await world({ host: hostOptions([spec, live]) })
+    const exclusivePath = await seedImage(w.home, EXCLUSIVE)
+    const sharedPath = await seedImage(w.home, SHARED)
+    await writeSessionLog(w, live, 'session.v3.jsonl.zstd', v3ToolResultLogLines(live.sessionId, [SHARED]))
+    // 待删会话同时引用独占图与共享图：两张都进本次删除的候选，SHARED 只能靠存活会话的 v3 嵌套引用保住。
+    await writeSessionLog(w, spec, 'session.v3.jsonl.zstd', v3ToolResultLogLines(spec.sessionId, [EXCLUSIVE, SHARED]))
+    expect(await pathExists(exclusivePath)).toBe(true)
+    expect(await pathExists(sharedPath)).toBe(true)
+    const liveDir = sessionDirOf(w.home, live)
+    const entry = entryOutcomeOf(pick(await w.apply('delete', [spec.sessionId]), 0))
+
+    expect((await purge(w, entry.id)).attachments).toMatchObject({ removed: 1, freedBytes: 3, failed: 0 })
+    expect(await pathExists(exclusivePath)).toBe(false)
+    expect(await pathExists(sharedPath)).toBe(true)
+    expect(await pathExists(liveDir)).toBe(true)
+    const report = okValue(await w.request(ROUTES.attachmentOrphans.path)) as AttachmentOrphanReportWire
+    expect(report.count).toBe(0)
+
+    // 最后一个有效引用消失后，共享图按既有清理策略释放。
+    const liveEntry = entryOutcomeOf(pick(await w.apply('delete', [live.sessionId]), 0))
+    expect((await purge(w, liveEntry.id)).attachments).toMatchObject({ removed: 1, freedBytes: 3, failed: 0 })
+    expect(await pathExists(sharedPath)).toBe(false)
   })
 })
