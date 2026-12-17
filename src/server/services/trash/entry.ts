@@ -1,5 +1,5 @@
 import { TRASH_DIR_NAME, type TrashEntryWire } from '../../../shared/wire.js'
-import { encodeSessionSegment } from '../../../shared/session-path.js'
+import { decodeSessionSegment, encodeSessionSegment } from '../../../shared/session-path.js'
 
 /** 回收站的一条记录。`id` 由 `makeEntryId` 生成（`<删除时刻>-<宿主编码后的会话目录段>`）——**不是随手起的键**：回收站目录名就是它，
  *  恢复也按它把原目录段原地放回（`ARCHITECTURE.md` §7 的「条目」条），所以 id 的形状有契约意义。原目录段是宿主 `encodeSegment` 的产物
@@ -110,6 +110,18 @@ export function parseEntryId(id: string): { deletedAt: number; sessionDirName: s
 /** 路径里的每一段都必须是**单段**：这一层不信宿主的 `header.id` 与清册，破坏性动词直接删目录；`/`、`\`、`.`、`..` 与 NUL 都能把递归删除带出界。 */
 export function isSinglePathSegment(value: string): boolean {
   return value !== '' && value !== '.' && value !== '..' && !/[\\/\0]/u.test(value)
+}
+
+/** 回收站目录名（条目 id）→ 原始会话 id：反解宿主编码段；认不出的名字回 `undefined`（外人目录对账也不认，保护面跳过）。
+ *  投影缓存的目录名保护与孤儿会话扫描共用这一份反解。 */
+export function sessionIdOfTrashDirName(name: string): string | undefined {
+  try {
+    const { sessionDirName } = parseEntryId(name)
+    if (!isSinglePathSegment(sessionDirName)) return undefined
+    return decodeSessionSegment(sessionDirName)
+  } catch {
+    return undefined
+  }
 }
 
 function assertSingleSegment(value: string, label: string, allowEmpty = false): void {

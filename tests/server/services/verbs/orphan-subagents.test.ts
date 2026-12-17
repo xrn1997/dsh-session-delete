@@ -17,7 +17,13 @@ import { attachmentPathOf, planBatchImageAttachmentRemoval } from '../../../../s
 import { executeAttachmentTail } from '../../../../src/server/services/verbs/permanent-removal.js'
 import { synthesizeAttachmentReadings } from '../../../../src/server/services/verbs/batch.js'
 import type { DeleteDeps } from '../../../../src/server/deps.js'
-import { sessionDirOf, type TrashEntry } from '../../../../src/server/services/trash/entry.js'
+import {
+  makeEntryId,
+  sessionDirOf,
+  sessionDirSegmentOf,
+  trashRootOf,
+  type TrashEntry,
+} from '../../../../src/server/services/trash/entry.js'
 import { createLogWorld, trashEntry } from '../../../support/world.js'
 
 const HOME = '/h'
@@ -160,6 +166,25 @@ describe('扫描报告与清理', () => {
     const { d } = deps([s('session-root', { parentSessionId: 'session-trashed' })])
     expect(await loadOrphanGroups(d, [])).toHaveLength(1)
     expect(await loadOrphanGroups(d, [trashEntry('session-trashed')])).toEqual([])
+  })
+
+  it('回收站目录（还没进清册行）也保护父会话：它的孩子不算孤儿', async () => {
+    const { d, fs } = deps([s('session-root', { parentSessionId: 'session-trashed' })])
+    const trashDir = makeEntryId(1, sessionDirSegmentOf('session-trashed'))
+    fs.listDirs.mockImplementation(async (p: string) => (p === trashRootOf(HOME) ? [trashDir, 'not-an-entry-dir'] : []))
+
+    expect(await loadOrphanGroups(d, [])).toEqual([])
+    expect(fs.listDirs).toHaveBeenCalledWith(trashRootOf(HOME))
+  })
+
+  it('回收站目录读不出 ⇒ io（不拿「没看见」当「没有父」）', async () => {
+    const { d, fs } = deps([s('session-root', { parentSessionId: 'session-trashed' })])
+    fs.listDirs.mockImplementation(async (p: string) => {
+      if (p === trashRootOf(HOME)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+      return []
+    })
+
+    await expect(loadOrphanGroups(d, [])).rejects.toMatchObject({ code: 'sessiondelete/io' })
   })
 
   it('清册行是必填：不交行在类型面就过不去（读面由调用方选好）', () => {

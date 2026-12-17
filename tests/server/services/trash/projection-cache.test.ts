@@ -132,6 +132,28 @@ describe('孤儿投影缓存 · 报告', () => {
     expect(error).toMatchObject({ code: 'sessiondelete/io' })
     expect(error.message).toMatch(/投影缓存/)
   })
+
+  it('回收站目录读不出 ⇒ 报告与清理都回 io，不误删缓存', async () => {
+    const { deps } = makeWorld({
+      seed: [],
+      corpus: [],
+      projectionCache: ['session-orphan'],
+      fs: {
+        dirs: (p: string) => {
+          if (p === TRASH_ROOT) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+          return []
+        },
+      },
+    })
+
+    const reportError = await failureOf(reportProjectionCacheOrphans(deps, []))
+    expect(reportError).toMatchObject({ code: 'sessiondelete/io' })
+    expect(reportError.message).toMatch(/回收站目录/)
+
+    const cleanError = await failureOf(cleanProjectionCacheOrphans(deps, []))
+    expect(cleanError).toMatchObject({ code: 'sessiondelete/io' })
+    expect(deps.host.dropProjectionCache).not.toHaveBeenCalled()
+  })
 })
 
 describe('孤儿投影缓存 · 清理', () => {

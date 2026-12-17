@@ -10,9 +10,9 @@
  * 删除只经宿主端口（`storageDomain.get('session_projcache').table('sessions')` 的同一条写链），**不直接删 `storages/` 下的文件**——绕过域的内存权威会与运行中的宿主不一致。
  */
 import { bareSessionId, sessionIdShapes } from '../domain/closure.js'
-import { parseEntryId, trashRootOf, type TrashEntry } from './entry.js'
+import type { TrashEntry } from './entry.js'
+import { listTrashDirSessionIds } from './ledger.js'
 import { type ProjectionCacheCleanupWire, type ProjectionCacheOrphanReportWire } from '../../../shared/wire.js'
-import { decodeSessionSegment } from '../../../shared/session-path.js'
 import type { CoreDeps, RemovalDeps } from '../../deps.js'
 import type { CorpusRead, SessionIdentity } from '../../adapters/ports/host-port.js'
 import { failureText, verbErrorText } from '../../errors.js'
@@ -66,21 +66,13 @@ async function protectedBareIds(deps: CoreDeps, trash: readonly TrashEntry[]): P
     )
   }
   for (const row of trash) protectedIds.add(bareSessionId(row.sessionId))
-  const trashRoot = trashRootOf(deps.home)
+  let trashDirSessionIds: string[]
   try {
-    if (await deps.fs.exists(trashRoot)) {
-      for (const name of await deps.fs.listDirs(trashRoot)) {
-        try {
-          // 目录段是宿主 `encodeSegment` 的产物；缓存键是原始 session id，保护前反解回同一身份。
-          protectedIds.add(bareSessionId(decodeSessionSegment(parseEntryId(name).sessionDirName)))
-        } catch {
-          // 认不出的目录是外人：对账也不为它建行，这里不拿它保护任何缓存记录。
-        }
-      }
-    }
+    trashDirSessionIds = await listTrashDirSessionIds(deps.fs, deps.home)
   } catch (error) {
     throw verbErrorText('io', failureText('corpus-unavailable'), '读取回收站目录失败，无法判断投影缓存是否孤儿', error)
   }
+  for (const sessionId of trashDirSessionIds) protectedIds.add(bareSessionId(sessionId))
   return protectedIds
 }
 

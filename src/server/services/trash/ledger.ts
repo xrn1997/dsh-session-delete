@@ -21,7 +21,7 @@ import type { FsPort, FsReconcilePort } from '../../adapters/ports/fs-port.js'
 import { projectDirOfCwd } from '../../adapters/ports/host-port.js'
 import { mapLimit } from '../domain/map-limit.js'
 import type { TrashEntry } from './entry.js'
-import { isSinglePathSegment, parseEntryId, trashDirOf, trashRootOf } from './entry.js'
+import { parseEntryId, sessionIdOfTrashDirName, trashDirOf, trashRootOf } from './entry.js'
 import type { ManifestPort } from './manifest.js'
 import { pickSessionLog, readSessionHeader } from '../log/session-log.js'
 import { decodeSessionSegment } from '../../../shared/session-path.js'
@@ -46,11 +46,20 @@ export interface TrashLedger extends Pick<ManifestPort, 'add' | 'addMany' | 'rem
 /** 目录名是不是一条条目 id（形状契约在 `entry.ts`）：段是宿主 `encodeSegment` 的产物（存量条目也可能还是原始目录名），无论哪种都必须能安全拼回磁盘路径——
  *  带分隔符的名字仍按"外人"跳过，不让一次对账读崩。 */
 function isEntryId(name: string): boolean {
-  try {
-    return isSinglePathSegment(parseEntryId(name).sessionDirName)
-  } catch {
-    return false
+  return sessionIdOfTrashDirName(name) !== undefined
+}
+
+/** 回收站根下每个条目目录对应的原始会话 id（按目录名反解；认不出的外人目录跳过）。
+ *  **目录是外部真相**：手工搬入、崩溃后半途的条目还没有清册行，保护面仍要按目录名认这条会话。读不出照抛，由调用方折成自己的失败面。 */
+export async function listTrashDirSessionIds(fs: Pick<FsPort, 'exists' | 'listDirs'>, home: string): Promise<string[]> {
+  const root = trashRootOf(home)
+  if (!(await fs.exists(root))) return []
+  const ids: string[] = []
+  for (const name of await fs.listDirs(root)) {
+    const sessionId = sessionIdOfTrashDirName(name)
+    if (sessionId !== undefined) ids.push(sessionId)
   }
+  return ids
 }
 
 /**
