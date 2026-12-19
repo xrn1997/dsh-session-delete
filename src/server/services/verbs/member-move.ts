@@ -56,6 +56,8 @@ export async function moveDirectoryWithRetry(
 }
 
 export interface GroupMove<M, R> {
+  /** 批量移入在清册提交前保留整组日志；其他动词只在 moveGroup 内使用。 */
+  readonly journals?: Journal[]
   /** 组根：先跑，`move` 收到的 `rootResult` 是 `undefined`。 */
   readonly root: M
   /** 跟随者：按序跑，每个都拿到根结果（彼此看不到对方的结果）。 */
@@ -64,8 +66,7 @@ export interface GroupMove<M, R> {
   move: (member: M, rootResult: R | undefined) => Promise<{ journal: Journal; result: R }>
 }
 
-export async function moveGroup<M, R>({ root, followers, move }: GroupMove<M, R>): Promise<R> {
-  const journals: Journal[] = []
+export async function moveGroup<M, R>({ root, followers, move, journals = [] }: GroupMove<M, R>): Promise<R> {
   const run = async (member: M, rootResult: R | undefined): Promise<R> => {
     const prepared = await move(member, rootResult)
     await prepared.journal.run()
@@ -237,9 +238,10 @@ export function createMemberPresence(host: MemberPresenceHost): PresenceCapabili
         }
       }
     },
-    async memberBack(sessionId, facts) {
+    async memberBack(sessionId, facts, deferred) {
       if (!facts.diskBack || !facts.workspaceBack) return
-      await host.announceRestored([sessionId])
+      if (deferred === undefined) await host.announceRestored([sessionId])
+      else deferred.add(sessionId)
     },
     announceRestored: host.announceRestored,
   }
@@ -260,6 +262,8 @@ export interface PresenceTail {
   readonly onDone?: 'leave' | 'leave-deferred'
   /** 延迟通告的收集处（`onDone: 'leave-deferred'` 时给；回滚会把本成员从中撤掉）。 */
   readonly goneSink?: Set<string>
+  /** 归位也合并到批尾，避免逐条扫描宿主全表。 */
+  readonly backSink?: Set<string>
   /** 这个成员在不在宿主客户端的可见面里（未归档 + 有工作区归属）。缺省 true（单条/旧行为）。
    *  无归属的冷会话与已归档会话从不上客户端侧栏（按工作区分组、归档即隐藏），给它们发 removed 只会让宿主
    *  客户端逐条重建整表；刚摘掉的**活体**例外：它可能以「运行中」出现在客户端，必须通告。 */
@@ -279,7 +283,7 @@ export function withPresenceTail(presence: PresenceCapability, journal: Journal,
       await presence.memberGone(tail.sessionId, { backInTrash: fact.backInTrash })
       return
     }
-    await presence.memberBack(tail.sessionId, { diskBack: fact.diskBack, workspaceBack: fact.workspaceBack })
+    await presence.memberBack(tail.sessionId, fact, tail.backSink)
   }
   return {
     async run(): Promise<void> {
@@ -289,6 +293,8 @@ export function withPresenceTail(presence: PresenceCapability, journal: Journal,
         return
       }
       if (tail.onDone === 'leave-deferred') {
+        // 上一波曾回滚的子会话可能又作为独立目标搬成。
+        tail.backSink?.delete(tail.sessionId)
         const outcome = await presence.evictOnly(tail.sessionId)
         if (outcome === 'unknown') return
         // 活体一律通告；客户端列表里没有的那一行跳过（通告只换一次整表重建）。
@@ -298,7 +304,7 @@ export function withPresenceTail(presence: PresenceCapability, journal: Journal,
     async undo(): Promise<JournalUndo> {
       const undo = await journal.undo()
       // 回滚回来的成员不能再出现在批尾的 removed 名单里。
-      tail.goneSink?.delete(tail.sessionId)
+      if (undo.restored('dir')) tail.goneSink?.delete(tail.sessionId)
       await announce(undo)
       return undo
     },

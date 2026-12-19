@@ -1,5 +1,5 @@
 import zlib from 'node:zlib'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { makeEntryId } from '../../../../src/server/services/trash/entry.js'
 import { createTrashLedger } from '../../../../src/server/services/trash/ledger.js'
 import { createMemoryManifest } from '../../../support/memory-manifest.js'
@@ -11,6 +11,23 @@ const id = makeEntryId(1, 'session-a')
 const row = trashEntry(id, { sessionId: 'session-a', workspaceId: '', sizeBytes: 1 })
 
 describe('TrashLedger', () => {
+  it('待补记行不冒充已落盘，根暂时不可见时不丢失；实际对账只补仍在盘上的目录', async () => {
+    const raw = createMemoryManifest()
+    let visible = false
+    const ledger = createTrashLedger(raw, createFakeFs({ exists: () => visible, dirs: [id] }), HOME)
+    const held = { ...row, workspaceId: 'original', wasArchived: true }
+    const gone = { ...row, id: makeEntryId(2, 'session-gone'), sessionId: 'session-gone' }
+    vi.spyOn(raw, 'add').mockRejectedValue(new Error('暂不可写'))
+    for (const entry of [held, gone]) await expect(ledger.add(entry)).rejects.toThrow('暂不可写')
+    expect(await ledger.raw()).toEqual([])
+    expect(await ledger.list()).toEqual([])
+    visible = true
+    expect(await ledger.list()).toEqual([held])
+    expect(await ledger.raw()).toEqual([held])
+    await raw.remove(id)
+    expect(await ledger.list()).toEqual([]) // 补记只消费一次，目录没有可供重建的日志。
+  })
+
   it('list 先对账：目录没了的行当场摘掉', async () => {
     const raw = createMemoryManifest([row])
     const ledger = createTrashLedger(raw, createFakeFs({ dirs: [] }), HOME)

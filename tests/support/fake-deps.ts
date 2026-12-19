@@ -515,26 +515,10 @@ export function createFakeDeps(over: FakeDepsOptions = {}): {
   const callLog: CallLog = { log: over.log, logMethods: over.logMethods, format: over.format }
   const host = createFakeHost({ ...over, ...callLog })
   const seed = over.seed ?? []
-  const rows = createMemoryManifest(seed)
+  const manifest = createMemoryManifest(seed)
   // 初值行集的**快照**：`dirs` 缺省从它派生（现行为），但世界此后只被写操作改变——
   // 于是"写了行没搬目录"不再让目录自动出现，漂移对经世界跑的用例可见。
   const initRowIds = seed.map((entry) => entry.id)
-  const manifest: ManifestPort = {
-    list: () => rows.list(),
-    add: async (entry) => {
-      await rows.add(entry)
-    },
-    addMany: async (entries) => {
-      await rows.addMany(entries)
-    },
-    remove: async (id) => {
-      await rows.remove(id)
-    },
-    removeMany: async (ids) => {
-      await rows.removeMany(ids)
-    },
-    beginBatch: () => rows.beginBatch(),
-  }
   const home = over.home ?? '/h'
   const trashRoot = `${home}/${TRASH_DIR_NAME}`
   const fsOver = over.fs ?? {}

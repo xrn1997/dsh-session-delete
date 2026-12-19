@@ -15,7 +15,7 @@ import { attachmentPathOf } from '../../../../src/server/services/trash/attachme
 import type { DeleteDeps } from '../../../../src/server/deps.js'
 import type { SessionIdentity, SubagentMember } from '../../../../src/server/adapters/ports/host-port.js'
 import type { TrashLedger } from '../../../../src/server/services/trash/ledger.js'
-import type { ManifestPort } from '../../../../src/server/services/trash/manifest.js'
+import { MANIFEST_BATCH_FLUSH_SIZE, type ManifestPort } from '../../../../src/server/services/trash/manifest.js'
 import {
   makeEntryId,
   sessionDirForId,
@@ -69,12 +69,12 @@ function counting(manifest: ManifestPort): TrashLedger & {
     beginBatch: () => {
       const batch = manifest.beginBatch()
       return {
-        add: (entry) => {
+        add: (entry, onFailure) => {
           batchAdds += 1
-          return batch.add(entry)
+          return batch.add(entry, onFailure)
         },
         remove: (id) => batch.remove(id),
-        discard: (id) => batch.discard(id),
+        discard: (id, mode) => batch.discard(id, mode),
         flush: () => {
           flushes += 1
           return batch.flush()
@@ -213,6 +213,66 @@ describe('批量层 · 已被同批前一条带走 = 幂等成功', () => {
     await applyActions(singleWorld.deps, 'delete', ['session-one'])
     expect(singleAnnounceMany).not.toHaveBeenCalled()
     expect(singleWorld.host.announceRemoved).toHaveBeenCalledTimes(1)
+  })
+
+  it('delete：批尾写失败不回退先前成功的独立段，回执、清册和离场通告相符', async () => {
+    const { deps, manifest, host } = createFakeDeps({ now: NOW, fs: { size: 0 }, workspaceOf: 'ws-1' })
+    const addMany = manifest.addMany
+    vi.spyOn(manifest, 'addMany').mockImplementation(async (entries) => {
+      if (entries.length < MANIFEST_BATCH_FLUSH_SIZE) throw new Error('尾段失败')
+      await addMany(entries)
+    })
+    const ids = Array.from({ length: MANIFEST_BATCH_FLUSH_SIZE + 2 }, (_, i) => `session-x-${i}`)
+    const result = await applyActions(deps, 'delete', ids)
+    const committed = result
+      .filter((row) => row.ok)
+      .map((row) => row.id)
+      .sort()
+    expect(committed).toHaveLength(MANIFEST_BATCH_FLUSH_SIZE)
+    expect((await manifest.list()).map((row) => row.sessionId).sort()).toEqual(committed)
+    expect(host.announceRemoved.mock.calls.map(([id]) => id).sort()).toEqual(committed)
+  })
+
+  it('delete：父子跨越分块，尾块写后报错时连同已提交的前块撤回，明确选中的孩子也回失败', async () => {
+    const kids = Array.from({ length: MANIFEST_BATCH_FLUSH_SIZE }, (_, i) => ({
+      sessionId: `session-child-${i}`,
+      projectDir: '--p--',
+    }))
+    const { deps, manifest, host, fs } = createFakeDeps({
+      now: NOW,
+      projectDirOf: '--p--',
+      workspaceOf: 'ws-1',
+      members: { 'session-parent': kids },
+    })
+    const addMany = manifest.addMany
+    vi.spyOn(manifest, 'addMany').mockImplementation(async (entries) => {
+      await addMany(entries)
+      if (entries.length === 1) throw new Error('写入后确认失败')
+    })
+    const drop = vi.spyOn(manifest, 'removeMany')
+    const single = vi.spyOn(manifest, 'remove')
+    const result = await applyActions(deps, 'delete', ['session-parent', 'session-child-0'])
+    expect(result.map((row) => row.ok)).toEqual([false, false])
+    expect(await manifest.list()).toEqual([])
+    expect(drop).toHaveBeenCalledTimes(1)
+    expect(single).not.toHaveBeenCalled()
+    expect(host.announceRemoved).not.toHaveBeenCalled()
+    expect(host.attach).toHaveBeenCalledTimes(kids.length + 1)
+    for (const id of ['session-parent', ...kids.map((kid) => kid.sessionId)]) {
+      expect(await fs.exists(sessionDirForId('--p--', id, deps.home))).toBe(true)
+    }
+  })
+
+  it('delete：批尾补偿摘行也失败时，保留原始失败和补偿失败两层原因', async () => {
+    const { deps, manifest } = createFakeDeps({ now: NOW, workspaceOf: 'ws-1' })
+    vi.spyOn(manifest, 'addMany').mockRejectedValueOnce(new Error('登记中断'))
+    vi.spyOn(manifest, 'removeMany').mockRejectedValueOnce(new Error('摘行中断'))
+    const result = await applyActions(deps, 'delete', ['session-a', 'session-b'])
+    for (const row of result) {
+      if (row.ok) throw new Error('提交失败不能报成功')
+      expect(row.error.message).toContain('登记中断')
+      expect(row.error.details).toMatchObject({ rollbackFailures: [expect.stringContaining('摘行中断')] })
+    }
   })
 
   it('幽灵 id 不是"被带走"：原始快照里本来就认不出 ⇒ 照样响亮失败', async () => {

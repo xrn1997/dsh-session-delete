@@ -1,4 +1,4 @@
-import type { ManifestPort } from '../../src/server/services/trash/manifest.js'
+import { createManifestBatch, type ManifestPort } from '../../src/server/services/trash/manifest.js'
 import type { TrashEntry } from '../../src/server/services/trash/entry.js'
 
 /** 测试用的 raw 清册端口：内存实现，让 ledger、对账与详情读面都不必挂宿主 storage 域。
@@ -23,39 +23,7 @@ export function createMemoryManifest(seed: TrashEntry[] = []): ManifestPort {
     async removeMany(ids) {
       for (const id of ids) rows.delete(id)
     },
-    beginBatch() {
-      const pending = new Map<string, TrashEntry>()
-      const removes = new Set<string>()
-      const committed: string[] = []
-      return {
-        async add(entry) {
-          removes.delete(entry.id)
-          pending.set(entry.id, entry)
-        },
-        async remove(id) {
-          if (!pending.delete(id)) removes.add(id)
-        },
-        async discard(id) {
-          if (pending.delete(id)) return
-          if (removes.delete(id)) return
-          rows.delete(id)
-        },
-        async flush() {
-          const drains = [...removes]
-          const adds = [...pending.values()]
-          removes.clear()
-          pending.clear()
-          if (drains.length > 0) {
-            await port.removeMany(drains)
-            committed.push(...drains)
-          }
-          if (adds.length > 0) await port.addMany(adds)
-        },
-        takeCommittedRemoves() {
-          return committed.splice(0)
-        },
-      }
-    },
+    beginBatch: () => createManifestBatch(port),
   }
   return port
 }

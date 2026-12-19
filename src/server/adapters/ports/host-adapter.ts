@@ -196,7 +196,7 @@ export function createHostPort(ctx: unknown): HostPort {
     /**
      * 恢复通告只收 id 列表（ADR-0019）。每次调用读一次宿主会话表，只为有摘要的 id 发 `api-session/added`。
      * 单独提供批量入口或让调用方传预取表，都容易因选错入口或漏传而逐条扫描全表。
-     * 整批恢复只调用一次，回滚则按成员逐次确认归位，每次只传一个 id（ADR-0005）。
+     * 批量恢复和批量移入的回滚都只调用一次，仅传入已确认归位的成员（ADR-0005）。
      */
     async announceRestored(sessionIds) {
       if (sessionIds.length === 0) return

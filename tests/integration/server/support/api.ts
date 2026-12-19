@@ -55,6 +55,7 @@ export interface IntegrationWorld {
   readonly home: string
   readonly fs: FsPort
   readonly host: FakeHost
+  readonly domain: StorageDomainLike
   readonly manifest: ManifestPort
   readonly ledger: TrashLedger
   readonly deps: DeleteDeps
@@ -96,7 +97,8 @@ function createMemoryDomain(): StorageDomainLike {
 export async function createWorld(over: WorldOptions = {}): Promise<IntegrationWorld> {
   const home = await makeHome()
   const fs = over.fs ?? createFsPort()
-  const manifest = createStorageManifest(createMemoryDomain())
+  const domain = createMemoryDomain()
+  const manifest = createStorageManifest(domain)
   const ledger = createTrashLedger(manifest, fs, home)
   const host = createFakeHost(over.host ?? {})
   const clock = {
@@ -140,6 +142,7 @@ export async function createWorld(over: WorldOptions = {}): Promise<IntegrationW
   return {
     home,
     fs,
+    domain,
     host,
     manifest,
     ledger,

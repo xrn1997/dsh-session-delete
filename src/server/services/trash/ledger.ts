@@ -10,7 +10,7 @@
  * ① **每次真相读都对账**：挂载、刷新、别处动过后的自动重读全走这条；pure 读面对账会写行，必须排在到达序链上，所以走 `raw()`。
  *    代价 = 每次真相读多一次目录枚举；**零漂移零写入**。
  * ② **回收站根不在 ⇒ 整套跳过、一个字节都不动**：那不是"回收站空了"，照常对账会把全部行的元数据一次判没。
- * ③ **重建行只写"文件里真有的事实"**：`id` = 目录名、`sessionId`/`cwd` 读日志 header、`projectDir` 由 `cwd` 经 `projectKey` 反推、
+ * ③ 同进程补记失败的原行优先重试。失去原行时**只按文件重建**：`id` = 目录名、`sessionId`/`cwd` 读日志 header、`projectDir` 由 `cwd` 经 `projectKey` 反推、
  *    `deletedAt` 从目录名时间戳解、`sizeBytes` 现场量。**文件侧没有副本的三件**按缺省落：`workspaceId: ''`、`wasArchived: false`、`title: ''`。
  * ④ **认不出 / 读不出的目录：不动、不列**（各跳过各的）：header 走有界头读，窗口里切不出完整帧同样算认不出；跳过即静默。
  * ⑤ **幂等**：再跑一遍零写入；崩在任何一步，下一次读清单接着把它修完。
@@ -127,7 +127,7 @@ async function buildEntry(deps: ReconcileDeps, id: string): Promise<TrashEntry |
 }
 
 /** 对账并回清单——**返回的就是修好之后的那份**（与 `manifest.list()` 同序：最近删除在前）。 */
-export async function reconcileTrash(deps: ReconcileDeps): Promise<TrashEntry[]> {
+export async function reconcileTrash(deps: ReconcileDeps, retry?: Map<string, TrashEntry>): Promise<TrashEntry[]> {
   const rows = await deps.manifest.list()
   const root = trashRootOf(deps.home)
   if (!(await deps.fs.exists(root))) return rows
@@ -140,26 +140,43 @@ export async function reconcileTrash(deps: ReconcileDeps): Promise<TrashEntry[]>
 
   const drops = rows.filter((row) => !dirIds.has(row.id))
   const missingIds = [...dirIds].filter((id) => !rowIds.has(id))
-  const rebuiltEntries = await mapLimit(missingIds, 8, (id) => buildEntry(deps, id))
+  // 只补仍在盘上、清册缺行的目录。保留原工作区、归档和组关系，目录本身无法推断这些字段。
+  const rebuiltEntries = await mapLimit(missingIds, 8, async (id) => retry?.get(id) ?? (await buildEntry(deps, id)))
   const rebuilds: TrashEntry[] = []
   for (const entry of rebuiltEntries) {
     if (entry !== undefined) rebuilds.push(entry)
   }
-  if (drops.length === 0 && rebuilds.length === 0) return rows
-
-  // 一次批删 + 一次批加：逐条写会把"手工动过回收站"的对账拖成 O(n) 次 fsync。
-  await deps.manifest.removeMany(drops.map((row) => row.id))
-  await deps.manifest.addMany(rebuilds)
-  return await deps.manifest.list()
+  const changed = drops.length > 0 || rebuilds.length > 0
+  if (changed) {
+    // 一次批删 + 一次批加：逐条写会把"手工动过回收站"的对账拖成 O(n) 次 fsync。
+    await deps.manifest.removeMany(drops.map((row) => row.id))
+    await deps.manifest.addMany(rebuilds)
+  }
+  // 真相读和写动作同队列。根目录缺席或中途抛错不消费原行，下一次对账再试。
+  retry?.clear()
+  return changed ? deps.manifest.list() : rows
 }
 
 export function createTrashLedger(raw: ManifestPort, fs: FsPort, home: string): TrashLedger {
+  // 每个清册实例独有，进程退出后仍按原有目录重建策略恢复。raw 始终只读已经落盘的行。
+  const retry = new Map<string, TrashEntry>()
   return {
-    list: () => reconcileTrash({ fs, manifest: raw, home }),
+    list: () => reconcileTrash({ fs, manifest: raw, home }, retry),
     raw: () => raw.list(),
-    add: (entry) => raw.add(entry),
+    async add(entry) {
+      try {
+        await raw.add(entry)
+        retry.delete(entry.id)
+      } catch (error) {
+        retry.set(entry.id, entry)
+        throw error
+      }
+    },
     addMany: (entries) => raw.addMany(entries),
-    remove: (id) => raw.remove(id),
+    async remove(id) {
+      await raw.remove(id)
+      retry.delete(id)
+    },
     removeMany: (ids) => raw.removeMany(ids),
     beginBatch: () => raw.beginBatch(),
   }

@@ -4,16 +4,18 @@
  */
 import type { CoreDeps, DeleteSessionDeps } from '../../deps.js'
 import type { GroupClaim } from '../trash/groups.js'
-import { deleteSession, type DeleteSessionPrefetch } from './delete-session.js'
-import { restoreSession } from './restore-session.js'
-import type { BatchSessionSnapshot, SubagentMember } from '../../adapters/ports/host-port.js'
+import { deleteSession, type CommitRollback, type DeleteSessionPrefetch } from './delete-session.js'
+import { withRollbackFailures } from '../../errors.js'
 import { mapLimit } from '../domain/map-limit.js'
+import { attempt } from './member-move.js'
+import { restoreSession } from './restore-session.js'
+import { prepareDeleteGroups, SERIAL_CHAIN_KEY } from './delete-groups.js'
 import { bareSessionId } from '../domain/closure.js'
-import { parseEntryId, sessionDirForId, trashRootOf } from '../trash/entry.js'
-import { preferredNameOf } from '../../../shared/display-name.js'
+import { parseEntryId, trashRootOf } from '../trash/entry.js'
 import { verbCodeOf, type ApplyOutcome } from '../../../shared/wire.js'
 import { writeProgress } from './write-progress.js'
 import {
+  BATCH_RUN_CONCURRENCY,
   chainsOf,
   createEntryCarried,
   createSessionCarried,
@@ -24,123 +26,50 @@ import {
   type EntrySlot,
 } from './batch-shared.js'
 
-/** 批级一次实况读的产物：预测搬走组（预裁决表吃）+ 语料闭包（波次 1 的组判据吃）+ 复用给单条删除的子会话表。 */
-interface SessionGroupScan {
-  readonly moved: ReadonlyMap<string, readonly string[]>
-  readonly raw: ReadonlyMap<string, readonly string[]>
-  readonly kidsByParent?: ReadonlyMap<string, readonly SubagentMember[]>
-}
-
-/** 批级实况读缺席（语料看不见 / 真读失败）时的组判据：人人同一个键 ⇒ 整批退成一条组（串行）。 */
-const SERIAL_CHAIN_KEY = '批级实况读缺席'
-
-/** 盘上在场探测的有界并发（仿 `VISIBLE_MEASURE_CONCURRENCY` 的口径：批量口一次可能上千个 kid，
- *  同样走有界预算），预读不无界放飞。 */
-const PRESENCE_PROBE_CONCURRENCY = 8
-
-/**
- * 已读到的后代表 → 盘上在场预测组：预测「这条跑起来会一起搬走谁」。
- * `moved` = 自己 + 盘上在场的孩子（会被一起搬走的成员）；`raw` = 去重前的语料闭包（**含盘上缺席的孩子**）
- * ——执行期才出现的子目录也在同一组里，同组必须串行，双搬红线不许赌预测对。
- * **预判只管调度**：成员枚举以批级语料读那一刻为准（ADR-0083），批读之后新出现的子会话留给 `GET /orphans`；
- * 第二波按 `movedSessionIds` 裁决。盘上在场探测只为调度服务：探测本身出错按「在场」收（宁可多算进预测组，
- * 第二波按实况裁决兜底）；全批一趟有界并发（`PRESENCE_PROBE_CONCURRENCY`），结果按 index 落位（`mapLimit`）。
- */
-async function scanGroupsWith(
-  deps: CoreDeps,
+/** 已搬成的组目录互斥。组间沿用批量并发上限，组内仍按日志倒序撤销。 */
+async function rollbackUncommitted(
+  deps: DeleteSessionDeps,
+  rollbacks: ReadonlyMap<number, CommitRollback>,
+  slots: Map<number, EntrySlot>,
   wanted: readonly string[],
-  kidsOf: (id: string) => readonly SubagentMember[],
-): Promise<SessionGroupScan> {
-  const moved = new Map<string, string[]>()
-  const raw = new Map<string, readonly string[]>()
-  const kidsByParent = new Map<string, readonly SubagentMember[]>()
-  for (const id of wanted) {
-    const kids = kidsOf(id)
-    kidsByParent.set(id, kids)
-    raw.set(id, [id, ...kids.map((kid) => kid.sessionId)])
-    moved.set(id, [id])
-  }
-  const probes = await mapLimit(
-    wanted.flatMap((id) => kidsOf(id).map((kid) => ({ id, kid }))),
-    PRESENCE_PROBE_CONCURRENCY,
-    async ({ id, kid }) => {
-      try {
-        return {
-          id,
-          sessionId: kid.sessionId,
-          present: await deps.fs.exists(sessionDirForId(kid.projectDir, kid.sessionId, deps.home)),
-        }
-      } catch {
-        return { id, sessionId: kid.sessionId, present: true }
-      }
-    },
-  )
-  for (const probe of probes) {
-    if (probe.present) moved.get(probe.id)?.push(probe.sessionId)
-  }
-  return { moved, raw, kidsByParent }
-}
-
-/**
- * 批开始**一次** `subagentMembersOf`（它本来就是批量口）+ 盘上在场预测组。语料缺席 / 真读失败不整批炸
- * （逐条失败不传染），也不拿不成立的预测排并发：退回**人人同组的串行批**——预测没了，串行兜住不双搬，
- * 语义与单条依次执行一格不动；读失败照旧由各自动词在自己那条里再问一遍、折进自己的信封。
- */
-async function scanSessionGroups(deps: CoreDeps, wanted: readonly string[]): Promise<SessionGroupScan> {
-  const serial = (): SessionGroupScan => ({
-    moved: new Map(wanted.map((id) => [id, [id] as readonly string[]])),
-    raw: new Map(wanted.map((id) => [id, [SERIAL_CHAIN_KEY] as readonly string[]])),
+): Promise<void> {
+  const groups = await mapLimit([...rollbacks], BATCH_RUN_CONCURRENCY, async ([index, rollback]) => {
+    const slot = slots.get(index)
+    // 组内后续成员自己失败时，moveGroup 已撤销整组。
+    if (slot?.kind !== 'done') return undefined
+    const restored: string[] = []
+    try {
+      return await rollback(restored)
+    } catch (error) {
+      return { index, error, restored, sessionIds: slot.sessionIds }
+    }
   })
-  let read: Awaited<ReturnType<CoreDeps['host']['subagentMembersOf']>>
-  try {
-    read = await deps.host.subagentMembersOf(wanted)
-  } catch {
-    return serial()
+  // 写后报错也可能已落盘，跨块组还可能有成功的分块。一次清掉全部已搬回的行，避免每行重读全表。
+  const ids = groups.flatMap((group) => group?.restored ?? [])
+  const failures = ids.length === 0 ? [] : await attempt('清册行摘除失败', () => deps.ledger.removeMany(ids))
+  const failedMembers = new Map<string, EntrySlot>()
+  for (const group of groups) {
+    if (group === undefined) continue
+    const error =
+      group.restored.length > 0 && failures.length > 0 ? withRollbackFailures(group.error, failures) : group.error
+    const failed = { kind: 'failed', error } as const
+    slots.set(group.index, failed)
+    for (const id of group.sessionIds) failedMembers.set(bareSessionId(id), failed)
   }
-  // 语料看不见：动词也只会删父（写侧只许降级），预测同样只认自己；实况可能与预测不符 ⇒ 串行兜底。
-  if (!read.available) return serial()
-  return await scanGroupsWith(deps, wanted, (id) => read.value[id] ?? [])
-}
-
-/** 批级快照路径：后代闭包与预取行来自同一次语料采集（`batchSessionSnapshot`），不再另发 `subagentMembersOf`。 */
-async function scanSessionGroupsFromSnapshot(
-  deps: CoreDeps,
-  wanted: readonly string[],
-  snapshot: BatchSessionSnapshot,
-): Promise<SessionGroupScan> {
-  return await scanGroupsWith(deps, wanted, (id) => snapshot.members[id] ?? [])
+  for (const [index, id] of wanted.entries()) {
+    const failed = failedMembers.get(bareSessionId(id))
+    if (failed !== undefined && slots.get(index)?.kind === 'carried') slots.set(index, failed)
+  }
 }
 
 export async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[]): Promise<ApplyOutcome[]> {
   const wanted = unique(ids)
-  // 多条：批级一次语料快照同时给预裁决闭包与行预取（不再先扫 `subagentMembersOf` 再扫缓存投影）；
-  // 单条不付批级快照，仍只问一次 `subagentMembersOf`。
-  let scan: SessionGroupScan
-  let prefetchedRows: ReadonlyMap<string, { readonly projectDir: string; readonly title: string }> | undefined
-  if (wanted.length > 1) {
-    let snapshot: BatchSessionSnapshot | undefined
-    try {
-      const read = await deps.host.batchSessionSnapshot(wanted)
-      if (read.status === 'ready') snapshot = read.snapshot
-    } catch {
-      // 批级快照读不出只退回逐类读取，不阻断批量移入回收站。
-    }
-    if (snapshot === undefined) {
-      scan = await scanSessionGroups(deps, wanted)
-    } else {
-      scan = await scanSessionGroupsFromSnapshot(deps, wanted, snapshot)
-      prefetchedRows = new Map(
-        [...snapshot.rows].map(([id, row]) => [id, { projectDir: row.projectDir, title: preferredNameOf(row) }]),
-      )
-    }
-  } else {
-    scan = await scanSessionGroups(deps, wanted)
-  }
+  const { scan, prefetchedRows } = await prepareDeleteGroups(deps, wanted)
   // 批内清册缓冲（ADR-0087）：多条时把逐条一次原子写收成一段一次写；单条仍走整条 add（一次写，无需缓冲）。
   const manifestBatch = wanted.length > 1 ? deps.ledger.beginBatch() : undefined
   // 批内离场通告（ADR-0088）：多条时只摘活体、把 id 攒起来，批尾一次发 removed。
   // 宿主客户端每收一条 removed 都会重建整张会话表；7400 条逐条发实测把界面拖到 80s 并撞 React 更新深度上限。
-  const deferredRemoved = wanted.length > 1 ? new Set<string>() : undefined
+  const deferred = wanted.length > 1 ? { gone: new Set<string>(), back: new Set<string>() } : undefined
   // 跨块「已随父带走」：仅多条批量时父可能在上一个 `/apply` 块里搬走并带走子会话；
   // 单条删除遇到已在回收站里的会话必须如实报 not-found，不折成幂等空值。
   // 判据按 `bareSessionId` 归一，并用单飞锁防止 16 路并发惊群读清册。
@@ -178,6 +107,7 @@ export async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[
   }
   const run = deleteSession(deps)
   const slots = new Map<number, EntrySlot>()
+  const rollbacks = new Map<number, CommitRollback>()
   const settle = async (index: number, id: string) => {
     try {
       // 单条语义照旧：先过同批已带走集——被更早的载体带走 ⇒ 幂等 null，不许变报错。
@@ -193,12 +123,17 @@ export async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[
         ensureTrashRoot,
         ...(kids === undefined ? {} : { kids }),
         ...(cachedRow === undefined ? {} : { projectDir: cachedRow.projectDir, title: cachedRow.title }),
-        ...(manifestBatch === undefined ? {} : { manifestBatch }),
-        ...(deferredRemoved === undefined ? {} : { deferredRemoved }),
+        ...(manifestBatch === undefined
+          ? {}
+          : {
+              manifestBatch,
+              onCommitFailure: (rollback) => rollbacks.set(index, rollback),
+            }),
+        ...(deferred === undefined ? {} : { deferred }),
       }
       const { entry, movedSessionIds } = await run(id, prefetched)
       for (const movedId of movedSessionIds) carried.take(movedId)
-      slots.set(index, { kind: 'done', entry, sessionIds: [] })
+      slots.set(index, { kind: 'done', entry, sessionIds: movedSessionIds })
     } catch (error) {
       // 父在上一个块里已经把它带走 ⇒ 这是幂等 no-op，不是失败（跨块的同批 carried）。
       if (verbCodeOf(error) === 'not-found' && (await alreadyInTrash(id))) {
@@ -212,6 +147,15 @@ export async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[
     }
   }
   // 波次 1：预测 fresh 的条目有界并发跑；语料闭包撞车的条目同组串行（组内串行不动）。
+  const finish = async (): Promise<void> => {
+    await manifestBatch?.flush()
+    // 同一组可能跨段，只撤销一次。已因成员失败自行撤销的组无需再动。
+    if (rollbacks.size > 0) await rollbackUncommitted(deps, rollbacks, slots, wanted)
+    if (deferred === undefined) return
+    if (deferred.gone.size > 0) await deps.presence.announceRemovedMany(deferred.gone)
+    if (deferred.back.size > 0) await deps.presence.announceRestored([...deferred.back])
+  }
+
   const wave1 = wanted.flatMap((id, index) => (table[index]?.verdict === 'fresh' ? [{ id, index }] : []))
   try {
     await runWave(
@@ -224,15 +168,10 @@ export async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[
     }
   } catch (error) {
     // 调度器异常也要把已搬成功的行落盘（否则那批目录要等对账重建降级元数据）。
-    await manifestBatch?.flush().catch(() => undefined)
-    await (deferredRemoved === undefined || deferredRemoved.size === 0
-      ? Promise.resolve()
-      : deps.presence.announceRemovedMany(deferredRemoved).catch(() => undefined))
+    await finish().catch(() => undefined)
     throw error
   }
-  await manifestBatch?.flush()
-  if (deferredRemoved !== undefined && deferredRemoved.size > 0)
-    await deps.presence.announceRemovedMany(deferredRemoved)
+  await finish()
   return entryReceipts('delete', wanted, slots)
 }
 

@@ -23,8 +23,8 @@ export interface PresenceCapability {
   evictOnly(sessionId: string, facts?: { readonly backInTrash: boolean }): Promise<EvictionOutcome>
   /** 一次发多条 removed（宿主只有单条事件，这里按批一鼓作气发；每 {@link ANNOUNCE_REMOVED_CHUNK} 条让出一拍）。 */
   announceRemovedMany(sessionIds: Iterable<string>): Promise<void>
-  /** 成员已经回到原来的可见状态：目录与账本两件写都回去才发 added。 */
-  memberBack(sessionId: string, facts: MemberBackFacts): Promise<void>
+  /** 目录与账本都回去才发 added。批量回滚先收集，统一读取一次宿主会话表。 */
+  memberBack(sessionId: string, facts: MemberBackFacts, deferred?: Set<string>): Promise<void>
   /** 批量恢复的「回来了」通告；单条就是长度为 1 的批。 */
   announceRestored(ids: readonly string[]): Promise<void>
 }
