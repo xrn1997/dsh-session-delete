@@ -188,7 +188,7 @@ _可调项：孤儿附件预览条数、附件单次响应上限与附件引用�
 
 ## 贡献与许可
 
-欢迎提交 Issue 与 PR，参与前请先阅读 [AGENTS.md](AGENTS.md)。
+欢迎提 Issue（外部 PR 不作功能请求）；先读 [AGENTS.md](AGENTS.md)。
 
 - 主体代码基于 [Apache-2.0](LICENSE) 协议开源。
 - 部分 UI 与 Markdown 渲染控件派生自 DeepSeek Harness（MIT 协议），内联第三方依赖许可声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
