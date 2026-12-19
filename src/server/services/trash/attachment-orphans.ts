@@ -11,7 +11,7 @@ import {
   type AttachmentRemovalDeps,
   type PlannedImageRemoval,
 } from './attachment-scan.js'
-import { executeImageAttachmentRemoval, type ImageRemovalPlan } from './attachment-removal.js'
+import { removeUnreferencedImages, type ImageRemovalPlan } from './attachment-removal.js'
 
 const OBJECT_PREFIX = /^[0-9a-f]{2}$/u
 const OBJECT_NAME = /^[0-9a-f]{64}$/u
@@ -70,9 +70,9 @@ export async function scanOrphanImageAttachments(deps: AttachmentReadDeps): Prom
 /** 清理时重新扫描全部对象（ADR-0021）。预览会截断，且预览后可能新增引用。扫描跳过时零删并返回原因。
  *  线上读数就 `AttachmentCleanupWire` 那三格（外加可选 `skipped`）：执行回执的 `failedIds` 是批尾的内部读数，不过线。 */
 export async function cleanOrphanImageAttachments(deps: AttachmentRemovalDeps): Promise<AttachmentCleanupWire> {
-  const plan = await scanOrphanImageAttachments(deps)
+  const candidates = await scanOrphanImageAttachments(deps)
+  const { plan, run } = await removeUnreferencedImages(deps, candidates)
   if (plan.skipped !== undefined)
     return { removed: 0, freedBytes: 0, failed: 0, skipped: plan.skipped, skipReasons: plan.skipReasons }
-  const run = await executeImageAttachmentRemoval(deps, plan)
   return { removed: run.removed, freedBytes: run.freedBytes, failed: run.failed }
 }

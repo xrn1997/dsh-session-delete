@@ -69,6 +69,7 @@ export interface IntegrationWorld {
 }
 
 export interface WorldOptions {
+  readonly fs?: FsPort
   readonly host?: FakeHostOptions | undefined
   readonly now?: number | undefined
   readonly config?: SessionDeleteConfig | undefined
@@ -94,7 +95,7 @@ function createMemoryDomain(): StorageDomainLike {
 /** 起一个真盘世界；用完必须 `cleanup()`（临时目录与路由都收掉）。 */
 export async function createWorld(over: WorldOptions = {}): Promise<IntegrationWorld> {
   const home = await makeHome()
-  const fs = createFsPort()
+  const fs = over.fs ?? createFsPort()
   const manifest = createStorageManifest(createMemoryDomain())
   const ledger = createTrashLedger(manifest, fs, home)
   const host = createFakeHost(over.host ?? {})

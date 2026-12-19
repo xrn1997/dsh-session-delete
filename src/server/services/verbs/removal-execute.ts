@@ -1,12 +1,7 @@
 /**
  * 永久删除的**执行器**：按计划动盘、回执读数、批级附件尾。准入在执行首笔写前再查一次。
  */
-import {
-  executeImageAttachmentRemoval,
-  recheckImageRemovalExclusivity,
-  type AttachmentRemovalDeps,
-  type BatchAttachmentPlan,
-} from '../trash/attachments.js'
+import { removeUnreferencedImages, type AttachmentRemovalDeps, type BatchAttachmentPlan } from '../trash/attachments.js'
 import type { RemovalDeps } from '../../deps.js'
 import { isSessionDeleteCodeError, type AttachmentCleanupWire } from '../../../shared/wire.js'
 import { dropDeletedSessionCache, dropDeletedSessionsCache } from '../trash/projection-cache.js'
@@ -339,9 +334,7 @@ export async function executeAttachmentTail(
 ): Promise<AttachmentTailResult> {
   // 步骤 tick（只加观测）：'attachments' 跟尾走——批级尾进门 tick 一次（唯一映射，执行器里不再有这一步）。
   writeProgress.step('attachments')
-  const rechecked = await recheckImageRemovalExclusivity(deps, batch.plan)
-  const attachmentPlan = rechecked.plan
-  const run = await executeImageAttachmentRemoval(deps, attachmentPlan)
+  const { plan: attachmentPlan, run, recheckSkipped } = await removeUnreferencedImages(deps, batch.plan)
 
   const groupOf = new Map<string, string>()
   for (const [groupId, ids] of batch.byGroup) {
@@ -371,6 +364,6 @@ export async function executeAttachmentTail(
       ...(attachmentPlan.skipReasons === undefined ? {} : { skipReasons: attachmentPlan.skipReasons }),
     },
     byGroupRun,
-    ...(rechecked.recheckSkipped === undefined ? {} : { recheckSkipped: rechecked.recheckSkipped }),
+    ...(recheckSkipped === undefined ? {} : { recheckSkipped }),
   }
 }

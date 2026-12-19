@@ -11,6 +11,7 @@
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createFsPort } from '../../../src/server/adapters/ports/fs-port.js'
 import { attachmentPathOf } from '../../../src/server/services/trash/attachments.js'
 import { ROUTES } from '../../../src/shared/routes.js'
 import type { AttachmentOrphanReportWire } from '../../../src/shared/wire.js'
@@ -269,6 +270,49 @@ describe('集成 · 附件只随永久删除清独占副本（真盘）', () => 
     expect(cleaned).toMatchObject({ removed: 1, freedBytes: 3, failed: 0 })
     expect(await pathExists(orphanPath)).toBe(false)
     expect(await pathExists(sharedPath)).toBe(true)
+  })
+
+  it('清理本次列举对象期间新写入的引用同时保护旧图与新图', async () => {
+    const fs = createFsPort()
+    const w: IntegrationWorld = await world({
+      fs: {
+        ...fs,
+        listDirs: async (path) => {
+          if (path.endsWith('/attachments/v1/objects')) {
+            await seedImage(w.home, SECOND)
+            await seedSession(w.home, sessionA({ images: [SHARED, SECOND] }))
+          }
+          return fs.listDirs(path)
+        },
+      },
+    })
+    const orphan = await seedImage(w.home, EXCLUSIVE)
+    const shared = await seedImage(w.home, SHARED)
+
+    const cleaned = okValue(await w.request(ROUTES.attachmentClean.path, { method: 'POST', body: {} }))
+    expect(cleaned).toEqual({ removed: 1, freedBytes: 3, failed: 0 })
+    expect(await pathExists(orphan)).toBe(false)
+    expect(await pathExists(shared)).toBe(true)
+    expect(await pathExists(attachmentPathOf(w.home, 'image', SECOND))).toBe(true)
+  })
+
+  it('清理本次列举对象期间出现读不出的引用源，整批跳过并说明复核失败', async () => {
+    const fs = createFsPort()
+    const w: IntegrationWorld = await world({
+      fs: {
+        ...fs,
+        statFile: async (path) => {
+          if (path === orphan) await seedFile(join(sessionDirOf(w.home, sessionA()), 'session.jsonl'), '{}')
+          return fs.statFile(path)
+        },
+      },
+    })
+    const orphan = await seedImage(w.home, EXCLUSIVE)
+
+    const cleaned = okValue(await w.request(ROUTES.attachmentClean.path, { method: 'POST', body: {} }))
+    expect(cleaned).toMatchObject({ removed: 0, freedBytes: 0, failed: 0 })
+    expect(cleaned).toHaveProperty('skipped', expect.stringMatching(/无法复核独占/))
+    expect(await pathExists(orphan)).toBe(true)
   })
 
   it('只在队列消息（agent/inbox/spliced）里引用的独占图片随彻底删除清掉', async () => {

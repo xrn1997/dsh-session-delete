@@ -315,6 +315,9 @@ export async function executeImageAttachmentRemoval(
   return { removed, freedBytes, failed, failedIds }
 }
 
-/* ── 孤儿附件：对象还在，但任何引用源都不再引用它 ─────────────────────────── */
-
-/** 真实宿主的图片库布局是 `objects/<2 hex>/<64 hex>`；这两条形状之外的名字一律不是候选。 */
+/** 两条清理路径共用最后一次独占判定。目录搬移、图片桶枚举和 stat 都必须在此之前完成。 */
+export async function removeUnreferencedImages(deps: AttachmentRemovalDeps, candidates: ImageRemovalPlan) {
+  const rechecked = await recheckImageRemovalExclusivity(deps, candidates)
+  const run = await executeImageAttachmentRemoval(deps, rechecked.plan)
+  return { ...rechecked, run }
+}
