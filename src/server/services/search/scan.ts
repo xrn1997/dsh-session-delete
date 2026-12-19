@@ -1,7 +1,6 @@
 /**
- * 一条会话的扫描真身：逐帧 walker + 抽取器 + 命中构造。worker 与主线程回退**共用这一份**，
- * 两条路的 `hits` / `lastHitIndex` / `ok` 必须逐字相同（否则「worker 崩了回落同步」会换一套结果）。
- * 检索的两道字节/正文字数预算与主线程↔worker 的线形也住本文件：搜索域里只要「一份值」的东西都收在这里。
+ * 日志和事件流共用命中构造，线程池不可用时主线程调用同一份实现，保证预算、命中与翻页判据一致。
+ * 单任务超时、崩溃或克隆失败时禁止同步重跑，避免把同一故障带到主线程（ADR-0128）。
  */
 import { walkSessionLog } from '../log/session-log.js'
 import { createMessageExtractor } from '../trash/search-corpus.js'
@@ -37,7 +36,7 @@ export const MESSAGE_LINE_NEEDLES: readonly Buffer[] = [
   Buffer.from('command/run"', 'utf8'),
 ]
 
-/** 主线程 → worker：扫一条会话。`cancel` 与主线程共享，不要复制。 */
+/** 扫描和预览共用的请求。取消位与主线程共享，不要复制。 */
 export interface ScanMessage {
   readonly kind: 'scan'
   readonly task: SearchScanTask

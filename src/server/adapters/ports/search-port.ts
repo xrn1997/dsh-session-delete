@@ -1,6 +1,6 @@
 /**
- * 检索扫描的窄端口：主线程把「一条会话的解码 + 抽取」交给宿主进程内的 worker 池，
- * 或（层序上）由 `src/server/services/search/` 的实现自己完成。接口只到这里——动词层不认 `Worker`、不认协议。
+ * 扫描与预览共用一个端口（ADR-0128）。mode 决定操作，raw / events 区分来源，previewIndex 只定位消息。
+ * 复用同一套排队、取消与超时处理，动词层无需接触 Worker 消息。
  */
 import type { SearchBodyHitWire, SearchPreviewWire, SearchSkippedWire } from '../../../shared/wire.js'
 

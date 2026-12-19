@@ -1,8 +1,8 @@
 /**
  * 检索 worker 的入口（产物 `lib/search-worker.js`，由同一个 tsdown 配置的第二个 entry 出）。
  *
- * 它只做一件事：收 `ScanMessage`，调与主线程回退**同一份** {@link scanRaw}，把结论发回去。
- * 取消位在每个批边界读；置位后 `scanRaw` 停下，worker 线程留在池里等下一单（不重建）。
+ * 同一个 `ScanMessage` 按任务模式和载荷选处理函数，结果统一回 `scan-result`（ADR-0128）。
+ * 扫描在遍历时检查取消位。预览单独构造命中窗口，不走扫描的分页逻辑。
  */
 import { parentPort } from 'node:worker_threads'
 import type { FromWorker, ScanMessage } from './scan.js'

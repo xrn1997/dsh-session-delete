@@ -18,6 +18,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | 批量与写链 | [`0013`](./0013-write-settlement-by-action.md)（按 action 收尾）、[`0070`](./0070-batch-scan-and-bounded-concurrency.md)（批级扫描与并发）、[`0083`](./0083-batch-write-corpus-reads.md)（语料读收成批级一次） |
 | 浏览器半状态 / 面板 | [`0067`](./0067-scene-installed-instance-only.md)（场景只认安装的那一份）、[`0102`](./0102-feature-first-client-directories.md)（按功能切目录）、[`0099`](./0099-two-track-families-for-panel-tabs.md)（维护面收口主面板） |
 | 依赖 / 构建 / 门 | [`0103`](./0103-engineering-gates-and-boundaries.md)（门的分工）、[`0101`](./0101-value-shapes-use-zod.md)（值形状用 zod）、[`0080`](./0080-react-support-follows-two-generations.md)（React 两代）、[`0108`](./0108-support-floor-0-2-2-rc-2.md)（支持地板）、[`0111`](./0111-config-unknown-keys-strip-and-warn.md)（Config 用宿主 schema，未知键激活期宽容） |
+| 检索扫描 / 预览 | [`0096`](./0096-search-scan-port-is-required.md)（扫描端口和回退边界）、[`0128`](./0128-search-scan-and-preview-share-worker.md)（日志与归档事件共用扫描、预览通道） |
 
 导读只指地基，篇目状态与取代关系以编号表为准。完整的编号表如下。
 
@@ -96,7 +97,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0071`](./0071-drag-drop-delete-skips-confirm.md) | 被 0072 取代 | 拖进回收站即删，不弹确认框 |
 | [`0072`](./0072-trash-move-is-immediate.md) | 生效中 | 移入回收站的直接入口统一即执行，不弹确认框 |
 | [`0073`](./0073-directory-move-transient-retry.md) | 生效中 | 会话目录搬移对瞬态占用做有界重试 |
-| [`0074`](./0074-search-scans-on-demand.md) | 生效中 | 检索按需扫日志，不建索引 |
+| [`0074`](./0074-search-scans-on-demand.md) | 生效中 | 检索按需扫日志，不建索引。预览只保留目标消息、相邻两条和命中序号，执行通道见 `0128` |
 | [`0075`](./0075-search-state-is-a-panel-view.md) | 被 0117 取代 | 检索态是面板的一个视图，不是新入口 |
 | [`0076`](./0076-list-group-order-follows-workspace.md) | 生效中 | 清单的组间顺序跟工作区顺序，不跟组内事件 |
 | [`0077`](./0077-failed-purge-restores-workspace-for-disk-members.md) | 生效中 | 失败的永久删除要把盘上成员的工作区归属补回去 |
@@ -118,9 +119,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0093`](./0093-wire-row-shapes-as-schemas.md) | 被 0101 取代 | 线上行形状为什么用 schema 声明 |
 | [`0094`](./0094-trash-list-snapshot-bytes-and-release-preview.md) | 生效中 | 回收站列表为什么只出「移入时合计」，实测字节为什么只在确认时算 |
 | [`0095`](./0095-support-floor-0-2-0-rc-2.md) | 被 0108 取代 | 支持地板为什么抬到 0.2.0-rc.2，0.1.x 为什么直接移出支持面 |
-| [`0096`](./0096-search-scan-port-is-required.md) | 生效中 | 检索扫描端口为什么从可选改为必填 |
-| [`0097`](./0097-preview-reuses-scan-job.md) | 生效中 | 命中预览为什么复用扫描任务的模式，而不是新开一类 worker 消息 |
-| [`0098`](./0098-archive-scan-events-task.md) | 生效中 | 归档检索为什么把事件流当任务载荷，而不是另开一条 worker 通道 |
+| [`0096`](./0096-search-scan-port-is-required.md) | 生效中 | 扫描端口必装。`0128` 收窄决定 4，只有线程池不可用时才同步回退，已取消或单任务失败均不重跑 |
 | [`0099`](./0099-two-track-families-for-panel-tabs.md) | 生效中 | 维护与可调项收口进主面板「维护」档，取消插件设置页入口；面板分壳 + 内容轨 / 维护面两层（取代 0021 落点） |
 | [`0100`](./0100-gates-live-in-scripts-not-meta-tests.md) | 被 0103 取代 | 门禁分三种家：行为归 vitest、结构与包装归 scripts、只钉字面量的不设门 |
 | [`0101`](./0101-value-shapes-use-zod.md) | 生效中 | 线上值形状改用 zod，不再维护自研 schema DSL |
@@ -150,3 +149,4 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0125`](./0125-live-settings.md) | 被 0127 取代 | 可调项和权限交给宿主设置服务逐字段保存，执行前复核授权 |
 | [`0126`](./0126-maintenance-layout.md) | 生效中 | 维护正文随面板伸缩，短值控件独立限宽（部分取代 0119） |
 | [`0127`](./0127-shared-settings-form.md) | 生效中 | 维护页订阅宿主表单，按字段复核过期草稿和继承的授权 |
+| [`0128`](./0128-search-scan-and-preview-share-worker.md) | 生效中 | 扫描和预览共用 worker 通道，`mode` 区分操作，`raw` 与 `events` 区分来源，两种来源共用命中和预览判据 |
