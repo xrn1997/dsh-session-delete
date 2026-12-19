@@ -6,7 +6,6 @@
  * 浏览器半只投影这张表（不写第二份字面量）。信封、失败码与成功值形状住 `wire.ts`。
  */
 import { z } from 'zod'
-import { CONFIG_VALUE } from './wire-envelope.js'
 import { APPLY_ACTIONS } from './apply-actions.js'
 
 /** 插件专属前缀（段名相对它命名）。必须带插件名：宿主 exact Fetch 路由重名直接抛错，撞了整棵插件树 boot 失败。 */
@@ -28,8 +27,6 @@ export const ROUTES = {
   ping: { path: '/ping', method: 'GET', body: 'none' },
   /** 只读能力探测（不暴露宿主版本）：启动时与 `/ping` 各问一次，UI 据此隐藏当前宿主永远做不了的动作。 */
   capabilities: { path: '/capabilities', method: 'GET', body: 'none' },
-  /** 可调项：空体读（与 `/detail` 同法，用 POST 表达一个读）；带字段写，写必须进到达序链。 */
-  config: { path: '/config', method: 'POST', body: 'config' },
   /** 单条详情（读回收站目录里那条会话自己的日志）。 */
   detail: { path: '/detail', method: 'POST', body: 'entry' },
   /** 一组 id 上的同一个动作；批量已选清单的子会话计数也走这里（`action: 'count'`，纯读语义）。 */
@@ -82,7 +79,6 @@ export type ApplyAction = 'delete' | 'restore' | 'purge' | 'count' | 'orphan-cle
 
 /** 请求参数名：浏览器半发、Node 半读，同名同义；附件段是 query 参数。 */
 export const PARAMS = {
-  ...CONFIG_VALUE.keyof().enum,
   entryId: 'entryId',
   /** `/archive-detail` 的寻址键（红线：路径字段不过线）。 */
   sessionId: 'sessionId',
@@ -148,11 +144,9 @@ const idArray = (field: string): z.ZodArray<z.ZodString> => {
   return z.array(z.string({ error: message }).min(1, message), { error: message }).min(1, message)
 }
 
-/** 空配置读取当前值，非空补丁必须在排队前通过字段与范围校验。 */
 export const BODY_SCHEMAS = {
   none: null,
   query: null,
-  config: CONFIG_VALUE.partial().strict(),
   entry: z.object({
     [PARAMS.entryId]: requiredString(PARAMS.entryId),
     [PARAMS.before]: optionalCursor(PARAMS.before),

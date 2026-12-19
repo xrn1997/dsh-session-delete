@@ -11,7 +11,7 @@ import { createFsPort, type FsPort } from '../../../../src/server/adapters/ports
 import { DEFAULT_CONFIG, type SessionDeleteConfig } from '../../../../src/server/config.js'
 import type { DeleteDeps } from '../../../../src/server/deps.js'
 import { registerConnectionRoutes } from '../../../../src/server/routes/connection-route.js'
-import { createDispatcher } from '../../../../src/server/routes/dispatch.js'
+import { createDispatcher, type Dispatch } from '../../../../src/server/routes/dispatch.js'
 import { makeConnectionService } from '../../../support/connection.js'
 import { createTrashLedger, type TrashLedger } from '../../../../src/server/services/trash/ledger.js'
 import {
@@ -58,6 +58,7 @@ export interface IntegrationWorld {
   readonly manifest: ManifestPort
   readonly ledger: TrashLedger
   readonly deps: DeleteDeps
+  readonly dispatch: Dispatch
   /** 删除时刻的时钟：条目 id 由它算出；跨两次删除的用例显式 `advance`。 */
   readonly clock: { value: number; advance(ms: number): void }
   request(path: string, init?: CallInit): Promise<ApiResponse>
@@ -116,7 +117,8 @@ export async function createWorld(over: WorldOptions = {}): Promise<IntegrationW
   }
 
   const { routes, service: connection } = makeConnectionService()
-  const dispose = registerConnectionRoutes(connection, createDispatcher(deps))
+  const dispatch = createDispatcher(deps)
+  const dispose = registerConnectionRoutes(connection, dispatch)
 
   const request = async (path: string, init: CallInit = {}): Promise<ApiResponse> => {
     const fullPath = `${OFFICIAL_SESSION_DELETE_API_PREFIX}${path}`
@@ -141,6 +143,7 @@ export async function createWorld(over: WorldOptions = {}): Promise<IntegrationW
     manifest,
     ledger,
     deps,
+    dispatch,
     clock,
     request,
     async list() {

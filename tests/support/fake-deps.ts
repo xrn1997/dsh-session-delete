@@ -74,6 +74,8 @@ function recorder({ log, logMethods, format }: CallLog): (method: string, args: 
 export interface FakeHostOptions extends CallLog {
   /** 删除时记下的工作区；`undefined` = 「未分组」。 */
   workspaceOf?: string | undefined | ((sessionId: string) => string | undefined)
+  /** 子会话的直接父会话 id；缺省 `undefined` = 不是 subagent 或无父。 */
+  subagentParentOf?: string | undefined | ((sessionId: string) => string | undefined)
   /** 会话落盘的项目目录名；`undefined` = 账本里没有这个会话。 */
   projectDirOf?: string | undefined | ((sessionId: string) => string | undefined)
   /** 宿主工作区显示顺序（项目目录名序列）；缺省空表 = 每一行都没有序位。 */
@@ -143,6 +145,8 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
     typeof over.projectDirOf === 'function' ? over.projectDirOf(sessionId) : (over.projectDirOf ?? '--p--')
   const workspaceOf = (sessionId: string): string | undefined =>
     typeof over.workspaceOf === 'function' ? over.workspaceOf(sessionId) : (over.workspaceOf ?? 'ws-1')
+  const subagentParentOf = (sessionId: string): string | undefined =>
+    typeof over.subagentParentOf === 'function' ? over.subagentParentOf(sessionId) : over.subagentParentOf
   const isLive = (sessionId: string): boolean =>
     typeof over.live === 'function' ? over.live(sessionId) : (over.live ?? false)
   /** `subagentMembersOf` 的值：`counts` 是"只关心条数"的语法糖（造等长的占位成员，身份不会上盘）。
@@ -161,6 +165,7 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
 
   const host: FakeHost = {
     workspaceOf: vi.fn(async (sessionId: string) => workspaceOf(sessionId)),
+    subagentParentOf: vi.fn(async (sessionId: string) => subagentParentOf(sessionId)),
     workspaceExists: vi.fn(async () => over.workspaceExists ?? true),
     projectDirOf: vi.fn(async (sessionId: string) => projectDirOf(sessionId)),
     projectOrder: vi.fn(async () => over.projectOrder ?? []),

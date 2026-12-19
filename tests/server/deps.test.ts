@@ -45,7 +45,7 @@ const deleteSessionIsExhaustive: Exclude<
 const deleteSessionHasNow: 'now' extends keyof DeleteSessionDeps ? true : false = true
 const coreHasNow: 'now' extends keyof CoreDeps ? true : false = false
 
-/** 组合根的全量面 = 会话删除的时钟 + 永久删除的能力 + 附件读面；另带 `/config` 写支的两件。 */
+/** 组合根的全量面 = 会话删除的时钟 + 永久删除的能力 + 附件读面。 */
 const deleteKeys: Record<keyof DeleteDeps, true> = {
   fs: true,
   host: true,
@@ -55,23 +55,11 @@ const deleteKeys: Record<keyof DeleteDeps, true> = {
   config: true,
   now: true,
   attachments: true,
-  configEditor: true,
-  entry: true,
   searchScan: true,
 }
 const deleteIsExhaustive: Exclude<
   keyof DeleteDeps,
-  | 'fs'
-  | 'host'
-  | 'ledger'
-  | 'home'
-  | 'presence'
-  | 'config'
-  | 'now'
-  | 'attachments'
-  | 'configEditor'
-  | 'entry'
-  | 'searchScan'
+  'fs' | 'host' | 'ledger' | 'home' | 'presence' | 'config' | 'now' | 'attachments' | 'searchScan'
 > extends never
   ? true
   : false = true
@@ -148,8 +136,6 @@ it('CoreDeps 是六项基础；会话删除加时钟，组合根再加永久删�
     'config',
     'now',
     'attachments',
-    'configEditor',
-    'entry',
     'searchScan',
   ])
   expect(deleteIsExhaustive).toBe(true)
@@ -176,9 +162,6 @@ it('deps 切片的收窄是运行期事实：core 没有删除能力与时钟', 
   expect(Object.keys(slices.core.fs).sort()).toEqual([...FS_CORE_METHODS].sort())
   expect(slices.core.config).toBe(deps.config)
   expect(slices.attachment.attachments).toBe(deps.attachments)
-  expect(slices.config.config).toBe(deps.config)
-  expect(slices.config).not.toHaveProperty('now')
-  expect(slices.config).not.toHaveProperty('attachments')
   expect(slices.removal).not.toHaveProperty('now')
   expect(slices.removal.fs).toHaveProperty('removeDir')
   expect(slices.removal.fs).toHaveProperty('removeFile')

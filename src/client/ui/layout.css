@@ -1634,7 +1634,7 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
 
 /*
  * 「维护」档（ADR-0119）：左栏 238px 浅色导航（分组 / 图标 / 提示 / 状态胶囊 / 底部只读说明），
- * 右区固定头 + 独立滚动正文（限宽 820）+ 固定底部操作条。
+ * 右区固定头 + 通栏滚动正文+ 固定底部操作条。
  */
 .sd-maint-shell {
   container-type: inline-size;
@@ -1883,16 +1883,23 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
 }
 
-.sd-maint-scroll-inner {
-  width: 100%;
-  max-width: 820px;
+.sd-maint-form {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
+}
+
+.sd-maint-form .sd-maint-body {
+  gap: 0;
+  padding-top: 6px;
 }
 
 .sd-maint-actionbar {
+  box-sizing: border-box;
   flex: none;
   display: flex;
   align-items: center;
@@ -1963,7 +1970,6 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
 }
 
 .sd-maint-headtext .sd-maint-note {
-  max-width: 640px;
   font-size: 12.5px;
   line-height: 1.75;
   color: var(--sd-label-secondary);
@@ -1982,10 +1988,9 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
 }
 
 .sd-maint-prose,
-p.sd-maint-note,
-div.sd-maint-note,
+.sd-maint-note,
 .sd-maint-meta {
-  max-width: 720px;
+  overflow-wrap: anywhere;
 }
 
 .sd-maint-headside {
@@ -2053,18 +2058,19 @@ div.sd-maint-note,
   background: var(--sd-interactive-bg-hover);
 }
 
-/* 可调项一行：标签 / 输入 / 单位三列。各行是独立网格，单位列给下限三行的输入框才对得齐。 */
+/* 可调项和权限行与标题、操作条共用左右边距。只有说明伸缩，短值控件靠右。 */
 .sd-settings-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px 8px;
-  padding: 14px 2px;
+  gap: 8px 16px;
+  padding: 16px 0;
+  overflow-wrap: anywhere;
   border-bottom: 1px solid var(--dsw-alias-border-l2);
 }
 
 .sd-settings-unit {
-  min-width: 3.5em;
+  flex: none;
   font-size: 12px;
   line-height: 17px;
   color: var(--sd-label-tertiary);
@@ -2079,7 +2085,7 @@ div.sd-maint-note,
   /* 窄档：全部项按自适应网格摊开；组标题、提示与脚注让位给可点按钮。 */
   .sd-maint-nav {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr));
     align-items: stretch;
     align-content: start;
     gap: 4px 6px;
@@ -2101,6 +2107,7 @@ div.sd-maint-note,
 
   .sd-maint-navitem {
     align-items: center;
+    min-height: 36px;
     padding: 5px 8px;
     gap: 5px;
     border-radius: 7px;
@@ -2134,6 +2141,10 @@ div.sd-maint-note,
     padding: 0 4px;
   }
 
+  .sd-maint-navicon {
+    margin-top: 0;
+  }
+
   .sd-maint-head {
     flex-wrap: wrap;
     gap: 10px;
@@ -2156,6 +2167,25 @@ div.sd-maint-note,
   .sd-maint-filter-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
+  }
+}
+
+@container (max-width: 520px) {
+  .sd-maint-nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sd-maint-navtop .sd-maint-status[data-tone="idle"] {
+    display: none;
+  }
+
+  .sd-maint-form .sd-settings-row {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 12px;
+  }
+
+  .sd-maint-form .sd-settings-value {
+    inline-size: 100%;
   }
 }
 

@@ -58,7 +58,7 @@
     "screenshots": "playwright test --config playwright.screenshots.config.ts"
   },
   "peerDependencies": {
-    "@deepseek-ai/schemastery": "^3.18.2 || >=3.20.0-alpha.3 <4",
+    "@deepseek-ai/schemastery": "^3.19.0 || >=3.20.0-alpha.3 <4",
     "react": "^18.3.1 || ^19.3.1",
     "react-dom": "^18.3.1 || ^19.3.1"
   },
@@ -73,7 +73,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
     "@deepseek-ai/cordis": "^4.2.0",
-    "@deepseek-ai/schemastery": "^3.18.2",
+    "@deepseek-ai/schemastery": "^3.19.0",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.66.0",
     "@testing-library/dom": "^10.4.2",
@@ -113,7 +113,8 @@
       "inject": [
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-shortcuts",
-        "@deepseek-ai/dsh-client-ui-context-menu"
+        "@deepseek-ai/dsh-client-ui-context-menu",
+        "@deepseek-ai/dsh-client-ui-settings"
       ],
       "platform": "web"
     }
@@ -126,7 +127,8 @@
       "0.2.3-alpha.4": "compatible",
       "0.3.0-rc.1": "compatible",
       "0.3.0-rc.2": "compatible",
-      "0.3.0-rc.3": "compatible"
+      "0.3.0-rc.3": "compatible",
+      "0.3.0-rc.4": "compatible"
     }
   },
   "publishConfig": {

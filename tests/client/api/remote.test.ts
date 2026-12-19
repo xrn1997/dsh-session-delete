@@ -67,7 +67,7 @@ async function failureMessage(run: Promise<RemoteOutcome<unknown>>): Promise<str
 }
 
 describe('createHttpRemote · 文档挂载点', () => {
-  it('十四个 JSON 段的 fetch 都保留 document.baseURI 的挂载点（config 读/写同段）', async () => {
+  it('JSON 段的 fetch 都保留 document.baseURI 的挂载点', async () => {
     // 这条只钉路径：假 fetch 回同一个 `[]`，多数段的形状判形会按失败落地并留 warn——收掉噪音。
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     vi.spyOn(document, 'baseURI', 'get').mockReturnValue('http://host/dsh/')
@@ -82,8 +82,6 @@ describe('createHttpRemote · 文档挂载点', () => {
     const remote = createHttpRemote()
     await remote.list()
     await remote.ping()
-    await remote.config()
-    await remote.saveConfig({ orphanPreviewLimit: 200, maxAttachmentBytes: 20971520, maxJsonRefBytes: 10485760 })
     await remote.scanOrphans()
     await remote.scanAttachmentOrphans()
     await remote.cleanAttachmentOrphans()
@@ -100,8 +98,6 @@ describe('createHttpRemote · 文档挂载点', () => {
     expect(paths).toEqual([
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.list.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.ping.path}`,
-      `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.config.path}`,
-      `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.config.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.orphans.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.attachmentOrphans.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.attachmentClean.path}`,
@@ -114,32 +110,6 @@ describe('createHttpRemote · 文档挂载点', () => {
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.apply.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.empty.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.progress.path}`,
-    ])
-  })
-})
-
-describe('createHttpRemote · config 读/写共用一段', () => {
-  it('两趟都是 POST：读发空对象、写带整份值；方法/路径投影自段名表', async () => {
-    const calls: Array<{ path: string; method: string | undefined; body: unknown }> = []
-    const answer = { orphanPreviewLimit: 200, maxAttachmentBytes: 20971520, maxJsonRefBytes: 10485760 }
-    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-      // 本仓只以 string 体调 fetch；类型收窄证明拿到的不是被 String 折过的对象。
-      const raw = init.body
-      if (typeof raw !== 'string') throw new Error(`期望请求体是字符串，实得 ${typeof raw}`)
-      calls.push({ path, method: init.method, body: JSON.parse(raw) })
-      return new Response(JSON.stringify({ ok: true, value: answer }), {
-        headers: { 'content-type': 'application/json' },
-      })
-    })
-    const next = { orphanPreviewLimit: 200, maxAttachmentBytes: 20971520, maxJsonRefBytes: 10485760 }
-    const remote = createHttpRemote()
-    await expect(remote.config()).resolves.toEqual({ ok: true, value: answer })
-    await expect(remote.saveConfig(next)).resolves.toEqual({ ok: true, value: answer })
-
-    const path = `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.config.path}`
-    expect(calls).toEqual([
-      { path, method: ROUTES.config.method, body: {} },
-      { path, method: ROUTES.config.method, body: next },
     ])
   })
 })

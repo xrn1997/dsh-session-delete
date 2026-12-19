@@ -1,11 +1,11 @@
 /**
- * 「可调项」卡的数字输入（本插件自造控件）。
+ * 「可调项」与「Agent 权限」的表单控件（本插件自造）。
  *
  * 为什么不并进 `ui.css`：那份是照宿主 primitives 逐字抄的对照表，要求与官方明文逐属性一致
  * （口径见 `ui.css` 文件头）；这里是我们自己的表单控件，混进去会把那份核对弄脏。
  *
- * 配色只用宿主公开 token（`--dsw-alias-*`）：这份控件不在抄本表里，不需要 `--sd-*` 别名层的
- * 私有 token 兜底；几何走别名层已有的圆角。
+ * 配色优先用宿主公开 token（`--dsw-alias-*`），次/三级文本色复用 `--sd-label-*` 兜底别名（定义见 `ui.css`）；
+ * 几何走别名层已有的圆角。
  */
 .sd-config-input {
   width: 112px;
@@ -22,11 +22,121 @@
   font-variant-numeric: tabular-nums;
 }
 
-.sd-config-input:focus-visible {
+.sd-config-input:focus-visible,
+.sd-settings-value:focus-within {
   outline: 1px solid var(--dsw-alias-brand-primary);
   outline-offset: 1px;
 }
 
-.sd-config-input:disabled {
+.sd-config-input:disabled,
+.sd-settings-value:has(input:disabled) {
   opacity: 0.6;
+}
+
+.sd-maint-form .sd-config-input {
+  inline-size: clamp(140px, 42cqi, 176px);
+  max-inline-size: 100%;
+}
+
+.sd-settings-value {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sd-settings-value input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  block-size: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-settings-value:has([aria-invalid="true"]) {
+  border-color: var(--dsw-alias-state-error-primary);
+}
+
+.sd-config-label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.sd-config-label label {
+  cursor: pointer;
+}
+
+.sd-config-override {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--sd-label-secondary);
+}
+
+.sd-maint-note.sd-config-error {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.sd-agent .sd-settings-row {
+  padding-block: 12px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+}
+.sd-agent fieldset {
+  margin: 20px 0 0;
+  padding: 0;
+  min-width: 0;
+  border: none;
+}
+.sd-agent legend {
+  padding: 0;
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--sd-label-secondary);
+}
+.sd-agent fieldset:last-of-type legend {
+  color: var(--dsw-alias-state-error-primary);
+}
+.sd-agent fieldset:disabled label {
+  color: var(--sd-label-tertiary);
+}
+.sd-agent select:enabled {
+  cursor: pointer;
+}
+.sd-agent-switch {
+  appearance: none;
+  margin: 0;
+  padding: 3px;
+  width: 36px;
+  height: 21px;
+  border-radius: 12px;
+  background: var(--sd-label-tertiary);
+  cursor: pointer;
+}
+.sd-agent-switch:checked {
+  background: var(--dsw-alias-brand-primary);
+}
+.sd-agent-switch::before {
+  content: "";
+  display: block;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-base);
+}
+.sd-agent-switch:checked::before {
+  margin-left: auto;
+}
+.sd-agent-switch:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
 }

@@ -44,6 +44,15 @@ export function createHostPort(ctx: unknown): HostPort {
       return ownerOf(sessionId)
     },
 
+    /** 子会话的直接父会话 id：只有 `origin === 'subagent'` 且 `parentSession` 非空才返回；普通会话、fork 与缺席会话一律 `undefined`。 */
+    async subagentParentOf(sessionId) {
+      const header = await headerOf(host, sessionId)
+      if (header?.origin !== 'subagent') return undefined
+      return typeof header.parentSession === 'string' && header.parentSession.length > 0
+        ? header.parentSession
+        : undefined
+    },
+
     /** 账本里还有这个工作区吗：`registry.get(id)` 是同步 Map 查找，未知 id 回 `undefined` ⇒ 只做一次判别，不抛。 */
     // eslint-disable-next-line @typescript-eslint/require-await -- 上面那条说的就是它：同步直通，Promise 只来自成员面的统一形状。
     async workspaceExists(workspaceId) {

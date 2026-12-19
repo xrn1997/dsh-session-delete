@@ -5,9 +5,6 @@ it('FakeRemote 是完整的 SessionDeleteRemote，默认安静成功', async () 
   const remote = createFakeRemote()
   await expect(remote.ping()).resolves.toEqual({ ok: true, value: 'pong' })
   await expect(remote.list()).resolves.toEqual({ ok: true, value: [] })
-  await expect(remote.config()).resolves.toMatchObject({ ok: true })
-  const next = { orphanPreviewLimit: 3, maxAttachmentBytes: 4, maxJsonRefBytes: 5 }
-  await expect(remote.saveConfig(next)).resolves.toEqual({ ok: true, value: next })
   await expect(remote.scanOrphans()).resolves.toEqual({
     ok: true,
     value: { roots: [], totalSessions: 0, totalBytes: 0, missingParents: 0, groups: [] },

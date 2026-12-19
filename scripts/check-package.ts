@@ -25,7 +25,7 @@ const configModule = await jiti.import<typeof import('../tsdown.config.ts')>('..
 const config = configModule.default
 const { PLATFORM_MODULES, gateClientImport } = configModule
 const plugin = await jiti.import<typeof import('../src/server/index.ts')>('../src/server/index.ts')
-const { PLUGIN_ID, PLUGIN_KEY_PREFIX } =
+const { ENTRY_ID, PLUGIN_ID, PLUGIN_KEY_PREFIX } =
   await jiti.import<typeof import('../src/client/lib/plugin.ts')>('../src/client/lib/plugin.ts')
 
 /** tsdown 配置数组的窄镜像：本门只查浏览器半那一段的解析平台。 */
@@ -67,6 +67,7 @@ const TESTED_HOST_GENERATIONS = [
   '0.3.0-rc.1',
   '0.3.0-rc.2',
   '0.3.0-rc.3',
+  '0.3.0-rc.4',
 ]
 
 /** 支持地板取窗口内最早的实测宿主（ADR-0108）。 */
@@ -118,8 +119,7 @@ describe('插件入口形状', () => {
 
   // 宿主从模块面拿 Config 在激活前校验可调项（ADR-0110）；只有 native Schemastery 才会被
   // `Config.listConfigs` / `--dump-config-schema` 投影，手写 Standard Schema 会被报 `unsupported`。
-  // 未知键不是 schema 的事（`~standard` 桥原样保留它们）：激活入口剥离并告警、`/config` 写口拒收，
-  // 都住 `normalizeConfig` 这一层（ADR-0111），行为用例在 config 测试里。
+  // 激活时由 normalizeConfig 剥离未知键并告警，设置服务只写有 volatile 标记的字段。
   it('导出 native Schemastery Config（宿主可投影）', () => {
     expect(isNativeConfig(plugin.Config)).toBe(true)
     const schema = plugin.Config['~standard']
@@ -149,6 +149,12 @@ describe('展示元数据与 peer 声明', () => {
     expect(devRange).toBeDefined()
     // dev 区间必须是 peer 区间的子集：dev 抬高而 peer 没跟上时记警告，而不是要求两者逐字相同。
     if (peerRange !== undefined && devRange !== undefined) expect(semver.subset(devRange, peerRange)).toBe(true)
+    // `.volatile()` 从 Schemastery 3.19.0 才有（0.2.2-rc.2 随宿主带 ~3.19.0）。
+    // 下界不能退到 3.18.x：能装但激活即 `Schema(...).volatile is not a function`。
+    if (peerRange !== undefined) {
+      expect(semver.satisfies('3.19.0', peerRange, { includePrerelease: true }), peerRange).toBe(true)
+      expect(semver.satisfies('3.18.2', peerRange, { includePrerelease: true }), peerRange).toBe(false)
+    }
     expect(manifest.peerDependenciesMeta?.['@deepseek-ai/schemastery']).toBeUndefined()
     expect(manifest.peerDependenciesMeta?.react?.optional).toBe(true)
     expect(manifest.peerDependenciesMeta?.['react-dom']?.optional).toBe(true)
@@ -205,12 +211,13 @@ describe('宿主要求声明与浏览器半声明', () => {
   // 宿主浏览器半 `arriveGraphRow` 逐字 `for (const packageName of row.inject) { const dependency =
   // this.graphRows.get(packageName); if (dependency !== void 0) await this.arriveDependency(...) }`
   // ——名字取不到就静默跳过。locale 先到（客户端半要读 `locale` 服务）；0.2.2+ 的 context-menu
-  // 先到（数据动作要读 `contextMenus` 服务）。
-  it('dsh.client.inject 只列 web 组合花名册里真实存在的 client 包（locale + shortcuts + context-menu）', () => {
+  // 先到（数据动作要读 `contextMenus` 服务）；ui-settings 先到（可调项/Agent 权限要读 `configForms` 服务）。
+  it('dsh.client.inject 只列 web 组合花名册里真实存在的 client 包（locale + shortcuts + context-menu + ui-settings）', () => {
     expect(manifest.dsh.client.inject).toEqual([
       '@deepseek-ai/dsh-client-locale',
       '@deepseek-ai/dsh-client-shortcuts',
       '@deepseek-ai/dsh-client-ui-context-menu',
+      '@deepseek-ai/dsh-client-ui-settings',
     ])
     for (const name of manifest.dsh.client.inject) expect(FROZEN_PLATFORM_MODULES).not.toContain(name)
   })
@@ -321,11 +328,12 @@ describe('宿主要求声明与浏览器半声明', () => {
     expect(manifest.dsh.bundle.patch).toBe('./cordis.patch.yml')
   })
 
-  // 行 id 是宿主寻址这一行的键：`configEditor` 只编辑唯一寻址的行，行配置卡的 key 也带它。
+  // 设置服务按 profile 条目 id 寻址，客户端同名。
   // 裸名 `session-delete` 是通用词，可能被同一个 profile 里别的包占走；判据与改名代价见 ADR-0045。
   it('bundle 的 patch 行 id 带插件前缀', () => {
     const patch = readFileSync(fileURLToPath(new URL('../cordis.patch.yml', import.meta.url)), 'utf8')
-    expect(patch).toMatch(/^\s*- id: xrn1997-session-delete$/m)
+    expect(ENTRY_ID).toBe('xrn1997-session-delete')
+    expect(patch).toMatch(new RegExp(`^\\s*- id: ${ENTRY_ID}$`, 'm'))
   })
 
   /* ── npm 发布面（缺哪一条，`npm publish` 不是失败就是发出去一个坏包） ── */

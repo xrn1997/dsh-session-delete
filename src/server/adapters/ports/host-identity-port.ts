@@ -11,6 +11,9 @@ export type EvictionOutcome = 'evicted' | 'not-live' | 'unknown'
 /** 角色一：身份与归属——会话是谁、落在哪个项目/工作区、活不活/归档没有，以及账本与归档的写面。只切类型，adapter 仍是同一颗对象。 */
 export interface HostIdentityPort {
   workspaceOf(sessionId: string): Promise<string | undefined>
+  /** 子会话的直接父会话 id：仅 `header.origin === 'subagent'` 且 `parentSession` 非空时返回；
+   *  普通会话、fork、缺失会话均回 `undefined`（供 Agent 工作区归属沿子代理链回溯，不改变账本 `workspaceOf` 语义）。 */
+  subagentParentOf(sessionId: string): Promise<string | undefined>
   /** 账本里还有这个工作区吗：只读判别，不抛。宿主的「删除工作区」只删注册、保留目录与日志；恢复这类会话时跳过 attach，归入「未分组」。 */
   workspaceExists(workspaceId: string): Promise<boolean>
   /** 会话落盘的**项目目录名**（`<sessions>/<projectKey(cwd)>`）；账本里没有这个会话 ⇒ `undefined`。header 走公开 live/持久化读面；

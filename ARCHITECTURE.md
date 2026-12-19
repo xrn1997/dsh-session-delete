@@ -26,7 +26,7 @@ src/client                      ────────────────
 ## 2. Node 半与依赖方向
 
 ```
-src/server/index.ts                组合根：装配 deps、注册 exact Fetch 路由（唯一组合根）
+src/server/index.ts                组合根：装配 deps、注册 exact Fetch 路由与可选 Agent 工具（唯一组合根）
 src/server/{config,deps,errors}.ts 横切声明面：配置归一、能力切片、路由错误
 src/server/routes/                 段名表、dispatch、字段闸、读模型、连接适配器
 src/server/services/               业务域：verbs / search / trash / log / domain
@@ -95,17 +95,24 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 **检索**
 两档共用分页 / 预算 / 游标扫描：回收站读清册目录日志，归档读宿主会话事件流；worker 逐帧解 zstd 并响应取消；结果按命中消息合并到会话行。检索是只读面，不建索引。
 
+**Agent 权限**（[ADR-0124](docs/adr/0124-agent-tool-permissions.md)）
+
+`src/server/routes/agent-tools.ts` 按当前 profile 的总开关与逐项授权注册独立工具。宿主提供调用身份、取消信号与一次性审批。工具只在调用会话的工作区内操作，清单先按工作区过滤再分页，与写入一同复用 UI 的 dispatcher，不暴露任意路由、配置、清空或维护动作。
+
+可调项与权限按条目订阅宿主 `configForms`，保存时按版本一次提交逐字段变更。过期草稿可放弃，数值须明确覆盖，权限须重新选择。`src/server/config.ts` 只标记叶子为 volatile，未知子键不参与授权。插件入口收到 `loader/volatile-update` 后更新工具注册，执行时及审批后复核当前授权。
+`src/server/services/verbs/agent-scope.ts` 用原有闭包与清册分组展开成员。审批在写队列外等待，进入队列后复核范围并将同一份成员和清册快照交给写动作。调用者保护覆盖组内成员和永久删除涉及的盘上后代，卸载撤回待审批请求。
+
 **维护与可调项（全手动）**
-按条件移入 / 孤儿会话 / 孤儿附件 / 投影缓存 / 可调项都只在主面板「维护」档手动触发；挂载与切进「维护」档不发请求、没有定时器（切进「可调项」时读一次当前值）；清理前先检查并内联预览，确认后才执行。I4。
+按条件移入 / 孤儿会话 / 孤儿附件 / 投影缓存 / 可调项都只在主面板「维护」档手动触发；挂载与切进「维护」档不启动扫描、请求或轮询（切进「可调项」或「Agent 权限」时订阅当前值）；清理前先检查并内联预览，确认后才执行。I4。
 
 ## 5. 不变量（I1–I8）
 
 1. **I1 归档解耦**：移入 / 恢复不碰归档；解除归档不是它们的副作用（旧条目迁移例外见 `src/server/services/verbs/restore-session.ts`）。
 2. **I2 活体摘除**：移入必须同时摘 session 与 agent handle；恢复走冷 resume，不靠重启宿主。
 3. **I3 附件独占**：附件只随永久删除 / 孤儿清理清 `.dsh` 内独占图片副本；源文件、普通文件、共享引用不碰；剩余引用源读不出就跳过整次删除。
-4. **I4 手动维护**：孤儿会话 / 孤儿附件 / 孤儿投影缓存只在维护档手动触发；永久删除逐条带走被删会话的缓存；零定时器。
+4. **I4 手动维护**：孤儿会话 / 孤儿附件 / 孤儿投影缓存只在维护档手动触发；永久删除逐条带走被删会话的缓存；禁止定时维护与轮询。客户端激活时只接入可选设置服务，不发维护请求。
 5. **I5 契约单源**：段名 / 方法 / 请求体 schema 只住 `routes.ts`；信封 / 失败码 / 判形只住 `wire.ts`；值形状只住 zod schema；失败文案码只住 `failure-text.ts`。
-6. **I6 前缀**：对外注册名一律带插件专属前缀（路由前缀 / locale 命名空间 / 插件 key / DOM 标记 / 服务名）。
+6. **I6 前缀**：对外注册名一律带插件专属前缀（路由前缀 / 工具名 / locale 命名空间 / 插件 key / DOM 标记 / 服务名）。
 7. **I7 同卷与产物**：回收站与 `sessions/` 同卷（整目录 rename）；`lib/` 是构建产物且不入库。
 8. **I8 两半隔离**：浏览器半不 import 宿主客户端包（type-only 也不留）；两半只在 `src/shared/` 相交；跨插件一律 `import type`（唯一宿主值 import 例外：`config` 的 `@deepseek-ai/schemastery`，ADR-0110）。
 

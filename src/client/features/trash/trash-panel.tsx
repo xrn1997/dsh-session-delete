@@ -15,7 +15,6 @@ import { TrashTabView, useTrashTab, type TrashSearchView } from './trash-tab.js'
 import { useColumnResize } from './use-column-resize.js'
 import { usePanelWidth } from './use-panel-width.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
-import type { ConfigDeps } from '../../api/remote.js'
 import { MaintenanceView, useMaintenancePanel, type MaintenanceDeps } from '../settings/index.js'
 import {
   IconArchiveOutlineRegular,
@@ -35,9 +34,9 @@ const PANEL_PAGE: CSSProperties = {
   minHeight: 0,
 }
 
-/** 面板的依赖面：两个读 + 一段 `apply` + 清空 + 归档两读 + 维护与可调项（可调项在测试替身缺席时隐藏）。
+/** 面板的依赖面：两个读 + 一段 `apply` + 清空 + 归档两读 + 维护；可调项与 Agent 权限的读写走宿主设置服务。
  *  无主子会话等检查是「维护」档的手动动作（ADR-0021），面板挂载与切档不自动扫。 */
-export type TrashPanelDeps = PanelTabDeps & MaintenanceDeps & Partial<ConfigDeps>
+export type TrashPanelDeps = PanelTabDeps & MaintenanceDeps
 
 export interface TrashPanelProps {
   deps: TrashPanelDeps
@@ -123,7 +122,7 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
     label: t('list.divider.label'),
   })
 
-  // 回收站 / 归档 / 维护状态机在面板壳上常驻挂载（切档保留已读缓存与已查报告）；可调项只在点进左栏对应项时读 /config。
+  // 回收站 / 归档 / 维护状态机在面板壳上常驻挂载（切档保留已读缓存与已查报告）；可调项只在点进左栏对应项时读宿主设置。
   const [tab, setTab] = useState<'trash' | 'archive' | 'maintenance'>('trash')
   const trashTab = useTrashTab({
     deps,

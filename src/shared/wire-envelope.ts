@@ -7,8 +7,32 @@ import { z } from 'zod'
 import type { ApplyAction } from './routes.js'
 import { APPLY_VALUE_SCHEMAS } from './apply-values.js'
 
-/** 三只可调项的线上形状；`SessionDeleteConfig` 是它的别名，默认值与归一在 `src/server/config.ts`。 */
+export const AGENT_ACCESS = ['deny', 'ask', 'allow'] as const
+export const PURGE_ACCESS = ['deny', 'ask'] as const
+const access = z.enum(AGENT_ACCESS)
+export const AGENT_PERMISSIONS = z.object({
+  enabled: z.boolean(),
+  list: access,
+  preview: access,
+  trash: access,
+  restore: access,
+  purge: z.enum(PURGE_ACCESS),
+})
+export type AgentPermissions = z.infer<typeof AGENT_PERMISSIONS>
+export type AgentAction = Exclude<keyof AgentPermissions, 'enabled'>
+export const AGENT_OFF: AgentPermissions = Object.freeze({
+  enabled: false,
+  list: 'deny',
+  preview: 'deny',
+  trash: 'deny',
+  restore: 'deny',
+  purge: 'deny',
+})
+
+/** 配置的线上形状；`SessionDeleteConfig` 是它的别名，默认值与归一在 `src/server/config.ts`。 */
 export interface SessionDeleteConfigWire {
+  /** 老版本回执缺席时视为关闭。 */
+  agent?: AgentPermissions | undefined
   /** 「维护」档「孤儿附件」预览清单最多列多少条（数量与字节仍按全量报告）。 */
   orphanPreviewLimit: number
   /** `GET /attachment` 单次响应字节上限（服务路径与直接 fs fallback 共用）。 */
@@ -17,26 +41,30 @@ export interface SessionDeleteConfigWire {
   maxJsonRefBytes: number
 }
 
-/** 三只可调项的接受范围；表单与归一共用这一格，各写一份就会「表单说能存、激活时说越界」。 */
+/** 三只数字可调项的接受范围；表单与归一共用这一格，各写一份就会「表单说能存、激活时说越界」。 */
 export const CONFIG_LIMITS = {
   orphanPreviewLimit: { min: 1, max: 10_000 },
   maxAttachmentBytes: { min: 1, max: 200 * 1024 * 1024 },
   maxJsonRefBytes: { min: 1, max: 100 * 1024 * 1024 },
-} as const satisfies Record<keyof SessionDeleteConfigWire, { readonly min: number; readonly max: number }>
+} as const satisfies Record<
+  Exclude<keyof SessionDeleteConfigWire, 'agent'>,
+  { readonly min: number; readonly max: number }
+>
 
 /** 可调项非法值的中文原文：HTTP body 闸与激活归一共用这一句，避免两处措辞漂移。 */
-export function configIntegerError(key: keyof SessionDeleteConfigWire): string {
+export function configIntegerError(key: Exclude<keyof SessionDeleteConfigWire, 'agent'>): string {
   const { min, max } = CONFIG_LIMITS[key]
   return `配置项 ${key} 需为 ${min}..${max} 的整数`
 }
 
-function configInteger(key: keyof SessionDeleteConfigWire) {
+function configInteger(key: Exclude<keyof SessionDeleteConfigWire, 'agent'>) {
   const { min, max } = CONFIG_LIMITS[key]
   const error = configIntegerError(key)
   return z.number({ error }).int({ error }).min(min, { error }).max(max, { error })
 }
 
 export const CONFIG_VALUE = z.object({
+  agent: AGENT_PERMISSIONS.optional(),
   orphanPreviewLimit: configInteger('orphanPreviewLimit'),
   maxAttachmentBytes: configInteger('maxAttachmentBytes'),
   maxJsonRefBytes: configInteger('maxJsonRefBytes'),

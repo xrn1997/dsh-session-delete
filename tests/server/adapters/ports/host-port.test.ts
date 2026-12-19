@@ -692,4 +692,33 @@ describe('投影读面的两代桥（ADR-0104）', () => {
     await expect(port.coldFillProjectionRow('session-a')).resolves.toEqual({ status: 'unavailable' })
     expect(open).not.toHaveBeenCalled()
   })
+
+  it('subagentParentOf 只认 origin === subagent 且 parentSession 非空的 header，live 优先于持久化', async () => {
+    const liveHeaders: Record<string, { origin?: string; parentSession?: string }> = {
+      'live-child': { origin: 'subagent', parentSession: 'root-a' },
+      'live-fork': { origin: 'fork', parentSession: 'root-a' },
+      'live-empty': { origin: 'subagent', parentSession: '' },
+    }
+    const persistedHeaders: Record<string, { origin?: string; parentSession?: string }> = {
+      'cold-child': { origin: 'subagent', parentSession: 'root-b' },
+      'cold-plain': { parentSession: 'root-b' },
+    }
+    const port = createHostPort(
+      makeCtx({
+        sessionStore: {
+          get: (id: string) => (liveHeaders[id] ? { header: liveHeaders[id] } : undefined),
+          liveEntryFor: () => undefined,
+        },
+        sessionPersistence: {
+          stat: async (id: string) => (persistedHeaders[id] ? { header: persistedHeaders[id] } : undefined),
+        },
+      }),
+    )
+    await expect(port.subagentParentOf('live-child')).resolves.toBe('root-a')
+    await expect(port.subagentParentOf('cold-child')).resolves.toBe('root-b')
+    await expect(port.subagentParentOf('live-fork')).resolves.toBeUndefined()
+    await expect(port.subagentParentOf('live-empty')).resolves.toBeUndefined()
+    await expect(port.subagentParentOf('cold-plain')).resolves.toBeUndefined()
+    await expect(port.subagentParentOf('missing')).resolves.toBeUndefined()
+  })
 })

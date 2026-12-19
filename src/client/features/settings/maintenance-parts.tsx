@@ -26,9 +26,7 @@ export function MaintenancePane({
     <section data-dsh-session-delete={slot} className="sd-maint-pane">
       {header}
       <div className="sd-maint-scroll">
-        <div className="sd-maint-scroll-inner">
-          <div className="sd-maint-body">{children}</div>
-        </div>
+        <div className="sd-maint-body">{children}</div>
       </div>
       {action}
       {confirm}

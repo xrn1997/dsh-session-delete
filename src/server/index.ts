@@ -1,9 +1,10 @@
 /** 只用于类型面：`@deepseek-ai/cordis` 留在 devDependencies，不是 peer、也不在运行期加载。 */
 import type { Context } from '@deepseek-ai/cordis'
+import { registerAgentTools, type ToolRegistry, type ApprovalService } from './routes/agent-tools.js'
 import { createDispatcher } from './routes/dispatch.js'
 import { registerConnectionRoutes, type ConnectionFetchServiceLike } from './routes/connection-route.js'
 import { Config, normalizeConfig } from './config.js'
-import type { ConfigEditorLike, DeleteDeps } from './deps.js'
+import type { DeleteDeps } from './deps.js'
 import { createAttachmentsPort } from './adapters/ports/attachments-port.js'
 import { createFsPort } from './adapters/ports/fs-port.js'
 import { createHostPort } from './adapters/ports/host-port.js'
@@ -49,10 +50,6 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
   const home = resolveHome()
   const rawManifest = createHostStorageManifest(ctx)
   const host = createHostPort(ctx)
-  // `/config` 的写支：`configEditor` 可选读——不是标准组合必有；缺席时写支回 io，不让插件 pending。
-  const configEditor = ctx.get('configEditor') as ConfigEditorLike | undefined
-  // 要的是 Loader entry：`ctx.fiber.entry` 由 Loader 挂上，Cordis 类型里没有，按窄形状取一次。
-  const entry = (ctx as { readonly fiber?: { readonly entry?: unknown } }).fiber?.entry
   // 检索 worker：产物与 `lib/index.js` 同目录（`lib/search-worker.js`），只有打包后的产物能解析到该路径；
   // 源码直跑（`src/server/index.ts`）会落到不存在的 `src/lib/`，池连试两次后回落主线程同步扫描。
   // 懒启动：不检索的用户不付线程启动成本；产物缺失时池连试两次就判不可用。
@@ -70,8 +67,6 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     attachments: createAttachmentsPort(ctx),
     now: () => Date.now(),
     searchScan,
-    ...(configEditor === undefined ? {} : { configEditor }),
-    ...(entry === undefined ? {} : { entry }),
   }
   const connection = ctx.get('connection') as ConnectionFetchServiceLike | undefined
   // `inject` 已保证就绪；再判一次把「服务被摘走」变成响亮错误，而不是静默注册零条路由。
@@ -81,4 +76,37 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     const dispose = registerConnectionRoutes(connection, dispatch)
     return () => dispose()
   }, 'session-delete: /api exact Fetch routes')
+
+  // 可调项与 Agent 权限自绘在主面板「维护」档；不让宿主按 volatile 字段再自动生成一页（ADR-0099 / 0125）。
+  ctx.inject(['settings'], (child) => {
+    const service = child.get('settings') as
+      | { configure?: (presentation: { auto?: boolean }, owner?: unknown) => () => void }
+      | undefined
+    if (service === undefined || typeof service.configure !== 'function') return
+    const configure = service.configure.bind(service)
+    child.effect(() => configure({ auto: false }, ctx.fiber), 'session-delete: suppress auto settings page')
+  })
+
+  // 只让工具子作用域等待可选服务，宿主没有 tools 时 UI 仍可用。
+  let registration: ReturnType<typeof registerAgentTools> | undefined
+  // Loader 只向拥有 Config 的 fiber 派发变更。可选 tools 子作用域负责注册和卸载。
+  const events = ctx as unknown as { on?(event: 'loader/volatile-update', listener: () => void): unknown }
+  events.on?.('loader/volatile-update', () => registration?.sync())
+  ctx.inject(['tools'], (child) => {
+    const registry = child.get('tools') as ToolRegistry | undefined
+    if (typeof registry?.register !== 'function') return
+    child.effect(() => {
+      const installed = registerAgentTools(
+        registry,
+        () => child.get('approval') as ApprovalService | undefined,
+        deps,
+        dispatch,
+      )
+      registration = installed
+      return () => {
+        if (registration === installed) registration = undefined
+        installed()
+      }
+    }, 'session-delete: agent tools')
+  })
 }

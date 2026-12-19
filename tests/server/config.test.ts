@@ -11,6 +11,7 @@ function makeApplyCtx() {
     readonly fetch: (request: Request) => Promise<Response>
   }> = []
   const ctx = {
+    inject: vi.fn(),
     effect: (run: () => unknown) => {
       run()
       return () => {}
@@ -41,15 +42,75 @@ describe('Config · 可调项（ADR-0110 / 0111）', () => {
     expect(Config.meta).toBeTruthy()
   })
 
+  it('宿主逐字段活值保持引用，未知子键不参与授权', () => {
+    const raw = Config({})
+    expect(Config.dict?.agent?.meta.volatile).toBeFalsy()
+    expect(Config.dict?.agent?.dict?.list?.meta.volatile).toBe(true)
+    const resolved = normalizeConfig(raw)
+    expect(resolved.agent?.list).toBe('deny')
+    expect(resolved.maxAttachmentBytes).toBe(20 * 1024 * 1024)
+    const write: unique symbol = Symbol.for('cosmokit.volatile.write')
+    type Ref = { [write](next: unknown): void }
+    const live = raw as unknown as { agent: { list: Ref }; maxAttachmentBytes: Ref }
+    live.agent.list[write]('ask')
+    live.maxAttachmentBytes[write](1024 * 1024)
+    expect(resolved.agent?.list).toBe('ask')
+    expect(resolved.maxAttachmentBytes).toBe(1024 * 1024)
+  })
+
   it('缺省 / 空对象回默认值', () => {
     expect(normalizeConfig(undefined)).toEqual(DEFAULT_CONFIG)
     expect(normalizeConfig(null)).toEqual(DEFAULT_CONFIG)
     expect(normalizeConfig({})).toEqual(DEFAULT_CONFIG)
   })
 
+  it('Agent 总开关与各工具默认关闭，配置也不能跳过彻底删除审批', () => {
+    const agent = { enabled: false, list: 'deny', preview: 'deny', trash: 'deny', restore: 'deny', purge: 'deny' }
+    expect(normalizeConfig({}).agent).toEqual(agent)
+    expect(normalizeConfig({ agent: { enabled: true, list: 'allow' } }).agent).toEqual({
+      ...agent,
+      enabled: true,
+      list: 'allow',
+    })
+    expect(() => normalizeConfig({ agent: { purge: 'allow' } })).toThrow()
+    expect(() => normalizeConfig({ agent: { enabled: 'true' } })).toThrow()
+  })
+
+  it('Agent 权限内的未知子键跟随未知键策略：默认拒收，激活期剥离并告警', () => {
+    const seen: Array<readonly string[]> = []
+    const out = normalizeConfig(
+      { agent: { enabled: true, list: 'allow', futureTool: 'ask' } },
+      { unknownKeys: 'strip', onUnknownKeys: (keys) => seen.push(keys) },
+    )
+    expect(out.agent).toEqual({
+      enabled: true,
+      list: 'allow',
+      preview: 'deny',
+      trash: 'deny',
+      restore: 'deny',
+      purge: 'deny',
+    })
+    expect(seen).toEqual([['agent.futureTool']])
+    expect(() =>
+      normalizeConfig({
+        agent: {
+          enabled: false,
+          list: 'deny',
+          preview: 'deny',
+          trash: 'deny',
+          restore: 'deny',
+          purge: 'deny',
+          futureTool: 'ask',
+        },
+      }),
+    ).toThrow('未知配置项：agent.futureTool')
+  })
+
   it('显式 null 字段按缺省值处理（Schemastery 平台语义）', () => {
     expect(normalizeConfig({ orphanPreviewLimit: null })).toEqual(DEFAULT_CONFIG)
     expect(normalizeConfig({ maxAttachmentBytes: null })).toEqual(DEFAULT_CONFIG)
+    expect(normalizeConfig({ agent: null }).agent).toEqual(DEFAULT_CONFIG.agent)
+    expect(normalizeConfig({ agent: { enabled: null, list: null, purge: null } }).agent).toEqual(DEFAULT_CONFIG.agent)
   })
 
   it('部分字段合并默认值', () => {
@@ -71,9 +132,7 @@ describe('Config · 可调项（ADR-0110 / 0111）', () => {
   })
 
   it('`~standard` 桥交回归一值或 issues（宿主激活校验走这条）', () => {
-    expect(Config['~standard'].validate({ orphanPreviewLimit: 5 })).toEqual({
-      value: { ...DEFAULT_CONFIG, orphanPreviewLimit: 5 },
-    })
+    expect(normalizeConfig(Config({ orphanPreviewLimit: 5 }))).toEqual({ ...DEFAULT_CONFIG, orphanPreviewLimit: 5 })
     const bad = Config['~standard'].validate({ orphanPreviewLimit: 0 })
     expect('issues' in bad).toBe(true)
     if ('issues' in bad) expect(bad.issues?.[0]?.message).toContain('orphanPreviewLimit')
@@ -127,15 +186,8 @@ describe('Config · 可调项（ADR-0110 / 0111）', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { ctx, registered } = makeApplyCtx()
     expect(() => apply(ctx as never, { orphanPreviewLimit: 10, nope: 1 })).not.toThrow()
-    expect(registered.map((route) => route.path)).toContain(`${OFFICIAL_SESSION_DELETE_API_PREFIX}/config`)
+    expect(registered.map((route) => route.path)).not.toContain(`${OFFICIAL_SESSION_DELETE_API_PREFIX}/config`)
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('nope'))
-    // 读支把 `deps.config` 原样交回：值里只剩归一后的三键，未知键没被带进装配（ADR-0111）。
-    const configRoute = registered.find((route) => route.path === `${OFFICIAL_SESSION_DELETE_API_PREFIX}/config`)
-    expect(configRoute).toBeDefined()
-    if (configRoute === undefined) throw new Error('config 路由未注册')
-    const response = await configRoute.fetch(new Request(`http://host${configRoute.path}`, { method: 'POST' }))
-    const envelope: unknown = await response.json()
-    expect(envelope).toEqual({ ok: true, value: { ...DEFAULT_CONFIG, orphanPreviewLimit: 10 } })
   })
 })

@@ -49,7 +49,6 @@ const PREFIX = OFFICIAL_SESSION_DELETE_API_PREFIX
 
 /** 每段的**合法最小请求**：只满足字段闸，不保证业务成功（业务结果归各自的用例）。 */
 const SAMPLES: Readonly<Record<string, unknown>> = {
-  config: {},
   detail: { entryId: 'missing-entry' },
   apply: { action: 'count', ids: ['missing-id'] },
   releasePreview: { ids: ['missing-id'] },
@@ -283,7 +282,6 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
     const jsonSegments = new Set<string>([
       ROUTES.apply.path,
       ROUTES.detail.path,
-      ROUTES.config.path,
       ROUTES.archiveDetail.path,
       ROUTES.search.path,
       ROUTES.archiveSearch.path,
@@ -334,14 +332,6 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
     // 没有动作 / 动作不认识也判进链：那是直调纯度函数的防御支，线上在分发边界就 400。
     expect(of(null)).toBe('chained')
     expect(of({ action: 'nope' })).toBe('chained')
-  })
-
-  it('/config 纯度：空体是读、带字段是写', () => {
-    const purity = routeOf(ROUTES.config.path)?.purity
-    const of = purity as (body: Record<string, unknown> | null) => string
-    expect(of(null)).toBe('pure')
-    expect(of({})).toBe('pure')
-    expect(of({ orphanPreviewLimit: 1 })).toBe('chained')
   })
 
   it('读面：list 进对账读、orphans / detail 拿 raw、pure 段不配 list', () => {
@@ -658,14 +648,6 @@ describe('段名契约 · 到达序（写动作串行 / 纯读豁免 / 坏 body 
       body: { [PARAMS.action]: 'nope', [PARAMS.ids]: ['session-abc'] },
     })
     expectFailureEnvelope(bad, 400)
-    for (const body of [
-      { unknownKey: 1 },
-      { orphanPreviewLimit: 0 },
-      { maxJsonRefBytes: 1.5 },
-      { maxAttachmentBytes: '1' },
-    ]) {
-      expectFailureEnvelope(await call(harness, ROUTES.config.path, { method: 'POST', body }), 400)
-    }
     release()
     await listPromise
     await harness.dispose()

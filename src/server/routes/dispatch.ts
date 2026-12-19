@@ -19,7 +19,7 @@ import {
 } from './route-table.js'
 
 /** 适配器归一后的一次请求：`rest` 是插件前缀之后的段名（如 `/list`）。 */
-export interface ApiInput {
+export interface ApiInput extends Pick<RouteContext, 'prepareApply'> {
   readonly method: string
   readonly rest: string
   readonly search: URLSearchParams
@@ -79,7 +79,7 @@ function removalOf(full: DeleteDeps, core: CoreDeps): SliceDeps['removal'] {
   }
 }
 
-/** 五格只建一次：收窄对象在 dispatcher 构造期固定，请求路径只做引用选择。 */
+/** 切片只建一次：收窄对象在 dispatcher 构造期固定，请求路径只做引用选择。 */
 export function slicesOf(full: DeleteDeps): SliceDeps {
   const core = coreDepsOf(full)
   return {
@@ -87,12 +87,6 @@ export function slicesOf(full: DeleteDeps): SliceDeps {
     removal: removalOf(full, core),
     full,
     attachment: { ...core, attachments: full.attachments },
-    // `/config` 只多这两件；`exactOptionalPropertyTypes` 下用条件展开，不把 undefined 写进可选键。
-    config: {
-      ...core,
-      ...(full.configEditor === undefined ? {} : { configEditor: full.configEditor }),
-      ...(full.entry === undefined ? {} : { entry: full.entry }),
-    },
   }
 }
 
@@ -129,7 +123,7 @@ export function createDispatcher(deps: DeleteDeps): Dispatch {
     const signal = input.signal ?? NEVER_ABORTED
     const task = (): Promise<unknown> => {
       if (spec.response === 'binary') return spec.run(rowDeps, input.search)
-      const context: RouteContext = { signal }
+      const context: RouteContext = input.prepareApply ? { signal, prepareApply: input.prepareApply } : { signal }
       if (spec.read === 'none') return spec.run(rowDeps, body, context)
       let rowsPromise: ReturnType<RouteRead['rows']> | undefined
       const read: RouteRead = {

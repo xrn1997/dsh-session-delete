@@ -32,7 +32,6 @@ describe('connection exact Fetch 路由 · 注册', () => {
       ['/list', 'GET'],
       ['/ping', 'GET'],
       ['/capabilities', 'GET'],
-      ['/config', 'POST'],
       ['/detail', 'POST'],
       ['/apply', 'POST'],
       ['/release-preview', 'POST'],

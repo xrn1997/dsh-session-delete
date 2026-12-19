@@ -33,7 +33,6 @@ import {
   type OrphanReportWire,
   type PurgeStatsWire,
   type RemoteResult,
-  type SessionDeleteConfigWire,
 } from '../../src/shared/wire.js'
 import { ROUTES, OFFICIAL_SESSION_DELETE_API_PREFIX } from '../../src/shared/routes.js'
 
@@ -118,8 +117,6 @@ interface EnvelopeRemote {
   list(): Promise<RemoteResult<TrashEntryLike[]>>
   ping(): Promise<RemoteResult<string>>
   capabilities(): Promise<RemoteResult<{ warm: boolean }>>
-  config(): Promise<RemoteResult<SessionDeleteConfigWire>>
-  saveConfig(next: SessionDeleteConfigWire): Promise<RemoteResult<SessionDeleteConfigWire>>
   orphans(): Promise<RemoteResult<OrphanReportWire>>
   detail(entryId: string, before?: number): Promise<RemoteResult<TrashDetailLike>>
   apply(action: ApplyAction, ids: readonly string[]): Promise<RemoteResult<ApplyOutcome[]>>
@@ -135,11 +132,6 @@ function rawRemote(overrides: Partial<EnvelopeRemote> = {}): EnvelopeRemote {
     ping: async () => ({ ok: true, value: 'pong' }),
     // 缺省「有能力」：既有用例都在补暖区里找按钮；要测隐藏就覆盖成 `{ warm: false }`。
     capabilities: async () => ({ ok: true, value: { warm: true } }),
-    config: async () => ({
-      ok: true,
-      value: { ...DEFAULT_CONFIG },
-    }),
-    saveConfig: async (next) => ({ ok: true, value: next }),
     orphans: async () => ({
       ok: true,
       value: { roots: [], totalSessions: 0, totalBytes: 0, missingParents: 0, groups: [] },
@@ -175,9 +167,6 @@ function installFetch(raw: EnvelopeRemote, channel: Channel = 'up'): { calls: Fe
     // 探测走这一问（不再每次页面加载都跑一遍全表对账）
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.ping.path]: async () => raw.ping(),
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.capabilities.path]: async () => raw.capabilities(),
-    // 可调项：空体读、带字段写（与 Node 半 `/config` 的判据同形）
-    [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.config.path]: async (body) =>
-      Object.keys(body).length === 0 ? raw.config() : raw.saveConfig(body as never),
     // 两条纯读要有座位：面板挂载读详情、批量浮条防抖问一次计数
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.detail.path]: async (body) =>
       raw.detail(body['entryId'] as string, body['before'] as number | undefined),
@@ -810,8 +799,45 @@ describe('中央面板（`main` 的占用者）', () => {
     expect(screen.getByText('回收站')).toBeInTheDocument()
   })
 
+  function settingsForms() {
+    const snapshot = { status: 'ready', writable: true, value: DEFAULT_CONFIG, revision: 0 }
+    return {
+      get: vi.fn(() => ({ getSnapshot: () => snapshot, subscribe: () => () => {}, mutate: vi.fn() })),
+      describe: () => ({ getSnapshot: () => ({ error: null }), subscribe: () => () => {}, ensure: vi.fn() }),
+    }
+  }
+
+  it('未提供 configForms 时保留文件指引，服务迟到和卸载都会更新当前权限页', async () => {
+    const { seat, lateInject } = await bootstrap()
+    const { Component, props } = seat(MAIN_SLOT)
+    render(<Component {...props} />)
+    await screen.findByText('/code-review')
+    fireEvent.click(screen.getByRole('button', { name: '维护' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Agent 权限' }))
+    expect(screen.getByText(/cordis\.patch\.yml/)).toBeInTheDocument()
+    const pending = must(
+      lateInject.find((row) => row.deps.includes('configForms')),
+      '等待宿主设置',
+    )
+    const forms = settingsForms()
+    let dispose = () => {}
+    act(() => {
+      pending.callback({
+        get: () => forms,
+        effect: (install: () => () => void) => {
+          dispose = install()
+        },
+      })
+    })
+    expect(await screen.findByRole('switch')).toBeInTheDocument()
+    expect(forms.get).toHaveBeenCalledWith('xrn1997-session-delete')
+    act(() => dispose())
+    expect(screen.getByText(/cordis\.patch\.yml/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '保存' })).toBeNull()
+  })
+
   it('主面板「维护」档：切进维护零扫描且不读 config，点进左栏「可调项」才读一次', async () => {
-    const { seat, fetchCalls } = await bootstrap()
+    const { seat, fetchCalls, lateInject } = await bootstrap()
     const { Component, props } = seat(MAIN_SLOT)
     render(<Component {...props} />)
 
@@ -846,13 +872,20 @@ describe('中央面板（`main` 的占用者）', () => {
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.list.path}`,
     ])
 
+    const forms = settingsForms()
+    const pending = must(
+      lateInject.find((row) => row.deps.includes('configForms')),
+      '等待宿主设置',
+    )
+    pending.callback({ get: () => forms })
+    expect(forms.get).not.toHaveBeenCalled()
     fireEvent.click(nav.getByRole('button', { name: '可调项' }))
+    expect(forms.get).toHaveBeenCalledOnce()
     expect(await screen.findByLabelText('孤儿附件预览条数')).toBeInTheDocument()
     expect(fetchCalls.map((call) => call.path)).toEqual([
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.ping.path}`,
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.capabilities.path}`,
       `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.list.path}`,
-      `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.config.path}`,
     ])
   })
 })

@@ -8,7 +8,6 @@
  * 打洞意味着这个 interface 没被验证。
  */
 import { vi } from 'vitest'
-import { DEFAULT_CONFIG } from '../../../src/server/config.js'
 import {
   type ArchiveDetailLike,
   type FilterPreviewInput,
@@ -23,7 +22,6 @@ import type {
   FilterPreviewWire,
   OrphanReportWire,
   RemoteFailure,
-  SessionDeleteConfigWire,
   WriteProgressWire,
 } from '../../../src/shared/wire.js'
 import type { ApplyAction } from '../../../src/shared/routes.js'
@@ -120,8 +118,6 @@ const DEFAULTS: SessionDeleteRemote = {
   list: async () => remoteOk([]),
   // 缺省测不到：确认框落「无法测量」；用例自己覆盖成具体字节。
   releasePreview: async () => remoteOk({ groups: [] }),
-  config: async () => remoteOk({ ...DEFAULT_CONFIG }),
-  saveConfig: async (next) => remoteOk({ ...next }),
   scanOrphans: async () => remoteOk(EMPTY_ORPHANS),
   scanAttachmentOrphans: async () => remoteOk({ count: 0, totalBytes: 0, items: [] }),
   cleanAttachmentOrphans: async () => remoteOk({ removed: 0, freedBytes: 0, failed: 0 }),
@@ -167,8 +163,6 @@ export function createFakeRemote(over: Partial<FakeRemote> = {}): FakeRemote {
     capabilities: vi.fn(async () => DEFAULTS.capabilities()),
     list: vi.fn(async () => DEFAULTS.list()),
     releasePreview: vi.fn(async (ids: readonly string[], signal?: AbortSignal) => DEFAULTS.releasePreview(ids, signal)),
-    config: vi.fn(async () => DEFAULTS.config()),
-    saveConfig: vi.fn(async (next: SessionDeleteConfigWire) => DEFAULTS.saveConfig(next)),
     scanOrphans: vi.fn(async () => DEFAULTS.scanOrphans()),
     scanAttachmentOrphans: vi.fn(async () => DEFAULTS.scanAttachmentOrphans()),
     cleanAttachmentOrphans: vi.fn(async () => DEFAULTS.cleanAttachmentOrphans()),

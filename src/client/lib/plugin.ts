@@ -1,5 +1,8 @@
 /** 包名：宿主槽位 id 都长在它上面；对外注册名的点号写法见 {@link PLUGIN_KEY_PREFIX}。 */
 export const PLUGIN_ID = '@xrn1997/dsh-session-delete'
 
+/** profile 条目 id，同宿主 settings 的命名空间。 */
+export const ENTRY_ID = 'xrn1997-session-delete'
+
 /** 同一身份的点号写法：宿主按字面派发、撞名即顶掉占用者，必须专属；改名时与 {@link PLUGIN_ID} 一起改。 */
 export const PLUGIN_KEY_PREFIX = 'xrn1997.session-delete'

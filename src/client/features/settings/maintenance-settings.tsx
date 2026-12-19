@@ -10,7 +10,7 @@ import type {
   OrphanReportWire,
   ProjectionCacheOrphanReportWire,
 } from '../../../shared/wire.js'
-import type { ConfigDeps, OneShotDeps } from '../../api/remote.js'
+import type { OneShotDeps } from '../../api/remote.js'
 import { zhTranslate, type Translate } from '../../lib/copy.js'
 import { fileSizeText } from '../../lib/format.js'
 import { AttachmentStrip } from '../../ui/attachment-view.js'
@@ -24,6 +24,7 @@ import {
   IconFiltersOutlineRegular,
   IconInfoOutlineRegular,
   IconLinkOutlineRegular,
+  IconSparkOutlineRegular,
   IconToolsOutlineRegular,
 } from '../../ui/icons.js'
 import { projectLabel } from '../../ui/trash-view.js'
@@ -502,8 +503,8 @@ function ProjectionPane({
 
 export interface MaintenanceViewProps {
   readonly state: MaintenancePanelState
-  /** 按条件移入、孤儿确认框进度轮询与可选可调项读写需要的远端面。 */
-  readonly deps: MaintenanceDeps & Partial<ConfigDeps>
+  /** 按条件移入与孤儿确认框进度轮询需要的远端面。 */
+  readonly deps: MaintenanceDeps
   /** 文案（缺省 = 内置 zh；宿主 locale 服务缺席时也是它，见 `copy.ts`）。 */
   readonly t?: Translate
 }
@@ -521,7 +522,6 @@ interface NavItem {
 }
 
 export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceViewProps): ReactElement {
-  const hasConfig = deps.config !== undefined && deps.saveConfig !== undefined
   const filter = filterStatus(state.filter, t)
   const orphans = sectionStatus({
     phase: state.orphans.phase,
@@ -588,27 +588,33 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
           : projection,
       pane: <ProjectionPane status={projection} section={state.projection} warm={state.warm} t={t} />,
     },
-    ...(hasConfig
-      ? [
-          {
-            id: 'config' as const,
-            label: t('config.title'),
-            icon: <IconToolsOutlineRegular size={16} />,
-            group: 'config' as const,
-            hint: t('config.navHint'),
-            title: t('config.hint'),
-            status: null,
-            pane: <ConfigPane deps={deps} t={t} />,
-          },
-        ]
-      : []),
+    {
+      id: 'config' as const,
+      label: t('config.title'),
+      icon: <IconToolsOutlineRegular size={16} />,
+      group: 'config' as const,
+      hint: t('config.navHint'),
+      title: t('config.hint'),
+      status: null,
+      pane: <ConfigPane key="config" t={t} />,
+    },
+    {
+      id: 'agent' as const,
+      label: t('agent.title'),
+      icon: <IconSparkOutlineRegular size={16} />,
+      group: 'config' as const,
+      hint: t('agent.nav'),
+      title: t('agent.hint'),
+      status: null,
+      pane: <ConfigPane key="agent" agentMode t={t} />,
+    },
   ]
   const active = navItems.find((item) => item.id === state.activePane) ?? navItems[0]
   const navId = useId()
   const groups: readonly { readonly id: NavGroup; readonly label: string }[] = [
     { id: 'write', label: t('maintenance.group.write') },
     { id: 'check', label: t('maintenance.group.check') },
-    ...(hasConfig ? [{ id: 'config' as const, label: t('maintenance.group.config') }] : []),
+    { id: 'config' as const, label: t('maintenance.group.config') },
   ]
 
   return (

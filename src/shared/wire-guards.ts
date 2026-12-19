@@ -11,14 +11,8 @@ import {
   TRASH_ENTRY_SCHEMA,
 } from './apply-values.js'
 import { ARCHIVE_CHILD_VALUE, ARCHIVE_LIST_VALUE, RELEASE_PREVIEW_VALUE, TRASH_ROWS_VALUE } from './wire-values.js'
-import { CONFIG_VALUE, isRemoteFailure, WRITE_PROGRESS_STEPS } from './wire-envelope.js'
-import type {
-  SessionDeleteConfigWire,
-  ApplyOutcome,
-  WriteProgressAction,
-  WriteProgressStep,
-  WriteProgressWire,
-} from './wire-envelope.js'
+import { isRemoteFailure, WRITE_PROGRESS_STEPS } from './wire-envelope.js'
+import type { ApplyOutcome, WriteProgressAction, WriteProgressStep, WriteProgressWire } from './wire-envelope.js'
 import type {
   ArchiveDetailWire,
   ArchiveListWire,
@@ -439,7 +433,6 @@ export const WIRE_VALUE_GUARDS = {
   list: (value): value is TrashRowWire[] => isValueOf(TRASH_ROWS_VALUE, value),
   ping: isStringValue,
   capabilities: isCapabilitiesValue,
-  config: (value): value is SessionDeleteConfigWire => isValueOf(CONFIG_VALUE, value),
   detail: (value): value is TrashDetailWire =>
     isRecordValue(value) &&
     isDetailBaseFields(value) &&

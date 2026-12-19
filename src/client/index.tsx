@@ -25,7 +25,7 @@ import { bindMainView } from './state/main-view.js'
 import { PLUGIN_ID, PLUGIN_KEY_PREFIX } from './lib/plugin.js'
 import { createHttpRemote, probeCapabilities, probeChannel, type SessionDeleteRemote } from './api/remote.js'
 import { TrashPanelIcon, TrashPanel } from './features/trash/index.js'
-import { installClientScene, type ClientScene } from './scene.js'
+import { installClientScene, type ConfigForms, type ClientScene } from './scene.js'
 import { installPointerModality, installStyles } from './ui/styles.js'
 
 export const name = '@xrn1997/dsh-session-delete/client'
@@ -284,6 +284,17 @@ async function activate(client: ClientContextLike): Promise<void> {
     client.effect(() => installArchiveHostWatch(client), 'session-delete: archive host watch')
   }
   registerContributions(client, deps, t, scene)
+  // 仅交接服务。进入可调项或权限页时才取表单，缺席时保留文件配置指引。
+  scene.settings.reset()
+  client.inject?.(['configForms'], (child) => {
+    const forms = child.get?.('configForms') as ConfigForms | undefined
+    if (typeof forms?.get !== 'function' || typeof forms.describe !== 'function') return
+    scene.settings.set(forms)
+    child.effect?.(
+      () => () => scene.settings.update((current) => (current === forms ? null : current)),
+      'session-delete: settings',
+    )
+  })
   installSearchShortcut(client, scene, t)
 }
 

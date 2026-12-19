@@ -15,6 +15,34 @@ import { createTrashRevisionScene, type TrashRevisionScene } from './state/trash
 import { createTrashSnapshotScene, type TrashSnapshotScene } from './state/trash-snapshot.js'
 import { createUndoNoticeScene, type UndoNoticeScene } from './state/undo-notices.js'
 
+/** ui-settings 共享表单。条目身份交给 get，写入只提交操作和编辑时的版本。 */
+export interface ConfigSnapshot {
+  status: 'loading' | 'ready' | 'unavailable'
+  revision: number | undefined
+  writable: boolean
+  value: unknown
+  base: unknown
+  user: unknown
+}
+export type SettingsChange =
+  | { op: 'set'; path: string[]; value: number | string | boolean }
+  | { op: 'unset'; path: string[] }
+
+export interface ConfigForm {
+  getSnapshot(): ConfigSnapshot
+  subscribe(listener: () => void): () => void
+  mutate(ops: readonly SettingsChange[], expectedRevision: number): Promise<boolean>
+}
+
+export interface ConfigForms {
+  get(entryId: string): ConfigForm
+  describe(): {
+    getSnapshot(): { error: string | null }
+    subscribe(listener: () => void): () => void
+    ensure(): Promise<void>
+  }
+}
+
 type SearchTarget = () => (() => void) | null
 interface SearchBinding {
   readonly keys: readonly string[]
@@ -32,6 +60,7 @@ export interface ClientScene {
   readonly deleteAction: DeleteActionScene
   /** 宿主能力（激活时探测一次；`undefined` = 未知）。 */
   readonly capabilities: CapabilitiesScene
+  readonly settings: ClientStore<ConfigForms | null>
   readonly searchTarget: ClientStore<SearchTarget | null>
   readonly searchBinding: ClientStore<SearchBinding | null>
   /** 场景收场：各份现场一起回初值（测试收场只调这一条）。 */
@@ -49,9 +78,11 @@ export function createClientScene(): ClientScene {
     batchSelection: createBatchSelectionScene(),
     deleteAction: createDeleteActionScene(),
     capabilities: createCapabilitiesScene(),
+    settings: createStore<ConfigForms | null>(null),
     searchTarget: createStore<SearchTarget | null>(null),
     searchBinding: createStore<SearchBinding | null>(null),
     reset(): void {
+      scene.settings.reset()
       scene.searchTarget.reset()
       scene.searchBinding.reset()
       scene.trashRevisions.reset()

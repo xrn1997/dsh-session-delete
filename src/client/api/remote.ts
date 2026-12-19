@@ -27,7 +27,6 @@ import {
   type SearchPageWire,
   type SearchPreviewWire,
   type SearchScopeWire,
-  type SessionDeleteConfigWire,
   type TrashDetailWire,
   type TrashRowWire,
   type WireValueGuard,
@@ -84,9 +83,6 @@ export interface SessionDeleteRemote {
   list(signal?: AbortSignal): Promise<RemoteOutcome<TrashEntryLike[]>>
   /** 纯读：确认框打开时现测选中组的「将释放」字节；缺席的 id = 测不到（客户端落「无法测量」）。 */
   releasePreview(ids: readonly string[], signal?: AbortSignal): Promise<RemoteOutcome<ReleasePreviewWire>>
-  config(signal?: AbortSignal): Promise<RemoteOutcome<SessionDeleteConfigWire>>
-  /** 写回三只可调项：走宿主 `configEditor.edit`，这一行会重启；失败以 `io` 落地。 */
-  saveConfig(config: SessionDeleteConfigWire): Promise<RemoteOutcome<SessionDeleteConfigWire>>
   /** 纯读：扫描无主子会话；不清理（清理是 `apply` 的 `orphan-clean`），读不到是失败，不折成「零条残留」。 */
   scanOrphans(signal?: AbortSignal): Promise<RemoteOutcome<OrphanReportWire>>
   /** 纯读：`.dsh` 内无引用图片对象的数量、字节与预览清单（引用源读不出是失败，不折成 0）。 */
@@ -139,10 +135,6 @@ export interface SessionDeleteRemote {
   progress(signal?: AbortSignal): Promise<RemoteOutcome<WriteProgressWire>>
 }
 
-/** 「维护」档的「可调项」分项只要这两件。 */
-export type ConfigDeps = Pick<SessionDeleteRemote, 'config' | 'saveConfig'>
-
-/** 只做写身份认领轮询的组件只要这一格（窄切片的口径同 {@link ConfigDeps}）：它自己不发起写。 */
 export type ProgressDeps = Pick<SessionDeleteRemote, 'progress'>
 
 /** 需要那一段 `/apply` 的组件只要这一段 deps（单条非写调用见 {@link applyOne}，写动作走 `./write-seats.ts` 的七个座位）；
@@ -350,10 +342,6 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
       requestOutcome<CapabilitiesWire>(ROUTES.capabilities, {}, WIRE_VALUE_GUARDS.capabilities, timeoutMs, signal),
     // 清单测量工作量随回收站会话数量线性变长，大批量移入后需走慢请求档防 30s 超时。
     list: (signal) => requestOutcome<TrashEntryLike[]>(ROUTES.list, {}, WIRE_VALUE_GUARDS.list, slowTimeoutMs, signal),
-    config: (signal) =>
-      requestOutcome<SessionDeleteConfigWire>(ROUTES.config, {}, WIRE_VALUE_GUARDS.config, timeoutMs, signal),
-    saveConfig: (next) =>
-      requestOutcome<SessionDeleteConfigWire>(ROUTES.config, { ...next }, WIRE_VALUE_GUARDS.config, slowTimeoutMs),
     scanOrphans: (signal) =>
       requestOutcome<OrphanReportWire>(ROUTES.orphans, {}, WIRE_VALUE_GUARDS.orphans, slowTimeoutMs, signal),
     scanAttachmentOrphans: (signal) =>

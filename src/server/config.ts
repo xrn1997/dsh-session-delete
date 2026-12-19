@@ -1,38 +1,74 @@
-/** 可调项（Config，ADR-0110 / 0111）：三只旋钮 + native Schemastery。
- *  宿主只把 native Schemastery 认成可投影的 Config（`Config.listConfigs` / 配置页字段），
- *  手写 Standard Schema 能过激活校验但会被报 `unsupported`，巡检与 dump 工具读不到字段。
- *  字段范围与默认值仍从 `CONFIG_LIMITS` / `DEFAULT_CONFIG` 派生，不开第二个家；字段表单仍由
- *  「维护」档的「可调项」分项按 ADR-0043 提供。读方从自己的 deps 读，不持有进程级现场。 */
+/** Config 的普通值和 Loader 活引用共用字段定义。未知键只在激活时剥离并告警。 */
 
 import Schema from '@deepseek-ai/schemastery'
-import { CONFIG_LIMITS, configIntegerError, type SessionDeleteConfigWire } from '../shared/wire.js'
+import {
+  AGENT_ACCESS,
+  AGENT_OFF,
+  PURGE_ACCESS,
+  CONFIG_LIMITS,
+  configIntegerError,
+  type SessionDeleteConfigWire,
+} from '../shared/wire.js'
 
-/** 三只可调项，字段名是线上契约（`SessionDeleteConfigWire` 的别名）；接受范围住 `CONFIG_LIMITS`。
+/** 可调项，字段名是线上契约（`SessionDeleteConfigWire` 的别名）；接受范围住 `CONFIG_LIMITS`。
  *  表单与归一必须同一格，不然会「表单说能存、激活时报越界」。 */
 export type SessionDeleteConfig = Readonly<SessionDeleteConfigWire>
 
 export const DEFAULT_CONFIG: SessionDeleteConfig = Object.freeze({
+  agent: AGENT_OFF,
   orphanPreviewLimit: 200,
   maxAttachmentBytes: 20 * 1024 * 1024,
   maxJsonRefBytes: 10 * 1024 * 1024,
 })
 
 /** 每格 schema 都从 `CONFIG_LIMITS` / `DEFAULT_CONFIG` 派生：表单、wire 与激活校验同一把尺。 */
-function configField(key: keyof SessionDeleteConfigWire) {
+function configField(key: keyof typeof CONFIG_LIMITS) {
   const { min, max } = CONFIG_LIMITS[key]
   return Schema.natural().min(min).max(max).default(DEFAULT_CONFIG[key])
 }
 
+const permission = () => Schema.union([...AGENT_ACCESS]).default('deny')
+
 /** 插件 Config：宿主在激活前按它校验，`Config.listConfigs` 与 `--dump-config-schema` 也按它投影。 */
-export const Config = Schema.object({
-  orphanPreviewLimit: configField('orphanPreviewLimit'),
-  maxAttachmentBytes: configField('maxAttachmentBytes'),
-  maxJsonRefBytes: configField('maxJsonRefBytes'),
-})
+function configSchema(live: boolean) {
+  function field<T extends object>(schema: T): T {
+    const capability = schema as T & { volatile?: () => T }
+    return live && typeof capability.volatile === 'function' ? capability.volatile() : schema
+  }
+  return Schema.object({
+    // 只有叶子可写。标记整个 agent 会使宿主在保存其他字段时覆盖未知子键。
+    agent: Schema.object({
+      enabled: field(Schema.boolean().default(false)),
+      list: field(permission()),
+      preview: field(permission()),
+      trash: field(permission()),
+      restore: field(permission()),
+      purge: field(Schema.union([...PURGE_ACCESS]).default('deny')),
+    }).default(AGENT_OFF),
+    orphanPreviewLimit: field(configField('orphanPreviewLimit')),
+    maxAttachmentBytes: field(configField('maxAttachmentBytes')),
+    maxJsonRefBytes: field(configField('maxJsonRefBytes')),
+  })
+}
+export const Config = configSchema(true)
+const plainConfig = configSchema(false)
+
+function liveRef(value: unknown): value is { get(): unknown } {
+  return typeof value === 'object' && value !== null && Symbol.for('cosmokit.volatile.write') in value
+}
+function snapshot(value: unknown) {
+  return liveRef(value) ? value.get() : value
+}
+function bindFields(target: object, raw: Record<string, unknown>) {
+  for (const name of Object.keys(target)) {
+    const field = raw[name]
+    if (liveRef(field)) Object.defineProperty(target, name, { enumerable: true, get: () => field.get() })
+  }
+}
 
 /** schema issue 的 path 首段是不是某个可调项（Standard Schema 的段可能是 `{ key }` 包装）。 */
 function isConfigKey(value: unknown): value is keyof SessionDeleteConfigWire {
-  return typeof value === 'string' && Object.hasOwn(CONFIG_LIMITS, value)
+  return typeof value === 'string' && Object.hasOwn(DEFAULT_CONFIG, value)
 }
 
 function configKeyOf(
@@ -61,21 +97,35 @@ export function normalizeConfig(value: unknown, options: NormalizeConfigOptions 
   const knownInput: Record<string, unknown> = {}
   const unknownKeys: string[] = []
   for (const key of Object.keys(input)) {
-    if (isConfigKey(key)) knownInput[key] = input[key]
+    if (isConfigKey(key)) knownInput[key] = snapshot(input[key])
     else unknownKeys.push(key)
+  }
+  // Agent 权限的子键与顶层同口径：未知键按策略拒收或剥离（回滚期不让整行插件停机，ADR-0111）。
+  const agent = knownInput.agent
+  if (typeof agent === 'object' && agent !== null && !Array.isArray(agent)) {
+    const knownAgent: Record<string, unknown> = {}
+    for (const key of Object.keys(agent)) {
+      if (Object.hasOwn(AGENT_OFF, key)) knownAgent[key] = snapshot((agent as Record<string, unknown>)[key])
+      else unknownKeys.push(`agent.${key}`)
+    }
+    knownInput.agent = knownAgent
   }
   if (unknownKeys.length > 0 && (options.unknownKeys ?? 'reject') === 'reject') {
     throw new Error(`未知配置项：${unknownKeys[0]}`)
   }
-  const result = Config['~standard'].validate(knownInput)
+  const result = plainConfig['~standard'].validate(knownInput)
   if (result instanceof Promise) throw new Error('配置校验必须同步完成')
   if (!('value' in result)) {
     const first = result.issues[0]
     const key = configKeyOf(first)
     // 字段错误回到 HTTP body 闸同一句中文；认不出的 issue 才落库自己的原文。
-    throw new Error(key === undefined ? (first?.message ?? '配置无效') : configIntegerError(key))
+    throw new Error(key === undefined || key === 'agent' ? (first?.message ?? '配置无效') : configIntegerError(key))
   }
   // 值校验通过后才告警：坏值本身就是响亮失败，不再叠一条「忽略了某键」的噪声。
   if (unknownKeys.length > 0) options.onUnknownKeys?.(unknownKeys)
-  return result.value as SessionDeleteConfig
+  const validated = result.value as SessionDeleteConfig
+  const resolved = { ...validated, agent: { ...AGENT_OFF, ...validated.agent } }
+  bindFields(resolved, input)
+  if (typeof agent === 'object' && agent !== null) bindFields(resolved.agent, agent as Record<string, unknown>)
+  return resolved
 }

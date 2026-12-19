@@ -1,5 +1,6 @@
 /**
- * 本插件 UI 层要用的图标。除**九枚自绘字形**（恢复箭头、开盖垃圾桶、检索放大镜、多选两态、排序三态、目录列表）外逐条抄自
+ * 与 dsh-novel 共用的图标在各自的 ui/icons.tsx 保存一份，保持相同的路径、笔宽与端点。
+ * 16 / 20 格图标除**九枚自绘字形**（恢复箭头、开盖垃圾桶、检索放大镜、多选两态、排序三态、目录列表）外逐条抄自
  * `@deepseek-ai/dsh-client-ui-primitives` 的明文产物（出处与改写规则见 `ui.css` 头注）。
  *
  * 只留本插件用到的：垃圾桶（常规与开盖）、警示、文件夹（开盖填充 / 闭盒描边）、**实心三角**（分组头悬停时的
@@ -417,7 +418,7 @@ export function IconDriveOutlineRegular({ size }: IconProps): ReactElement {
   )
 }
 
-/** 助手信息行的星标。 */
+/** Agent 权限和助手信息共用小说插件「AI 工具」的星芒。 */
 export function IconSparkOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <DesignFrame size={size}>

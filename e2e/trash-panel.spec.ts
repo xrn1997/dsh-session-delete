@@ -80,6 +80,29 @@ test('维护档：左栏切项与可调项读写可用', async ({ page }) => {
   await expect(page.getByLabel('孤儿附件预览条数')).toBeVisible()
 })
 
+test('Agent 权限：键盘取消不会开启，全部关闭会撤销全部授权', async ({ page }) => {
+  await page.getByRole('button', { name: '维护' }).click()
+  await page.getByRole('button', { name: 'Agent 权限' }).click()
+  const toggle = page.getByRole('switch', { name: '允许 Agent 使用会话管理工具' })
+  const restore = page.getByRole('combobox', { name: '恢复' })
+  await expect(toggle).not.toBeChecked()
+  await expect(restore).toBeDisabled()
+  await toggle.press('Space')
+  await expect(page.getByRole('button', { name: '取消' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await page.getByRole('button', { name: '继续配置' }).click()
+  await restore.selectOption('ask')
+  await page.getByRole('button', { name: '保存' }).click()
+  await expect(page.getByText('已保存，立即生效。')).toBeVisible()
+  await page.getByRole('button', { name: '全部关闭' }).click()
+  await expect(toggle).not.toBeChecked()
+  await expect(restore).toHaveValue('deny')
+  await expect(restore).toBeDisabled()
+  await expect(page.getByRole('button', { name: '保存' })).toBeEnabled()
+})
+
 test('宽屏收起清单后仍可阅读同一条会话，宿主搜索键不展开清单', async ({ page }) => {
   await page.getByRole('row').filter({ hasText: '会话甲' }).click()
   const message = page.getByText(/这是一条冷会话：宿主投影缓存/)
@@ -356,20 +379,48 @@ test('多选态保留检索框：只留命中行，勾选跨检索保留', async
   await expect(box).toHaveValue('')
 })
 
+test('维护各页使用可用宽度，窄屏滚动权限列表时保留保存操作', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await page.getByRole('button', { name: '维护' }).click()
+  const nav = page.getByRole('navigation', { name: '维护项目' })
+  for (const [item, label] of [
+    ['可调项', '孤儿附件预览条数'],
+    ['Agent 权限', '查看回收站'],
+  ] as const) {
+    await nav.getByRole('button', { name: item }).click()
+    const control = page.getByRole(item === '可调项' ? 'textbox' : 'combobox', { name: label, exact: true })
+    await expect(control).toBeVisible()
+    const rightGap = await control.evaluate((element) => window.innerWidth - element.getBoundingClientRect().right)
+    expect(rightGap).toBeLessThan(120)
+  }
+  await page.setViewportSize({ width: 360, height: 640 })
+  const permission = page.getByRole('combobox', { name: '查看回收站', exact: true })
+  // 窄屏下控件应在原生关联标签下方。
+  const stacked = await permission.evaluate((element: HTMLSelectElement) => {
+    const label = element.labels[0]
+    if (!label) return false
+    return label.getBoundingClientRect().bottom <= element.getBoundingClientRect().top
+  })
+  expect(stacked).toBe(true)
+  const save = page.getByRole('button', { name: '保存', exact: true })
+  await expect(save).toBeInViewport({ ratio: 1 })
+  await page.getByRole('combobox', { name: '彻底删除' }).scrollIntoViewIfNeeded()
+  await expect(save).toBeInViewport({ ratio: 1 })
+  await expect(nav.getByRole('button', { name: 'Agent 权限' })).toBeInViewport()
+})
+
 test('维护档窄屏：左栏全部项目在自适应网格里，不被横向滚动截断', async ({ page }) => {
   await page.setViewportSize({ width: 680, height: 900 })
   await page.getByRole('button', { name: '维护' }).click()
   const nav = page.getByRole('navigation', { name: '维护项目' })
-  const buttons = nav.getByRole('button')
-  await expect(buttons).toHaveCount(5)
-  for (let index = 0; index < (await buttons.count()); index += 1) {
-    const box = await buttons.nth(index).boundingBox()
-    if (box === null) throw new Error(`第 ${index + 1} 个维护项目按钮不可见`)
+  for (const name of ['按条件移入回收站', '孤儿会话', '孤儿附件', '投影缓存', '可调项', 'Agent 权限']) {
+    const button = nav.getByRole('button', { name, exact: true })
+    await expect(button).toBeVisible()
+    const box = await button.boundingBox()
+    if (box === null) throw new Error(`维护项目「${name}」不可见`)
     expect(box.x).toBeGreaterThanOrEqual(0)
     expect(box.x + box.width).toBeLessThanOrEqual(680)
   }
-  await expect(nav.getByRole('button', { name: '按条件移入回收站' })).toBeVisible()
-  await expect(nav.getByRole('button', { name: '可调项' })).toBeVisible()
 })
 
 test.describe('手机触屏版面', () => {

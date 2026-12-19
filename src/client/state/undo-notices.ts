@@ -73,6 +73,8 @@ export interface UndoNoticeScene {
   fail(current: UndoNotice, message: string): void
   /** 裸失败：没有落点横幅的失败（拖放被拒、单条移入失败、批量全失败）直接上屏，清掉旧成功横幅。 */
   publishFailure(message: string): void
+  /** 提醒丢弃设置草稿，已显示的撤销操作保留到期。 */
+  notify(message: string): void
   /** 场景收场：两份现场与 seq 归零。 */
   reset(): void
 }
@@ -123,6 +125,9 @@ export function createUndoNoticeScene(): UndoNoticeScene {
         return
       }
       noticeStore.publish((seq) => ({ ...current, seq, failure: message }))
+    },
+    notify(message: string): void {
+      failureStore.publish((seq) => ({ seq, failure: message }))
     },
     publishFailure(message: string): void {
       // 用户新发起的动作失败要立即可见：撤掉上一条还在倒计时的成功横幅，不被挡住 6 秒。

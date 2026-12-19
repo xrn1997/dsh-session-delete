@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Eliminar sesiones",
-    "description": "Elige «Mover a la papelera» en el menú «⋯» de una sesión para enviarla a la Papelera de la barra lateral, desde donde se puede restaurar en cualquier momento; la eliminación permanente es una acción aparte, con confirmación y sin vuelta atrás. Las sesiones en ejecución no se pueden mover a la papelera y la Papelera nunca caduca. No hace peticiones al modelo y todos los datos se quedan en esta máquina; desactivar el plugin oculta las entradas pero deja los datos de la papelera en disco, y volver a activarlo las muestra de nuevo."
+    "description": "Elige «Mover a la papelera» en el menú «⋯» de una sesión para enviarla a la Papelera de la barra lateral, desde donde se puede restaurar en cualquier momento; la eliminación permanente es una acción aparte, con confirmación y sin vuelta atrás. Las sesiones en ejecución no se pueden mover a la papelera y la Papelera nunca caduca. No hace peticiones al modelo y todos los datos se quedan en esta máquina salvo que actives los permisos del agente, en cuyo caso el host puede enviar títulos, identificadores y resultados al modelo; desactivar el plugin oculta las entradas pero deja los datos de la papelera en disco, y volver a activarlo las muestra de nuevo."
   }
 }

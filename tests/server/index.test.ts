@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as plugin from '../../src/server/index.js'
+import { Config } from '../../src/server/config.js'
+import type { AgentTool } from '../../src/server/routes/agent-tools.js'
 import { createHostPort } from '../../src/server/adapters/ports/host-port.js'
 import { createMemberPresence } from '../../src/server/services/verbs/member-move.js'
 import { createHostStorageManifest } from '../../src/server/services/trash/manifest.js'
@@ -758,9 +760,15 @@ interface RegisteredExactRoute {
  * **响亮失败**，不能静默注册零条路由——那会表现为「插件在、所有入口不出现」，最难排查。
  */
 function makeRootEnv(over: { connection?: unknown } = {}) {
+  type Scope = { get(name: string): unknown; effect(setup: () => () => void): void }
+  const tools = new Map<string, AgentTool>()
+  const cleanups: (() => void)[] = []
+  let mountTools: ((child: Scope) => void) | undefined
+  let mountSettings: ((child: Scope) => void) | undefined
   const exact: RegisteredExactRoute[] = []
   const effects: string[] = []
   const gets: string[] = []
+  const listeners = new Map<string, (() => void)[]>()
   const fallbackConnection = {
     fetch: {
       register: (route: RegisteredExactRoute) => {
@@ -771,16 +779,27 @@ function makeRootEnv(over: { connection?: unknown } = {}) {
   }
   const connection = 'connection' in over ? over.connection : fallbackConnection
   const ctx = {
+    fiber: { name: 'session-delete' },
     // 探针只打 `GET /ping`（路由表里唯一"不碰清册、不碰盘、不进链"的一段），域开不到这里。
     storageDomain: {
       open: async () => {
         throw new Error('ping 不该开域')
       },
     },
-    workspaceRegistry: { list: () => [], archivedSessionIds: [] },
+    workspaceRegistry: { list: () => [{ id: 'ws', sessionIds: ['caller'] }], archivedSessionIds: [] },
+    inject(names: string[], callback: (child: Scope) => void) {
+      if (names.length !== 1) return
+      if (names[0] === 'tools') mountTools = callback
+      if (names[0] === 'settings') mountSettings = callback
+    },
     get: (name: string) => {
       gets.push(name)
       return name === 'connection' ? connection : undefined
+    },
+    on(event: string, listener: () => void) {
+      const list = listeners.get(event) ?? []
+      list.push(listener)
+      listeners.set(event, list)
     },
     // 真 cordis 的语义：`effect(fn)` 当场跑 `fn()` 拿 disposer——路由就是在那一刻注册的。
     effect: (fn: () => unknown, label?: string) => {
@@ -789,7 +808,51 @@ function makeRootEnv(over: { connection?: unknown } = {}) {
       return undefined
     },
   }
-  return { ctx, exact, effects, gets }
+  return {
+    ctx,
+    exact,
+    effects,
+    gets,
+    tools,
+    attachTools() {
+      const registry = {
+        register(tool: AgentTool) {
+          tools.set(tool.name, tool)
+          return () => tools.delete(tool.name)
+        },
+      }
+      mountTools?.({
+        get: (name) => (name === 'tools' ? registry : undefined),
+        effect: (setup) => cleanups.push(setup()),
+      })
+      return mountTools !== undefined
+    },
+    attachSettings() {
+      const calls: Array<{ presentation: unknown; owner: unknown }> = []
+      let disposed = 0
+      mountSettings?.({
+        get: (name) =>
+          name === 'settings'
+            ? {
+                configure(presentation: unknown, owner?: unknown) {
+                  calls.push({ presentation, owner })
+                  return () => {
+                    disposed += 1
+                  }
+                },
+              }
+            : undefined,
+        effect: (setup) => cleanups.push(setup()),
+      })
+      return { mounted: mountSettings !== undefined, calls, disposed: () => disposed }
+    },
+    detachTools() {
+      for (const cleanup of cleanups.splice(0)) cleanup()
+    },
+    emit(event: string) {
+      for (const listener of listeners.get(event) ?? []) listener()
+    },
+  }
 }
 
 describe('Node 半组合根的接线', () => {
@@ -827,6 +890,55 @@ describe('Node 半组合根的接线', () => {
       'session-delete: search worker pool',
       'session-delete: /api exact Fetch routes',
     ])
+  })
+
+  it('迟到的 settings 服务关闭宿主自动设置页，策略归本插件 fiber，卸载时注销', () => {
+    const env = makeRootEnv()
+    plugin.apply(env.ctx as never)
+    const settings = env.attachSettings()
+    expect(settings.mounted).toBe(true)
+    expect(settings.calls).toEqual([{ presentation: { auto: false }, owner: env.ctx.fiber }])
+    env.detachTools()
+    expect(settings.disposed()).toBe(1)
+  })
+
+  it('常驻等待 tools，迟到的服务只挂授权项，无审批时拒绝，子作用域卸载即注销', async () => {
+    expect(applyWith().attachTools()).toBe(true)
+    const env = makeRootEnv()
+    plugin.apply(env.ctx as never, { agent: { enabled: true, list: 'ask' } })
+    expect(env.exact).toHaveLength(Object.values(ROUTES).length)
+    expect(env.tools.size).toBe(0)
+    expect(env.attachTools()).toBe(true)
+    expect([...env.tools.keys()]).toEqual(['dsh_session_delete_trash_list'])
+    const tool = must(env.tools.get('dsh_session_delete_trash_list'), '清单工具')
+    const exec = { agent: { id: 'caller' }, callId: 'test', signal: new AbortController().signal }
+    await expect(tool.execute({}, exec)).rejects.toThrow('批准')
+    env.detachTools()
+    expect(env.tools.size).toBe(0)
+    await expect(tool.execute({}, exec)).rejects.toThrow()
+  })
+
+  it('loader/volatile-update 事件只同步受影响的工具并撤下旧定义', async () => {
+    const env = makeRootEnv()
+    const raw = Config({ agent: { enabled: true, list: 'ask', preview: 'allow' } })
+    plugin.apply(env.ctx as never, raw)
+    env.attachTools()
+    expect([...env.tools.keys()].sort()).toEqual(['dsh_session_delete_delete_preview', 'dsh_session_delete_trash_list'])
+    const preview = must(env.tools.get('dsh_session_delete_delete_preview'), '预览工具')
+    const list = must(env.tools.get('dsh_session_delete_trash_list'), '清单工具')
+    const write: unique symbol = Symbol.for('cosmokit.volatile.write')
+    type Ref = { [write](next: unknown): void }
+    const live = raw as unknown as { agent: { list: Ref; preview: Ref } }
+    const exec = { agent: { id: 'caller' }, callId: 'test', signal: new AbortController().signal }
+    live.agent.preview[write]('deny')
+    env.emit('loader/volatile-update')
+    expect([...env.tools.keys()]).toEqual(['dsh_session_delete_trash_list'])
+    expect(env.tools.get('dsh_session_delete_trash_list')).toBe(list)
+    await expect(preview.execute({}, exec)).rejects.toThrow()
+    live.agent.list[write]('deny')
+    env.emit('loader/volatile-update')
+    expect(env.tools.size).toBe(0)
+    await expect(list.execute({}, exec)).rejects.toThrow()
   })
 
   it('connection 缺席 ⇒ apply 响亮失败，不静默注册零条路由', () => {

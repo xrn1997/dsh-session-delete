@@ -4,10 +4,19 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { UndoToast } from '../../../../src/client/features/write/index.js'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
 import { getDefaultClientScene } from '../../../../src/client/scene.js'
-import type { ApplyOutcome, FilterPreviewWire, OrphanReportWire } from '../../../../src/shared/wire.js'
+import {
+  AGENT_OFF,
+  type ApplyOutcome,
+  type FilterPreviewWire,
+  type OrphanReportWire,
+} from '../../../../src/shared/wire.js'
 import type { ApplyAction } from '../../../../src/shared/routes.js'
+import { zhTranslate, type Translate } from '../../../../src/client/lib/copy.js'
+import { DEFAULT_CONFIG } from '../../../../src/server/config.js'
+import type { ConfigForm, ConfigSnapshot } from '../../../../src/client/scene.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
 import { createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
 import { outcomes } from '../../../client/support/outcomes.js'
@@ -54,15 +63,64 @@ const FILTER_MATCHES: FilterPreviewWire = {
   ],
 }
 
-function makeDeps(over: Partial<FakeRemote> = {}): FakeRemote {
-  return createFakeRemote({
-    list: vi.fn(async () => remoteOk([])),
-    applyOutcomes: vi.fn(
-      async (action: ApplyAction, ids: readonly string[]): Promise<RemoteOutcome<ApplyOutcome[]>> =>
-        remoteOk(outcomes(action, ids)),
-    ),
-    ...over,
+function makeDeps(over: Partial<FakeRemote> = {}) {
+  let snapshot: ConfigSnapshot = {
+    status: 'ready',
+    revision: 0,
+    writable: true,
+    value: DEFAULT_CONFIG,
+    base: DEFAULT_CONFIG,
+    user: {},
+  }
+  const listeners = new Set<() => void>()
+  const publish = (patch: Partial<ConfigSnapshot>) => {
+    snapshot = { ...snapshot, ...patch }
+    for (const listener of listeners) listener()
+  }
+  const mutate = vi.fn<ConfigForm['mutate']>(async (ops, revision) => {
+    if (snapshot.revision !== revision) return false
+    const current = structuredClone(snapshot.value) as Record<string, unknown>
+    const user = structuredClone(snapshot.user) as Record<string, unknown>
+    const base = snapshot.base as Record<string, unknown>
+    const overrides = { ...(user.agent as object) }
+    for (const op of ops) {
+      const key = op.path.at(-1) ?? ''
+      const agent = op.path[0] === 'agent'
+      const layer = agent ? overrides : user
+      if (agent) user.agent = overrides
+      if (op.op === 'unset') Reflect.deleteProperty(layer, key)
+      else Object.assign(layer, { [key]: op.value })
+      const inherited = agent ? (base.agent as Record<string, unknown>) : base
+      Object.assign(agent ? (current.agent as object) : current, { [key]: op.op === 'set' ? op.value : inherited[key] })
+    }
+    publish({ revision: revision + 1, value: current, user })
+    return true
   })
+  const get = vi.fn(() => ({
+    getSnapshot: () => snapshot,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    mutate,
+  }))
+  getDefaultClientScene().settings.set({
+    get,
+    describe: () => ({ getSnapshot: () => ({ error: null }), subscribe: () => () => {}, ensure: async () => {} }),
+  })
+  return Object.assign(
+    createFakeRemote({
+      list: vi.fn(async () => remoteOk([])),
+      applyOutcomes: vi.fn(
+        async (action: ApplyAction, ids: readonly string[]): Promise<RemoteOutcome<ApplyOutcome[]>> =>
+          remoteOk(outcomes(action, ids)),
+      ),
+      ...over,
+    }),
+    { get, mutate, publish },
+  )
 }
 
 /** 宽档：左清单右详情（jsdom 量不到宽度，这趟替身是必需的）。 */
@@ -91,7 +149,7 @@ describe('面板维护与设置 · 用户场景', () => {
       filterPreview: vi.fn(async () => remoteOk(FILTER_MATCHES)),
     })
     renderWide(deps)
-    expect(deps.config).not.toHaveBeenCalled()
+    expect(deps.get).not.toHaveBeenCalled()
 
     fireEvent.click(await screen.findByRole('button', { name: '维护' }))
     expect(deps.filterPreview).not.toHaveBeenCalled()
@@ -99,7 +157,7 @@ describe('面板维护与设置 · 用户场景', () => {
     expect(deps.scanAttachmentOrphans).not.toHaveBeenCalled()
     expect(deps.scanProjectionCacheOrphans).not.toHaveBeenCalled()
     expect(deps.warmProjectionCache).not.toHaveBeenCalled()
-    expect(deps.config).not.toHaveBeenCalled()
+    expect(deps.get).not.toHaveBeenCalled()
 
     const pane = slotElement('maintenance-filter')
     fireEvent.change(within(pane).getByLabelText('ID 前缀'), { target: { value: 'mnemon-*' } })
@@ -152,12 +210,10 @@ describe('面板维护与设置 · 用户场景', () => {
     expect(within(pane).getByText('尚未检查')).toBeInTheDocument()
 
     fireEvent.click(within(pane).getByRole('button', { name: '检查' }))
-    await waitFor(() => {
-      expect(deps.scanAttachmentOrphans).toHaveBeenCalledTimes(1)
-    })
     // 缩略图廊直接内联铺在工作区，无需打开确认框就能看图。
+    expect(await within(pane).findAllByRole('button', { name: /打开图片/ })).toHaveLength(2)
+    expect(deps.scanAttachmentOrphans).toHaveBeenCalledTimes(1)
     expect(pane.querySelector('[data-sd-attachment-strip]')).not.toBeNull()
-    expect(within(pane).getAllByRole('button', { name: /打开图片/ })).toHaveLength(2)
 
     const actionbar = slotElement('maintenance-actionbar')
     fireEvent.click(within(actionbar).getByRole('button', { name: '清理这些附件' }))
@@ -283,25 +339,268 @@ describe('面板维护与设置 · 用户场景', () => {
     expect(within(pane).queryByRole('button', { name: '清理这些记录' })).toBeNull()
   })
 
+  it('Agent 权限：默认关闭，开启和免询问写入分别确认，彻底删除只能每次询问', async () => {
+    const deps = makeDeps()
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('Agent 权限')
+    const toggle = await screen.findByRole('switch', { name: '允许 Agent 使用会话管理工具' })
+    const trash = screen.getByRole('combobox', { name: '移入回收站' })
+    expect(toggle).not.toBeChecked()
+    expect(trash).toBeDisabled()
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(toggle).not.toBeChecked()
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole('button', { name: '继续配置' }))
+    expect(trash).toHaveValue('deny')
+    const purge = screen.getByRole('combobox', { name: '彻底删除' })
+    expect(within(purge).queryByRole('option', { name: '始终允许' })).toBeNull()
+    fireEvent.change(purge, { target: { value: 'ask' } })
+    fireEvent.change(trash, { target: { value: 'allow' } })
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(trash).toHaveValue('deny')
+    fireEvent.change(trash, { target: { value: 'allow' } })
+    fireEvent.click(screen.getByRole('button', { name: '始终允许' }))
+    expect(deps.mutate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(deps.mutate).toHaveBeenCalledWith(
+        [
+          { op: 'set', path: ['agent', 'enabled'], value: true },
+          { op: 'set', path: ['agent', 'trash'], value: 'allow' },
+          { op: 'set', path: ['agent', 'purge'], value: 'ask' },
+        ],
+        0,
+      ),
+    )
+    await screen.findByText('已保存，立即生效。')
+    fireEvent.click(toggle)
+    expect(trash).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(deps.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['agent', 'enabled'], value: false }], 1),
+    )
+  })
+
+  it('可调项保留非法输入和关联错误，放弃后恢复当前值且不写入', async () => {
+    const deps = makeDeps()
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('可调项')
+    const field = await screen.findByLabelText('孤儿附件预览条数')
+    fireEvent.change(field, { target: { value: '9a' } })
+    expect(field).toHaveValue('9a')
+    expect(field).toHaveAccessibleDescription(/整数/)
+    expect(screen.getByRole('alert')).toHaveTextContent('整数')
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
+    expect(await screen.findByLabelText('孤儿附件预览条数')).toHaveValue('200')
+    expect(deps.mutate).not.toHaveBeenCalled()
+  })
+
+  it('只读设置可查看，不会显示正在保存或提交变更', async () => {
+    const deps = makeDeps()
+    deps.publish({ writable: false, revision: 4 })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('可调项')
+    expect(await screen.findByText('设置只读。')).toBeInTheDocument()
+    expect(screen.getByLabelText('孤儿附件预览条数')).toBeDisabled()
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled()
+    expect(deps.mutate).not.toHaveBeenCalled()
+  })
+
+  it('全部关闭逐项写入禁止，避免恢复继承的授权', async () => {
+    const deps = makeDeps()
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('Agent 权限')
+    fireEvent.click(await screen.findByRole('button', { name: '全部关闭' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(deps.mutate).toHaveBeenCalledWith(
+        Object.entries(AGENT_OFF).map(([key, value]) => ({ op: 'set', path: ['agent', key], value })),
+        0,
+      ),
+    )
+  })
+
+  it('旧权限被撤销后保存冲突，重新加载最新权限，不能重试旧授权', async () => {
+    const deps = makeDeps()
+    deps.publish({ revision: 1, value: { ...DEFAULT_CONFIG, agent: { ...AGENT_OFF, enabled: true, trash: 'allow' } } })
+    deps.mutate.mockImplementationOnce(async () => {
+      deps.publish({ revision: 2, value: DEFAULT_CONFIG })
+      return false
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('Agent 权限')
+    fireEvent.change(await screen.findByRole('combobox', { name: '查看回收站' }), { target: { value: 'ask' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('重新选择')
+    expect(screen.getByText('请重新选择此项')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: '查看回收站' })).toHaveValue('ask')
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '覆盖保存' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
+    expect(await screen.findByRole('switch')).not.toBeChecked()
+    expect(screen.getByRole('combobox', { name: '移入回收站' })).toHaveValue('deny')
+    expect(deps.mutate).toHaveBeenCalledTimes(1)
+  })
+
+  it('设置响应缺 Agent 字段时按关闭显示，不整页失败', async () => {
+    const deps = makeDeps()
+    deps.publish({
+      revision: 2,
+      value: { orphanPreviewLimit: 200, maxAttachmentBytes: 20 * 1024 * 1024, maxJsonRefBytes: 10 * 1024 * 1024 },
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('Agent 权限')
+    const toggle = await screen.findByRole('switch', { name: '允许 Agent 使用会话管理工具' })
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByRole('combobox', { name: '查看回收站' })).toHaveValue('deny')
+    expect(screen.getByRole('combobox', { name: '查看回收站' })).toBeDisabled()
+  })
+
+  it('设置响应带未知键时只取已知字段，不阻塞表单', async () => {
+    const deps = makeDeps()
+    deps.publish({
+      revision: 3,
+      value: {
+        ...DEFAULT_CONFIG,
+        futureTop: true,
+        agent: { ...AGENT_OFF, enabled: true, list: 'ask', futureTool: 'allow' },
+      },
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('Agent 权限')
+    expect(await screen.findByRole('switch', { name: '允许 Agent 使用会话管理工具' })).toBeChecked()
+    expect(screen.getByRole('combobox', { name: '查看回收站' })).toHaveValue('ask')
+  })
+
+  it('同值覆盖也能恢复继承，预览、放弃和保存分开', async () => {
+    const deps = makeDeps()
+    deps.publish({ user: { orphanPreviewLimit: 200 } })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('可调项')
+    fireEvent.click(await screen.findByRole('button', { name: /恢复继承/ }))
+    expect(deps.mutate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
+    fireEvent.click(screen.getByRole('button', { name: /恢复继承/ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText('已保存，立即生效。')
+    expect(deps.mutate).toHaveBeenCalledWith([{ op: 'unset', path: ['orphanPreviewLimit'] }], 0)
+    expect(screen.queryByText('已覆盖')).toBeNull()
+  })
+
+  it('外部更新保留草稿，只有显式覆盖才按屏幕上的新版本写入', async () => {
+    const deps = makeDeps()
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('可调项')
+    const input = await screen.findByLabelText('孤儿附件预览条数')
+    fireEvent.change(input, { target: { value: '120' } })
+    act(() =>
+      deps.publish({
+        revision: 5,
+        writable: false,
+        value: { ...DEFAULT_CONFIG, orphanPreviewLimit: 180, maxJsonRefBytes: 300 },
+      }),
+    )
+    expect(input).toHaveValue('120')
+    expect(input).toBeDisabled()
+    expect(screen.getByLabelText('附件引用扫描的单 JSON 上限')).toHaveValue('300')
+    act(() => deps.publish({ writable: true }))
+    fireEvent.submit(screen.getByRole('button', { name: '覆盖保存' }))
+    expect(deps.mutate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '覆盖保存' }))
+    await screen.findByText('已保存，立即生效。')
+    expect(deps.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['orphanPreviewLimit'], value: 120 }], 5)
+  })
+
+  it('权限独立于异常的数值，恢复继承开启时也需要确认', async () => {
+    const deps = makeDeps()
+    deps.publish({
+      value: { ...DEFAULT_CONFIG, orphanPreviewLimit: 0 },
+      base: { ...DEFAULT_CONFIG, agent: { ...AGENT_OFF, enabled: true } },
+      user: { agent: { enabled: false } },
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('Agent 权限')
+    fireEvent.click(await screen.findByRole('button', { name: /恢复继承/ }))
+    fireEvent.click(screen.getByRole('button', { name: '继续配置' }))
+    expect(screen.getByRole('switch')).toBeChecked()
+    expect(deps.mutate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText('已保存，立即生效。')
+    expect(deps.mutate).toHaveBeenCalledWith([{ op: 'unset', path: ['agent', 'enabled'] }], 0)
+  })
+
+  it('保存中切换子页，宿主拒绝后显示未保存的通知', async () => {
+    const deps = makeDeps()
+    let resolveWrite = (_accepted: boolean) => {}
+    deps.mutate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveWrite = resolve
+      }),
+    )
+    renderWide(deps)
+    render(<UndoToast deps={deps} />)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('可调项')
+    fireEvent.change(await screen.findByLabelText('孤儿附件预览条数'), { target: { value: '123' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    clickMaintNav('Agent 权限')
+    resolveWrite(false)
+    expect(await screen.findByText(/未保存的设置/)).toBeInTheDocument()
+    clickMaintNav('可调项')
+    expect(await screen.findByLabelText('孤儿附件预览条数')).toHaveValue('200')
+  })
+
+  it('语言变化不重置未保存的设置草稿', async () => {
+    const deps = makeDeps()
+    const translate =
+      (unavailable: string): Translate =>
+      (key, params) =>
+        key === 'config.unavailable' ? unavailable : zhTranslate(key, params)
+    const observer = installWidthObserver()
+    const { rerender } = render(<TrashPanel deps={deps} t={translate('甲')} />)
+    act(() => {
+      observer.pump(1200)
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('可调项')
+    const input = await screen.findByLabelText<HTMLInputElement>('孤儿附件预览条数')
+    fireEvent.change(input, { target: { value: '120' } })
+    expect(deps.get).toHaveBeenCalledTimes(1)
+    rerender(<TrashPanel deps={deps} t={translate('乙')} />)
+    expect(deps.get).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText<HTMLInputElement>('孤儿附件预览条数')).toHaveValue('120')
+  })
+
   it('可调项：点进维护左栏「可调项」才读一次，修改并保存后回填状态', async () => {
     const deps = makeDeps()
     renderWide(deps)
-    expect(deps.config).not.toHaveBeenCalled()
+    expect(deps.get).not.toHaveBeenCalled()
 
     fireEvent.click(await screen.findByRole('button', { name: '维护' }))
-    expect(deps.config).not.toHaveBeenCalled()
+    expect(deps.get).not.toHaveBeenCalled()
 
     clickMaintNav('可调项')
     await waitFor(() => {
-      expect(deps.config).toHaveBeenCalledTimes(1)
+      expect(deps.get).toHaveBeenCalledTimes(1)
     })
     const input = await screen.findByLabelText<HTMLInputElement>('孤儿附件预览条数')
     fireEvent.change(input, { target: { value: '120' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
 
     await waitFor(() => {
-      expect(deps.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ orphanPreviewLimit: 120 }))
+      expect(deps.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['orphanPreviewLimit'], value: 120 }], 0)
     })
-    expect(await screen.findByText('已保存；插件正在重启。')).toBeInTheDocument()
+    expect(await screen.findByText('已保存，立即生效。')).toBeInTheDocument()
   })
 })

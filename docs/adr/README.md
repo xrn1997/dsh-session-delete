@@ -65,7 +65,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0040`](./0040-failed-purge-restores-archive-state.md) | 生效中 | 失败的永久删除要把归档态放回去（目录仍不回滚） |
 | [`0041`](./0041-attachment-recheck-before-delete.md) | 生效中 | 附件计划在执行期复核：删对象之前重扫剩余引用 |
 | [`0042`](./0042-storage-record-schema-promises-parse-only.md) | 生效中 | 清册记录 schema 只承诺 `valueSchema.parse` |
-| [`0043`](./0043-options-form-through-config-route.md) | 生效中 | 可调项表单走自绘视图 + `/config` 读/写段（落点后随 0099 迁入主面板「维护」档） |
+| [`0043`](./0043-options-form-through-config-route.md) | 部分被 0125 取代 | 可调项表单走自绘视图 + `/config` 读/写段（落点后随 0099 迁入主面板「维护」档） |
 | [`0044`](./0044-third-party-notices-and-screenshots-shipped.md) | 生效中 | 第三方许可声明与 README 截图随包发布 |
 | [`0045`](./0045-patch-row-id-carries-plugin-prefix.md) | 生效中 | patch 行 id 带插件专属前缀，接受一次有意的破坏性改名 |
 | [`0046`](./0046-manifest-public-face-and-private-ledger.md) | 生效中 | 清单的公开面只放官方字段，真机代次账本移入私有命名空间 |
@@ -132,8 +132,8 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0107`](./0107-failure-text-codes-over-the-wire.md) | 生效中 | 失败文案过线只带码与参数，句子住浏览器半（取代 0009 边界与 0033 决定 3 的固定中文映射） |
 | [`0108`](./0108-support-floor-0-2-2-rc-2.md) | 生效中 | 将 DSH 支持地板提高到 0.2.2-rc.2（取代 0095） |
 | [`0109`](./0109-session-menu-actions-only.md) | 生效中 | 会话菜单只注册数据动作与图标（取代 0059） |
-| [`0110`](./0110-config-through-native-schemastery.md) | 生效中 | 可调项 Config 为什么改回 native Schemastery：宿主投影、激活校验与自绘表单各归哪一层（取代 0037；未知键拒绝一条被 0111 反转） |
-| [`0111`](./0111-config-unknown-keys-strip-and-warn.md) | 生效中 | 激活期剥离未知配置项并告警，已知值仍响亮失败（反转 0110 决定 3 的未知键拒绝） |
+| [`0110`](./0110-config-through-native-schemastery.md) | 部分被 0125 取代 | 可调项 Config 为什么改回 native Schemastery：宿主投影、激活校验与自绘表单各归哪一层（取代 0037；未知键拒绝一条被 0111 反转）（0125 改为逐字段热更新） |
+| [`0111`](./0111-config-unknown-keys-strip-and-warn.md) | 部分被 0125 取代 | 激活期剥离未知配置项并告警，已知值仍响亮失败（反转 0110 决定 3 的未知键拒绝）（0125 收窄可写路径） |
 | [`0112`](./0112-question-outline-replaces-rail.md) | 部分被 0118 取代 | 详情右缘从 30px 刻度轨换成文字提问目录：宽面板常驻列、窄面板药丸 + 抽屉（取代 0057 决定 3 的轨道形态；气泡与限行一条被 0114 取代） |
 | [`0113`](./0113-detail-message-copy.md) | 生效中 | 详情每条消息一颗复制：复制 `block.text` 原文、两级写入、三档活区反馈 |
 | [`0114`](./0114-outline-preview-height.md) | 生效中 | 提问目录按预览自然增高（取代 0112 的气泡与限行） |
@@ -141,8 +141,12 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0116`](./0116-detail-first-screen-prioritizes-body.md) | 部分被 0118、0119、0121 取代 | 详情首屏让给正文：会话信息收进右缘弹层，子会话徽标随元信息行进 sticky 标题区（取代 0055） |
 | [`0117`](./0117-search-and-multiselect-coexist.md) | 生效中 | 检索与多选并存：多选态保留检索框，命中收成可勾选清单，勾选跨筛选保留（取代 0075） |
 | [`0118`](./0118-list-shelf-and-fixed-detail-controls.md) | 部分被 0119 取代 | 回收站清单收成浅色货架、清单列流式 24%，详情档位与提问目录开关钉在固定槽位（部分取代 0112 / 0116） |
-| [`0119`](./0119-layout-fixed-headline-and-timeline-outline.md) | 部分被 0120、0122、0123 取代 | 面板版式：固定标题区、编号提问、时间轴目录、浮出行内动作与维护固定头尾（部分取代 0116 / 0118） |
+| [`0119`](./0119-layout-fixed-headline-and-timeline-outline.md) | 部分被 0120、0122、0123、0126 取代 | 面板版式：固定标题区、编号提问、时间轴目录、浮出行内动作与维护固定头尾（部分取代 0116 / 0118） |
 | [`0120`](./0120-detail-tools-anchor.md) | 生效中 | 视图档位与提问目录开关固定在详情栏右上角，独立于正文居中和标题换行（部分取代 0119） |
 | [`0121`](./0121-subagent-list-in-detail-sheet.md) | 生效中 | 子会话列表从正文移到右侧弹层，标题下只留一个带计数的入口（部分取代 0116） |
 | [`0122`](./0122-host-search-shortcut.md) | 生效中 | 面板检索快捷键交给宿主注册，默认不绑定 |
 | [`0123`](./0123-mobile-touch-layout.md) | 生效中 | 手机触屏版式：行内动作横排、抽屉与弹层按面板顶缘避让宿主顶栏、自绘勾选框（部分取代 0119） |
+| [`0124`](./0124-agent-tool-permissions.md) | 生效中 | Agent 逐工具授权，审批与执行共用同一组语义（0125 改为动态注册和宿主版本校验） |
+| [`0125`](./0125-live-settings.md) | 被 0127 取代 | 可调项和权限交给宿主设置服务逐字段保存，执行前复核授权 |
+| [`0126`](./0126-maintenance-layout.md) | 生效中 | 维护正文随面板伸缩，短值控件独立限宽（部分取代 0119） |
+| [`0127`](./0127-shared-settings-form.md) | 生效中 | 维护页订阅宿主表单，按字段复核过期草稿和继承的授权 |

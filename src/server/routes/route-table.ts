@@ -4,11 +4,10 @@
 import { APPLY_ACTION_INDEX } from '../../shared/apply-actions.js'
 import { BODY_SCHEMAS, PARAMS, ROUTES, type ApplyAction, type RouteBody, type RouteName } from '../../shared/routes.js'
 import type { z } from 'zod'
-import type { ConfigEditorLike, CoreDeps, DeleteDeps, RemovalDeps } from '../deps.js'
+import type { CoreDeps, DeleteDeps, RemovalDeps } from '../deps.js'
 import type { AttachmentsPort } from '../adapters/ports/attachments-port.js'
 import type { TrashEntry } from '../services/trash/entry.js'
 import { applyActions } from '../services/verbs/batch.js'
-import { configPatchOf, readOrSaveConfig } from '../services/verbs/config.js'
 import { routeError } from '../errors.js'
 import { runEmptyBatch } from '../services/verbs/permanent-removal.js'
 import { reportOrphans, loadOrphanGroups } from '../services/verbs/orphan-subagents.js'
@@ -53,6 +52,8 @@ export interface BinaryResponse {
 /** 不带清册读面的段也可读取请求的取消信号。 */
 export interface RouteContext {
   readonly signal: AbortSignal
+  /** 仅进程内的工具适配器提供。在写队列内复核授权，交出本批固定的成员与清册读面。 */
+  readonly prepareApply?: (deps: DeleteDeps) => Promise<DeleteDeps>
 }
 
 /** 路由交给处理函数的读能力：读段与 `/empty` 只能从这一面取行，不能自己挑 `list()` / `raw()`（`/apply` 的写动词读面归动词自己）。 */
@@ -62,14 +63,13 @@ export interface RouteRead extends RouteContext {
 
 /** deps 切片（ADR-0032）：每段只声明自己要的那一面；段的 run 里长出超面调用是编译错。
  *  dispatch 也只按这一格注入（运行期收窄住 `src/server/routes/dispatch.ts` 的 `slicesOf`）。 */
-export type RouteSlice = 'core' | 'removal' | 'full' | 'attachment' | 'config'
+export type RouteSlice = 'core' | 'removal' | 'full' | 'attachment'
 /** 切片名 → 依赖面：{@link RouteSpec.run} 的 deps 参数类型与 `depsFor` 的返回类型都从这一格取。 */
 export type SliceDeps = {
   core: CoreDeps
   removal: RemovalDeps
   full: DeleteDeps
   attachment: CoreDeps & { readonly attachments: AttachmentsPort }
-  config: CoreDeps & { readonly configEditor?: ConfigEditorLike; readonly entry?: unknown }
 }
 
 interface BaseRouteSpec<S extends RouteSlice> {
@@ -277,15 +277,6 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // 能力探测：只问端口的方法面，不读盘；旧宿主没有这一面时客户端按「未知」保留既有 UI。
     run: async (deps) => ({ warm: await deps.host.warmAvailable() }),
   }),
-  config: defineRoute('config', {
-    slice: 'config',
-    // 空体是读，只有写才进到达序链（`configEditor.edit` 会让这一行重启，不能和在飞的写交错）。
-    purity: (body) => (configPatchOf(body) === undefined ? 'pure' : 'chained'),
-    read: 'none',
-    response: 'json',
-    // 校验与 configEditor 缺席都住 `src/server/services/verbs/config.ts`；这里只声明怎么处理。
-    run: async (deps, body) => readOrSaveConfig(deps, body),
-  }),
   attachment: defineRoute('attachment', {
     slice: 'attachment',
     purity: 'pure',
@@ -349,9 +340,10 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     response: 'json',
     // `count` 不碰清册也不动文件，和详情一样走豁免；其余五个是写动作，必须排在链上。
     // 写动词的读面归动词自己（谁写谁读），路由只在读动作上选面。
-    run: async (deps, body) => {
+    run: async (deps, body, context) => {
       const fields = fieldsOf(body, BODY_SCHEMAS.apply)
-      return applyActions(deps, fields.action, fields.ids)
+      const scoped = context.prepareApply ? await context.prepareApply(deps) : deps
+      return applyActions(scoped, fields.action, fields.ids)
     },
   }),
   releasePreview: defineRoute('releasePreview', {

@@ -1,11 +1,46 @@
 /** Playwright 台架入口：真实浏览器里挂完整回收站面板，网络边界用内存假远端替换。 */
+import { AGENT_OFF } from '../../src/shared/wire.js'
+import { DEFAULT_CONFIG } from '../../src/server/config.js'
 import { createRoot } from 'react-dom/client'
 import { TrashPanel } from '../../src/client/features/trash/trash-panel.js'
 import { installClientScene } from '../../src/client/scene.js'
 import { installStyles } from '../../src/client/ui/styles.js'
 import { fakeRemote } from './fake-remote.js'
 
-installClientScene()
+// 直接取默认值：截图展示的是默认配置，手抄一份会悄悄漂。
+let value = structuredClone({ ...DEFAULT_CONFIG, agent: { ...AGENT_OFF } })
+let revision = 0
+let user: Record<string, unknown> = {}
+const snapshot = () => ({ status: 'ready' as const, writable: true, revision, value, user, base: DEFAULT_CONFIG })
+let held = snapshot()
+const listeners = new Set<() => void>()
+installClientScene().settings.set({
+  describe: () => ({ getSnapshot: () => ({ error: null }), subscribe: () => () => {}, ensure: async () => {} }),
+  get: () => ({
+    getSnapshot: () => held,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    async mutate(ops, expected) {
+      if (revision !== expected) return false
+      user = structuredClone(user)
+      for (const op of ops) {
+        const layer = op.path[0] === 'agent' ? (user.agent ??= {}) : user
+        const key = op.path.at(-1) ?? ''
+        if (op.op === 'unset') Reflect.deleteProperty(layer, key)
+        else Object.assign(layer, { [key]: op.value })
+      }
+      value = { ...DEFAULT_CONFIG, ...user, agent: { ...AGENT_OFF, ...(user.agent as object) } }
+      revision++
+      held = snapshot()
+      for (const listener of listeners) listener()
+      return true
+    },
+  }),
+})
 /** 样式只在真实入口的 `apply` 里装（ADR-0106）；台架不走入口，得自己装一次，否则截出来是无样式的界面。 */
 installStyles()
 

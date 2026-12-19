@@ -11,7 +11,6 @@ import type {
   TrashEntryWire,
   TrashRowWire,
 } from '../../src/shared/wire.js'
-import { DEFAULT_CONFIG } from '../../src/server/config.js'
 
 const PROJECT_DIR = 'D-demo-workspace'
 
@@ -165,9 +164,6 @@ export const fakeRemote: SessionDeleteRemote = {
   list: async () => ok(trash),
   releasePreview: async (ids) =>
     ok({ groups: ids.map((id) => ({ id, bytes: trash.find((row) => row.id === id)?.groupBytes ?? 2048 })) }),
-  // 直接取默认值：截图展示的是默认配置，手抄一份会悄悄漂（本次修的就是一次漂移）。
-  config: async () => ok({ ...DEFAULT_CONFIG }),
-  saveConfig: async (config) => ok(config),
   scanOrphans: async () => ok({ roots: [], totalSessions: 0, totalBytes: 0, missingParents: 0, groups: [] }),
   scanAttachmentOrphans: async () => ok({ count: 0, totalBytes: 0, items: [] }),
   cleanAttachmentOrphans: async () => ok(zeroCleanup),

@@ -1,16 +1,22 @@
-/**
- * 「可调项」面板的状态机（从 `config-settings.tsx` 抽出）：
- * 判别联合模型把「加载中 / 加载失败 / 就绪(空/保存中/已保存/保存失败)」所有非法组合从类型层面消灭，
- * 并用同步 `savingRef` 与 `aliveRef` 守卫连击与卸载后落地。
- */
-import { useEffect, useReducer, useRef } from 'react'
-import { CONFIG_LIMITS, type SessionDeleteConfigWire } from '../../../shared/wire.js'
-import type { ConfigDeps } from '../../api/remote.js'
-import type { CopyKey } from '../../lib/copy.js'
+/** 宿主共享快照负责生效值。面板仅保留逐字段草稿和保存状态。 */
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  AGENT_OFF,
+  AGENT_PERMISSIONS,
+  CONFIG_LIMITS,
+  CONFIG_VALUE,
+  type AgentPermissions,
+} from '../../../shared/wire.js'
+import type { ConfigForms, SettingsChange } from '../../scene.js'
+import { useClientScene } from '../../scene.js'
+import { useLatest } from '../../state/value-store.js'
+import type { CopyKey, Translate } from '../../lib/copy.js'
+import { ENTRY_ID } from '../../lib/plugin.js'
 
-export type ConfigFieldKey = keyof SessionDeleteConfigWire
+export type ConfigFieldKey = keyof typeof CONFIG_LIMITS
+type AgentKey = keyof AgentPermissions
+type Field = ConfigFieldKey | AgentKey
 
-/** 三个字段的顺序、文案与单位：键名与线上契约同字，顺序就是表单从上到下的顺序。 */
 export const CONFIG_FIELDS: readonly {
   readonly key: ConfigFieldKey
   readonly label: CopyKey
@@ -21,172 +27,187 @@ export const CONFIG_FIELDS: readonly {
   { key: 'maxJsonRefBytes', label: 'config.maxJsonRefBytes', unit: 'config.unit.bytes' },
 ]
 
-export type ConfigDraft = Record<ConfigFieldKey, string>
+const numbers = CONFIG_VALUE.omit({ agent: true })
+const permissions = CONFIG_VALUE.pick({ agent: true })
+const agentKeys = Object.keys(AGENT_OFF) as AgentKey[]
+type Draft = Partial<Record<Field, { value: string | boolean; unset: boolean; revision: number }>>
+type Save =
+  | { kind: 'idle' | 'saving' }
+  | { kind: 'failed'; message: string }
+  | { kind: 'saved'; revision: number | undefined }
 
-export type ConfigParsed =
-  | { readonly ok: true; readonly value: SessionDeleteConfigWire }
-  | { readonly ok: false; readonly bad: ConfigFieldKey | null }
-
-export type ConfigSaveState =
-  | { readonly kind: 'idle' }
-  | { readonly kind: 'saving' }
-  | { readonly kind: 'saved' }
-  | { readonly kind: 'failed'; readonly message: string }
-
-export type ConfigState =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'failed'; readonly message: string }
-  | {
-      readonly kind: 'ready'
-      readonly current: SessionDeleteConfigWire
-      readonly draft: ConfigDraft
-      readonly save: ConfigSaveState
-    }
-
-type ConfigAction =
-  | { readonly type: 'load-start' }
-  | { readonly type: 'load-failed'; readonly message: string }
-  | { readonly type: 'load-ok'; readonly value: SessionDeleteConfigWire }
-  | { readonly type: 'edit'; readonly key: ConfigFieldKey; readonly value: string }
-  | { readonly type: 'save-start' }
-  | { readonly type: 'save-ok'; readonly value: SessionDeleteConfigWire }
-  | { readonly type: 'save-failed'; readonly message: string }
-
-function draftOf(config: SessionDeleteConfigWire): ConfigDraft {
-  return {
-    orphanPreviewLimit: String(config.orphanPreviewLimit),
-    maxAttachmentBytes: String(config.maxAttachmentBytes),
-    maxJsonRefBytes: String(config.maxJsonRefBytes),
-  }
+function record(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }
 
-/** 空串 / 小数 / 越界都是同一句「需为 min–max 的整数」；第一个不合格的字段决定报在哪一行。 */
-export function parseConfigDraft(draft: ConfigDraft): ConfigParsed {
-  const value: SessionDeleteConfigWire = { orphanPreviewLimit: 0, maxAttachmentBytes: 0, maxJsonRefBytes: 0 }
-  for (const { key } of CONFIG_FIELDS) {
-    const raw = draft[key].trim()
-    const parsed = raw === '' ? Number.NaN : Number(raw)
-    const { min, max } = CONFIG_LIMITS[key]
-    if (!Number.isInteger(parsed) || parsed < min || parsed > max) return { ok: false, bad: key }
-    value[key] = parsed
-  }
-  return { ok: true, value }
-}
-
-function reduceConfigState(state: ConfigState, action: ConfigAction): ConfigState {
-  switch (action.type) {
-    case 'load-start':
-      return { kind: 'loading' }
-    case 'load-failed':
-      return { kind: 'failed', message: action.message }
-    case 'load-ok':
-      return {
-        kind: 'ready',
-        current: action.value,
-        draft: draftOf(action.value),
-        save: { kind: 'idle' },
-      }
-    case 'edit':
-      if (state.kind !== 'ready' || state.save.kind === 'saving') return state
-      return {
-        ...state,
-        draft: { ...state.draft, [action.key]: action.value },
-        save: { kind: 'idle' },
-      }
-    case 'save-start':
-      if (state.kind !== 'ready') return state
-      return { ...state, save: { kind: 'saving' } }
-    case 'save-ok':
-      return {
-        kind: 'ready',
-        current: action.value,
-        draft: draftOf(action.value),
-        save: { kind: 'saved' },
-      }
-    case 'save-failed':
-      if (state.kind !== 'ready') return state
-      return { ...state, save: { kind: 'failed', message: action.message } }
-  }
-}
-
-export interface ConfigController {
-  readonly state: ConfigState
-  readonly parsed: ConfigParsed
-  readonly dirty: boolean
-  readonly retryLoad: () => void
-  readonly editField: (key: ConfigFieldKey, value: string) => void
-  readonly submit: () => void
-}
-
-export function useConfigSettings({
-  config,
-  saveConfig,
-}: {
-  readonly config: ConfigDeps['config']
-  readonly saveConfig: ConfigDeps['saveConfig']
-}): ConfigController {
-  const [state, dispatch] = useReducer(reduceConfigState, { kind: 'loading' })
-  const [reloadTick, reload] = useReducer((n: number) => n + 1, 0)
-  const aliveRef = useRef(true)
-  const savingRef = useRef(false)
-
+export function useConfigSettings(forms: ConfigForms, agentMode: boolean, t: Translate) {
+  const scene = useClientScene()
+  const { form, mirror } = useMemo(() => ({ form: forms.get(ENTRY_ID), mirror: forms.describe() }), [forms])
+  const snapshot = useSyncExternalStore(
+    useCallback((notify) => form.subscribe(notify), [form]),
+    () => form.getSnapshot(),
+  )
+  const error = useSyncExternalStore(
+    useCallback((notify) => mirror.subscribe(notify), [mirror]),
+    () => mirror.getSnapshot().error,
+  )
+  const [draft, setDraft] = useState<Draft>({})
+  const [save, setSave] = useState<Save>({ kind: 'idle' })
+  const saving = useRef(false)
+  const dirty = Object.keys(draft).length > 0
+  const leaving = useLatest({ dirty, t })
+  const notifyDropped = useCallback(() => {
+    const latest = leaving.current
+    if (latest.dirty) scene.undo.notify(latest.t('config.dropped'))
+  }, [scene, leaving])
+  const mounted = useRef(false)
   useEffect(() => {
-    aliveRef.current = true
-    const controller = new AbortController()
-    savingRef.current = false
-    dispatch({ type: 'load-start' })
-    void config(controller.signal)
-      .then((outcome) => {
-        if (!aliveRef.current || controller.signal.aborted) return
-        if (!outcome.ok) {
-          dispatch({ type: 'load-failed', message: outcome.failure.message })
-          return
-        }
-        dispatch({ type: 'load-ok', value: outcome.value })
-      })
-      .catch((error: unknown) => {
-        if (!aliveRef.current || controller.signal.aborted) return
-        dispatch({ type: 'load-failed', message: error instanceof Error ? error.message : String(error) })
-      })
+    mounted.current = true
     return () => {
-      aliveRef.current = false
-      controller.abort()
+      mounted.current = false
+      if (!saving.current) notifyDropped()
     }
-  }, [config, reloadTick])
+  }, [notifyDropped])
 
-  const parsed: ConfigParsed = state.kind === 'ready' ? parseConfigDraft(state.draft) : { ok: false, bad: null }
-  const dirty =
-    state.kind === 'ready' && parsed.ok && CONFIG_FIELDS.some(({ key }) => parsed.value[key] !== state.current[key])
-
-  const submit = (): void => {
-    // 同步锁防连击，表单回车绕得过 disabled 时仍不发出第二趟；未改动也不重启后端。
-    if (savingRef.current || state.kind !== 'ready' || !parsed.ok || !dirty) return
-    savingRef.current = true
-    dispatch({ type: 'save-start' })
-    void saveConfig(parsed.value)
-      .then((outcome) => {
-        if (!aliveRef.current) return
-        if (!outcome.ok) {
-          dispatch({ type: 'save-failed', message: outcome.failure.message })
-          return
-        }
-        dispatch({ type: 'save-ok', value: outcome.value })
-      })
-      .catch((error: unknown) => {
-        if (!aliveRef.current) return
-        dispatch({ type: 'save-failed', message: error instanceof Error ? error.message : String(error) })
-      })
-      .finally(() => {
-        savingRef.current = false
-      })
+  const { status, value, revision, writable } = snapshot
+  const retry = () => {
+    void mirror.ensure()
   }
+  if (status === 'loading' && !error) return { kind: 'loading' } as const
+
+  // 只校验当前页拥有的字段，异常数值不妨碍撤权。
+  const config = agentMode ? undefined : numbers.safeParse(value).data
+  const access = agentMode ? permissions.safeParse(value).data : undefined
+  if (status !== 'ready' || revision === undefined || (!config && !access)) {
+    return {
+      kind: 'failed',
+      message: error ?? t('config.unavailable'),
+      retry: status === 'loading' ? retry : null,
+    } as const
+  }
+
+  const base = record(snapshot.base)
+  const user = record(snapshot.user)
+  const inherited = AGENT_PERMISSIONS.partial().safeParse(base.agent).data ?? {}
+  const original = access?.agent ?? AGENT_OFF
+  const agent = { ...original }
+  const text: Partial<Record<ConfigFieldKey, string>> = {}
+  const invalid = new Set<ConfigFieldKey>()
+  const ops: SettingsChange[] = []
+  const stalePermissions = new Set<AgentKey>()
+  let conflict = false
+  if (config) {
+    for (const { key } of CONFIG_FIELDS) {
+      const change = draft[key]
+      text[key] = String(change?.unset ? base[key] : (change?.value ?? config[key]))
+      if (!change) continue
+      if (change.revision !== revision) conflict = true
+      const raw = text[key].trim()
+      const parsed = numbers.shape[key].safeParse(Number(raw))
+      if (!/^\d+$/.test(raw) || !parsed.success) invalid.add(key)
+      else ops.push(change.unset ? { op: 'unset', path: [key] } : { op: 'set', path: [key], value: parsed.data })
+    }
+  } else {
+    for (const key of agentKeys) {
+      const change = draft[key]
+      if (!change) continue
+      if (change.revision !== revision || (change.unset && change.value !== inherited[key])) {
+        conflict = true
+        stalePermissions.add(key)
+      }
+      Object.assign(agent, { [key]: change.value })
+      const path = ['agent', key]
+      ops.push(change.unset ? { op: 'unset', path } : { op: 'set', path, value: change.value })
+    }
+  }
+
+  const discard = () => {
+    if (saving.current) return
+    setSave({ kind: 'idle' })
+    setDraft({})
+  }
+  const edit = (key: Field, next: string | boolean, unset: boolean, unchanged: boolean) => {
+    if (!writable || saving.current) return
+    setSave({ kind: 'idle' })
+    setDraft((prev) => {
+      const result = { ...prev }
+      if (!unset && unchanged) Reflect.deleteProperty(result, key)
+      else result[key] = { value: next, unset, revision: agentMode ? revision : (prev[key]?.revision ?? revision) }
+      return result
+    })
+  }
+  const editNumber = (key: ConfigFieldKey, raw: string, unset = false) => {
+    edit(key, raw, unset, raw === String(config?.[key]))
+  }
+  const editAgent = <K extends AgentKey>(key: K, next: AgentPermissions[K], unset = false) => {
+    edit(key, next, unset, next === original[key])
+  }
+  const disableAll = () => {
+    // 显式禁止每一项。即使当前已经关闭，也不能让上层今后的授权生效。
+    if (!writable || saving.current) return
+    setSave({ kind: 'idle' })
+    setDraft(Object.fromEntries(agentKeys.map((key) => [key, { value: AGENT_OFF[key], unset: false, revision }])))
+  }
+  const disabled = save.kind === 'saving' || !writable
+  const canSave = !disabled && dirty && !invalid.size && !(agentMode && conflict)
+  const submit = (overwrite = false) => {
+    if (saving.current || !canSave || (conflict && !overwrite)) return
+    const latest = form.getSnapshot()
+    if (latest.status !== 'ready' || !latest.writable || revision !== latest.revision) return
+    saving.current = true
+    setSave({ kind: 'saving' })
+    void (async () => {
+      let accepted = false
+      try {
+        accepted = await form.mutate(ops, revision)
+        if (accepted) {
+          setDraft({})
+          setSave({ kind: 'saved', revision: form.getSnapshot().revision })
+        } else {
+          setSave({ kind: 'failed', message: t('config.rejected') })
+        }
+      } catch (cause) {
+        setSave({ kind: 'failed', message: cause instanceof Error ? cause.message : String(cause) })
+      } finally {
+        if (!mounted.current && !accepted) notifyDropped()
+        saving.current = false
+      }
+    })()
+  }
+  const note = !writable
+    ? t('config.readOnly')
+    : conflict
+      ? t(agentMode ? 'config.agentConflict' : 'config.conflict')
+      : save.kind === 'failed'
+        ? t('config.saveFailed', { message: save.message })
+        : save.kind === 'saved' && save.revision === revision
+          ? t('config.saved')
+          : dirty
+            ? ''
+            : t('config.unchanged')
 
   return {
-    state,
-    parsed,
+    kind: 'ready',
+    revision,
+    text,
+    agent,
+    inherited,
+    user,
+    stalePermissions,
+    agentUser: record(user.agent),
+    base,
+    invalid,
     dirty,
-    retryLoad: reload,
-    editField: (key, value) => dispatch({ type: 'edit', key, value }),
+    disabled,
+    canSave,
+    note,
+    saving: save.kind === 'saving',
+    alert: conflict || save.kind === 'failed',
+    overwrite: conflict && !agentMode,
+    editNumber,
+    editAgent,
+    disableAll,
     submit,
-  }
+    discard,
+  } as const
 }

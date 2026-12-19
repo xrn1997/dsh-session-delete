@@ -95,7 +95,7 @@ export async function disposeAgentBestEffort(handles: AgentHandleStore, sessionI
  *  （快照 `header` 带 `cwd`）。它是 `workspaceRegistry` 的硬注入服务（标准组合必有），按 `ctx.get` 可选读、不进 inject。
  *  `list` 是批量快照读（`SessionPersistenceSnapshot` 带可选 `sizeBytes`——JSONL 后端给物理工件字节，其他后端可能不给）。 */
 export interface SessionPersistenceLike {
-  stat(id: string, options?: unknown): Promise<{ readonly header?: { readonly cwd?: string } } | undefined>
+  stat(id: string, options?: unknown): Promise<{ readonly header?: SessionHeaderLike } | undefined>
   list?(): Promise<readonly { readonly header?: SessionHeaderLike; readonly sizeBytes?: unknown }[]>
   /** 只读打开一本日志（补暖面用）；旧宿主或别的 composition 可能没有这一面。 */
   open?(id: string, access: 'read'): Promise<SessionHandleLike>
@@ -113,11 +113,11 @@ export interface SessionHandleLike {
  * 会话 header 的**公开**读面：live `sessions.get(id).header` 优先，否则 `sessionPersistence.stat(id).header`。未知会话回 `undefined`；
  * 需要落到持久化时服务缺席 / 形状不符抛错，由调用方决定是响亮失败（projectDirOf）还是降级（titleOf 的空串）。
  */
-export async function headerOf(host: HostCtxLike, sessionId: string): Promise<{ readonly cwd?: string } | undefined> {
+export async function headerOf(host: HostCtxLike, sessionId: string): Promise<SessionHeaderLike | undefined> {
   const store = liveSessionsOf(host)
   if (store !== undefined) {
     try {
-      const live = store.get(sessionId) as { header?: { cwd?: string } } | null | undefined
+      const live = store.get(sessionId) as { header?: SessionHeaderLike } | null | undefined
       if (live?.header !== undefined) return live.header
     } catch {
       // live 读面失败不改走"未命中"：交给持久化再答一次
