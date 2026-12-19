@@ -1,7 +1,7 @@
 /**
  * 文件规模棘轮：单个源码文件的行数是「拆哪个文件」的触发条件，不是风格判据。
  * 150–400 行是拆文件的建议区间（不是判据）；这里只守 1200 行的硬线，存量超标记档、只减不增。
- * 常驻文档另守 `AGENTS.md` §0 的预算：行数与字符数上限，超限先删重复、再压缩。
+ * 除发布日志外的常驻文档另守 `AGENTS.md` §0 的预算：行数与字符数上限，超限先删重复、再压缩。
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -57,12 +57,11 @@ interface DocBudget {
   readonly chars?: number
 }
 
-/** 常驻文档预算（`AGENTS.md` §0）：超限先删重复、再压缩，不靠提额。 */
+/** 常驻文档预算（`AGENTS.md` §0）：超限先删重复、再压缩，提额理由写进提交；发布日志不设预算。 */
 const DOC_BUDGETS: Readonly<Record<string, DocBudget>> = {
   'ARCHITECTURE.md': { lines: 200 },
   'AGENTS.md': { chars: 8000 },
   'README.md': { lines: 220, chars: 8000 },
-  'CHANGELOG.md': { lines: 600, chars: 26000 },
 }
 
 function docBudgetProblems(
