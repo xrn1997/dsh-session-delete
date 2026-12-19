@@ -28,7 +28,7 @@ const EMPTY_ROW_INFO: HostRowInfo = { title: '', live: false }
 export interface HostRowsScene {
   /** 行槽位开关登记一行：模式内与模式外都要登记（守卫进模式的那一帧就得有标题）。 */
   register(sessionId: string, info?: HostRowInfo): void
-  /** 标题/运行态变了就地更新：**不注销、不重登记**，否则这一行会被挪到登记序末尾（ADR-0034 决定 2）。 */
+  /** 标题/运行态变了就地更新：**不注销、不重登记**，否则这一行会被挪到登记序末尾。 */
   update(sessionId: string, info: HostRowInfo): void
   /** 行槽位开关卸载时调用：那一行已经离开渲染树，登记跟着走（多实例按 owners 计数）。 */
   unregister(sessionId: string): void
@@ -48,7 +48,7 @@ export interface HostRowsScene {
 }
 
 export function createHostRowsScene(): HostRowsScene {
-  /** 可见行的事实源（ADR-0034）：按挂载实例计数，同一会话的重复行各挂一组开关。 */
+  /** 可见行的事实源：按挂载实例计数，同一会话的重复行各挂一组开关。 */
   const rowInfo = new Map<string, HostRowRegistration>()
   const visibleRows = createLazyStore<readonly PickItem[]>(EMPTY_ROWS, () => readVisibleRows())
 

@@ -235,7 +235,7 @@ export function TrashTabView({
 
   /**
    * 清单列：grid 容器、组头、行壳与三张状态卡住 `session-list.tsx`，这一档只交行读数与动作。
-   * 非「有行」的三档各是一块普通内容，不是「空的 grid」（ADR-0028）；刷新在飞只挂 `aria-busy`（ADR-0048）。
+   * 非「有行」的三档各是一块普通内容，不是「空的 grid」；刷新在飞只挂 `aria-busy`。
    */
   const notice =
     query.list.status === 'unknown' ? (

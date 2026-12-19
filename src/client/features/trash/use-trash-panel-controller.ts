@@ -38,7 +38,7 @@ export interface TrashPanelControllerInput {
   ordered: readonly TrashEntryLike[]
   canAutoSelect: boolean
   /** 宽档（左右两栏）为真：**没有 drill 的选中**也读详情；窄档给 false——方向键只移选中，详情栏并不在眼前。
-   *  它只管选中这一条路：焦点停留 ≥150ms 的意图预取（ADR-0051）仍会热身读一次。 */
+   *  它只管选中这一条路：焦点停留 ≥150ms 的意图预取仍会热身读一次。 */
   readOnPick?: boolean
   /** 回收站档是否在眼前：不活动只记失效（修订号），不读清单。 */
   active: boolean
@@ -46,7 +46,7 @@ export interface TrashPanelControllerInput {
 
 export interface TrashPanelController extends PanelTabController<TrashEntryLike, TrashEntryWire, TrashDetailLike> {
   readonly selectedId: string | null
-  /** 正在看哪个孩子（离清单的详情导航态；null = 看清单选中那条）；单级是设计（ADR-0055）。 */
+  /** 正在看哪个孩子（离清单的详情导航态；null = 看清单选中那条）；单级是设计。 */
   readonly childView: TrashEntryWire | null
   readonly drilled: boolean
   readonly pending: PendingAction | null
@@ -106,7 +106,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
     },
   })
   const { selectedId, selected, pick, clearRowFailures, setRowFailures } = selection
-  /** 详情主体可以离清单：孩子视图开着时画的是孩子，`selectedId` 仍指着父行。 */
+  /** 详情主体可以离清单：孩子视图开着时画的是孩子，`selectedId` 仍指着父行（ADR-0029）。 */
   const [childView, setChildView] = useState<TrashEntryWire | null>(null)
   const [drilled, setDrilled] = useState(false)
   const [snapshotPaused, setSnapshotPaused] = useState(false)
@@ -132,7 +132,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
     subject,
     topLevel: childView === null,
     present,
-    // 窄档只移选中时不自动补读；下钻 / 点行 / 重试仍显式读（焦点预取照样热身，ADR-0051）。
+    // 窄档只移选中时不自动补读；下钻 / 点行 / 重试仍显式读（焦点预取照样热身）。
     autoRead: readOnPick || drilled,
   })
   const {
@@ -145,7 +145,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
   } = reader
 
   // 挂载读一次清单；别处动过回收站时，这一拍再重读。档位不活动只记修订、切回来补一趟。
-  // 无主子会话是面板「孤儿会话」档的手动动作（ADR-0021 / ADR-0099），不在这里顺带扫。
+  // 无主子会话是面板「孤儿会话」档的手动动作（ADR-0099），不在这里顺带扫。
   const revision = useTrashRevision()
   useGatedRefresh({
     active,
@@ -182,7 +182,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
 
   const openChild = useCallback(
     async (childId: string): Promise<void> => {
-      // 保持期（ADR-0049）的上屏槽属于上一条：键盘/合成事件仍可能到这里，放进来的话孩子导航面会把
+      // 保持期的上屏槽属于上一条：键盘/合成事件仍可能到这里，放进来的话孩子导航面会把
       // A 的分页读到 B 上，所以这一帧不接受导航（判据问 `canNavigate`）。
       if (!canNavigate) return
       // 孩子的清册行只存在于父详情那一份 `subagents` 里：id 在这里补回成行，视图侧不必先查行。
@@ -195,7 +195,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
     [canNavigate, detail, ensureDetail, setChildView],
   )
 
-  // 清单换版清场与宽档自动选中住 `use-panel-selection.ts`（layout 阶段，ADR-0050）；本地只接 `onGone`。
+  // 清单换版清场与宽档自动选中住 `use-panel-selection.ts`（layout 阶段）；本地只接 `onGone`。
 
   // 宽档没有下钻：拖宽后收掉残留的 `drilled`，缩回去时不至于停在详情页；不改选中、不清详情。
   useEffect(() => {

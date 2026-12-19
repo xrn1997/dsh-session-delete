@@ -30,7 +30,7 @@ export interface DetailFrameSource<S, D extends OutlineDetailLike> {
   readonly loadOlder: () => Promise<void>
 }
 
-/** 帧的宿主事实：详情栏这一刻在不在 DOM 里、滚动容器是谁——只有面板知道（ADR-0057 的挂载判据）。 */
+/** 帧的宿主事实：详情栏这一刻在不在 DOM 里、滚动容器是谁——只有面板知道。 */
 export interface DetailFrameHost {
   /** 详情栏的滚动容器：分页补偿与提问目录落位共用这一个 ref。 */
   readonly scrollRef: RefObject<HTMLDivElement | null>

@@ -1,8 +1,8 @@
 /**
  * 详情栏的提问目录接线（两档共用）：从一台详情读路算出目录要画的三份读数加上 `useQuestionOutline` 那一面。
  * 三条判据：**没有正文就没有目录**（读数中/失败那一帧不画指向不存在正文的条目）；**保持期顶住**
- * （跳转会把别人的游标补进这一页，禁用判据问 `canNavigate`，ADR-0049）；**挂载判据要显式传**
- * （窄档下钻后 ref 才补上，只靠 ref 会漏挂滚动监听，ADR-0057）。
+ * （跳转会把别人的游标补进这一页，禁用判据问 `canNavigate`）；**挂载判据要显式传**
+ * （窄档下钻后 ref 才补上，只靠 ref 会漏挂滚动监听）。
  */
 import { useCallback, useMemo, type RefObject } from 'react'
 import type { TrashDetailBlockWire, TrashDetailPromptWire } from '../../../shared/wire.js'
@@ -38,7 +38,7 @@ export interface DetailOutline {
   /** 已加载块的 id：目录里未加载的那条更淡，点它会先补页。 */
   readonly loadedIds: ReadonlySet<string>
   readonly hasOutline: boolean
-  /** 保持期：目录仍画上一条的条目，但整条顶住——跳转会把别人的游标补进这一页（ADR-0049）。 */
+  /** 保持期：目录仍画上一条的条目，但整条顶住——跳转会把别人的游标补进这一页。 */
   readonly disabled: boolean
   readonly handle: OutlineHandle
 }

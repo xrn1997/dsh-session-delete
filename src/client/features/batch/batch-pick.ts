@@ -1,8 +1,8 @@
 /**
  * 批量选择的**动作面**：全选、全选判定与模式内整行点击守卫。可见行住 `host-rows.ts`、选中集住
  * `batch-selection-store.ts`，本文件只接起来（依赖单向：`batch-pick` → 两者，`host-rows` 不 import 选择动作）。
- * DOM 的 `data-row-key` 读取都收在本文件（ADR-0034 / ADR-0071 的受约束偏离）：守卫按指针映射一条，
- * `rangePick` 按屏幕视觉序切段。
+ * 只有宿主槽位登记过的行才可选（ADR-0034）。点击时按 `data-row-key` 认行，
+ * `rangePick` 按 DOM 视觉序截取范围，宿主重排行时登记顺序可能不变（ADR-0071）。
  */
 import { useEffect } from 'react'
 import {
@@ -71,7 +71,7 @@ function registeredRowTarget(event: MouseEvent): string | null {
 /**
  * 多选态内的整行点击守卫（document 捕获阶段）。行里的按钮 / 链接 / 输入 / 菜单项一律放行；双击的第二下
  * 与 dblclick 不翻转；模式外不挂监听（点行仍是宿主的「打开会话」）。
- * 认行靠 `data-row-key="session:…"`（ADR-0034 的受约束偏离）：宿主改掉它是可接受的降级。
+ * 认行靠 `data-row-key="session:…"`（受约束偏离）：宿主改掉它是可接受的降级。
  * **先查登记再吞事件**：没登记的行一个默认行为都不改（吞掉会让它们静默失效）。
  */
 export function useSelectionRowClickGuard(): void {

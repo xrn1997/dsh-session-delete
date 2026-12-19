@@ -1,5 +1,5 @@
 /**
- * 回收站的**两张确认框**（从 `trash-panel.tsx` 拆出的 seam）。两张只共页脚壳（`ui/confirm-dialog.tsx`，ADR-0052）：
+ * 回收站的**两张确认框**（从 `trash-panel.tsx` 拆出的 seam）。两张只共页脚壳（`ui/confirm-dialog.tsx`）：
  * 说"这一批去哪"。`busy` 期间取消与关闭都拦住：一次批量在飞时关掉框，用户会以为没动。
  * 孤儿会话清理框不在这里——它只服务面板的「孤儿会话」档，住 `settings/orphan-confirm.tsx`。
  */
@@ -34,7 +34,7 @@ export function TrashConfirm({
   onConfirmPurge: () => void
   onConfirmRestore: (ids: readonly string[]) => void
 }) {
-  // 写身份认领（ADR-0069 决定 4）：k/N 只认这一趟在写的；清空用 pending 冻结的发起时行名单。
+  // 写身份认领：k/N 只认这一趟在写的；清空用 pending 冻结的发起时行名单。
   // 冻结到的是空名单（空回收站上触发清空）时与「在场行没读到」同走不出进度行的那条守卫：
   // 按钮上的兜底忙碌文案接住，这是既定口径，不是漏接。
   const own = (() => {

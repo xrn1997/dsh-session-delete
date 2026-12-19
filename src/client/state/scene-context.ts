@@ -29,7 +29,7 @@ export function useClientScene(): ClientScene {
   return useContext(SceneContext) ?? getDefaultClientScene()
 }
 
-/** 宿主各槽位是互不相邻的 React 树：每个贡献各包一次，拿到的是同一实例（ADR-0048 无共同父级）。 */
+/** 宿主各槽位是互不相邻的 React 树（无共同父级）：每个贡献各包一次，拿到的是同一实例。 */
 export function ClientSceneProvider({
   scene,
   children,

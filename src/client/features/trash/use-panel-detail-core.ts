@@ -68,7 +68,7 @@ export function usePanelDetailCore<Row, Child, S, D extends OutlineDetailLike & 
   /** 读路与行身份逐渲染换新身份：经 `useLatest` 归一，`prefetch` 才不会每帧换引用（它进导航预取）。 */
   const latest = useLatest({ reader, idOf: input.idOf })
 
-  /** 孩子视图的收口：状态仍在调用方，收尾顺序与导航面共用 `use-panel-child-view.ts`（ADR-0055 单级）。 */
+  /** 孩子视图的收口：状态仍在调用方，收尾顺序与导航面共用 `use-panel-child-view.ts`（单级）。 */
   const { closeChild, back, detailNav } = usePanelChildView<Child, Row>({
     childView: input.childView,
     setChildView: input.setChildView,
@@ -80,7 +80,7 @@ export function usePanelDetailCore<Row, Child, S, D extends OutlineDetailLike & 
     backWithoutChild: input.backWithoutChild,
   })
 
-  /** 分页守卫与另一档共用（ADR-0049）。 */
+  /** 分页守卫与另一档共用。 */
   const loadOlder = useGuardedLoadOlder(reader.canNavigate, reader.loadOlder)
 
   const prefetch = useCallback(

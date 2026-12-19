@@ -295,7 +295,7 @@ describe('restoreFromUndo 拥有整趟', () => {
     // 主视图重开归 settlement（外部恢复座位不带 panelSeat）。
     expect(mocks.afterRestore).toHaveBeenCalledWith(['s1'])
     expect(mocks.forgetMainView).not.toHaveBeenCalled()
-    // 写成功即丢详情账本（ADR-0048 决定 4）：面板没挂载，这一趟也不许把已恢复条目的详情留在账本里。
+    // 写成功即丢详情账本：面板没挂载，这一趟也不许把已恢复条目的详情留在账本里。
     expect(readCachedTrashDetail('e1')).toBeUndefined()
     // 座位不传 dismissUndo：部分失败的回滚要让失败原文留在同一条横幅上。
     expect(mocks.dismissUndoNotice).not.toHaveBeenCalled()

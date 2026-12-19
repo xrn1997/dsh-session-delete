@@ -1,6 +1,7 @@
 /**
  * 撤销横幅的**通知台**：现场、seq、发布 / 熄灭与停留时长。提示现场要跨槽位存活，所以独立于 Toast
  * 组件：`undo-toast.tsx` 只做组件，写入座位与取数编排只依赖本 module。实例由 `ClientScene` 聚合。
+ * Toast 点击撤销时要调用恢复动作。若写入模块反过来从 Toast 导入通知状态，就会形成循环依赖。
  */
 import { getDefaultClientScene, useClientScene } from './scene-context.js'
 import { createStore } from './value-store.js'

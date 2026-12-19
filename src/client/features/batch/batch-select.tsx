@@ -56,7 +56,7 @@ export function BatchPickCheckbox({
 }: BatchPickCheckboxProps): ReactElement | null {
   const selecting = useIsSelecting()
   const on = useIsPicked(sessionId)
-  // 行首槽也登记：只有行首槽渲染的宿主代次也不必单独兜底（ADR-0034 决定 1）。
+  // 行首槽也登记：只有行首槽渲染的宿主代次也不必单独兜底。
   useHostRowRegistration(sessionId, { title, live })
   // Shift 只在 click 上有、onChange 带不出来 ⇒ click 记一笔、change 分派（键盘点空格也走 click）。
   // 必须在早退之前：hook 顺序不许随渲染分支变。

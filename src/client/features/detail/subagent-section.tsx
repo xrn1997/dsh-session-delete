@@ -1,4 +1,5 @@
-/** 回收站与归档共用的子会话入口。列表在独立的侧栏里滚动，不改父会话正文的高度和位置。 */
+/** 子会话列表在独立的侧栏里滚动，展开时不会把父会话正文推走。
+ *  入口留在标题下，放进提问目录会让没有提问的会话失去入口。 */
 import { useState } from 'react'
 import { preferredNameOf } from '../../../shared/display-name.js'
 import { agoText, type Translate } from '../../lib/copy.js'
@@ -7,7 +8,7 @@ import { intentPrefetchHandlers, useDelayedPrefetch } from '../../state/use-pref
 import { IconBranchOutlineRegular, IconChevronRightOutlineRegular } from '../../ui/icons.js'
 import { Modal } from '../../ui/Modal.js'
 
-/** 显示名顺序走 preferredNameOf（ADR-0058）。 */
+/** 显示名顺序走 preferredNameOf。 */
 export function rowName(row: { readonly label?: string | undefined; readonly title: string }, t: Translate): string {
   const name = preferredNameOf(row)
   return name === '' ? t('common.untitled') : name

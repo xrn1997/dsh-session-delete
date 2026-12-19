@@ -5,6 +5,7 @@
  *
  * 阅读排版：用户块是编号提问行（`ask`），助手块是「助手 + 时间 + 复制」行 + 左对齐回复；
  * 工作步骤与提问、回复左对齐，收起时显示摘要，展开时显示原文。
+ * 整条消息复制直接取 block.text。读渲染后的选区会丢失 Markdown 标记，还可能带上时间和按钮文案。
  */
 import type { ReactNode } from 'react'
 import { formatDateTime } from '../../lib/format.js'

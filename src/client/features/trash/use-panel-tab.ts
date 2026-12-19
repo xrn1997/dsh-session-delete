@@ -187,7 +187,7 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
   }, [activeId, revealRow])
   /** 详情栏的 DOM 判据：宽档常驻；窄档由本档的「已下钻」条件给。 */
   const detailMounted = split || controller.nav.detailMountedNarrow
-  /** 详情帧的挂载判据（ADR-0057 的挂载事实）：缺省与 DOM 判据同一份，归档档另加档位门。 */
+  /** 详情帧的挂载判据：缺省与 DOM 判据同一份，归档档另加档位门。 */
   const framePaneMounted =
     controller.nav.framePaneMounted?.({
       split,
@@ -214,7 +214,7 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
     scope: ctx.scope,
   })
 
-  /** 清单行的意图预取：hover / focus 150ms 后才读；只热身，不动选中与当前详情（ADR-0051）。 */
+  /** 清单行的意图预取：hover / focus 150ms 后才读；只热身，不动选中与当前详情。 */
   const prefetch = useDelayedPrefetch(controller.nav.prefetch)
 
   return {
@@ -238,7 +238,7 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
 }
 
 /**
- * 详情**导航面**（`DetailNav`，ADR-0055 单级判据）的唯一装配：孩子视图开着就只交「返回父」，
+ * 详情**导航面**（`DetailNav`，单级判据）的唯一装配：孩子视图开着就只交「返回父」，
  * 关着就只交「开孩子 / 预取孩子」；父行标题由本档给。
  */
 export interface PanelDetailNavInput<R> {
@@ -269,7 +269,7 @@ export function panelDetailNav<R>(input: PanelDetailNavInput<R>): DetailNav {
 }
 
 /**
- * 「更早一页」的守卫（ADR-0049）：保持期那一帧画的是上一条的正文，翻页会把它的游标读进新主体——
+ * 「更早一页」的守卫：保持期那一帧画的是上一条的正文，翻页会把它的游标读进新主体——
  * 判据只问 `canNavigate`（`use-detail-reader` 的唯一出口）。
  */
 export function useGuardedLoadOlder(canNavigate: boolean, loadOlder: () => Promise<void>): () => Promise<void> {

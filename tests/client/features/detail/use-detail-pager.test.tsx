@@ -2,7 +2,7 @@
  * 详情分页器（`use-detail-pager.ts`）的**接口级用例**：在 hook 的接口上直接测分页的两笔账
  * （连翻预算与滚动锚点），不再借两档详情包装或面板去间接观察。
  *
- * 这里钉的都是 ADR-0057 的语义：取数只由显式动作发起（不挂 scroll 监听）、prepend 后按真正
+ * 这里钉的都是显式分页语义：取数只由显式动作发起（不挂 scroll 监听）、prepend 后按真正
  * 插进来的高度补偿滚动位置、简洁档才自动连翻（上限 `AUTO_OLDER_PAGE_LIMIT`）、在飞不重复发、
  * 失败只收这一笔的预算（下一次显式动作照常）。
  */
@@ -36,7 +36,7 @@ const toolBlock = (id: string): TrashDetailBlockWire => ({
 })
 
 /** 详情分页的滚动容器假件：分页只用 `scrollTop` / `scrollHeight` 做 prepend 后的位置补偿。
- *  `listenerCount` 钉「取数不挂在滚动事件上」——滚到顶不自动补页（ADR-0057）。 */
+ *  `listenerCount` 钉「取数不挂在滚动事件上」——滚到顶不自动补页。 */
 function fakeScroller() {
   const scroll = {
     scrollHeight: 1000,
@@ -74,7 +74,7 @@ function mount(over: Partial<PagerProps> = {}) {
   return renderHook((props: PagerProps) => useDetailPager(props), { initialProps: initial })
 }
 
-describe('useDetailPager · 取数只由显式动作发起（ADR-0057）', () => {
+describe('useDetailPager · 取数只由显式动作发起', () => {
   it('不挂滚动监听：滚到顶不会替人多发一次请求', () => {
     const scroll = fakeScroller()
     const scrollRef = { current: scroll as unknown as HTMLDivElement }

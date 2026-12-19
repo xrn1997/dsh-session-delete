@@ -1,7 +1,7 @@
 /**
  * 写入进度的轮询与写身份认领（`use-write-progress.ts`）：钉认领判据四分支与轮询节奏。
  * 认领上才出 `own`（k/N 才是这一趟写的），running 认领不上只出 `queued`——**不许冒领另一趟写的
- * k/N**（假进度是反目标，ADR-0069 决定 4）；`idle` 或未在飞出 `null`，兜底忙碌文案归调用方。
+ * k/N**（假进度是反目标）；`idle` 或未在飞出 `null`，兜底忙碌文案归调用方。
  * 假 adapter 驱动真实 hook：`progress` 每一拍何时回、回什么由用例掌握，这里不 mock hook 自己。
  */
 import { act, renderHook } from '@testing-library/react'
@@ -68,7 +68,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('useWriteProgress · 写身份认领（ADR-0069 决定 4）', () => {
+describe('useWriteProgress · 写身份认领', () => {
   it('①认领上出 own：done/total/step/startedAt 原样（ids 有交集即可，不要求相等）', async () => {
     const { progress, calls } = scriptedProgress()
     const deps = createFakeRemote({ progress })

@@ -43,13 +43,13 @@ import {
 } from '../../shared/failure-text.js'
 import { localizeFailure } from '../lib/failure.js'
 
-/** 下面这些只读面都是 `shared/wire.ts` 的别名：形状的家只在那边（ADR-0003）。 */
+/** 下面这些只读面都是 `shared/wire.ts` 的别名：形状的家只在那边（`ADR-0003`）。 */
 export type TrashEntryLike = TrashRowWire
 
 export type PurgeResultLike = PurgeStatsWire
 
 /** 回收站单条详情：线上只有日志里读出来的那几件，清册已有字段不过线（组件按 `entryId` 与手上清单配对）；
- *  例外是 `subagents`——孩子不在客户端清单里，只能随详情过线（ADR-0055「沿用」）。 */
+ *  例外是 `subagents`——孩子不在客户端清单里，只能随详情过线（单级随详情带出）。 */
 export type TrashDetailLike = TrashDetailWire
 
 export type ArchiveListLike = ArchiveListWire

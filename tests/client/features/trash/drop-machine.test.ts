@@ -1,4 +1,4 @@
-// 拖放状态机（`ADR-0071`）：
+// 拖放状态机（`ADR-0072`）：
 // 4 态 × sourceOk 正交维度；拒收是动效（shake）不是状态。纯模块零 DOM。
 import { describe, expect, it } from 'vitest'
 import { createDropTargetMachine } from '../../../../src/client/features/trash/drop-machine.js'

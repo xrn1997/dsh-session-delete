@@ -1,7 +1,7 @@
 /**
  * 提问目录的读侧编排：当前那句（跟着正文滚动走）、点一条之后的补页循环，以及落位那一下的滚动。
  * 四条判据：**跳转不是一次请求**（从尾往前逐页补直到进窗，上限 `JUMP_PAGE_LIMIT`；补页的滚动补偿只在
- * `use-detail-pager` 一个主人）；**落位不画高亮框**（整行套环在正文里是一个大白框，ADR-0057）；
+ * `use-detail-pager` 一个主人）；**落位不画高亮框**（整行套环在正文里是一个大白框）；
  * **当前那句只在已加载的块里找**；**换主体就收手**（跳转账的基线属于起跳那条，`prompts` 身份一变作废）。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
@@ -68,7 +68,7 @@ export function useQuestionOutline({
   const [notice, setNotice] = useState<OutlineNotice | null>(null)
   const jumpState = useRef<JumpState | null>(null)
   /** 显式跳转落到的那句：在读者自己滚动之前一直算当前句。
-   *  底边 clamp / 短会话里「最后一句可见的提问」会把刚点的目标顶掉（ADR-0057 的判据：点完被告知落在别处比不亮更糟）。 */
+   *  底边 clamp / 短会话里「最后一句可见的提问」会把刚点的目标顶掉（点完被告知落在别处比不亮更糟）。 */
   const pinnedId = useRef<string | null>(null)
 
   /** 滚到那句：只对齐，不画落地框（与宿主同一条，判据住文件头注）。块由详情按 `data-block-id` 标出；用原生 CSS.escape 防引号/括号注入。 */
@@ -176,7 +176,7 @@ export function useQuestionOutline({
       const box = element.getBoundingClientRect()
       const edge = box.top + ACTIVE_EDGE_PX
       /** 已滚到底且内容真的溢出。目标句靠近页尾时 `scrollIntoView` 会被底边 clamp、停不到
-       *  让位线之上；那一拍仍应把它认成当前句（ADR-0057：点完就被告知落在别处比不亮更糟）。 */
+       *  让位线之上；那一拍仍应把它认成当前句（点完就被告知落在别处比不亮更糟）。 */
       const atBottom =
         element.scrollHeight > element.clientHeight + 1 &&
         element.scrollTop + element.clientHeight >= element.scrollHeight - 1
@@ -227,7 +227,7 @@ export function useQuestionOutline({
   }, [scrollRef, prompts, blocks, paneMounted])
 
   // 换主体（孩子视图 / 换选中）：这一条的分页现场整份作废。**layout 阶段**清：下一条命中账本时
-  // 目录不卸载，passive 再清会让新主体首帧带上一条的当前句 / 补页现场 / 「太远」提示（ADR-0050）。
+  // 目录不卸载，passive 再清会让新主体首帧带上一条的当前句 / 补页现场 / 「太远」提示。
   useLayoutEffect(() => {
     jumpState.current = null
     pinnedId.current = null

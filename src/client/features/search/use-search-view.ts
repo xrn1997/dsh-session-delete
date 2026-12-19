@@ -146,7 +146,7 @@ export function useSearchViewState<TSelection>(input: SearchViewStateInput<TSele
     latest.current.restorePoint.restore()
   }, [input.searching, latest])
 
-  /** 结果集换了（首次到达 / 重跑 / 续页）：在首帧绘制前（layout 阶段，同 ADR-0050）把选中落到第一条并对齐预览目标，避免空选闪烁及事件处理与滞后效果互相覆写。 */
+  /** 结果集换了（首次到达 / 重跑 / 续页）：在首帧绘制前（layout 阶段）把选中落到第一条并对齐预览目标，避免空选闪烁及事件处理与滞后效果互相覆写。 */
   useLayoutEffect(() => {
     if (!input.active) return
     if (input.rows.length === 0) {
@@ -162,7 +162,7 @@ export function useSearchViewState<TSelection>(input: SearchViewStateInput<TSele
           : null,
       )
       // 右栏在眼前（宽档或已下钻）才喂它；窄档清单里自动选中不许改控制器选中——那会把检索的临时
-      // 选中写进跨挂载快照（ADR-0075 的「检索期间右栏跟着结果走是临时的」）。
+      // 选中写进跨挂载快照（检索期间右栏跟着结果走是临时的）。
       if (first?.kind === 'title' && latest.current.previewMounted !== false) latest.current.selectTitleRow(first)
       return
     }

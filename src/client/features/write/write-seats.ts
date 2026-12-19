@@ -1,6 +1,6 @@
 /**
  * 逐条 `/apply` 的写入链一个家：座位只拥有「这次是谁在写、交哪些材质、闸在哪」，七个座位共用同一条
- * 生命周期与**按 action 的收尾顺序**（收尾一个家是 ADR-0013，闸面是 ADR-0056）。面板重读与清空回收站
+ * 生命周期与**按 action 的收尾顺序**（收尾一个家是 ADR-0013，闸面用判别联合）。面板重读与清空回收站
  * 的收尾住 `use-trash-query.ts`。闸包住整趟：给了 `gate` 就把 apply → settle → refresh 一起包进去——
  * refresh 落在闸外时旧清单还在屏上，同一个动作能被再点一次；被挡回的那趟什么都不落地，交回 blocked。
  */
@@ -146,7 +146,7 @@ export async function restoreFromUndo(deps: OneShotDeps, notice: UndoNotice, t: 
     ids,
     single: notice.kind === 'one',
     // 主视图重开归 settlement（外部恢复不带 panelSeat）；清单失效并按成功名单丢详情账本
-    // （ADR-0048 决定 4：写成功即丢，不等清单重读——面板未挂载时也要丢）。
+    // （写成功即丢，不等清单重读——面板未挂载时也要丢）。
     presentation: { invalidate: invalidateTrash, writeSucceeded },
   })
   if (!outcome.ok) {

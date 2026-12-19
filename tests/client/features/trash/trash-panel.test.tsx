@@ -128,7 +128,7 @@ describe('回收站面板', () => {
     render(<TrashPanel deps={makeDeps({ list: vi.fn(async () => remoteOk([])) })} />)
     expect(await screen.findByText('回收站是空的')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '清空回收站…' })).not.toBeInTheDocument()
-    // 空态是普通内容块，不是「空的 grid」：没有行时不挂 grid 与它的 aria（ADR-0028）。
+    // 空态是普通内容块，不是「空的 grid」：没有行时不挂 grid 与它的 aria。
     expect(screen.queryByRole('grid')).toBeNull()
   })
 
@@ -261,7 +261,7 @@ describe('回收站面板 · 详情分页与折叠状态', () => {
     const { container } = renderWide(deps)
 
     expect(await screen.findByText('尾页正文')).toBeInTheDocument()
-    // 分页只由读者点按钮发起（ADR-0057）：滚动不再代劳，jsdom 里也不必伪造 scrollTop。
+    // 分页只由读者点按钮发起：滚动不再代劳，jsdom 里也不必伪造 scrollTop。
     fireEvent.click(await screen.findByRole('button', { name: '加载更早' }))
     expect(await screen.findByText('更早正文')).toBeInTheDocument()
     expect(deps.detail).toHaveBeenLastCalledWith('a', 10)
@@ -372,7 +372,7 @@ describe('回收站面板 · 其余行为', () => {
     render(<TrashPanel deps={deps} />)
     expect(screen.queryByText('回收站是空的')).not.toBeInTheDocument()
     expect(screen.getByText('正在读回收站…')).toBeInTheDocument()
-    // 加载中也还没有行：容器不挂 grid（ADR-0028）。
+    // 加载中也还没有行：容器不挂 grid。
     expect(screen.queryByRole('grid')).toBeNull()
     // 挂载读排到生命周期微任务：先等它真的发出，再结算这份悬挂的响应。
     await act(async () => {
@@ -815,11 +815,11 @@ describe('回收站面板 · 子会话详情', () => {
     expect(mode()).toHaveTextContent('完全展开')
   })
 
-  // 单级（ADR-0055）：下一层的入口只在主体是清单选中那条时交出。更深一代自己不折进父行、占清单行
+  // 单级：下一层的入口只在主体是清单选中那条时交出。更深一代自己不折进父行、占清单行
   // （判据住 `src/server/services/trash/groups.ts`），走清单可达——在孩子视图里再开一层会让那颗返回指着孙辈说话。
 
   // 孩子视图不是死路：孩子的详情读失败时宽档既没有段（失败态不画正文）也没有「返回清单」，
-  // 清单行就是那一扇出口——`select` 无条件收掉孩子视图（判据住 ADR-0055 与本文件用例）。
+  // 清单行就是那一扇出口——`select` 无条件收掉孩子视图（判据住本文件用例）。
 })
 
 describe('归档档（平级分段）', () => {

@@ -1,5 +1,5 @@
 /**
- * 写入进度的浏览器半轮询与**写身份认领**（ADR-0069 决定 4）：`flying` 为真时以 {@link PROGRESS_POLL_MS}
+ * 写入进度的浏览器半轮询与**写身份认领**：`flying` 为真时以 {@link PROGRESS_POLL_MS}
  * 周期轮询 `/progress`（首帧立即拉一次），落 false 即停并丢弃在飞结果（latest-wins）。
  *
  * 认领判据只有一条：快照 `running` 且 `action` 相同且 `ids` 与本趟有**交集** ⇒ `own`（k/N 才是这一趟写的）；

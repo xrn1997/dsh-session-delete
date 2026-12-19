@@ -14,7 +14,7 @@ import { invalidateArchive } from '../../state/archive-store.js'
 import { invalidateTrash } from '../../state/trash-store.js'
 import { moveSessionsFromMaintenance } from '../write/index.js'
 
-/** 单次 `/apply` delete 请求最多捎带的会话数（ADR-0085 / ADR-0087）。 */
+/** 单次 `/apply` delete 请求最多捎带的会话数（ADR-0085、ADR-0087）。 */
 export const FILTER_DELETE_CHUNK_SIZE = 3000
 
 export type FilterPreviewReady = Extract<FilterPreviewWire, { readonly available: true }>

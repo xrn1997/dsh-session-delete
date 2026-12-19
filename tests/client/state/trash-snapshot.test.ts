@@ -98,7 +98,7 @@ describe('首帧快照', () => {
 
   it('emptiedTrash 只丢详情账本：清空回收站成功后的空清单快照原样留着', () => {
     // `emptyTrash` 已经重读并写下过空清单；整份 clear 会把这份成功读数也丢掉，
-    // 下次挂载又从「正在读回收站…」起画（ADR-0048 要消灭的正是这帧闪）。
+    // 下次挂载又从「正在读回收站…」起画（首帧快照要消灭的正是这帧闪）。
     reloadSucceeded([])
     writeTrashDetail('kid', detailOf('kid'))
     emptiedTrash()

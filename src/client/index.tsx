@@ -163,7 +163,8 @@ interface Shortcuts {
   }
 }
 
-/** 命令随插件注册，目标随面板挂载。宿主会话搜索占用桌面 Mod+K，不抢默认键。 */
+/** 宿主桌面端已用 Mod+K 搜索会话。这里只注册命令，面板挂载时提供目标。
+ *  注册服务缺席时保留手动入口。监听 window 会绕过宿主改绑，还可能拦截 Web 端的组合键。 */
 function installSearchShortcut(client: ClientContextLike, scene: ClientScene, t: Translate): void {
   const id = PLUGIN_KEY_PREFIX + '.focusSearch'
   const install = (ctx: ClientContextLike, service: Partial<Shortcuts>): void => {

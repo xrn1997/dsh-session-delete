@@ -7,8 +7,8 @@
  *
  * 两档同守：动作留在清单行；正文是块（用户/助手常显，其余默认折叠；注入也铺进正文——对宿主 Chat 的有意偏离，删之前看全）；助手/思考走 Markdown，提问保持原话。
  *
- * 版式（ADR-0119 / 0120）：标题与元信息行固定在详情栏顶部槽位（不随正文滚），正文与提问目录在下方各自滚动；
- * 用户提问是编号标题，助手回复左对齐、带「助手 + 时间」信息行；完整属性与计量收进右缘「会话信息」弹层。
+ * 标题与元信息放在正文滚动区外。若用 sticky 覆盖正文，标题换行后跳转就得重新计算遮挡高度。
+ * 用户提问按整本索引编号，补入更早的消息时，读者正在看的问题不会重新编号。
  */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
@@ -55,9 +55,9 @@ import { SubagentSection, type SubagentList } from './subagent-section.js'
 import { useDetailChrome } from './detail-chrome.js'
 import { type SessionDetailWire, type TrashDetailPromptWire } from '../../../shared/wire.js'
 
-/** 详情的导航面（孩子视图的开与回）：类型定义在这里（控制器 `import type` 避免环）；孩子一律按 id 交接（ADR-0055）。 */
+/** 详情的导航面（孩子视图的开与回）：类型定义在这里（控制器 `import type` 避免环）；孩子一律按 id 交接。 */
 export interface DetailNav {
-  /** 只在主体是清单选中那条时交出（ADR-0055 沿用的单级判据，唯一实现）。 */
+  /** 只在主体是清单选中那条时交出（单级判据，唯一实现）。 */
   readonly onOpenChild?: (childId: string) => void
   /** 与 `onOpenChild` 同进同出的意图预取：hover/focus 子会话行时先把它的详情读进来。 */
   readonly onPrefetchChild?: (childId: string) => void
@@ -147,7 +147,7 @@ export function SessionDetail<S, D extends SessionDetailWire>({
   const holding = state.kind === 'holding'
   const shownId = state.kind === 'idle' ? null : subjectId
   const [holdNotice, setHoldNotice] = useState(false)
-  /** 「会话信息」弹层：完整属性表与计量收在这里，正文首屏不再被它们占住。 */
+  /** 项目和模型用来识别会话，留在标题下。完整属性和计量按需打开，行内展开会把正在读的正文推走。 */
   const [infoOpen, setInfoOpen] = useState(false)
   const [reading, setReading] = useState(() => initialReading(subjectId))
   const [parent, setParent] = useState<{ reading: ReadingState; top: number } | null>(null)
@@ -583,7 +583,7 @@ interface ReadyBodyProps<S, D extends SessionDetailWire> {
 }
 
 /** 有内容：正文与工作步骤。两本账分开读：会话信息的计数是整条日志的，正文是分页取回的块
- *  （更早页由读者点「加载更早」，跳转走提问目录，ADR-0057）；切条目靠 `key={subjectId}` 重挂载分页状态。 */
+ *  （更早页由读者点「加载更早」，跳转走提问目录）；切条目靠 `key={subjectId}` 重挂载分页状态。 */
 function ReadyBodyInner<S, D extends SessionDetailWire>({
   frame,
   detail,
@@ -645,7 +645,7 @@ function ReadyBodyInner<S, D extends SessionDetailWire>({
     <>
       {detail.olderCursor !== null || olderFailure !== null ? (
         <div style={TOOLBAR}>
-          {/* 分页只由读者点这里发起（ADR-0057）：滚到顶不替人取数；在飞禁用，失败原文落同一行状态格。 */}
+          {/* 分页只由读者点这里发起：滚到顶不替人取数；在飞禁用，失败原文落同一行状态格。 */}
           {detail.olderCursor === null ? null : (
             <Button variant="outline" size="sm" disabled={loadingOlder} onClick={loadOlder}>
               {loadingOlder ? t('detail.loadOlder.loading') : t('detail.loadOlder')}

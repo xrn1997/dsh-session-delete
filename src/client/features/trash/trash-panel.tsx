@@ -1,7 +1,7 @@
 /**
  * 回收站中央面板（main 槽占用者）：页面骨架、档位平级分段、布局几何，以及各档的互斥。
  * 一档的装配线住 `use-panel-tab.ts`，四格版面住 `panel-tab.tsx`，视图件与 adapter 住 `trash-tab.tsx`
- * / `archive-pane.tsx`。两个 `usePanelTab` 无条件调用：回收站 / 归档两档常驻挂载、同一次挂载内切档保留已读缓存。
+ * / `archive-pane.tsx`。两个 `usePanelTab` 无条件调用（ADR-0065）：回收站 / 归档两档常驻挂载、同一次挂载内切档保留已读缓存。
  */
 import { useCallback, useLayoutEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useClientScene } from '../../scene.js'
@@ -35,7 +35,7 @@ const PANEL_PAGE: CSSProperties = {
 }
 
 /** 面板的依赖面：两个读 + 一段 `apply` + 清空 + 归档两读 + 维护；可调项与 Agent 权限的读写走宿主设置服务。
- *  无主子会话等检查是「维护」档的手动动作（ADR-0021），面板挂载与切档不自动扫。 */
+ *  无主子会话等检查是「维护」档的手动动作（ADR-0099），面板挂载与切档不自动扫。 */
 export type TrashPanelDeps = PanelTabDeps & MaintenanceDeps
 
 export interface TrashPanelProps {

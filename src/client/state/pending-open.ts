@@ -1,6 +1,6 @@
 /**
- * 重开等待的唯一生命周期：一张票、一条订阅、一个放弃 timer、一次 settle/cleanup（ADR-0036：订阅优先、
- * 出现即开、最多等一个放弃边界、不轮询）。调用方 `schedule` / `cancel` 各一次，依赖由调用方交进来。
+ * 只等最近一次重开。轮询会推迟打开，也让新动作和卸载难以清掉旧定时器。
+ * 摘要到达由订阅通知，唯一的定时器防止目标一直缺席时永久订阅。结束等待时由 finish 统一退订并清除定时器。
  */
 import { createLatestWins } from './value-store.js'
 
@@ -21,7 +21,7 @@ export interface PendingOpen {
   schedule(input: PendingOpenInput): void
 }
 
-/** 默认放弃边界：给宿主 `api-session/added` 到客户端摘要落地留一拍（ADR-0036 的产品决定）。 */
+/** 默认放弃边界：给宿主 `api-session/added` 到客户端摘要落地留一拍。 */
 const DEFAULT_GIVE_UP_MS = 2000
 
 export function createPendingOpen(giveUpMs = DEFAULT_GIVE_UP_MS): PendingOpen {
@@ -83,7 +83,7 @@ export function createPendingOpen(giveUpMs = DEFAULT_GIVE_UP_MS): PendingOpen {
         open()
         return
       }
-      // 旧 store 没有订阅：不轮询、不猜，直接放弃这次等待（ADR-0036）。已经出现的分支在上面。
+      // 旧 store 只能打开已出现的行。摘要迟到时仍可手动打开，无需为旧版保留轮询。
       const subscribe = input.subscribe
       if (subscribe === undefined) return
 

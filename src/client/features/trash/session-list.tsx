@@ -1,7 +1,7 @@
 /**
  * 清单的分组 / 平铺列（回收站/归档共用，各交一份行视图）：grid 容器与 ARIA、组头、行壳与三格、非就绪的三张卡。
  *
- * 只有真有行才挂 grid 与它的 aria（ADR-0028）：失败/加载/空是一块普通内容；`aria-busy` 在容器上（刷新不是第四态，ADR-0048）。
+ * 只有真有行才挂 grid 与它的 aria（ADR-0028）：失败/加载/空是一块普通内容；`aria-busy` 在容器上（刷新不是第四态）。
  * 底色（详情正画这一条）与 `aria-selected`（勾选集）是两套判据，互不冒充；行 id 在这侧编码，原始身份留 `dom.idAttr`。
  */
 import { memo, useCallback, useMemo, type CSSProperties, type ReactNode, type RefObject } from 'react'
@@ -87,7 +87,7 @@ const ROW_FAILURE: CSSProperties = {
   color: 'var(--dsw-alias-state-error-primary)',
 }
 
-/** 清单 grid 的列数：行恒为两格，组头用 colspan 横跨；各行列数一致是 grid 的播报契约（ADR-0028）。 */
+/** 清单 grid 的列数：行恒为两格，组头用 colspan 横跨；各行列数一致是 grid 的播报契约。 */
 const COLUMN_COUNT = 2
 
 /** 一档清单进 DOM 的身份：档位名与行身份属性成对出现（`useRowFocus` 也读它）。 */
@@ -135,7 +135,7 @@ export interface SessionListProps<R> {
   listRef: RefObject<HTMLDivElement | null>
   dom: ListDom
   gridLabel: string
-  /** 重读在飞 ⇒ 容器 `aria-busy`（不是第四态，ADR-0048）。 */
+  /** 重读在飞 ⇒ 容器 `aria-busy`（不是第四态）。 */
   refreshing: boolean
   /** 非「有行」那一档的整块内容（加载 / 失败 / 语料缺席 / 空态）：在场就不挂 grid。 */
   notice: ReactNode

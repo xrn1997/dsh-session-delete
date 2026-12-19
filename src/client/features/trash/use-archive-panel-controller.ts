@@ -68,7 +68,7 @@ export function useArchivePanelController(input: {
 
   /**
    * 选中面（`use-panel-selection.ts` 的归档那一台）：清场与宽档自动选中都走 layout 阶段，与回收站读
-   * 同一份实现（ADR-0050 的「不露未选中那一帧」靠这条阶段判据）。
+   * 同一份实现（「不露未选中那一帧」靠这条阶段判据）。
    */
   const selection = usePanelSelection<ArchiveRowWire>({
     rows,
@@ -160,7 +160,7 @@ export function useArchivePanelController(input: {
   )
 
   /** 孩子视图的收口（状态仍在本控制器，ADR-0060 第 4 条）：收尾顺序、返回两程与导航面
-   *  共用 `use-panel-child-view.ts`（ADR-0055 单级判据）。 */
+   *  共用 `use-panel-child-view.ts`（单级判据）。 */
   const parentTitle = useCallback((row: ArchiveRowWire): string => displayNameOf(row, t), [t])
   /** 导航面：归档档的六格判据装在自己身上，装配线只读 `nav`。 */
   const nav: PanelNavFacts<ArchiveRowWire> = {

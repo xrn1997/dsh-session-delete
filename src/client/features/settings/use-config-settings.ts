@@ -159,6 +159,7 @@ export function useConfigSettings(forms: ConfigForms, agentMode: boolean, t: Tra
     void (async () => {
       let accepted = false
       try {
+        // 由宿主按版本校验并写入。直接改 profile 会绕过覆盖规则，提前报成功会掩盖宿主拒绝（ADR-0125、ADR-0127）。
         accepted = await form.mutate(ops, revision)
         if (accepted) {
           setDraft({})

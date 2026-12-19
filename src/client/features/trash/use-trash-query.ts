@@ -3,7 +3,7 @@
  * `use-panel-list-read.ts`；这一层只留回收站自己的数据语义：首帧快照读写、附件回执的「最新写赢」、
  * 清空这条聚合写。规矩：读不到就说读不到（失败进 `unknown`，不折成空）；附件读数只住写回执里；
  * 快照重读失败整份丢掉；请求属于发起它的那次挂载（卸载后晚到的结论不写模块级快照）。
- * 无主子会话检查不在这一面（面板「孤儿会话」档的手动动作，ADR-0021 / ADR-0099）。
+ * 无主子会话检查不在这一面（面板「孤儿会话」档的手动动作，ADR-0099）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { type BusyGate, type GateRun } from '../write/index.js'
@@ -39,7 +39,7 @@ export interface TrashQuery {
   readonly attachmentNotice: string | null
   /** 把一份附件读数摆上屏（`undefined` = 这一趟没有读数，旧提示收掉）；句子怎么拼归这里，调用方只管转交。 */
   noteAttachmentCleanup: (a: AttachmentCleanupWire | undefined) => void
-  /** 重读清单：挂载、显式重试、写后与失效通告都走这一条（同一件事）；面板没有第二条扫描（ADR-0021）。 */
+  /** 重读清单：挂载、显式重试、写后与失效通告都走这一条（同一件事）；面板没有第二条扫描（ADR-0099）。 */
   reload: () => Promise<void>
   /** 清空回收站（聚合回执）：成功按发起时名单熄撤销横幅、丢详情账本并重读；失败把清单置 unknown 并摆
    *  原文。blocked = 闸挡回、什么都没跑。 */

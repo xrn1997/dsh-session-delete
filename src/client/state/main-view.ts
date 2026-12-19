@@ -80,10 +80,9 @@ export function createMainViewScene(): MainViewScene {
   }
 
   /**
-   * 把会话重新打开：`api-session/added` 从宿主发出到客户端摘要表落地有一拍，`openSession` 的目标必须先
-   * 出现在清单里才不会抛「unknown session」——没有就**订阅**宿主快照 store；出现且票仍是当前、焦点没被
-   * 抢走时打开。最多等 2 秒、一个放弃 timer、不轮询；等不到就什么都不做，行还在那里。状态机住
-   * `pending-open.ts`；没有 `subscribe` 的旧 store 直接放弃，不退回轮询（ADR-0036）。
+   * 撤销后只重开自己关过的会话（ADR-0008）。收到 `api-session/added` 时客户端可能还没有摘要，
+   * 此时 `openSession` 会报「unknown session」，所以直接订阅它要查的摘要表。
+   * 准备打开时再读一次选择，用户已切走就让位。订阅选择会让每次切换都触发与摘要无关的检查。
    */
   function openWhenListed(sessionId: string): void {
     const ui = uiWorkspaceOf()

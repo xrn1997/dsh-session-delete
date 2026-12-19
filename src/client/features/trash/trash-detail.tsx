@@ -25,7 +25,7 @@ export interface TrashDetailProps extends DetailShellProps {
   readonly frame: DetailFrame<TrashEntryWire, TrashDetailLike>
 }
 
-/** 标题排的显示名：行 label → 详情 descriptor label → 清册标题 → 日志 `session/title`（ADR-0058）。 */
+/** 标题排的显示名：行 label → 详情 descriptor label → 清册标题 → 日志 `session/title`。 */
 function headerName(entry: TrashEntryWire, detail: TrashDetailLike | undefined, t: Translate): string {
   return detailNameOf(entry, detail, t('common.untitled'))
 }

@@ -3,8 +3,8 @@
  * 面板是宿主 `main` 的 keyed 占用者，卸载再挂载；状态只活组件里就会在 loading → 两栏 → 骨架之间轮换。
  * 收成可实例化场景（`createTrashSnapshotScene`），由 `scene.ts` 的 `ClientScene` 聚合；读一次、不订阅。
  * 详情账本独立于清单快照存在；它不是清单状态第四态，也不是持久化。**失败时整份丢掉**——读不到就不许
- * 拿旧行冒充此刻的回收站。也不记折叠集、列宽、孩子视图（视图状态，跨挂载记住与 ADR-0050 冲突）。
- * **何时丢什么**收进意图名（ADR-0048 的可观察规则）：`reloadSucceeded` 只管成功；`reloadFailed` /
+ * 拿旧行冒充此刻的回收站。也不记折叠集、列宽、孩子视图（视图状态不跨挂载记住，避免与切换回顶冲突）。
+ * **何时丢什么**收进意图名（ADR-0048）：`reloadSucceeded` 只管成功；`reloadFailed` /
  * `emptiedTrash` 见各自方法注；`writeSucceeded` 按落地名单丢详情，不等清单重读。
  */
 import { writeDetail } from './detail-ledger.js'

@@ -104,7 +104,7 @@ function groupRankOf<R>(group: ProjectGroup<R>, keys: GroupKeys<R>): number {
 }
 
 /** 按项目分组：组内按时间键倒序；组间按宿主工作区顺序（无位组排在其后、按 `projectDir` 码点兜底），
- *  「未分组」组（若有）永远沉底。组与组之间不因条目被删除 / 恢复而换位。 */
+ *  「未分组」组（若有）永远沉底。按最新条目排组会在恢复该条后让整组换位，按项目名排又与宿主侧栏不一致。 */
 export function groupByProject<R>(rows: readonly R[], t: Translate, keys: GroupKeys<R>): ProjectGroup<R>[] {
   const byProject = new Map<string, R[]>()
   for (const row of [...rows].sort((a, b) => keys.timeOf(b) - keys.timeOf(a))) {
@@ -196,7 +196,7 @@ export function displayNameOf(
 }
 
 /** 详情标题排的显示名次序（两档共用）：行 label → 详情 label → 行标题 → 日志标题 → 调用方兜底；
- *  详情 label 补的是没有父行可兜的独立子会话（ADR-0058）。次序只住这里。 */
+ *  详情 label 补的是没有父行可兜的独立子会话。次序只住这里。 */
 export function detailNameOf(
   row: { readonly label?: string | undefined; readonly title: string },
   detail: { readonly label?: string | undefined; readonly logTitle: string } | undefined,

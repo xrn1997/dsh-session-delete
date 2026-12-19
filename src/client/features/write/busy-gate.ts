@@ -6,7 +6,8 @@
  */
 import { useCallback, useMemo, useRef, useState } from 'react'
 
-/** 一次过闸的落地面：**没跑**与**跑了**在类型面就是两支，不靠 `undefined` 兼职。 */
+/** 任务正常结束也可能返回 undefined，用它表示拦截会让调用方误清勾选或关框。
+ *  连点直接返回 blocked，排队会在第一趟结束后再次提交同一动作。 */
 export type GateRun<T> = { readonly kind: 'blocked' } | { readonly kind: 'ran'; readonly value: T }
 
 export interface BusyGate {

@@ -352,7 +352,7 @@ describe('面板控制器 · 自动选中', () => {
 describe('面板控制器 · 窄档方向键不读详情', () => {
   // 窄档详情栏不在眼前：方向键只移选中。此前 `select` 无论 drill 都 pick→ensureDetail，
   // 每按一次 ↓ 就多一条立即的 `/detail`（十行清单划一遍 = 十条）。真机上焦点停留 ≥150ms 仍会
-  // 按 ADR-0051 预取热身，那是另一条口径——这里钉的只是「选中这一条路不读」。
+  // 预取热身是另一条口径——这里钉的只是「选中这一条路不读」。
   it('readOnPick=false（窄档）：无 drill 的选中只移选中、不调 /detail；下钻才读', async () => {
     const m = mount({ entries: [A, B], ordered: [A, B], readOnPick: false })
 
@@ -423,7 +423,7 @@ describe('面板控制器 · 孩子视图', () => {
   // 失败原文也无处上屏（按钮看着可点，读失败却静默）。
 })
 
-// ADR-0055 单级判据（入口只在主体是清单选中那条时交出）的唯一实现住在控制器的 `detailNav`：
+// 单级判据（入口只在主体是清单选中那条时交出）的唯一实现住在控制器的 `detailNav`：
 // 面板只转交，不再自己拼这两个派生块——判据有第二个家，视图与测试就得各自复述一遍语义。
 describe('面板控制器 · detailNav（单级判据一个家）', () => {
   it('openChild 之后：onOpenChild 缺席；parentContext.onBack 收孩子回父详情，title 是选中行标题原文', async () => {
@@ -445,7 +445,7 @@ describe('面板控制器 · detailNav（单级判据一个家）', () => {
     expect(m.result.current.detail).toMatchObject({ kind: 'ready', subject: A })
   })
 
-  // title 交**原文**（ADR-0055 判据住控制器，控制器不碰翻译）：未命名兜底由视图按 t 处理。
+  // title 交**原文**（判据住控制器，控制器不碰翻译）：未命名兜底由视图按 t 处理。
 })
 
 describe('面板控制器 · 恢复与确认动作', () => {

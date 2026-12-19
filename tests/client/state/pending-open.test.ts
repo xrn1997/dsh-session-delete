@@ -1,4 +1,4 @@
-// 重开等待句柄（ADR-0036）：票、订阅、放弃 timer 与 settle 都关在 createPendingOpen 里。
+// 重开等待句柄：票、订阅、放弃 timer 与 settle 都关在 createPendingOpen 里。
 // main-view 的集成行为住 main-view.test.ts；这里只钉这个句柄自己的生命周期。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPendingOpen } from '../../../src/client/state/pending-open.js'

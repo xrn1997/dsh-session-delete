@@ -111,7 +111,7 @@ export function useDetailReader<S, D extends DetailBody>(input: DetailReaderInpu
 
   /**
    * 这一份挂载还在不在：账本跨挂载存活，而请求属于某一次挂载——切走后晚到的读数不许再写账本
-   * （ADR-0048 边界）。
+   * （卸载后晚到的读数不落账本）。
    */
   const alive = useRef(true)
   useEffect(() => {
@@ -143,7 +143,7 @@ export function useDetailReader<S, D extends DetailBody>(input: DetailReaderInpu
       if (token !== clearToken.current) return
       // 只收自己那一拍的 loading：期间已经切到别的条目时，别把新的那一拍按掉。
       detailFlight.end(id)
-      // 卸载后晚到的读数不落账本（ADR-0048 边界）。
+      // 卸载后晚到的读数不落账本。
       if (!alive.current) return
       if (voided.current.delete(id)) return
       if (outcome.ok) {
@@ -203,7 +203,7 @@ export function useDetailReader<S, D extends DetailBody>(input: DetailReaderInpu
     const cursor = cached.olderCursor
     const outcome = await fetch(id, cursor)
     olderFlight.end(id)
-    // 卸载后晚到的页不写账本（ADR-0048 边界，同 `read`）。
+    // 卸载后晚到的页不写账本（同 `read`）。
     if (!alive.current) return
     // 晚到结果只在「用户还在这一条」时落屏。
     const now = subjectRef.current
@@ -271,7 +271,8 @@ export function useDetailReader<S, D extends DetailBody>(input: DetailReaderInpu
     if (subject === null) return { kind: 'idle' }
     const subjectId = idOf(subject)
     if (detailShown === subjectId) {
-      // 换到一条还没读过的顶层条目：上一条已就绪的详情仍在清单里 ⇒ 先画住它（正文 inert）。
+      // 每次切换条目都回到骨架会让正文先塌下再展开。请求期间沿用上一条并禁用交互，
+      // 请求失败就显示新条目的错误，否则读者看不到重试入口。
       const hold =
         topLevel &&
         shown !== null &&

@@ -3,7 +3,7 @@
  * 以及两档各自的详情读 hook（`useTrashDetailReader` / `useArchiveDetailReader`）。
  *
  * 外部只 import 本文件；`detail-blocks` 的切块、`markdown` 的渲染、分页这些是这一层的实现细节
- * （ADR-0047 / ADR-0054 / ADR-0061）。**详情账本不在这一层**：`src/client/state/detail-ledger.ts` 与首帧快照
+ * （ADR-0061）。**详情账本不在这一层**：`src/client/state/detail-ledger.ts` 与首帧快照
  * 同属跨槽位协议，两档读路都经它记账。边界由 `eslint.config.ts` 的 boundaries 判据钉住。
  */
 export { outlineIsNarrow, QuestionOutline, type OutlineControlHandle } from './question-outline.js'

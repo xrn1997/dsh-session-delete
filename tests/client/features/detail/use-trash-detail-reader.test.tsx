@@ -169,7 +169,7 @@ describe('详情读路 · 账本与在飞', () => {
     await act(async () => {
       await Promise.resolve()
     })
-    // 账本热了，但失败是用户已经看见的结论：预取不许替用户把它换成正文（ADR-0051）。
+    // 账本热了，但失败是用户已经看见的结论：预取不许替用户把它换成正文。
     expect(readCachedTrashDetail('a')?.entryId).toBe('a')
     expect(m.result.current.detail).toEqual({ kind: 'failed', subject: A, message: '读不出来' })
 
@@ -200,7 +200,7 @@ describe('详情读路 · 账本与在飞', () => {
   it('预取在飞时点中它：预取那次请求的失败落该条自己的失败块，不卡成永久 loading', async () => {
     // 点击常落在预取的 150ms 之后、读数回来之前：选中借的是预取那一次请求（在飞去重不发第二条），
     // 预取的失败就是选中的失败。再按 quiet 哑掉，这一条就只剩一个没有在飞、没有失败块、账本也没
-    // 命中的 loading，没有任何东西再来推它（ADR-0051 决定 3）。
+    // 命中的 loading，没有任何东西再来推它。
     writeTrashDetail('a', detailOf('a'))
     const pending = deferred<RemoteOutcome<TrashDetailLike>>()
     const detail = vi.fn(async (id: string) => (id === 'b' ? pending.promise : remoteOk(detailOf(id))))
@@ -222,7 +222,7 @@ describe('详情读路 · 账本与在飞', () => {
     expect(readCachedTrashDetail('b')).toBeUndefined()
   })
 
-  it('卸载后晚到的详情读数不落账本（ADR-0048 边界）', async () => {
+  it('卸载后晚到的详情读数不落账本', async () => {
     const pending = deferred<RemoteOutcome<TrashDetailLike>>()
     const detail = vi.fn(async () => pending.promise)
     const m = mount({ subject: A, detail })

@@ -106,7 +106,7 @@ export function useMaintenancePanel({ deps, t }: { deps: MaintenanceDeps; t: Tra
   return { activePane, setActivePane, filter, projection, warm, orphans, attachments }
 }
 
-/** 孤儿会话段：面板「维护」档的手动状态机（ADR-0021）。 */
+/** 孤儿会话段：面板「维护」档的手动状态机（ADR-0099）。 */
 export function useOrphansSection({
   deps,
   t,
