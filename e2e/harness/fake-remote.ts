@@ -187,6 +187,7 @@ export const fakeRemote: SessionDeleteRemote = {
       missingSizeCount: 0,
       archivedCount: 0,
       unownedCount: 0,
+      moveScope: { kind: 'selection', followers: [] },
       subagentCount: 0,
       groups: [],
       preview: [],

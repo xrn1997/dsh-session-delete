@@ -282,6 +282,13 @@ export function createHostPort(ctx: unknown): HostPort {
         if (a.sessionId > b.sessionId) return 1
         return 0
       })
+      if (policy.withMembers && ids === undefined) {
+        return {
+          status: 'ready',
+          rows,
+          membersOf: (parents: readonly string[]) => membersFromCollected(read.collected, parents),
+        }
+      }
       return { status: 'ready', rows }
     },
 

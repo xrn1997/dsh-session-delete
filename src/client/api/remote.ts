@@ -32,7 +32,7 @@ import {
   type WireValueGuard,
   type WriteProgressWire,
 } from '../../shared/wire.js'
-import { PARAMS, ROUTES, type ApplyAction } from '../../shared/routes.js'
+import { PARAMS, ROUTES, type ApplyAction, type FilterMoveGuard } from '../../shared/routes.js'
 import { apiPath } from './api-base.js'
 import { CLIENT_UNKNOWN_CODE, missingOutcomeMessage, readSingleReceipt } from './receipt.js'
 import {
@@ -129,7 +129,11 @@ export interface SessionDeleteRemote {
     signal?: AbortSignal,
   ): Promise<RemoteOutcome<SearchPreviewLike>>
   /** 一组 id 上的同一动作：顶层 `ok:false` 只表示整次调用没办成，单条成败住在 `ApplyOutcome` 里。 */
-  applyOutcomes(action: ApplyAction, ids: readonly string[]): Promise<RemoteOutcome<ApplyOutcome[]>>
+  applyOutcomes(
+    action: ApplyAction,
+    ids: readonly string[],
+    filterGuard?: FilterMoveGuard,
+  ): Promise<RemoteOutcome<ApplyOutcome[]>>
   emptyTrash(): Promise<RemoteOutcome<PurgeResultLike>>
   /** 纯读：在飞写入的进度快照（`idle` = 没写在飞，是成功值不是失败）。进度是小读，走独立短上限。 */
   progress(signal?: AbortSignal): Promise<RemoteOutcome<WriteProgressWire>>
@@ -469,12 +473,13 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         signal,
       ),
     // 慢请求分档：聚合写恒慢；其余动作一批多个 id 时也慢（逐条搬目录 / 写清册随条数线性增长）。
-    applyOutcomes: (action, ids) =>
+    applyOutcomes: (action, ids, filterGuard) =>
       requestOutcome<ApplyOutcome[]>(
         ROUTES.apply,
         {
           [PARAMS.action]: action,
           [PARAMS.ids]: [...ids],
+          ...(filterGuard === undefined ? {} : { [PARAMS.filterGuard]: filterGuard }),
         },
         WIRE_VALUE_GUARDS.apply,
         isSlowApplyRequest(action, ids.length) ? slowTimeoutMs : timeoutMs,

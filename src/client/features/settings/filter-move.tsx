@@ -54,6 +54,12 @@ export function FilterMovePane({ filter, status, deps, t }: FilterMovePaneProps)
   const { report, truncated, excludedIds, moving, busy } = filter
   const hasMatches = !busy && report !== null && report.totalSessions > 0
   const allSelected = !truncated && report !== null && report.preview.length > 0 && excludedIds.size === 0
+  const following = filter.affectedCount - filter.selectedCount
+  const followNotice =
+    following > 0 ? t('maintenance.filter.following', { selected: filter.selectedCount, following }) : null
+  const moveLabel = truncated
+    ? t('maintenance.filter.confirmAll', { count: filter.affectedCount })
+    : t('maintenance.filter.confirmSelected', { count: filter.affectedCount })
 
   return (
     <MaintenancePane
@@ -89,11 +95,7 @@ export function FilterMovePane({ filter, status, deps, t }: FilterMovePaneProps)
                     total: report.totalSessions,
                   })
             }
-            label={
-              truncated
-                ? t('maintenance.filter.confirmAll', { count: report.totalSessions })
-                : t('maintenance.filter.confirmSelected', { count: filter.selectedCount })
-            }
+            label={moveLabel}
             busy={busy}
             disabled={filter.selectedCount === 0}
             onClick={() => {
@@ -105,14 +107,10 @@ export function FilterMovePane({ filter, status, deps, t }: FilterMovePaneProps)
       confirm={
         filter.confirmOpen && report !== null ? (
           <ConfirmDialog
-            title={t('maintenance.filter.confirmTitle', { count: filter.selectedCount })}
+            title={t('maintenance.filter.confirmTitle', { count: filter.affectedCount })}
             closeLabel={t('common.close')}
             cancelLabel={t('common.cancel')}
-            confirmLabel={
-              truncated
-                ? t('maintenance.filter.confirmAll', { count: report.totalSessions })
-                : t('maintenance.filter.confirmSelected', { count: filter.selectedCount })
-            }
+            confirmLabel={moveLabel}
             confirmDisabled={filter.selectedCount === 0}
             busy={moving !== null}
             busyLabel={
@@ -127,6 +125,7 @@ export function FilterMovePane({ filter, status, deps, t }: FilterMovePaneProps)
               void filter.runMove()
             }}
           >
+            {followNotice !== null ? <p>{followNotice}</p> : null}
             <p>{t('maintenance.filter.confirmBody')}</p>
             <FilterMoveProgress deps={deps} ids={filter.movingIds} busy={moving !== null} t={t} />
             {filter.ownedCount > 0 ? (
@@ -255,6 +254,7 @@ export function FilterMovePane({ filter, status, deps, t }: FilterMovePaneProps)
                 subagents: report.subagentCount,
               })}
             </div>
+            {followNotice !== null ? <div className="sd-maint-meta">{followNotice}</div> : null}
             {filter.ownedCount > 0 ? (
               <div className="sd-maint-meta" style={{ color: 'var(--dsw-alias-state-warn-primary)' }}>
                 {t('maintenance.filter.ownedWarn', { count: filter.ownedCount })}
@@ -305,6 +305,7 @@ export function FilterMovePane({ filter, status, deps, t }: FilterMovePaneProps)
                   const title = displayNameOf(item, t)
                   const checked = !excludedIds.has(item.sessionId)
                   const tags = [
+                    filter.followingIds.has(item.sessionId) ? t('maintenance.filter.tag.following') : '',
                     item.owned ? t('maintenance.filter.tag.owned') : t('maintenance.filter.tag.unowned'),
                     item.archived ? t('maintenance.filter.tag.archived') : '',
                     item.subagent ? t('maintenance.filter.tag.subagent') : '',

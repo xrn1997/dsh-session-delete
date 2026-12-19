@@ -28,9 +28,15 @@ export interface CachedSessionRow {
 export type CachedSessionRowsRead =
   | { readonly status: 'corpus-missing' }
   | { readonly status: 'cache-missing' }
-  | { readonly status: 'ready'; readonly rows: readonly CachedSessionRow[] }
+  | {
+      readonly status: 'ready'
+      readonly rows: readonly CachedSessionRow[]
+      readonly membersOf?: (ids: readonly string[]) => BatchSessionSnapshot['members']
+    }
 
 export interface CachedSessionRowsPolicy {
+  /** 筛选预览对整表按命中项求闭包，复用投影的同一份 header。 */
+  readonly withMembers?: boolean
   /** 持久化列表抛错：`throw` ⇒ 原样上抛；`absent` ⇒ 回退语料列表、缺大小。 */
   readonly sizeFailure: 'throw' | 'absent'
 }

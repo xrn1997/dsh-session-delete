@@ -178,7 +178,10 @@ export function entryReceipts(
       )
     }
     if (slot.kind === 'failed') return failure(id, action, slot.error)
-    return success(id, action, slot.kind === 'carried' ? null : slot.entry)
+    if (slot.kind === 'carried') return success(id, action, null)
+    if (action === 'delete' && slot.sessionIds.length > 1)
+      return success(id, action, { ...slot.entry, movedCount: slot.sessionIds.length })
+    return success(id, action, slot.entry)
   })
 }
 

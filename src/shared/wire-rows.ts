@@ -8,6 +8,7 @@ import {
   ARCHIVE_CHILD_VALUE,
   ARCHIVE_LIST_VALUE,
   ARCHIVE_ROW_VALUE,
+  FILTER_MOVE_SCOPE,
   RELEASE_PREVIEW_VALUE,
   TRASH_ROW_VALUE,
 } from './wire-values.js'
@@ -335,7 +336,9 @@ export interface FilterPreviewItemWire {
   readonly subagent: boolean
 }
 
-/** 按条件筛选预览的返回值：`available:false` 为语料不可见；就绪态附带全量待处理 id、聚合统计、项目汇总与前 N 条预览样本。 */
+export type FilterMoveScopeWire = z.infer<typeof FILTER_MOVE_SCOPE>
+
+/** 按条件筛选预览的返回值：命中项与随组移入的影响范围分别表达。 */
 export type FilterPreviewWire =
   | {
       readonly available: true
@@ -347,6 +350,7 @@ export type FilterPreviewWire =
       readonly unownedCount: number
       readonly subagentCount: number
       readonly groups: readonly FilterPreviewGroupWire[]
+      readonly moveScope: FilterMoveScopeWire
       readonly preview: readonly FilterPreviewItemWire[]
     }
   | { readonly available: false }

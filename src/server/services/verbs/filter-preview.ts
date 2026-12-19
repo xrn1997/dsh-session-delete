@@ -6,10 +6,13 @@
  * ADR-0086），本插件不写清册、不写会话本体；前缀 / 来源维度完全不碰这条路。
  */
 import type { CoreDeps } from '../../deps.js'
-import { sessionIdShapes } from '../domain/closure.js'
+import { bareSessionId, sessionIdShapes } from '../domain/closure.js'
+import { scanGroupsWith } from './delete-groups.js'
+import { FILTER_DELETE_CHUNK_SIZE } from '../../../shared/apply-actions.js'
+import type { FilterMoveScopeWire } from '../../../shared/wire.js'
 import { routeError } from '../../errors.js'
 import { preferredNameOf } from '../../../shared/display-name.js'
-import type { CachedSessionRow, CorpusRead } from '../../adapters/ports/host-port.js'
+import type { CachedSessionRow, CorpusRead, CachedSessionRowsRead } from '../../adapters/ports/host-port.js'
 import type { FilterPreviewGroupWire, FilterPreviewItemWire, FilterPreviewWire } from '../../../shared/wire.js'
 import type { FilterPreviewBodyFields } from '../../../shared/routes.js'
 import {
@@ -25,6 +28,65 @@ import { isColdRow } from '../../../shared/wire.js'
 
 /** 确认框内最多回传的预览样本条数；统计与 `sessionIds` 仍覆盖全量命中。 */
 export const FILTER_PREVIEW_LIMIT = 100
+
+/** 只传已展开的成员与带走它的命中项，客户端无需再遍历父子关系。 */
+async function moveScopeOf(
+  deps: CoreDeps,
+  ids: readonly string[],
+  ownedSet: ReadonlySet<string>,
+  cached: CachedSessionRowsRead,
+): Promise<FilterMoveScopeWire | undefined> {
+  if (ids.length === 0) return { kind: 'selection', followers: [] }
+  let members = cached.status === 'ready' ? cached.membersOf?.(ids) : undefined
+  if (members === undefined) {
+    const read = await deps.host.subagentMembersOf(ids)
+    if (!read.available) return undefined
+    members = read.value
+  }
+  const scan = await scanGroupsWith(deps, ids, members)
+  const matched = new Map(ids.map((id) => [bareSessionId(id), id]))
+  if (ids.length > FILTER_PREVIEW_LIMIT) {
+    const chunks = []
+    for (let offset = 0; offset < ids.length; ) {
+      // 末块只剩一个 id 时借一条，保留跨块「随父移入」的幂等语义。
+      const remaining = ids.length - offset
+      const size =
+        remaining === FILTER_DELETE_CHUNK_SIZE + 1
+          ? FILTER_DELETE_CHUNK_SIZE - 1
+          : Math.min(remaining, FILTER_DELETE_CHUNK_SIZE)
+      const roots = ids.slice(offset, offset + size)
+      const block = new Map(roots.map((id) => [bareSessionId(id), id]))
+      const extraIds: string[] = []
+      for (const root of roots) {
+        for (const id of scan.moved.get(root) ?? []) {
+          const bare = bareSessionId(id)
+          if (block.has(bare)) continue
+          const sessionId = matched.get(bare) ?? id
+          block.set(bare, sessionId)
+          matched.set(bare, sessionId)
+          extraIds.push(sessionId)
+        }
+      }
+      chunks.push({ size, guard: { extraIds, ownedIds: [...block.values()].filter((id) => ownedSet.has(id)) } })
+      offset += size
+    }
+    let owned = 0
+    for (const id of matched.values()) if (ownedSet.has(id)) owned++
+    return { kind: 'all', total: matched.size, owned, chunks }
+  }
+  const followers = new Map<string, { sessionId: string; owned: boolean; via: string[] }>()
+  for (const [parent, members] of scan.moved) {
+    for (const id of members) {
+      const bare = bareSessionId(id)
+      if (bare === bareSessionId(parent)) continue
+      const sessionId = matched.get(bare) ?? id
+      const child = followers.get(bare) ?? { sessionId, owned: ownedSet.has(sessionId), via: [] }
+      child.via.push(parent)
+      followers.set(bare, child)
+    }
+  }
+  return { kind: 'selection', followers: [...followers.values()] }
+}
 
 export interface FilterPreviewRequest {
   readonly prefixes: readonly string[]
@@ -143,7 +205,7 @@ export async function runFilterPreview(deps: CoreDeps, request: FilterPreviewReq
   const [archivedIds, ownedIds, cached] = await Promise.all([
     deps.host.archivedSessionIds(),
     deps.host.workspaceSessionIds(),
-    deps.host.cachedSessionRows(undefined, { sizeFailure: 'absent' }),
+    deps.host.cachedSessionRows(undefined, { sizeFailure: 'absent', withMembers: true }),
   ])
   if (cached.status === 'corpus-missing') return { available: false }
 
@@ -267,9 +329,13 @@ export async function runFilterPreview(deps: CoreDeps, request: FilterPreviewReq
     }
   })
 
+  const sessionIds = matched.map((row) => row.sessionId)
+  const moveScope = await moveScopeOf(deps, sessionIds, ownedSet, cached)
+  if (moveScope === undefined) return { available: false }
   return {
     available: true,
-    sessionIds: matched.map((row) => row.sessionId),
+    sessionIds,
+    moveScope,
     totalSessions: matched.length,
     totalBytes,
     missingSizeCount,

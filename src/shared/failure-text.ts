@@ -33,6 +33,7 @@ export const FAILURE_TEXT_CODES = [
   'move-refused',
   'rollback-incomplete',
   'workspace-changed',
+  'filter-changed',
   'orphan-scan-unavailable',
   'projection-unavailable',
   'preview-unavailable',

@@ -40,6 +40,8 @@ export interface DeleteSessionPrefetch {
   readonly manifestBatch?: ManifestBatch
   /** 清册写入失败可能晚于整组搬完，批尾再按原组撤销。 */
   readonly onCommitFailure?: (rollback: CommitRollback) => void
+  /** 仅维护筛选带着确认范围。 */
+  readonly confirm?: (id: string, inWorkspace?: boolean) => void
   /** 批内只摘活体，批尾按实际归位和离场的成员分别通告。 */
   readonly deferred?: { gone: Set<string>; back: Set<string> }
 }
@@ -108,6 +110,7 @@ export function deleteSession(deps: DeleteSessionDeps) {
       }
     }
 
+    for (const member of members) prefetched?.confirm?.(member.sessionId)
     const deletedAt = deps.now()
     // 相反顺序退回去（执行的最后一件先退）；某一步退不干净时**不能**让原错误独走——
     // 客户端只看 code 会以为已经回到移入回收站前，实际半组还挂在回收站里。
@@ -165,7 +168,7 @@ interface MemberMoveInput {
 
 /** 批级共享现场：**一次批只建一次**的那几件（根目录闸、清册缓冲和待通告名单）。
  *  单条与组内跟随者都交 `{}`——接口从十个位置参数收到两个对象，调用点不再靠参数顺序对号。 */
-interface MoveBatch extends Pick<DeleteSessionPrefetch, 'ensureTrashRoot' | 'manifestBatch' | 'deferred'> {
+interface MoveBatch extends Pick<DeleteSessionPrefetch, 'ensureTrashRoot' | 'manifestBatch' | 'deferred' | 'confirm'> {
   onFailure?: (cause: unknown) => void
   restored?: string[]
 }
@@ -233,6 +236,17 @@ async function memberMove(
         // 第一笔写之前的复查（计划期与首笔写前双准入）：查完到搬目录之间可能被 resume 起来；
         // 这里不通过就整组回滚，不替用户终止活体。
         await assertNoLive(deps.host, recheckIds)
+        if (batch.confirm !== undefined) {
+          const current = await deps.host.workspaceOf(sessionId)
+          batch.confirm(sessionId, current !== undefined)
+          if (current !== workspaceId) {
+            throw verbErrorText(
+              'io',
+              failureText('workspace-changed', { id: sessionId }),
+              `会话工作区已变更：${sessionId}`,
+            )
+          }
+        }
       },
     },
     ...(workspaceId === undefined

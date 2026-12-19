@@ -154,6 +154,8 @@ export function readSingleReceipt<A extends ApplyAction>(
 
 /** 一次写入回执的唯一读法：成功 / 失败 / 中性 / 部分计数 / 落地 id 都从这里出，座位与收尾不再各自 walk `verdicts`。 */
 export interface ReceiptSummary {
+  /** 移入动作的实际成员数。随组已带走的 null 回执不重复计入。 */
+  readonly movedCount?: number
   readonly successIds: readonly string[]
   readonly neutralIds: readonly string[]
   /** failed + missing（通道没回）；neutral 单独在 `neutralIds`。 */
@@ -276,7 +278,12 @@ export function summarizeReceipt<A extends ApplyAction>(
   const neutralIds: string[] = []
   const failed: { id: string; error: RemoteFailure }[] = []
   let partial = { removed: 0, freedBytes: 0 }
+  let movedCount = 0
   for (const verdict of receipt.verdicts) {
+    if (receipt.action === 'delete' && verdict.kind === 'ok') {
+      const value = verdict.value
+      movedCount += typeof value === 'object' && 'movedCount' in value ? (value.movedCount ?? 1) : 1
+    }
     if (isSuccessVerdict(verdict)) continue
     failures.set(verdict.id, failureMessage(verdict))
     if (verdict.kind === 'neutral') {
@@ -304,6 +311,7 @@ export function summarizeReceipt<A extends ApplyAction>(
   return {
     summary: {
       successIds,
+      ...(receipt.action === 'delete' ? { movedCount } : {}),
       neutralIds,
       failed,
       partial,

@@ -50,6 +50,7 @@ const KEY_OF: Record<FailureTextCode, CopyKey> = {
   'move-refused': 'failure.move-refused',
   'rollback-incomplete': 'failure.rollback-incomplete',
   'workspace-changed': 'failure.workspace-changed',
+  'filter-changed': 'failure.filter-changed',
   'orphan-scan-unavailable': 'failure.orphan-scan-unavailable',
   'projection-unavailable': 'failure.projection-unavailable',
   'preview-unavailable': 'failure.preview-unavailable',

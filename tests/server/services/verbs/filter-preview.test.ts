@@ -10,6 +10,7 @@ import {
   runFilterPreview,
 } from '../../../../src/server/services/verbs/filter-preview.js'
 import { createFakeDeps } from '../../../support/fake-deps.js'
+import { FILTER_DELETE_CHUNK_SIZE } from '../../../../src/shared/apply-actions.js'
 
 describe('parseIdPrefixes 与 filterBodyOf', () => {
   it('按逗号 / 中文逗号 / 换行切分前缀，剥离末尾星号并去空去重保序', () => {
@@ -267,6 +268,7 @@ describe('runFilterPreview', () => {
       archivedOnly: false,
     })
     expect(unownedMnemon).toEqual({
+      moveScope: { kind: 'selection', followers: [] },
       available: true,
       sessionIds: ['mnemon-1', 'mnemon-3'],
       totalSessions: 2,
@@ -334,6 +336,33 @@ describe('runFilterPreview', () => {
     ).resolves.toEqual({ available: false })
   })
 
+  it('跨块的已命中孩子纳入父所在块的确认范围，末块保留批量幂等语义', async () => {
+    const rows = Array.from({ length: FILTER_DELETE_CHUNK_SIZE + 1 }, (_, i) => ({
+      sessionId: `s-${i}`,
+      projectDir: '--p--',
+      subagent: i === FILTER_DELETE_CHUNK_SIZE,
+      title: '任务',
+    }))
+    const last = `s-${FILTER_DELETE_CHUNK_SIZE}`
+    const made = createFakeDeps({
+      cachedRows: { status: 'ready', rows },
+      members: { 's-0': [{ sessionId: last, projectDir: '--p--' }] },
+      ownedIds: [last],
+    })
+    const result = await runFilterPreview(made.deps, { prefixes: ['s-'], unownedOnly: false, archivedOnly: false })
+    expect(result).toMatchObject({
+      moveScope: {
+        kind: 'all',
+        total: rows.length,
+        owned: 1,
+        chunks: [
+          { size: FILTER_DELETE_CHUNK_SIZE - 1, guard: { extraIds: [last], ownedIds: [last] } },
+          { size: 2, guard: { extraIds: [], ownedIds: [last] } },
+        ],
+      },
+    })
+  })
+
   it('超出预览条数上限只截断 preview 样本，sessionIds / totalSessions / groups 仍覆盖全量', async () => {
     const rows = Array.from({ length: FILTER_PREVIEW_LIMIT + 25 }, (_, i) => ({
       sessionId: `mnemon-${i}`,
@@ -344,6 +373,11 @@ describe('runFilterPreview', () => {
     }))
     const made = createFakeDeps({
       cachedRows: { status: 'ready', rows },
+      members: {
+        'mnemon-0': [{ sessionId: 'session-external', projectDir: '--p--' }],
+        'mnemon-1': [{ sessionId: 'session-external', projectDir: '--p--' }],
+      },
+      ownedIds: ['session-external'],
     })
     const wire = await runFilterPreview(made.deps, {
       prefixes: ['mnemon-'],
@@ -353,6 +387,12 @@ describe('runFilterPreview', () => {
     expect(wire.available).toBe(true)
     if (!wire.available) return
     expect(wire.totalSessions).toBe(FILTER_PREVIEW_LIMIT + 25)
+    expect(wire.moveScope).toEqual({
+      kind: 'all',
+      total: FILTER_PREVIEW_LIMIT + 26,
+      owned: 1,
+      chunks: [{ size: rows.length, guard: { extraIds: ['session-external'], ownedIds: ['session-external'] } }],
+    })
     expect(wire.sessionIds).toHaveLength(FILTER_PREVIEW_LIMIT + 25)
     expect(wire.preview).toHaveLength(FILTER_PREVIEW_LIMIT)
     expect(wire.totalBytes).toBe((FILTER_PREVIEW_LIMIT + 25) * 10)

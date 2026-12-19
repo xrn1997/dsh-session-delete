@@ -30,6 +30,19 @@ const failed = (id: string, message = 'boom'): ApplyOutcome => ({
 })
 
 describe('readReceipt', () => {
+  it('移入数含父随组带走的成员，显式提交的同一孩子不重复计数', () => {
+    const receipt = readReceipt(
+      'delete',
+      ['p', 'c', 'a', 'b'],
+      [
+        { id: 'p', action: 'delete', ok: true, value: { ...row('p'), movedCount: 3 } },
+        gone('c'),
+        entry('a'),
+        failed('b'),
+      ],
+    )
+    expect(summarizeReceipt(receipt).summary.movedCount).toBe(4)
+  })
   it('gives one verdict per requested id: ok / already-gone / failed', () => {
     const receipt = readReceipt('delete', ['a', 'b', 'c'], [entry('a'), gone('b'), failed('c')])
     expect(receipt.verdicts.map((v) => v.kind)).toEqual(['ok', 'already-gone', 'failed'])

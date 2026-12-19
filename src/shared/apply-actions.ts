@@ -3,6 +3,9 @@
  *  超时分档投影；成功值形状住 `src/shared/apply-values.ts`。放 `shared/` 是因为两半都要投影。 */
 import type { ApplyAction } from './routes.js'
 
+/** 维护筛选预览按此上限划分确认范围，执行沿用预览给出的分块（ADR-0085、ADR-0087）。 */
+export const FILTER_DELETE_CHUNK_SIZE = 3000
+
 /** 动作索引的一行：两格都是静态事实，运行时不按它分派。 */
 export interface ApplyActionFacts {
   /** 静态纯度：`pure` 不进到达序链（纯读），`chained` 进链（写）。 */

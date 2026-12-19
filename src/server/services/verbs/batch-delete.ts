@@ -9,7 +9,8 @@ import { withRollbackFailures } from '../../errors.js'
 import { mapLimit } from '../domain/map-limit.js'
 import { attempt } from './member-move.js'
 import { restoreSession } from './restore-session.js'
-import { prepareDeleteGroups, SERIAL_CHAIN_KEY } from './delete-groups.js'
+import { confirmedMove, prepareDeleteGroups, SERIAL_CHAIN_KEY } from './delete-groups.js'
+import type { FilterMoveGuard } from '../../../shared/routes.js'
 import { bareSessionId } from '../domain/closure.js'
 import { parseEntryId, trashRootOf } from '../trash/entry.js'
 import { verbCodeOf, type ApplyOutcome } from '../../../shared/wire.js'
@@ -62,9 +63,15 @@ async function rollbackUncommitted(
   }
 }
 
-export async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[]): Promise<ApplyOutcome[]> {
+export async function applyDelete(
+  deps: DeleteSessionDeps,
+  ids: readonly string[],
+  filterGuard?: FilterMoveGuard,
+): Promise<ApplyOutcome[]> {
   const wanted = unique(ids)
   const { scan, prefetchedRows } = await prepareDeleteGroups(deps, wanted)
+  const confirm =
+    filterGuard === undefined ? undefined : confirmedMove(wanted, filterGuard, await deps.host.workspaceSessionIds())
   // 批内清册缓冲（ADR-0087）：多条时把逐条一次原子写收成一段一次写；单条仍走整条 add（一次写，无需缓冲）。
   const manifestBatch = wanted.length > 1 ? deps.ledger.beginBatch() : undefined
   // 批内离场通告（ADR-0088）：多条时只摘活体、把 id 攒起来，批尾一次发 removed。
@@ -121,6 +128,7 @@ export async function applyDelete(deps: DeleteSessionDeps, ids: readonly string[
       const cachedRow = prefetchedRows?.get(id)
       const prefetched: DeleteSessionPrefetch = {
         ensureTrashRoot,
+        ...(confirm === undefined ? {} : { confirm }),
         ...(kids === undefined ? {} : { kids }),
         ...(cachedRow === undefined ? {} : { projectDir: cachedRow.projectDir, title: cachedRow.title }),
         ...(manifestBatch === undefined

@@ -62,7 +62,8 @@ export const PURGE_STATS_ATTACHMENTS_SCHEMA = PURGE_STATS_SCHEMA.pick({ attachme
 /** 六个动作的成功值：delete / restore 是清册行或 null，purge / orphan-clean 是聚合回执，
  *  count / unarchive 是一个数。**动作 → 值形状的唯一一份**（`satisfies` 是编译闸）。 */
 export const APPLY_VALUE_SCHEMAS = {
-  delete: TRASH_ENTRY_OR_NULL_SCHEMA,
+  // 仅随回执交付本次实际搬入的组大小，不写入清册；null 为同批已带走。
+  delete: TRASH_ENTRY_SCHEMA.extend({ movedCount: z.number().int().positive().optional() }).nullable(),
   restore: TRASH_ENTRY_OR_NULL_SCHEMA,
   purge: PURGE_STATS_SCHEMA,
   count: NUMBER_SCHEMA,

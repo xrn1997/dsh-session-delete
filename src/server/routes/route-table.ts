@@ -343,7 +343,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     run: async (deps, body, context) => {
       const fields = fieldsOf(body, BODY_SCHEMAS.apply)
       const scoped = context.prepareApply ? await context.prepareApply(deps) : deps
-      return applyActions(scoped, fields.action, fields.ids)
+      return applyActions(scoped, fields.action, fields.ids, fields.filterGuard)
     },
   }),
   releasePreview: defineRoute('releasePreview', {

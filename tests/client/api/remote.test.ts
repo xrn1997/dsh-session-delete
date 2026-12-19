@@ -340,6 +340,17 @@ describe('createHttpRemote · /apply 一段管所有动作', () => {
     vi.unstubAllGlobals()
   })
 
+  it('维护移入随请求发送确认过的随行会话和工作区范围', async () => {
+    const bodies: unknown[] = []
+    vi.stubGlobal('fetch', async (_path: string, init: RequestInit) => {
+      if (typeof init.body === 'string') bodies.push(JSON.parse(init.body))
+      return envelope([])
+    })
+    const filterGuard = { extraIds: ['kid'], ownedIds: ['kid'] }
+    await createHttpRemote().applyOutcomes('delete', ['root'], filterGuard)
+    expect(bodies).toEqual([{ action: 'delete', ids: ['root'], filterGuard }])
+  })
+
   it('清空是另一段 /empty：聚合回执，不带 ids', async () => {
     const calls: Array<{ path: string; init?: RequestInit }> = []
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {

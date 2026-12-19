@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { describe, expect, it, vi } from 'vitest'
 import { UndoToast } from '../../../../src/client/features/write/index.js'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
+import { FILTER_DELETE_CHUNK_SIZE } from '../../../../src/shared/apply-actions.js'
 import { getDefaultClientScene } from '../../../../src/client/scene.js'
 import {
   AGENT_OFF,
@@ -19,7 +20,7 @@ import { DEFAULT_CONFIG } from '../../../../src/server/config.js'
 import type { ConfigForm, ConfigSnapshot } from '../../../../src/client/scene.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
 import { createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
-import { outcomes } from '../../../client/support/outcomes.js'
+import { outcomes, deleteOutcomes, trashRow, failed, ok } from '../../../client/support/outcomes.js'
 import type { RemoteOutcome } from '../../../../src/client/api/remote.js'
 
 /** 无主子会话报告：一组两个孩子，字节按组给。 */
@@ -32,6 +33,7 @@ const ORPHANS: OrphanReportWire = {
 }
 
 const FILTER_MATCHES: FilterPreviewWire = {
+  moveScope: { kind: 'selection', followers: [] },
   available: true,
   sessionIds: ['mnemon-1', 'mnemon-2'],
   totalSessions: 2,
@@ -144,9 +146,110 @@ function clickMaintNav(name: string): void {
 }
 
 describe('面板维护与设置 · 用户场景', () => {
+  it('整批移入时末项已随首块的父会话移走，尾块仍按批量判幂等，实际数含未命中的孩子', async () => {
+    const sessionIds = [
+      'mnemon-1',
+      ...Array.from({ length: FILTER_DELETE_CHUNK_SIZE - 1 }, (_, i) => `mnemon-${i + 2}`),
+      'child',
+    ]
+    const total = sessionIds.length + 1
+    const report: FilterPreviewWire = {
+      ...FILTER_MATCHES,
+      sessionIds,
+      totalSessions: sessionIds.length,
+      unownedCount: sessionIds.length,
+      moveScope: {
+        kind: 'all',
+        total,
+        owned: 1,
+        chunks: [
+          { size: FILTER_DELETE_CHUNK_SIZE - 1, guard: { extraIds: ['child', 'external'], ownedIds: ['external'] } },
+          { size: 2, guard: { extraIds: [], ownedIds: [] } },
+        ],
+      },
+    }
+    const requests: string[][] = []
+    const deps = makeDeps({
+      filterPreview: vi.fn(async () => remoteOk(report)),
+      applyOutcomes: vi.fn(async (_action: ApplyAction, ids: readonly string[]) => {
+        requests.push([...ids])
+        return remoteOk(
+          ids.map((id) => {
+            if (id === 'child')
+              return ids.length === 1 ? failed('delete', id, '会话目录不存在') : ok('delete', id, null)
+            const row = trashRow(`entry-${id}`, id)
+            return ok('delete', id, id === 'mnemon-1' ? { ...row, movedCount: 3 } : row)
+          }),
+        )
+      }),
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    const pane = within(slotElement('maintenance-filter'))
+    fireEvent.click(pane.getByRole('button', { name: '筛选预览' }))
+    const name = zhTranslate('maintenance.filter.confirmAll', { count: total })
+    fireEvent.click(await screen.findByRole('button', { name }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(/其中 1 个会话仍/)).toBeInTheDocument()
+    fireEvent.click(dialog.getByRole('button', { name }))
+    await waitFor(() => expect(requests).toHaveLength(2))
+    expect(requests.flat()).toEqual(sessionIds)
+    expect(deps.applyOutcomes).toHaveBeenNthCalledWith(1, 'delete', requests[0], {
+      extraIds: ['child', 'external'],
+      ownedIds: ['external'],
+    })
+    expect(deps.applyOutcomes).toHaveBeenNthCalledWith(2, 'delete', requests[1], { extraIds: [], ownedIds: [] })
+    expect(requests.every((chunk) => chunk.length > 1 && chunk.length <= FILTER_DELETE_CHUNK_SIZE)).toBe(true)
+    expect(await pane.findByText(zhTranslate('maintenance.filter.done', { count: total }))).toBeInTheDocument()
+  })
+
+  it('取消勾选同组的孩子仍提示随父移入，另一个取消的工作区会话不计入确认', async () => {
+    const report: FilterPreviewWire = {
+      ...FILTER_MATCHES,
+      sessionIds: ['mnemon-1', 'mnemon-2', 'other'],
+      totalSessions: 3,
+      unownedCount: 1,
+      preview: [
+        ...FILTER_MATCHES.preview.map((row, index) => ({ ...row, owned: index === 1, subagent: index === 1 })),
+        { sessionId: 'other', projectDir: '--bg--', owned: true, archived: false, subagent: false, title: '无关会话' },
+      ],
+      moveScope: { kind: 'selection', followers: [{ sessionId: 'mnemon-2', owned: true, via: ['mnemon-1'] }] },
+    }
+    const deps = makeDeps({
+      filterPreview: vi.fn(async () => remoteOk(report)),
+      applyOutcomes: vi.fn(async () =>
+        remoteOk(
+          outcomes('delete', ['mnemon-1'], {
+            'mnemon-1': { value: { ...trashRow('entry-1', 'mnemon-1'), movedCount: 2 } },
+          }),
+        ),
+      ),
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    const pane = within(slotElement('maintenance-filter'))
+    fireEvent.click(pane.getByRole('button', { name: '筛选预览' }))
+    fireEvent.click(await pane.findByRole('checkbox', { name: '记忆整理 2' }))
+    fireEvent.click(pane.getByRole('checkbox', { name: '无关会话' }))
+    expect(pane.getByText(/已选 1 个会话，另有 1 个子会话/)).toBeInTheDocument()
+    fireEvent.click(within(slotElement('maintenance-actionbar')).getByRole('button', { name: '移入回收站（2 条）' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(/已选 1 个会话，另有 1 个子会话/)).toBeInTheDocument()
+    expect(dialog.getByText(/其中 1 个会话仍/)).toBeInTheDocument()
+    fireEvent.click(dialog.getByRole('button', { name: '移入回收站（2 条）' }))
+    await waitFor(() =>
+      expect(deps.applyOutcomes).toHaveBeenCalledWith('delete', ['mnemon-1'], {
+        extraIds: ['mnemon-2'],
+        ownedIds: ['mnemon-2'],
+      }),
+    )
+    expect(await pane.findByText(/已移入回收站 2 个会话/)).toBeInTheDocument()
+  })
+
   it('按条件移入回收站：内联展示项目分布与逐条勾选清单，支持取消勾选后再通过底部操作条移入', async () => {
     const deps = makeDeps({
       filterPreview: vi.fn(async () => remoteOk(FILTER_MATCHES)),
+      applyOutcomes: vi.fn(async () => remoteOk(deleteOutcomes(['mnemon-2']))),
     })
     renderWide(deps)
     expect(deps.get).not.toHaveBeenCalled()
@@ -182,7 +285,7 @@ describe('面板维护与设置 · 用户场景', () => {
     fireEvent.click(dialog.getByRole('button', { name: '移入回收站（1 条）' }))
 
     await waitFor(() => {
-      expect(deps.applyOutcomes).toHaveBeenCalledWith('delete', ['mnemon-2'])
+      expect(deps.applyOutcomes).toHaveBeenCalledWith('delete', ['mnemon-2'], { extraIds: [], ownedIds: [] })
     })
     expect(await within(pane).findByText('已移入回收站 1 个会话（可随时在回收站恢复）。')).toBeInTheDocument()
   })

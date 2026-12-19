@@ -10,8 +10,32 @@
  */
 import { z } from 'zod'
 import { TRASH_ENTRY_SCHEMA } from './apply-values.js'
+import { FILTER_MOVE_GUARD } from './routes.js'
+import { FILTER_DELETE_CHUNK_SIZE } from './apply-actions.js'
 
 const FINITE = z.number()
+
+/** 可勾选时按实际闭包给出带走每个后代的命中项。截断时只能全选，按提交块去重，避免展开每条父子关系。 */
+export const FILTER_MOVE_SCOPE = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('selection'),
+    followers: z.array(
+      z.object({
+        sessionId: z.string(),
+        owned: z.boolean(),
+        via: z.array(z.string()).min(1),
+      }),
+    ),
+  }),
+  z.object({
+    kind: z.literal('all'),
+    total: z.number().int().nonnegative(),
+    owned: z.number().int().nonnegative(),
+    chunks: z
+      .array(z.object({ size: z.number().int().min(2).max(FILTER_DELETE_CHUNK_SIZE), guard: FILTER_MOVE_GUARD }))
+      .min(1),
+  }),
+])
 
 /** `/list` 的一行：清册身份（`TRASH_ENTRY_SCHEMA` 那份字段表）+ 现算现给的只读数。
  *  只读数不落清册：它们随盘上状态随时变，「缺席」与「是 0」是两件事。 */

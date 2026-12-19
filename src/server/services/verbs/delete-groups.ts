@@ -3,6 +3,22 @@ import type { BatchSessionSnapshot, SubagentMember } from '../../adapters/ports/
 import { mapLimit } from '../domain/map-limit.js'
 import { sessionDirForId } from '../trash/entry.js'
 import { preferredNameOf } from '../../../shared/display-name.js'
+import { bareSessionId } from '../domain/closure.js'
+import { failureText, verbErrorText } from '../../errors.js'
+import type { FilterMoveGuard } from '../../../shared/routes.js'
+
+/** 维护预览是用户确认的上界。先整组核对，再按搬移时真实归属复核；先前块带走的成员允许缺席。 */
+export function confirmedMove(ids: readonly string[], guard: FilterMoveGuard, workspaceIds: readonly string[]) {
+  const allowed = new Set([...ids, ...guard.extraIds].map(bareSessionId))
+  const confirmedOwned = new Set(guard.ownedIds.map(bareSessionId))
+  const owned = new Set(workspaceIds)
+  return (id: string, inWorkspace = owned.has(id)) => {
+    const bare = bareSessionId(id)
+    if (!allowed.has(bare) || (inWorkspace && !confirmedOwned.has(bare))) {
+      throw verbErrorText('io', failureText('filter-changed'), `移入范围或工作区归属已变更，请重新预览：${id}`)
+    }
+  }
+}
 
 /** 批级一次实况读的产物：预测搬走组（预裁决表吃）+ 语料闭包（波次 1 的组判据吃）+ 复用给单条删除的子会话表。 */
 interface SessionGroupScan {

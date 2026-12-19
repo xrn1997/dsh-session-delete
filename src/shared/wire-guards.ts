@@ -10,7 +10,13 @@ import {
   PURGE_STATS_SCHEMA,
   TRASH_ENTRY_SCHEMA,
 } from './apply-values.js'
-import { ARCHIVE_CHILD_VALUE, ARCHIVE_LIST_VALUE, RELEASE_PREVIEW_VALUE, TRASH_ROWS_VALUE } from './wire-values.js'
+import {
+  ARCHIVE_CHILD_VALUE,
+  ARCHIVE_LIST_VALUE,
+  FILTER_MOVE_SCOPE,
+  RELEASE_PREVIEW_VALUE,
+  TRASH_ROWS_VALUE,
+} from './wire-values.js'
 import { isRemoteFailure, WRITE_PROGRESS_STEPS } from './wire-envelope.js'
 import type { ApplyOutcome, WriteProgressAction, WriteProgressStep, WriteProgressWire } from './wire-envelope.js'
 import type {
@@ -69,7 +75,7 @@ function isOptionalNumberValue(value: unknown): boolean {
   return value === undefined || isFiniteNumberValue(value)
 }
 
-function isStringArrayValue(value: unknown): boolean {
+function isStringArrayValue(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(isStringValue)
 }
 
@@ -268,10 +274,12 @@ function isFilterPreviewValue(value: unknown): value is FilterPreviewWire {
   return (
     isStringArrayValue(value.sessionIds) &&
     isFiniteNumberValue(value.totalSessions) &&
+    value.sessionIds.length === value.totalSessions &&
     isFiniteNumberValue(value.totalBytes) &&
     isFiniteNumberValue(value.missingSizeCount) &&
     isFiniteNumberValue(value.archivedCount) &&
     isFiniteNumberValue(value.unownedCount) &&
+    isValueOf(FILTER_MOVE_SCOPE, value.moveScope) &&
     isFiniteNumberValue(value.subagentCount) &&
     Array.isArray(value.groups) &&
     value.groups.every(
@@ -282,6 +290,11 @@ function isFilterPreviewValue(value: unknown): value is FilterPreviewWire {
         isFiniteNumberValue(group.bytes),
     ) &&
     Array.isArray(value.preview) &&
+    (value.moveScope.kind === 'all'
+      ? value.preview.length < value.totalSessions &&
+        value.moveScope.owned <= value.moveScope.total &&
+        value.moveScope.chunks.reduce((count, chunk) => count + chunk.size, 0) === value.totalSessions
+      : value.preview.length === value.totalSessions) &&
     value.preview.every((item) => isRecordValue(item) && isFilterPreviewItemFields(item))
   )
 }

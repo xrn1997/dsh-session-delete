@@ -14,9 +14,6 @@ import { invalidateArchive } from '../../state/archive-store.js'
 import { invalidateTrash } from '../../state/trash-store.js'
 import { moveSessionsFromMaintenance } from '../write/index.js'
 
-/** 单次 `/apply` delete 请求最多捎带的会话数（ADR-0085、ADR-0087）。 */
-export const FILTER_DELETE_CHUNK_SIZE = 3000
-
 export type FilterPreviewReady = Extract<FilterPreviewWire, { readonly available: true }>
 
 export type FilterMoveDeps = Pick<SessionDeleteRemote, 'filterPreview' | 'applyOutcomes' | 'progress'>
@@ -36,6 +33,8 @@ export interface FilterMoveView {
   readonly excludedIds: ReadonlySet<string>
   readonly truncated: boolean
   readonly selectedCount: number
+  readonly affectedCount: number
+  readonly followingIds: ReadonlySet<string>
   readonly ownedCount: number
   readonly moving: { readonly done: number; readonly total: number } | null
   readonly movingIds: readonly string[]
@@ -302,7 +301,32 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
   }, [report, truncated, excludedIds])
 
   const selectedCount = report === null ? 0 : truncated ? report.totalSessions : selectableIds.length
-  const ownedCount = report === null ? 0 : report.totalSessions - report.unownedCount
+  const { affectedCount, ownedCount, followingIds, chunks } = useMemo(() => {
+    const followingIds = new Set<string>()
+    if (report === null) return { affectedCount: 0, ownedCount: 0, followingIds, chunks: [] }
+    if (report.moveScope.kind === 'all')
+      return {
+        affectedCount: report.moveScope.total,
+        ownedCount: report.moveScope.owned,
+        followingIds,
+        chunks: report.moveScope.chunks,
+      }
+    const selected = new Set(selectableIds)
+    const ownedIds = report.preview
+      .filter((row) => row.owned && selected.has(row.sessionId))
+      .map((row) => row.sessionId)
+    for (const child of report.moveScope.followers) {
+      if (selected.has(child.sessionId) || !child.via.some((id) => selected.has(id))) continue
+      followingIds.add(child.sessionId)
+      if (child.owned) ownedIds.push(child.sessionId)
+    }
+    return {
+      affectedCount: selected.size + followingIds.size,
+      ownedCount: ownedIds.length,
+      followingIds,
+      chunks: [{ size: selected.size, guard: { extraIds: [...followingIds], ownedIds } }],
+    }
+  }, [report, selectableIds])
 
   const runMove = async (): Promise<void> => {
     if (report === null || moving !== null || busyRef.current) return
@@ -320,15 +344,19 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
     let nextResult: ResultState = { kind: 'none' }
 
     try {
-      for (let offset = 0; offset < targetIds.length; offset += FILTER_DELETE_CHUNK_SIZE) {
-        const chunk = targetIds.slice(offset, offset + FILTER_DELETE_CHUNK_SIZE)
+      let offset = 0
+      for (const { size, guard } of chunks) {
+        const remaining = targetIds.length - offset
+        const chunk = targetIds.slice(offset, offset + size)
         if (mountedRef.current) {
           dispatch({ type: 'move-progress', done: offset, total: targetIds.length, ids: chunk })
         }
-        const outcome = await moveSessionsFromMaintenance(deps, chunk, undefined, { deferInvalidate: true })
+        const outcome = await moveSessionsFromMaintenance(deps, chunk, undefined, {
+          deferInvalidate: true,
+          filterGuard: guard,
+        })
         if (!outcome.ok) {
           aborted = true
-          const remaining = targetIds.length - offset
           nextResult = {
             kind: 'failure',
             message: t('maintenance.filter.chunkAborted', {
@@ -340,15 +368,16 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
           break
         }
         settledAny = true
-        totalMoved += outcome.summary.successIds.length
+        totalMoved += outcome.summary.movedCount ?? outcome.summary.successIds.length
         failedCount += outcome.summary.failed.length
         for (const item of outcome.summary.failed) {
           if (!failureReasons.includes(item.error.message)) failureReasons.push(item.error.message)
         }
+        offset += chunk.length
         if (mountedRef.current) {
           dispatch({
             type: 'move-progress',
-            done: Math.min(offset + chunk.length, targetIds.length),
+            done: offset,
             total: targetIds.length,
             ids: chunk,
           })
@@ -407,6 +436,8 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
     excludedIds,
     truncated,
     selectedCount,
+    affectedCount,
+    followingIds,
     ownedCount,
     moving,
     movingIds,

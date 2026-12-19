@@ -97,6 +97,7 @@ const SEARCH_PAGE_FIXTURE: SearchPageLike = {
 
 /** 筛选预览缺省：零命中空列表。 */
 const FILTER_PREVIEW_FIXTURE: FilterPreviewWire = {
+  moveScope: { kind: 'selection', followers: [] },
   available: true,
   sessionIds: [],
   totalSessions: 0,

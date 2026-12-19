@@ -5,7 +5,7 @@
  */
 import { writeProgress } from './write-progress.js'
 import type { CoreDeps, DeleteDeps } from '../../deps.js'
-import type { ApplyAction } from '../../../shared/routes.js'
+import type { ApplyAction, FilterMoveGuard } from '../../../shared/routes.js'
 import type { ApplyOutcome } from '../../../shared/wire.js'
 import { forEachId, success, unique } from './batch-shared.js'
 import { applyDelete, applyRestore } from './batch-delete.js'
@@ -47,6 +47,7 @@ export async function applyActions(
   deps: DeleteDeps,
   action: ApplyAction,
   ids: readonly string[],
+  filterGuard?: FilterMoveGuard,
 ): Promise<ApplyOutcome[]> {
   const wanted = unique(ids)
   if (action === 'count') return await applyCount(deps, wanted)
@@ -54,7 +55,7 @@ export async function applyActions(
   try {
     switch (action) {
       case 'delete':
-        return await applyDelete(deps, wanted)
+        return await applyDelete(deps, wanted, filterGuard)
       case 'restore':
         return await applyRestore(deps, wanted)
       case 'purge':

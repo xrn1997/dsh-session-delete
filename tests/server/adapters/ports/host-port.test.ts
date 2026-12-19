@@ -345,6 +345,27 @@ describe('HostCorpusPort.batchSessionSnapshot（写路径的单趟语料快照�
     cachedPredecessorTitle: () => undefined,
   }
 
+  it('筛选预览复用同一份语料，命中后才求后代闭包，普通 fork 不随父移入', async () => {
+    const list = vi.fn(async () => headers)
+    const port = createHostPort(
+      makeCtx({
+        sessionQuery: { listSessions: async () => [], ...closingQuery([]) },
+        sessionPersistence: { stat: async () => undefined, list },
+        sessionStore: { get: () => undefined, liveEntryFor: () => undefined, list: () => [] },
+        projectionCache: cache,
+      }),
+    )
+    const read = await port.cachedSessionRows(undefined, { sizeFailure: 'absent', withMembers: true })
+    if (read.status !== 'ready') throw new Error('缺少缓存投影')
+    expect(read.membersOf?.(['session-a'])).toEqual({
+      'session-a': [
+        { sessionId: 'session-child', projectDir: '--C-p--' },
+        { sessionId: 'session-grand', projectDir: '--C-p--' },
+      ],
+    })
+    expect(list).toHaveBeenCalledTimes(1)
+  })
+
   it('一次采集同时给出请求行预取与后代闭包；不调 filterSessions / listSessions', async () => {
     const listSessions = vi.fn(async () => {
       throw new Error('不该走语料列表回退')

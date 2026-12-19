@@ -25,7 +25,7 @@ import {
   type UndoPartialFailure,
 } from '../../state/undo-notices.js'
 import type { RemoteFailure } from '../../../shared/wire.js'
-import type { ApplyAction } from '../../../shared/routes.js'
+import type { ApplyAction, FilterMoveGuard } from '../../../shared/routes.js'
 
 /** 有座位的动作：写入链只服务这四支；新增动作默认落进这里，穷尽闸会编译错直到补上它的收尾。 */
 export type SeatedAction = Exclude<ApplyAction, 'count' | 'orphan-clean'>
@@ -122,13 +122,14 @@ export async function moveSessionsFromMaintenance(
   deps: OneShotDeps,
   ids: readonly string[],
   refresh?: (outcome: WriteOutcome<'delete'>) => void | Promise<void>,
-  options?: { readonly deferInvalidate?: boolean },
+  options?: { readonly deferInvalidate?: boolean; readonly filterGuard?: FilterMoveGuard },
 ): Promise<WriteOutcome<'delete'>> {
   return await runWrite({
     deps,
     action: 'delete',
     ids,
     presentation: options?.deferInvalidate === true ? noPresentation('delete') : { invalidate: invalidateTrash },
+    filterGuard: options?.filterGuard,
     refresh,
   })
 }
@@ -356,6 +357,7 @@ function settleWrite<A extends SeatedAction>(success: SettledFacts<A>, presentat
 
 /** 一次逐条 `/apply` 写入的输入面（模块私有）：座位交上来的就是这张表的自己那几格。 */
 interface WriteInput<A extends SeatedAction> {
+  readonly filterGuard?: FilterMoveGuard | undefined
   readonly deps: OneShotDeps
   readonly action: A
   readonly ids: readonly string[]
@@ -391,7 +393,10 @@ async function runWrite<A extends SeatedAction>(
   input.failureSink?.clear(ids)
 
   const lifecycle = async (): Promise<WriteOutcome<A>> => {
-    const outcome = await input.deps.applyOutcomes(input.action, ids)
+    const outcome =
+      input.filterGuard === undefined
+        ? await input.deps.applyOutcomes(input.action, ids)
+        : await input.deps.applyOutcomes(input.action, ids, input.filterGuard)
 
     if (!outcome.ok) {
       const failures = new Map(ids.map((id) => [id, outcome.failure.message] as const))

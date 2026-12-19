@@ -88,6 +88,7 @@ export const PARAMS = {
   before: 'before',
   action: 'action',
   ids: 'ids',
+  filterGuard: 'filterGuard',
   attachmentId: 'id',
   attachmentKind: 'kind',
   attachmentName: 'name',
@@ -144,6 +145,13 @@ const idArray = (field: string): z.ZodArray<z.ZodString> => {
   return z.array(z.string({ error: message }).min(1, message), { error: message }).min(1, message)
 }
 
+/** 维护移入只允许带走本块所选 id 和已确认的随行成员，工作区会话另须在警告范围内。 */
+export const FILTER_MOVE_GUARD = z.object({
+  extraIds: z.array(z.string().min(1)),
+  ownedIds: z.array(z.string().min(1)),
+})
+export type FilterMoveGuard = z.infer<typeof FILTER_MOVE_GUARD>
+
 export const BODY_SCHEMAS = {
   none: null,
   query: null,
@@ -156,6 +164,7 @@ export const BODY_SCHEMAS = {
       error: `批量动作不认识：需是 ${APPLY_ACTIONS.join(' / ')} 之一`,
     }),
     [PARAMS.ids]: idArray(PARAMS.ids),
+    [PARAMS.filterGuard]: FILTER_MOVE_GUARD.optional(),
   }),
   /** 确认预览：组根 id 列表；去重、映射到可见组与测量住 `src/server/routes/read-models.ts`。 */
   releasePreview: z.object({ [PARAMS.ids]: idArray(PARAMS.ids) }),
