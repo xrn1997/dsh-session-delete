@@ -137,7 +137,7 @@ export function readPreview(task: PreviewRawTask): PreviewRead {
       task.raw,
       (record) => {
         collector.extractor.feed(record)
-        if (collector.extractor.isExhausted()) return false
+        return collector.extractor.isExhausted() ? false : undefined
       },
       { lineContains: MESSAGE_LINE_NEEDLES },
     )

@@ -186,7 +186,7 @@ describe.skipIf(!enabled)('性能基线', () => {
       )
       walkSessionLog(raw, (record) => {
         extractor.feed(record)
-        if (extractor.isExhausted()) return false
+        return extractor.isExhausted() ? false : undefined
       })
       expect(extractor.finish().ok).toBe(true)
       return count
