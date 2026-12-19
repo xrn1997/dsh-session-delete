@@ -17,7 +17,7 @@ import {
 } from '../../../../src/server/services/verbs/search.js'
 import { encodeCursor, hashQuery } from '../../../../src/server/services/trash/search-text.js'
 import type { SearchRequest } from '../../../../src/server/routes/search.js'
-import { scanRaw } from '../../../../src/server/services/search/scan.js'
+import { scanBody } from '../../../../src/server/services/search/scan.js'
 import { WorkerTaskFailureError, type SearchScanPort } from '../../../../src/server/adapters/ports/search-port.js'
 import { searchBodyOf } from '../../../../src/server/routes/search.js'
 import { PARAMS } from '../../../../src/shared/routes.js'
@@ -334,7 +334,7 @@ describe('runSearch · worker 面', () => {
       scan: async (task) => {
         seen.push(task.rowId)
         if (task.mode !== 'scan' || !('raw' in task)) throw new Error('回收站扫描任务必须带 raw')
-        return scanRaw(task)
+        return scanBody(task)
       },
       dispose: () => {},
     }
@@ -366,6 +366,23 @@ describe('runSearch · worker 面', () => {
     const got = await runSearchPreview({ ...deps, searchScan }, { query: '附件', rowId: 'r1', messageIndex: 0 }, rows)
     expect(calls).toBe(1)
     expect(got).toEqual(preview)
+  })
+
+  it('worker 发回预览到主线程接收之间取消，不再交回过期窗口', async () => {
+    const { deps, rows } = worldOf([{ id: 'r1', title: '基线', log: workerLog() }])
+    const controller = new AbortController()
+    const request = { query: '附件', rowId: 'r1', messageIndex: 0 }
+    const preview = await runSearchPreview(deps, request, rows)
+    const searchScan: SearchScanPort = {
+      scan: async () => {
+        controller.abort()
+        return { kind: 'preview', preview }
+      },
+      dispose: () => {},
+    }
+    await expect(runSearchPreview({ ...deps, searchScan }, request, rows, controller.signal)).rejects.toMatchObject({
+      code: 'sessiondelete/io',
+    })
   })
 
   it('池基础设施抛错回落同步：结果与无 worker 一致，scanned 只加一次', async () => {

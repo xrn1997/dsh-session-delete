@@ -2,14 +2,13 @@
  * 检索 worker 的入口（产物 `lib/search-worker.js`，由同一个 tsdown 配置的第二个 entry 出）。
  *
  * 同一个 `ScanMessage` 按任务模式和载荷选处理函数，结果统一回 `scan-result`（ADR-0128）。
- * 扫描在遍历时检查取消位。预览单独构造命中窗口，不走扫描的分页逻辑。
+ * 扫描与预览在遍历时共同检查取消位，回包前再确认一次。
  */
 import { parentPort } from 'node:worker_threads'
 import type { FromWorker, ScanMessage } from './scan.js'
-import { CANCEL_REQUESTED } from './scan.js'
-import { scanEvents, scanRaw } from './scan.js'
-import { readEventsPreview, readPreview } from './preview.js'
-import type { PreviewTask, SearchScanOutcome } from '../../adapters/ports/search-port.js'
+import { CANCEL_REQUESTED, scanBody } from './scan.js'
+import { readPreview } from './preview.js'
+import type { SearchScanOutcome } from '../../adapters/ports/search-port.js'
 
 function reply(message: FromWorker): void {
   parentPort?.postMessage(message)
@@ -17,35 +16,17 @@ function reply(message: FromWorker): void {
 
 parentPort?.on('message', (message: ScanMessage) => {
   const cancelled = (): boolean => Atomics.load(message.cancel, 0) === CANCEL_REQUESTED
-  const task = message.task
+  const { task } = message
+  let outcome: SearchScanOutcome
   try {
-    const outcome =
-      task.mode === 'scan'
-        ? 'events' in task
-          ? scanEvents(task, cancelled)
-          : scanRaw(task, cancelled)
-        : previewOutcome(task)
-    reply({
-      kind: 'scan-result',
-      outcome: task.mode === 'scan' && cancelled() ? { kind: 'cancelled' } : outcome,
-    })
+    outcome = task.mode === 'scan' ? scanBody(task, cancelled) : readPreview(task, cancelled)
   } catch {
-    reply({
-      kind: 'scan-result',
-      outcome:
-        task.mode === 'preview'
-          ? { kind: 'preview-error', reason: 'unreadable' }
-          : cancelled()
-            ? { kind: 'cancelled' }
-            : { kind: 'skipped', reason: 'unreadable' },
-    })
+    outcome =
+      task.mode === 'preview'
+        ? { kind: 'preview-error', reason: 'unreadable' }
+        : { kind: 'skipped', reason: 'unreadable' }
   }
+  reply({ kind: 'scan-result', outcome: cancelled() ? { kind: 'cancelled' } : outcome })
 })
 
 reply({ kind: 'ready' })
-
-/** 预览成功/失败的信封只写一遍；两档只差读哪一份正文。 */
-function previewOutcome(task: PreviewTask): SearchScanOutcome {
-  const read = 'events' in task ? readEventsPreview(task) : readPreview(task)
-  return read.ok ? { kind: 'preview', preview: read.preview } : { kind: 'preview-error', reason: read.reason }
-}

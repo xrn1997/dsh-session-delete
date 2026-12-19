@@ -22,10 +22,8 @@ import { preferredNameOf } from '../../../shared/display-name.js'
 import { rootIdOf, visibleGroups } from '../trash/groups.js'
 import { mapLimit } from '../domain/map-limit.js'
 import { ROW_READ_CONCURRENCY } from '../trash/session-rows.js'
-import { scanRaw } from '../search/scan.js'
-import { scanEvents } from '../search/scan.js'
-import { readEventsPreview, readPreview } from '../search/preview.js'
-import { SEARCH_MAX_LOG_BYTES, SEARCH_MAX_TEXT_CHARS } from '../search/scan.js'
+import { readPreview } from '../search/preview.js'
+import { scanBody, SEARCH_MAX_LOG_BYTES, SEARCH_MAX_TEXT_CHARS } from '../search/scan.js'
 import {
   WorkerTaskFailureError,
   type PreviewEventsTask,
@@ -174,7 +172,7 @@ async function scanOne(
     if (error instanceof WorkerTaskFailureError) return { ok: false, reason: 'unreadable' }
   }
 
-  return mapScanOutcome(scanRaw(task, signal === undefined ? undefined : () => isAborted(signal)))
+  return mapScanOutcome(scanBody(task, signal === undefined ? undefined : () => isAborted(signal)))
 }
 
 /* ── 归档语料：宿主 readSession 的整本事件流，平铺（一行一条会话） ────────────────── */
@@ -271,7 +269,7 @@ async function scanArchiveOne(
     if (isAborted(signal)) return { ok: true, lastHitIndex: -1, hits: [], hasMore: false, cancelled: true }
     if (error instanceof WorkerTaskFailureError) return { ok: false, reason: 'unreadable' }
   }
-  return mapScanOutcome(scanEvents(task, signal === undefined ? undefined : () => isAborted(signal)))
+  return mapScanOutcome(scanBody(task, signal === undefined ? undefined : () => isAborted(signal)))
 }
 
 /* ── 一页检索的驱动：分页 / 预算 / 游标的状态机只写一遍 ───────────────────────────── */
@@ -503,18 +501,22 @@ function unwrapPreviewOutcome(outcome: SearchScanOutcome): SearchPreviewWire {
   }
 }
 
-async function tryWorkerPreview(
+/** 池不可用才允许同步回退，已取消或已交给线程执行的毒任务不再重跑。 */
+async function runPreview(
   deps: CoreDeps,
   task: PreviewRawTask | PreviewEventsTask,
   signal?: AbortSignal,
-): Promise<SearchPreviewWire | undefined> {
+): Promise<SearchPreviewWire> {
+  if (isAborted(signal)) throwPreviewFailure('unreadable')
   let remote: SearchScanOutcome
   try {
     remote = await deps.searchScan.scan(task, signal)
   } catch (error) {
     if (error instanceof WorkerTaskFailureError || isAborted(signal)) throwPreviewFailure('unreadable')
-    return undefined
+    remote = readPreview(task, signal === undefined ? undefined : () => isAborted(signal))
   }
+  // worker 发出消息后，主线程收到消息前，连接仍可能断开。
+  if (isAborted(signal)) throwPreviewFailure('unreadable')
   return unwrapPreviewOutcome(remote)
 }
 
@@ -531,6 +533,7 @@ export async function runSearchPreview(
   if (row === undefined) {
     throw verbErrorText('not-found', failureText('entry-missing'), `回收站里没有这一条：${request.rowId}`)
   }
+  if (isAborted(signal)) throwPreviewFailure('unreadable')
   const groupId = rootIdOf(rows, row.id)
 
   // 预览与扫描同一条读路；差别只在落地：读不出 / 太大都抛成用户可见原文。
@@ -550,12 +553,7 @@ export async function runSearchPreview(
     previewIndex: request.messageIndex,
   }
   // worker 路线：解码 + 抽取 + 窗口构造都在线程里；仅基础设施不可用时落下面的同步回退，毒任务直接报 unreadable。
-  const remote = await tryWorkerPreview(deps, task, signal)
-  if (remote !== undefined) return remote
-
-  const local = readPreview(task)
-  if (local.ok) return local.preview
-  throwPreviewFailure(local.reason)
+  return runPreview(deps, task, signal)
 }
 
 /** 归档档的命中预览（段名 `/archive-search-preview`）：只认归档集成员（与 `/archive-detail` 同一条寻址边界，ADR-0061）。 */
@@ -566,6 +564,7 @@ export async function runArchivePreview(
 ): Promise<SearchPreviewWire> {
   const query = normalizeQuery(request.query)
   if (query === undefined) throw routeError('bad-request', 400, '检索词不能是空白')
+  if (isAborted(signal)) throwPreviewFailure('unreadable')
   let archived: boolean
   try {
     archived = await deps.host.isArchived(request.rowId)
@@ -584,6 +583,7 @@ export async function runArchivePreview(
       `归档里没有这一条：${request.rowId}`,
     )
   }
+  if (isAborted(signal)) throwPreviewFailure('unreadable')
   let read
   try {
     read = await deps.host.readSession(request.rowId)
@@ -595,6 +595,7 @@ export async function runArchivePreview(
       error,
     )
   }
+  if (isAborted(signal)) throwPreviewFailure('unreadable')
   const task: PreviewEventsTask = {
     mode: 'preview',
     events: messageEventsOf(read.events),
@@ -603,10 +604,5 @@ export async function runArchivePreview(
     query,
     previewIndex: request.messageIndex,
   }
-  const remote = await tryWorkerPreview(deps, task, signal)
-  if (remote !== undefined) return remote
-
-  const local = readEventsPreview(task)
-  if (local.ok) return local.preview
-  throwPreviewFailure(local.reason)
+  return runPreview(deps, task, signal)
 }

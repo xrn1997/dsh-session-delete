@@ -62,109 +62,51 @@ async function main(): Promise<void> {
     const hello = (await ready) as { kind?: string }
     if (hello.kind !== 'ready') fail(`首条消息不是 ready：${JSON.stringify(hello)}`)
 
-    const scan = async (cancelled: boolean): Promise<Outcome> => {
-      const cancel = new Int32Array(new SharedArrayBuffer(4))
-      cancel[0] = cancelled ? 1 : 0
-      worker.postMessage({
-        kind: 'scan',
-        cancel,
-        task: {
-          mode: 'scan',
-          raw: logOf(),
+    const events = [
+      { type: 'session', time: 1, data: { id: 'smoke', cwd: '/w' } },
+      {
+        type: 'user/message',
+        time: 2,
+        data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'worker smoke needle' }] },
+      },
+    ]
+    for (const source of [{ raw: logOf() }, { events }]) {
+      const label = 'events' in source ? '归档事件流' : '压缩日志'
+      const run = async (mode: 'scan' | 'preview', cancelled: boolean): Promise<Outcome> => {
+        const cancel = new Int32Array(new SharedArrayBuffer(4))
+        cancel[0] = cancelled ? 1 : 0
+        const task = {
+          ...source,
+          mode,
           rowId: 'smoke',
           groupId: 'smoke',
           query: 'needle',
-          afterMessageIndex: -1,
-          limit: 10,
-        },
-      })
-      const message = (await nextMessage()) as { kind?: string; outcome?: Outcome }
-      if (message.kind !== 'scan-result' || message.outcome === undefined) {
-        fail(`扫描没有回 scan-result：${JSON.stringify(message)}`)
+          ...(mode === 'preview' ? { previewIndex: 0 } : { afterMessageIndex: -1, limit: 10 }),
+        }
+        const reply = nextMessage()
+        worker.postMessage({ kind: 'scan', cancel, task })
+        const message = (await reply) as { kind?: string; outcome?: Outcome }
+        if (message.kind !== 'scan-result' || message.outcome === undefined) {
+          fail(`${label} ${mode} 没有回 scan-result：${JSON.stringify(message)}`)
+        }
+        return message.outcome
       }
-      return message.outcome
-    }
-
-    const hit = await scan(false)
-    if (hit.kind !== 'hits') fail(`扫描结论不是 hits：${JSON.stringify(hit)}`)
-    const hits = hit.hits ?? []
-    if (hits.length !== 1) fail(`命中数应为 1，实际 ${hits.length}`)
-    if (!hits[0]?.snippet.includes('needle')) fail(`摘录里没有命中词：${hits[0]?.snippet ?? '(空)'}`)
-
-    const cancelled = await scan(true)
-    if (cancelled.kind !== 'cancelled') fail(`取消位置 1 后没有回 cancelled：${JSON.stringify(cancelled)}`)
-
-    // 预览任务走同一个池与同一条消息：解码 + 抽取 + 窗口构造都在线程里。
-    worker.postMessage({
-      kind: 'scan',
-      cancel: new Int32Array(new SharedArrayBuffer(4)),
-      task: {
-        mode: 'preview',
-        raw: logOf(),
-        rowId: 'smoke',
-        groupId: 'smoke',
-        query: 'needle',
-        previewIndex: 0,
-      },
-    })
-    const previewMessage = (await nextMessage()) as { kind?: string; outcome?: Outcome }
-    if (previewMessage.outcome?.kind !== 'preview' || previewMessage.outcome.preview === undefined) {
-      fail(`预览没有回 preview：${JSON.stringify(previewMessage)}`)
-    }
-    if (previewMessage.outcome.preview.hitCount !== 1)
-      fail(`预览命中数应为 1，实际 ${previewMessage.outcome.preview.hitCount}`)
-    if (previewMessage.outcome.preview.messages.filter((message) => message.isHit).length !== 1) {
-      fail('预览三格窗口里应恰有一格 isHit')
-    }
-
-    // 归档档的事件流任务：结构化克隆过去，抽取与命中构造在池里完成。
-    worker.postMessage({
-      kind: 'scan',
-      cancel: new Int32Array(new SharedArrayBuffer(4)),
-      task: {
-        mode: 'scan',
-        events: [
-          { type: 'session', time: 1, data: { id: 'smoke', cwd: '/w' } },
-          {
-            type: 'user/message',
-            time: 2,
-            data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'worker smoke needle' }] },
-          },
-        ],
-        rowId: 'smoke',
-        groupId: 'smoke',
-        query: 'needle',
-        afterMessageIndex: -1,
-        limit: 10,
-      },
-    })
-    const eventsMessage = (await nextMessage()) as { kind?: string; outcome?: Outcome }
-    if (eventsMessage.outcome?.kind !== 'hits' || (eventsMessage.outcome.hits?.length ?? 0) !== 1) {
-      fail(`事件流扫描应命中 1 条：${JSON.stringify(eventsMessage)}`)
-    }
-
-    worker.postMessage({
-      kind: 'scan',
-      cancel: new Int32Array(new SharedArrayBuffer(4)),
-      task: {
-        mode: 'preview',
-        events: [
-          { type: 'session', time: 1, data: { id: 'smoke', cwd: '/w' } },
-          {
-            type: 'user/message',
-            time: 2,
-            data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'worker smoke needle' }] },
-          },
-        ],
-        rowId: 'smoke',
-        groupId: 'smoke',
-        query: 'needle',
-        previewIndex: 0,
-      },
-    })
-    const eventsPreview = (await nextMessage()) as { outcome?: Outcome }
-    if (eventsPreview.outcome?.preview?.hitCount !== 1) {
-      fail(`事件流预览应命中 1 条：${JSON.stringify(eventsPreview)}`)
+      // 取消后在同一个线程继续投递，确认没有遗留上一任务的取消状态。
+      for (const mode of ['scan', 'preview'] as const) {
+        const cancelled = await run(mode, true)
+        if (cancelled.kind !== 'cancelled') fail(`${label} ${mode} 未响应取消：${JSON.stringify(cancelled)}`)
+        const next = await run(mode, false)
+        if (mode === 'scan') {
+          if (next.kind !== 'hits' || next.hits?.length !== 1 || !next.hits[0]?.snippet.includes('needle'))
+            fail(`${label} 扫描未正确命中：${JSON.stringify(next)}`)
+        } else if (
+          next.kind !== 'preview' ||
+          next.preview?.hitCount !== 1 ||
+          next.preview.messages.filter((m) => m.isHit).length !== 1
+        ) {
+          fail(`${label} 预览未正确命中：${JSON.stringify(next)}`)
+        }
+      }
     }
 
     console.log('worker 冒烟通过：日志扫描、取消位、预览三格、归档事件流与事件流预览。')

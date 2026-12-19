@@ -1,13 +1,13 @@
 /**
  * 差分测试：用最朴素但逐字按规范写的参考 oracle（全帧拼接后一次解码 + 全量 `findRanges` + `snippetOf` + `buildPreview`），
- * 对比 P1.1 优化后的流式实现（`walkSessionLog` / `scanRaw` / `readPreview` / `findFirstRange`），
+ * 对比 P1.1 优化后的流式实现（`walkSessionLog` / `scanBody` / `readPreview` / `findFirstRange`），
  * 证明字节预过滤、`carryChunks` 跨帧拼接、`O(1)` 3 槽预览窗与 `'İ'` 短路在随机与对抗语料下完全等价。
  */
 import zlib from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { frameRanges } from '../../../../src/server/services/log/zstd-frames.js'
 import { walkSessionLog, type SessionRecord } from '../../../../src/server/services/log/session-log.js'
-import { BODY_SNIPPET, scanRaw, SEARCH_MAX_TEXT_CHARS } from '../../../../src/server/services/search/scan.js'
+import { BODY_SNIPPET, scanBody, SEARCH_MAX_TEXT_CHARS } from '../../../../src/server/services/search/scan.js'
 import { buildPreview, readPreview, type PreviewRead } from '../../../../src/server/services/search/preview.js'
 import { contentText, findRanges, snippetOf } from '../../../../src/server/services/trash/search-text.js'
 import type { SearchBodyHitWire } from '../../../../src/shared/wire.js'
@@ -158,13 +158,47 @@ function naiveReadPreview(
   try {
     decoded = naiveDecodeRecords(raw)
   } catch {
-    return { ok: false, reason: 'unreadable' }
+    return { kind: 'preview-error', reason: 'unreadable' }
   }
   const extracted = extractNaiveMessages(decoded.records)
-  if (!extracted.ok) return { ok: false, reason: 'too-large' }
+  if (!extracted.ok) return { kind: 'preview-error', reason: 'too-large' }
   const preview = buildPreview(rowId, groupId, extracted.messages, query, previewIndex)
-  return preview === null ? { ok: false, reason: 'bad-index' } : { ok: true, preview }
+  return preview === null ? { kind: 'preview-error', reason: 'bad-index' } : { kind: 'preview', preview }
 }
+
+describe('命中预览与扫描共用取消边界', () => {
+  const events = Array.from({ length: 24 }, (_, time) => ({
+    type: 'user/message',
+    time,
+    data: { source: { kind: 'user' }, content: [{ type: 'text', text: `needle ${time}` }] },
+  }))
+  const raw = Buffer.concat(events.map((event) => zlib.zstdCompressSync(Buffer.from(JSON.stringify(event) + '\n'))))
+  const base = { mode: 'preview', rowId: 'r', groupId: 'g', query: 'needle', previewIndex: 1 } as const
+  for (const input of [{ raw }, { events }]) {
+    const label = 'events' in input ? '归档事件' : '多帧压缩日志'
+    it(`${label}预置取消与中途取消均不交付部分窗口，下一次照常统计所有命中`, () => {
+      const task = { ...base, ...input }
+      expect(readPreview(task, () => true)).toEqual({ kind: 'cancelled' })
+      let checks = 0
+      expect(readPreview(task, () => ++checks >= 7)).toEqual({ kind: 'cancelled' })
+      expect(checks).toBeLessThan(events.length)
+      expect(readPreview(task)).toMatchObject({
+        kind: 'preview',
+        preview: {
+          hitCount: events.length,
+          hitIndex: 1,
+          previousHitMessageIndex: 0,
+          nextHitMessageIndex: 2,
+          messages: [
+            { messageIndex: 0, isHit: false },
+            { messageIndex: 1, isHit: true },
+            { messageIndex: 2, isHit: false },
+          ],
+        },
+      })
+    })
+  }
+})
 
 describe('P1.1 differential equivalence against naive oracle', () => {
   it('matches naive full-decode oracle across randomized multi-frame logs, Unicode edge cases, and limits', () => {
@@ -268,7 +302,7 @@ describe('P1.1 differential equivalence against naive oracle', () => {
       })
       expect(actualRecords).toEqual(expectedWalk.records)
 
-      // 2. scanRaw 等价性（含分页 / limit=0 / Unicode 查询）
+      // 2. scanBody 等价性（含分页 / limit=0 / Unicode 查询）
       const query = rng.pick(['hello', 'world', 'i', 'İ', '🚀', '中文', 'aa', 'needle', 'not-found'])
       const limit = rng.pick([0, 1, 2, 5, 50])
       const afterMessageIndex = rng.pick([-1, 0, 1, 3])
@@ -276,7 +310,7 @@ describe('P1.1 differential equivalence against naive oracle', () => {
       const groupId = `row-${run}`
 
       const expectedScan = naiveScanRaw(raw, rowId, groupId, query, afterMessageIndex, limit)
-      const actualScan = scanRaw({
+      const actualScan = scanBody({
         mode: 'scan',
         rowId,
         groupId,
@@ -322,7 +356,7 @@ describe('P1.1 differential equivalence against naive oracle', () => {
     const cuts = [rocketAt + 1, rocketAt + 3, Math.floor(payload.length / 2), Math.floor(payload.length * 0.75)]
     const raw = compressMultiFrame(payload, cuts, true)
 
-    const scanActual = scanRaw({
+    const scanActual = scanBody({
       mode: 'scan',
       rowId: 'g1',
       groupId: 'g1',
@@ -356,7 +390,7 @@ describe('P1.1 differential equivalence against naive oracle', () => {
     )
     const threeFrame = compressMultiFrame(longSingle, [40, 180], false)
     expect(
-      scanRaw({
+      scanBody({
         mode: 'scan',
         rowId: 'g2',
         groupId: 'g2',

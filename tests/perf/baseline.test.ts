@@ -11,7 +11,7 @@
 import zlib from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { walkSessionLog } from '../../src/server/services/log/session-log.js'
-import { scanRaw, SEARCH_MAX_TEXT_CHARS } from '../../src/server/services/search/scan.js'
+import { scanBody, SEARCH_MAX_TEXT_CHARS } from '../../src/server/services/search/scan.js'
 import { readPreview } from '../../src/server/services/search/preview.js'
 import { createMessageExtractor } from '../../src/server/services/trash/search-corpus.js'
 import { normalizeParentIds } from '../../src/server/adapters/ports/host-identity-port.js'
@@ -151,7 +151,7 @@ describe.skipIf(!enabled)('性能基线', () => {
     )
   })
 
-  it('scanRaw 整条扫描的 p50 / p95', () => {
+  it('scanBody 整条扫描的 p50 / p95', () => {
     const raw = corpusOf(40, 50)
     const task = {
       mode: 'scan' as const,
@@ -162,12 +162,12 @@ describe.skipIf(!enabled)('性能基线', () => {
       afterMessageIndex: -1,
       limit: 1000,
     }
-    const outcome = scanRaw(task)
+    const outcome = scanBody(task)
     expect(outcome.kind).toBe('hits')
     if (outcome.kind !== 'hits') throw new Error('expected hits')
     expect(outcome.hits.length).toBeGreaterThan(0)
     const timing = measure(() => {
-      scanRaw(task)
+      scanBody(task)
     }, 10)
     process.stdout.write(
       `PERF scan ${JSON.stringify({ corpusBytes: raw.length, hits: outcome.hits.length, ...timing })}\n`,
@@ -208,11 +208,11 @@ describe.skipIf(!enabled)('性能基线', () => {
       afterMessageIndex: -1,
       limit: 1000,
     }
-    const outcome = scanRaw(task)
+    const outcome = scanBody(task)
     expect(outcome.kind).toBe('hits')
     if (outcome.kind !== 'hits') throw new Error('expected hits')
     const timing = measure(() => {
-      scanRaw(task)
+      scanBody(task)
     }, 8)
     process.stdout.write(
       `PERF B1-walk-realistic ${JSON.stringify({ corpusBytes: raw.length, hits: outcome.hits.length, ...timing })}\n`,
@@ -240,10 +240,10 @@ describe.skipIf(!enabled)('性能基线', () => {
       limit: 1000,
     }
     const miss = measure(() => {
-      scanRaw(missTask)
+      scanBody(missTask)
     }, 6)
     const hit = measure(() => {
-      scanRaw(hitTask)
+      scanBody(hitTask)
     }, 6)
     process.stdout.write(`PERF B2-scan-unicode ${JSON.stringify({ miss, hit })}\n`)
   })
@@ -269,7 +269,7 @@ describe.skipIf(!enabled)('性能基线', () => {
         query: 'target-needle',
         previewIndex: total - 5,
       })
-      expect(res.ok).toBe(true)
+      expect(res.kind).toBe('preview')
     }, 5)
     process.stdout.write(`PERF B3-preview-memory ${JSON.stringify(result)}\n`)
   })

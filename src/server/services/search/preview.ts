@@ -2,12 +2,11 @@
  * 命中预览的**唯一构造**：主线程回退与 worker 共用这一份（三格窗口 + 命中序号）。
  * 流式抽取只留 `target ± 1` 三槽与命中序号表（O(1) 消息内存，不将整本会话驻留堆中）。
  */
-import { walkSessionLog } from '../log/session-log.js'
 import { createMessageExtractor } from '../trash/search-corpus.js'
 import { findFirstRange, snippetOf, windowOf } from '../trash/search-text.js'
 import type { SearchPreviewMessageWire, SearchPreviewWire } from '../../../shared/wire.js'
-import type { PreviewEventsTask, PreviewRawTask } from '../../adapters/ports/search-port.js'
-import { MESSAGE_LINE_NEEDLES, SEARCH_MAX_TEXT_CHARS } from './scan.js'
+import type { PreviewTask, SearchScanOutcome } from '../../adapters/ports/search-port.js'
+import { collectSearch, SEARCH_MAX_TEXT_CHARS } from './scan.js'
 
 type PreviewMessage = {
   readonly index: number
@@ -17,9 +16,7 @@ type PreviewMessage = {
 }
 
 /** 预览结论：坏下标是用户输入问题，超限/读不出是这一条会话的问题，调用方各自翻译成原文。 */
-export type PreviewRead =
-  | { readonly ok: true; readonly preview: SearchPreviewWire }
-  | { readonly ok: false; readonly reason: 'bad-index' | 'too-large' | 'unreadable' }
+export type PreviewRead = Extract<SearchScanOutcome, { kind: 'preview' | 'preview-error' | 'cancelled' }>
 
 function assembleWindowPreview(
   rowId: string,
@@ -122,37 +119,17 @@ function createPreviewCollector(query: string, previewIndex: number) {
   return {
     extractor,
     finish(rowId: string, groupId: string): PreviewRead {
-      if (!extractor.finish().ok) return { ok: false, reason: 'too-large' }
       const preview = assembleWindowPreview(rowId, groupId, query, previewIndex, hitIndices, previous, target, next)
-      return preview === null ? { ok: false, reason: 'bad-index' } : { ok: true, preview }
+      return preview === null ? { kind: 'preview-error', reason: 'bad-index' } : { kind: 'preview', preview }
     },
   }
 }
 
-/** 预览任务的真身：整本逐帧解码 + 流式 3 槽抽取 + 构造（O(1) 消息内存）。 */
-export function readPreview(task: PreviewRawTask): PreviewRead {
+/** 两种来源共用取消、预算与错误判定；只有完整遍历才生成窗口和命中序号。 */
+export function readPreview(task: PreviewTask, shouldStop?: () => boolean): PreviewRead {
   const collector = createPreviewCollector(task.query, task.previewIndex)
-  try {
-    walkSessionLog(
-      task.raw,
-      (record) => {
-        collector.extractor.feed(record)
-        return collector.extractor.isExhausted() ? false : undefined
-      },
-      { lineContains: MESSAGE_LINE_NEEDLES },
-    )
-  } catch {
-    return { ok: false, reason: 'unreadable' }
-  }
-  return collector.finish(task.rowId, task.groupId)
-}
-
-/** 归档档的预览：事件已在内存里，不读文件、不解压；抽取与窗口构造与日志预览同一份。 */
-export function readEventsPreview(task: PreviewEventsTask): PreviewRead {
-  const collector = createPreviewCollector(task.query, task.previewIndex)
-  for (const event of task.events) {
-    collector.extractor.feed(event)
-    if (collector.extractor.isExhausted()) break
-  }
+  const result = collectSearch(task, collector.extractor, shouldStop)
+  if (result === 'cancelled') return { kind: 'cancelled' }
+  if (result !== 'ok') return { kind: 'preview-error', reason: result }
   return collector.finish(task.rowId, task.groupId)
 }
