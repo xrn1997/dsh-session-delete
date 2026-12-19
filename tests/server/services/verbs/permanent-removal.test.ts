@@ -1,6 +1,6 @@
 /**
- * 永久删除的**只读计划**：`/list` 那一行「这一次会释放多少」与 purge / orphan-clean 的删除计划
- * 都来自盘上实测，不是清册里记的 `sizeBytes`。
+ * 永久删除的**只读计划**：`/list` 显示移入时的清册快照，`/release-preview` 与
+ * purge / orphan-clean 的删除计划都按盘上实测。
  *
  * 这些用例钉的是计划侧的口径（与 purge / orphan-clean 共用同一批 helper）：
  * 回收站目录实测、孩子折进 `subagentBytes`、盘上后代按**全部清册 id** 排除并按 bare id 去重、
@@ -24,8 +24,10 @@ import { verbError } from '../../../../src/server/errors.js'
 import {
   executeAttachmentTail,
   executeRemoval,
+  measureGroups,
   planOrphanRemoval,
   planGroups,
+  plannedAttachmentDirs,
   planTrashRemoval,
   planVisibleTrash,
   type RemovalPlan,
@@ -150,7 +152,7 @@ describe('planGroups：/list 的默认读（O(行)、零递归测量）', () => 
   })
 })
 
-describe('planVisibleTrash：/list 的只读计划', () => {
+describe('planVisibleTrash：释放量预览的全量测量', () => {
   it('releaseBytes 用回收站目录的实测字节，不用清册里记的 sizeBytes', async () => {
     const root = entry('session-a', { sizeBytes: 1 })
     const dir = trashDirOf(root.id, HOME)
@@ -259,7 +261,7 @@ describe('planVisibleTrash：/list 的只读计划', () => {
 
     const [group] = await planVisibleTrash(deps, rows, groups)
 
-    // 成员是**测量读数**（含 projectDir）：账本归属格不随 /list 的计划走，
+    // 成员是**测量读数**（含 projectDir）：账本归属格不随释放量预览走，
     // 对照用例在 purge 那一组——那里 executor 摘账本还要 workspaceId。
     expect(group?.members).toEqual([
       {
@@ -367,11 +369,59 @@ describe('测量：exists 之后目录消失当"不在"，别的失败照旧响�
     expect(deps.host.workspaceOf).not.toHaveBeenCalled()
   })
 
-  // 根目录还在，只是递归量尺寸时某个子文件消失了：写计划不能把它当「目录不在」——
-  // 否则跳过删目录、照样摘清册行，留下「行没了、目录还在」的孤儿（下一次对账能重建行，
-  // 但 workspaceId / wasArchived / parentEntryId 已经降级）。写计划复核根目录把这条竞态打红。
-  // 读路径没有删除动作：一次子文件瞬态竞态不该让整张 `/list` 读失败（ADR-0078）。
-  // 批级附件扫描也属写计划一侧：读不全不许冒充「全扫过」，否则第二波补跑会删掉没进过候选面的目录。
+  describe('递归测量时子文件消失，根目录仍在', () => {
+    const root = entry('session-p')
+    const rootDir = trashDirOf(root.id, HOME)
+    const memberDir = sessionDirOf('--p--', 'session-x', HOME)
+
+    function missingChild(dir: string) {
+      const { deps, groups } = world({
+        rows: [root],
+        members: { 'session-p': [member('session-x')] },
+      })
+      // 两个根目录始终存在。只有遍历到消失的子文件时才报 ENOENT。
+      deps.fs.sizeOfDir.mockImplementation(async (path: string) => {
+        if (path === dir) throw enoent(`${path}/missing`)
+        return path === rootDir ? 100 : 20
+      })
+      return { deps, groups }
+    }
+
+    it('释放量预览略过读不全的回收站目录，仍计入盘上成员', async () => {
+      const { deps, groups } = missingChild(rootDir)
+      const [group] = await measureGroups(deps, [root], groups, [root.id])
+      expect(group?.trash).toEqual([{ entry: root, dir: rootDir, present: false, bytes: 0 }])
+      expect(group?.releaseBytes).toBe(20)
+    })
+
+    it('释放量预览略过读不全的盘上成员，仍计入回收站目录', async () => {
+      const { deps, groups } = missingChild(memberDir)
+      const [group] = await measureGroups(deps, [root], groups, [root.id])
+      expect(group?.members).toEqual([])
+      expect(group?.releaseBytes).toBe(100)
+    })
+
+    it('回收站目录读不全时拒绝删除计划，避免只摘清册行而留下目录', async () => {
+      const { deps } = missingChild(rootDir)
+      await expect(planTrashRemoval(deps, [root], [root])).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(deps.fs.removeDir).not.toHaveBeenCalled()
+    })
+
+    it('盘上成员读不全时拒绝删除计划，避免把仍在的成员判成缺席', async () => {
+      const { deps } = missingChild(memberDir)
+      await expect(planTrashRemoval(deps, [root], [root])).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(deps.fs.removeDir).not.toHaveBeenCalled()
+    })
+
+    it('批级附件扫描只返回已知目录并标明不完整，阻止第二波补删', async () => {
+      const { deps } = missingChild(memberDir)
+      await expect(plannedAttachmentDirs(deps, [root], [root])).resolves.toEqual({
+        dirs: [rootDir],
+        complete: false,
+      })
+    })
+  })
+
   it('非 ENOENT 的 sizeOfDir 失败照旧抛（不拿 0 / 缺席冒充）', async () => {
     const root = entry('session-p')
     const { deps, groups } = world({ rows: [root] })
@@ -912,7 +962,7 @@ describe('executeRemoval：执行器', () => {
 
   // `/empty` 的 k/N 按行（口径裁定）：每条**回收站行**的目录删除 + 清册摘除 + 通告完成后回调一次；
   // `plan.members` 的盘上成员循环不调（`/empty` 的 total 只数行）。
-  it('onRowDone 每条回收站行一次；永久删除不发离场通告（ADR-0088），盘上成员不调', async () => {
+  it('onRowDone 每条回收站行一次；永久删除不发离场通告，盘上成员不调', async () => {
     const root = entry('session-p')
     const kid = entry('session-k', { parentEntryId: root.id })
     const x = member('session-x')
