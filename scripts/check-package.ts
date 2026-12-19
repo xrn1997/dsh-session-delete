@@ -329,7 +329,7 @@ describe('宿主要求声明与浏览器半声明', () => {
   })
 
   // 设置服务按 profile 条目 id 寻址，客户端同名。
-  // 裸名 `session-delete` 是通用词，可能被同一个 profile 里别的包占走；判据与改名代价见 ADR-0045。
+  // 裸名 `session-delete` 是通用词，可能被同一个 profile 里别的包占走，因此 patch 行 id 须带插件前缀（ADR-0045）。
   it('bundle 的 patch 行 id 带插件前缀', () => {
     const patch = readFileSync(fileURLToPath(new URL('../cordis.patch.yml', import.meta.url)), 'utf8')
     expect(ENTRY_ID).toBe('xrn1997-session-delete')
@@ -356,7 +356,7 @@ describe('宿主要求声明与浏览器半声明', () => {
     expect(manifest.files).toContain('locale')
     expect(manifest.files).toContain('icon.svg')
     expect(manifest.icon).toBe('./icon.svg')
-    // 真机截图是 README 的插图；相对图片从**包内**读，截图不进包就是破图。
+    // README 截图随包走。改用图床会让离线安装和私有 registry 中的说明依赖第三方网络。
     expect(manifest.files).toContain('docs/screenshots')
     // `screenshots.json` 是外部仓库消费的清单：它必须恰好列全 `docs/screenshots/` 下的图，
     // 否则新增截图对外静默缺席、删图则对外留下死链。
