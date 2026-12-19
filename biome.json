@@ -5,12 +5,14 @@
     "includes": [
       "src/**/*.ts",
       "src/**/*.tsx",
+      "src/**/*.css",
       "tests/**/*.ts",
       "tests/**/*.tsx",
       "scripts/**/*.ts",
       "e2e/**/*.ts",
       "e2e/**/*.tsx",
-      "*.ts"
+      "*.ts",
+      "*.json"
     ],
     "ignoreUnknown": true
   },
@@ -28,6 +30,17 @@
       "semicolons": "asNeeded",
       "trailingCommas": "all",
       "arrowParentheses": "always"
+    }
+  },
+  "json": {
+    "formatter": {
+      "indentStyle": "space",
+      "indentWidth": 2
+    }
+  },
+  "css": {
+    "formatter": {
+      "enabled": true
     }
   },
   "linter": { "enabled": false },

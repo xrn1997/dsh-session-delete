@@ -144,7 +144,7 @@
 /* 代码卡：宿主的卡片由 `.block`（底色+圆角）与其内 `pre`（字号+内边距）两层拼成。
    我们只有 `pre` 这一层，所以两层的声明合成在这里——见文件头差异②。 */
 .sd-md pre {
-  font: var(--dsw-font-markdown-code-block, 13px/1.6 var(--ds-font-family-code, monospace));
+  font: var(--dsw-font-markdown-code-block, 13px / 1.6 var(--ds-font-family-code, monospace));
   margin: 16px 0;
   padding: 16px;
   color: var(--dsw-alias-label-primary);
@@ -193,7 +193,7 @@
   font-family: var(--ds-font-family-code);
 }
 
-.sd-md input[type='checkbox'] {
+.sd-md input[type="checkbox"] {
   margin: 0 8px 0 0;
   accent-color: var(--dsw-alias-label-secondary);
 }

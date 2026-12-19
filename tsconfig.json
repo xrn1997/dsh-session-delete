@@ -1,17 +1,28 @@
 {
   "compilerOptions": {
-    "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler",
-    "strict": true, "skipLibCheck": true, "noEmit": true,
-    "noUncheckedIndexedAccess": true, "exactOptionalPropertyTypes": true,
-    "erasableSyntaxOnly": true, "noFallthroughCasesInSwitch": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "erasableSyntaxOnly": true,
+    "noFallthroughCasesInSwitch": true,
     "noImplicitOverride": true,
-    "isolatedModules": true, "verbatimModuleSyntax": true, "resolveJsonModule": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
     // `scripts/*.ts` 直接由 `node` 跑（Node 24 起原生剥离类型）：运行时不会把 `.js` 改写成 `.ts`，
     // 所以脚本之间的相对 import 必须写真实扩展名 `.ts`。只在 noEmit/emitDeclarationOnly 下合法。
     "allowImportingTsExtensions": true,
-    "noUnusedLocals": true, "noUnusedParameters": true,
-    "types": ["node"], "esModuleInterop": true,
-    "jsx": "react-jsx", "lib": ["ES2022", "DOM", "DOM.Iterable"]
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "types": ["node"],
+    "esModuleInterop": true,
+    "jsx": "react-jsx",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
   "include": [
     "src",

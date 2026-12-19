@@ -107,10 +107,7 @@ body {
   --sd-toast-bg: var(--dsw-alias-toast-bg, var(--dsw-alias-bg-overlay));
   --sd-toast-label: var(--dsw-alias-toast-label, var(--dsw-alias-label-primary));
   --sd-tooltip-bg: var(--dsw-alias-tooltip-bg, var(--dsw-alias-bg-overlay));
-  --sd-bg-mask-1: var(
-    --dsw-alias-bg-mask-1,
-    color-mix(in srgb, var(--dsw-alias-label-primary) 35%, transparent)
-  );
+  --sd-bg-mask-1: var(--dsw-alias-bg-mask-1, color-mix(in srgb, var(--dsw-alias-label-primary) 35%, transparent));
   --sd-scrollbar-bg-l1: var(--dsw-alias-scrollbar-bg-l1, var(--dsw-alias-border-l1));
   --sd-scrollbar-bg-l2: var(--dsw-alias-scrollbar-bg-l2, var(--dsw-alias-border-l1));
   --sd-scrollbar-hover-l2: var(--dsw-alias-scrollbar-hover-l2, var(--dsw-alias-border-l2));
@@ -118,10 +115,7 @@ body {
     --dsw-elevation-prominent,
     0 8px 24px color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent)
   );
-  --sd-shadow-lv3: var(
-    --dsw-shadow-lv3,
-    0 1px 3px color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent)
-  );
+  --sd-shadow-lv3: var(--dsw-shadow-lv3, 0 1px 3px color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent));
   --sd-radius-xs: var(--dsw-radius-xs, 2px);
   --sd-radius-sm: var(--dsw-radius-sm, 4px);
   --sd-radius-md: var(--dsw-radius-md, 6px);
@@ -262,7 +256,7 @@ body {
 }
 
 .sd-modal-mask::after {
-  content: '';
+  content: "";
   position: absolute;
   inset: 0;
   background: var(--sd-bg-mask-1);
@@ -287,13 +281,19 @@ body {
 }
 
 @keyframes sd-modal-enter {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .sd-modal-mask::after,
-  .sd-modal-dialog { animation: none; }
+  .sd-modal-dialog {
+    animation: none;
+  }
 }
 
 .sd-modal-dialog:focus {
@@ -388,23 +388,29 @@ body {
   animation: sd-tooltip-in 150ms var(--ds-ease-in-out);
 }
 
-.sd-tooltip-bubble[data-portal] { z-index: 1100; }
-.sd-tooltip-label { min-width: 0; }
+.sd-tooltip-bubble[data-portal] {
+  z-index: 1100;
+}
+.sd-tooltip-label {
+  min-width: 0;
+}
 
-.sd-tooltip-bubble[data-side='right'] {
+.sd-tooltip-bubble[data-side="right"] {
   transform: translateY(-50%);
 }
 
-.sd-tooltip-bubble[data-side='bottom'] {
+.sd-tooltip-bubble[data-side="bottom"] {
   transform: translateX(-50%);
 }
 
-.sd-tooltip-bubble[data-side='top'] {
+.sd-tooltip-bubble[data-side="top"] {
   transform: translate(-50%, -100%);
 }
 
 @keyframes sd-tooltip-in {
-  from { opacity: 0; }
+  from {
+    opacity: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -797,7 +803,7 @@ button.sd-disclosure-leading {
 /* 本插件自造的第三条（不是抄本，见文件头点名）：官方那颗只有常态与 hover，勾选开关还要有
    「已按下」与「这条删不动」两档。按下档**复用回收站选中行那两枚** `ghost-active-*`，不新造颜色；
    禁用档走 opacity。 */
-.sd-rowaction-button[aria-pressed='true'] {
+.sd-rowaction-button[aria-pressed="true"] {
   background: var(--sd-button-ghost-active-fill);
   box-shadow: inset 0 0 0 1px var(--sd-button-ghost-active-border);
   color: var(--dsw-alias-label-primary);

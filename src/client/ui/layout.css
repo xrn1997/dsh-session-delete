@@ -30,17 +30,17 @@
 }
 
 /* 选中行：白底卡片 + 细描边 + 轻投影 + 左侧 8px 缩进处 3px 色条，标题走品牌色加粗。 */
-.sd-session-row[data-active='true'] {
+.sd-session-row[data-active="true"] {
   background: var(--dsw-alias-bg-layer-2);
   border-color: var(--dsw-alias-border-l2);
   box-shadow: 0 2px 6px color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
 }
 
-.sd-session-row[data-active='true']:hover {
+.sd-session-row[data-active="true"]:hover {
   background: var(--dsw-alias-bg-layer-2);
 }
 
-.sd-session-row[data-active='true']::before {
+.sd-session-row[data-active="true"]::before {
   position: absolute;
   top: 13px;
   bottom: 13px;
@@ -48,37 +48,37 @@
   width: 3px;
   border-radius: 3px;
   background: var(--sd-link);
-  content: '';
+  content: "";
   pointer-events: none;
 }
 
-.sd-session-row[data-active='true'] .sd-session-title {
+.sd-session-row[data-active="true"] .sd-session-title {
   color: var(--sd-link);
   font-weight: 600;
 }
 
 /* 多选态：勾选框绝对定位回行首（行内 padding 由 `session-list.tsx` 随态换），取消 hot 卡片，改为 chosen 淡品牌色底 + 描边。 */
-.sd-session-row[data-checking='true'][data-active='true'] {
+.sd-session-row[data-checking="true"][data-active="true"] {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
 }
 
-.sd-session-row[data-checking='true'][data-active='true']::before {
+.sd-session-row[data-checking="true"][data-active="true"]::before {
   display: none;
 }
 
-.sd-session-row[data-checking='true'][data-active='true'] .sd-session-title {
+.sd-session-row[data-checking="true"][data-active="true"] .sd-session-title {
   color: var(--dsw-alias-label-primary);
   font-weight: 400;
 }
 
-.sd-session-row[data-checking='true'][data-checked='true'] {
+.sd-session-row[data-checking="true"][data-checked="true"] {
   background: color-mix(in srgb, var(--sd-link) 9%, transparent);
   border-color: color-mix(in srgb, var(--sd-link) 22%, var(--dsw-alias-border-l2));
 }
 
-.sd-session-row[data-checking='true'][data-checked='true'] .sd-session-title {
+.sd-session-row[data-checking="true"][data-checked="true"] .sd-session-title {
   color: var(--dsw-alias-label-primary);
 }
 
@@ -111,18 +111,18 @@
   transition: opacity 120ms ease-out;
 }
 
-.sd-session-row[data-active='true'] .sd-row-actions {
+.sd-session-row[data-active="true"] .sd-row-actions {
   background: var(--dsw-alias-bg-layer-2);
 }
 
 .sd-session-row:hover .sd-row-actions,
 .sd-session-row:focus-within .sd-row-actions,
-.sd-session-row[data-active='true'] .sd-row-actions {
+.sd-session-row[data-active="true"] .sd-row-actions {
   opacity: 1;
   pointer-events: auto;
 }
 
-.sd-session-row[data-checking='true'] .sd-row-actions {
+.sd-session-row[data-checking="true"] .sd-row-actions {
   display: none;
 }
 
@@ -148,7 +148,10 @@
   color: var(--sd-label-tertiary);
   cursor: pointer;
   opacity: 0.55;
-  transition: opacity 120ms ease-out, background-color 120ms ease-out, color 120ms ease-out;
+  transition:
+    opacity 120ms ease-out,
+    background-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .sd-icon-btn:hover:not(:disabled) {
@@ -194,7 +197,7 @@
     pointer-events: auto;
   }
 
-  .sd-session-row[data-active='true'] .sd-row-actions {
+  .sd-session-row[data-active="true"] .sd-row-actions {
     background: transparent;
   }
 
@@ -215,7 +218,7 @@
   margin: 14px 12px 4px;
 }
 
-.sd-shelf-search > [data-dsh-session-delete='search-box'] {
+.sd-shelf-search > [data-dsh-session-delete="search-box"] {
   flex: 1 1 auto;
 }
 
@@ -276,7 +279,9 @@
   border-radius: var(--sd-radius-sm);
   background: var(--dsw-specific-sidebar-fill);
   color: var(--sd-label-tertiary);
-  font: 11px/1.35 'Segoe UI', sans-serif;
+  font:
+    11px / 1.35 "Segoe UI",
+    sans-serif;
 }
 
 .sd-search-box:focus-within .sd-search-kbd {
@@ -351,7 +356,7 @@
   color: var(--dsw-alias-label-primary);
 }
 
-.sd-tool-text[aria-pressed='true'] {
+.sd-tool-text[aria-pressed="true"] {
   color: var(--sd-link);
 }
 
@@ -445,12 +450,12 @@
   line-height: 18px;
 }
 
-.sd-outline-opener[aria-expanded='true'] {
+.sd-outline-opener[aria-expanded="true"] {
   background: color-mix(in srgb, var(--sd-link) 12%, transparent);
   color: var(--sd-link);
 }
 
-.sd-outline-opener[aria-expanded='true']:hover {
+.sd-outline-opener[aria-expanded="true"]:hover {
   background: color-mix(in srgb, var(--sd-link) 16%, transparent);
   color: var(--sd-link);
 }
@@ -520,7 +525,7 @@
   }
 
   .sd-turn-reply::before {
-    content: '';
+    content: "";
     position: absolute;
     inset-block: 3px 5px;
     inset-inline-start: 14px;
@@ -596,7 +601,7 @@
   color: var(--sd-label-tertiary);
 }
 
-.sd-process-toggle[aria-expanded='true'] .sd-process-icon,
+.sd-process-toggle[aria-expanded="true"] .sd-process-icon,
 .sd-process-toggle:hover .sd-process-icon {
   color: var(--sd-link);
 }
@@ -612,7 +617,7 @@
 }
 
 .sd-step-toggle::before {
-  content: '';
+  content: "";
   position: absolute;
   inset-inline-start: 5px;
   top: 13px;
@@ -633,15 +638,15 @@
 }
 
 .sd-step:has(> .sd-step-body)::after {
-  content: '';
+  content: "";
 }
 
 .sd-step:has(+ .sd-step)::after {
-  content: '';
+  content: "";
   inset-block-end: -10px;
 }
 
-.sd-step-toggle[aria-expanded='true']::before,
+.sd-step-toggle[aria-expanded="true"]::before,
 .sd-step-toggle:hover::before {
   background: var(--sd-link);
 }
@@ -669,11 +674,11 @@
   white-space: nowrap;
 }
 
-.sd-step[data-status='error'] .sd-step-status {
+.sd-step[data-status="error"] .sd-step-status {
   color: var(--dsw-alias-state-error-primary);
 }
 
-.sd-step-toggle[aria-expanded='true'] .sd-step-title {
+.sd-step-toggle[aria-expanded="true"] .sd-step-title {
   max-width: none;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -711,7 +716,6 @@
   .sd-step-title {
     margin-inline-end: auto;
   }
-
 }
 
 @container (width < 480px) {
@@ -747,14 +751,16 @@
 /* 工具行的图标钮没有行级 hover 可依赖（基础 0.55 是给清单行「悬停提亮」的）：常亮。
    多选按下态与 `.sd-seg button[aria-pressed='true']` 同一对 token；写在 `.sd-icon-btn:hover` 之后，
    同等特异性按后写取胜——否则悬停时会被 hover 档抢回 label-primary。 */
-.sd-toolbar .sd-icon-btn { opacity: 1; }
+.sd-toolbar .sd-icon-btn {
+  opacity: 1;
+}
 
-.sd-toolbar .sd-icon-btn[aria-pressed='true'] {
+.sd-toolbar .sd-icon-btn[aria-pressed="true"] {
   background: color-mix(in srgb, var(--sd-link) 12%, transparent);
   color: var(--sd-link);
 }
 
-.sd-toolbar .sd-icon-btn[aria-pressed='true']:hover:not(:disabled) {
+.sd-toolbar .sd-icon-btn[aria-pressed="true"]:hover:not(:disabled) {
   background: color-mix(in srgb, var(--sd-link) 16%, transparent);
   color: var(--sd-link);
 }
@@ -789,7 +795,9 @@
   line-height: 18px;
   color: var(--sd-label-tertiary);
   cursor: pointer;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .sd-seg button:hover {
@@ -797,7 +805,7 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.sd-seg button[aria-pressed='true'] {
+.sd-seg button[aria-pressed="true"] {
   background: color-mix(in srgb, var(--sd-link) 12%, transparent);
   color: var(--sd-link);
   font-weight: 500;
@@ -822,7 +830,7 @@
   font-weight: 600;
 }
 
-.sd-seg-lg button[aria-pressed='true'] {
+.sd-seg-lg button[aria-pressed="true"] {
   font-weight: 600;
 }
 
@@ -849,7 +857,9 @@
   font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .sd-panel-issue:hover {
@@ -919,14 +929,14 @@
   color: var(--sd-link);
 }
 
-.sd-seg.sd-panel-tabs button[aria-pressed='true'] {
+.sd-seg.sd-panel-tabs button[aria-pressed="true"] {
   background: transparent;
   color: var(--sd-link);
   font-weight: 650;
 }
 
-.sd-seg.sd-panel-tabs button[aria-pressed='true']::after {
-  content: '';
+.sd-seg.sd-panel-tabs button[aria-pressed="true"]::after {
+  content: "";
   position: absolute;
   right: 0;
   bottom: -1px;
@@ -954,7 +964,7 @@
   text-align: center;
 }
 
-.sd-seg.sd-panel-tabs button[aria-pressed='true'] .sd-seg-count {
+.sd-seg.sd-panel-tabs button[aria-pressed="true"] .sd-seg-count {
   background: color-mix(in srgb, var(--sd-link) 14%, transparent);
   color: var(--sd-link);
 }
@@ -1047,9 +1057,16 @@
 }
 
 @keyframes sd-skeleton-pulse {
-  0% { opacity: 1; }
-  40% { opacity: 0.6; }
-  80%, 100% { opacity: 1; }
+  0% {
+    opacity: 1;
+  }
+  40% {
+    opacity: 0.6;
+  }
+  80%,
+  100% {
+    opacity: 1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1175,7 +1192,7 @@
   border: 1.5px solid var(--dsw-alias-border-l2);
   border-radius: 50%;
   background: var(--dsw-alias-bg-base);
-  content: '';
+  content: "";
 }
 
 .sd-outline-item::after {
@@ -1185,7 +1202,7 @@
   left: 4px;
   width: 1px;
   background: var(--dsw-alias-border-l2);
-  content: '';
+  content: "";
 }
 
 .sd-outline-item:last-child::after {
@@ -1344,8 +1361,13 @@
 }
 
 @keyframes sd-outline-busy {
-  0%, 100% { opacity: 0.55; }
-  50% { opacity: 1; }
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1449,7 +1471,7 @@
 }
 
 .sd-subagent-meta > span + span::before {
-  content: '·';
+  content: "·";
   margin-inline: 7px;
   color: var(--sd-label-tertiary);
 }
@@ -1541,24 +1563,26 @@
  * 上的 `data-dst-*` attr（不认宿主哈希类名，跟着宿主换代会漂）；outline 不占布局，-2px 内移防裁边。
  * 时长：档位过渡 140ms、吞入回弹 240ms、抖动 220ms×2、胶囊 1600ms 自灭（计时在组件）；prefers-reduced-motion 全瞬切。
  */
-button:has([data-dsh-session-delete='trash-drop']) {
-  transition: background-color 140ms ease-out, outline-color 140ms ease-out;
+button:has([data-dsh-session-delete="trash-drop"]) {
+  transition:
+    background-color 140ms ease-out,
+    outline-color 140ms ease-out;
 }
 
-button:has([data-dsh-session-delete='trash-drop'][data-dst-state='armed']) {
+button:has([data-dsh-session-delete="trash-drop"][data-dst-state="armed"]) {
   outline: 2px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, transparent);
   outline-offset: -2px;
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 7%, transparent);
 }
 
-button:has([data-dsh-session-delete='trash-drop'][data-dst-state='over']),
-button:has([data-dsh-session-delete='trash-drop'][data-dst-state='committing']) {
+button:has([data-dsh-session-delete="trash-drop"][data-dst-state="over"]),
+button:has([data-dsh-session-delete="trash-drop"][data-dst-state="committing"]) {
   outline: 2px solid var(--dsw-alias-state-error-primary);
   outline-offset: -2px;
   background: var(--sd-interactive-bg-hover-danger);
 }
 
-[data-dsh-session-delete='trash-drop'][data-dst-state='committing'] [data-dst-icon] {
+[data-dsh-session-delete="trash-drop"][data-dst-state="committing"] [data-dst-icon] {
   animation: sd-drop-swallow 240ms ease-out 1;
 }
 
@@ -1573,7 +1597,7 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-state='committing']) 
   }
 }
 
-button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
+button:has([data-dsh-session-delete="trash-drop"][data-dst-shake="true"]) {
   animation: sd-drop-shake 220ms ease-in-out 2;
 }
 
@@ -1623,9 +1647,9 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  button:has([data-dsh-session-delete='trash-drop']),
-  button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']),
-  [data-dsh-session-delete='trash-drop'][data-dst-state='committing'] [data-dst-icon],
+  button:has([data-dsh-session-delete="trash-drop"]),
+  button:has([data-dsh-session-delete="trash-drop"][data-dst-shake="true"]),
+  [data-dsh-session-delete="trash-drop"][data-dst-state="committing"] [data-dst-icon],
   .sd-drop-pill {
     transition: none;
     animation: none;
@@ -1694,7 +1718,9 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .sd-maint-navitem:hover {
@@ -1702,13 +1728,13 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   color: var(--dsw-alias-label-primary);
 }
 
-.sd-maint-navitem[aria-current='true'] {
+.sd-maint-navitem[aria-current="true"] {
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   box-shadow: var(--sd-elevation-prominent);
 }
 
-.sd-maint-navitem[aria-current='true']::before {
+.sd-maint-navitem[aria-current="true"]::before {
   position: absolute;
   top: 9px;
   bottom: 9px;
@@ -1716,7 +1742,7 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--sd-link);
-  content: '';
+  content: "";
 }
 
 .sd-maint-navitem:focus-visible {
@@ -1731,7 +1757,7 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   color: var(--sd-label-tertiary);
 }
 
-.sd-maint-navitem[aria-current='true'] .sd-maint-navicon {
+.sd-maint-navitem[aria-current="true"] .sd-maint-navicon {
   color: var(--sd-link);
 }
 
@@ -1769,7 +1795,7 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   text-overflow: ellipsis;
 }
 
-.sd-maint-navitem[aria-current='true'] .sd-maint-navhint {
+.sd-maint-navitem[aria-current="true"] .sd-maint-navhint {
   color: var(--sd-label-secondary);
 }
 
@@ -1794,23 +1820,23 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   margin-inline-start: auto;
 }
 
-.sd-maint-status[data-tone='busy'] {
+.sd-maint-status[data-tone="busy"] {
   --dsh-session-delete-status-color: var(--sd-link);
 }
 
-.sd-maint-status[data-tone='error'] {
+.sd-maint-status[data-tone="error"] {
   --dsh-session-delete-status-color: var(--dsw-alias-state-error-primary);
 }
 
-.sd-maint-status[data-tone='found'] {
+.sd-maint-status[data-tone="found"] {
   --dsh-session-delete-status-color: var(--dsw-alias-state-warn-primary);
 }
 
-.sd-maint-status[data-tone='done'] {
+.sd-maint-status[data-tone="done"] {
   --dsh-session-delete-status-color: var(--dsw-alias-state-success-primary);
 }
 
-.sd-maint-status:not([data-tone='idle']) {
+.sd-maint-status:not([data-tone="idle"]) {
   background: color-mix(in srgb, var(--dsh-session-delete-status-color) 12%, transparent);
   color: color-mix(in srgb, var(--dsh-session-delete-status-color) 55%, var(--dsw-alias-label-primary));
 }
@@ -2035,7 +2061,7 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   margin-top: 1px;
 }
 
-.sd-maint-empty[data-done='true'] svg {
+.sd-maint-empty[data-done="true"] svg {
   color: var(--dsw-alias-state-success-primary);
 }
 
@@ -2113,7 +2139,7 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
     border-radius: 7px;
   }
 
-  .sd-maint-navitem[aria-current='true']::before {
+  .sd-maint-navitem[aria-current="true"]::before {
     top: auto;
     right: 8px;
     bottom: 0;
@@ -2227,7 +2253,10 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   color: var(--sd-label-tertiary);
   cursor: pointer;
   opacity: 0.55;
-  transition: opacity 120ms ease-out, background-color 120ms ease-out, color 120ms ease-out;
+  transition:
+    opacity 120ms ease-out,
+    background-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 @media (hover: hover) {
@@ -2238,8 +2267,8 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   [data-sd-msg]:hover .sd-copy-btn,
   [data-sd-msg]:focus-within .sd-copy-btn,
   .sd-copy-btn:focus-visible,
-  .sd-copy[data-state='copied'] .sd-copy-btn,
-  .sd-copy[data-state='failed'] .sd-copy-btn {
+  .sd-copy[data-state="copied"] .sd-copy-btn,
+  .sd-copy[data-state="failed"] .sd-copy-btn {
     opacity: 1;
   }
 }
@@ -2268,8 +2297,8 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   white-space: nowrap;
 }
 
-.sd-copy[data-state='failed'] .sd-copy-btn,
-.sd-copy[data-state='failed'] .sd-copy-status {
+.sd-copy[data-state="failed"] .sd-copy-btn,
+.sd-copy[data-state="failed"] .sd-copy-status {
   color: var(--dsw-alias-state-error-primary);
 }
 
@@ -2313,8 +2342,8 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
 
   .sd-code-copy:hover > .sd-copy,
   .sd-code-copy:focus-within > .sd-copy,
-  .sd-code-copy > .sd-copy[data-state='copied'],
-  .sd-code-copy > .sd-copy[data-state='failed'] {
+  .sd-code-copy > .sd-copy[data-state="copied"],
+  .sd-code-copy > .sd-copy[data-state="failed"] {
     opacity: 1;
     pointer-events: auto;
   }
@@ -2404,7 +2433,7 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
   padding-block: 12px;
 }
 
-.sd-search-message[data-dsh-session-delete='search-preview-hit'] {
+.sd-search-message[data-dsh-session-delete="search-preview-hit"] {
   margin-inline: -12px;
   padding-inline: 12px;
   background: color-mix(in srgb, var(--sd-link) 7%, transparent);
@@ -2423,7 +2452,7 @@ button:has([data-dsh-session-delete='trash-drop'][data-dst-shake='true']) {
 }
 
 .sd-search-role,
-.sd-search-body[data-role='user'] {
+.sd-search-body[data-role="user"] {
   font-weight: 600;
 }
 
@@ -2484,7 +2513,6 @@ mark[data-dsh-session-delete="search-hit"] {
   border-radius: 3px;
 }
 
-
 /* 下拉菜单（排序 / 对话显示模式，`PopupMenu.tsx`）：菜单表面。 */
 .sd-menu-anchor {
   position: relative;
@@ -2541,7 +2569,6 @@ mark[data-dsh-session-delete="search-hit"] {
   flex: 1 1 auto;
   min-width: 0;
 }
-
 
 /* 确认框在小窗口中只滚动说明与清单。按钮优先整颗换行，文案再长也能撑高。 */
 .sd-modal-dialog:has(.sd-confirm-actions) {
@@ -2611,7 +2638,6 @@ mark[data-dsh-session-delete="search-hit"] {
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent);
   color: var(--dsw-alias-state-error-primary);
 }
-
 
 /* 详情标题：长标题两行做视觉平衡。 */
 .sd-detail-title {
