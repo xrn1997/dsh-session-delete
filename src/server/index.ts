@@ -77,7 +77,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     return () => dispose()
   }, 'session-delete: /api exact Fetch routes')
 
-  // 可调项与 Agent 权限自绘在主面板「维护」档；不让宿主按 volatile 字段再自动生成一页（ADR-0099 / 0125）。
+  // 可调项与 Agent 权限自绘在主面板「维护」档；不让宿主按 volatile 字段再自动生成一页（ADR-0099 / 0127）。
   ctx.inject(['settings'], (child) => {
     const service = child.get('settings') as
       | { configure?: (presentation: { auto?: boolean }, owner?: unknown) => () => void }

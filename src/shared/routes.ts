@@ -18,7 +18,7 @@ export const OFFICIAL_SESSION_DELETE_API_PREFIX = `/api${SESSION_DELETE_API_PREF
  *  名单从 {@link ROUTES} 的 `body` 格派生，不另写一份字面量；Node 半按它决定是否预读 JSON。 */
 export type RouteBody = (typeof ROUTES)[keyof typeof ROUTES]['body']
 
-/** 段名表（相对前缀）。每项 `{ path, method, body }`：方法与请求体也是线上形状（ADR-0003），
+/** 段名表（相对前缀）。每项 `{ path, method, body }`：方法与请求体也是线上形状（ADR-0090），
  *  路由记录与浏览器半都从这里派生，不写第二份字面量。写动作统一走一段 `/apply`；
  *  单条是长度为 1 的批量，仓里不留第二条执行路径。各段语义见下。 */
 export const ROUTES = {
@@ -115,7 +115,7 @@ export const PARAMS = {
   archivedOnly: 'archivedOnly',
 } as const
 
-/* ── 请求体 schema：段名表 `body` 那一格的**内容**（ADR-0003 决定 6） ───────────────────
+/* ── 请求体 schema：段名表 `body` 那一格的**内容**（ADR-0090 / ADR-0101） ───────────────────
  * 字段名、类型与拒绝原文都由 zod 声明一次；Node 半在分发边界 `safeParse`，半开对象只取声明的格。 */
 
 const requiredString = (field: string): z.ZodString =>

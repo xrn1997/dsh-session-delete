@@ -1,6 +1,6 @@
 /**
  * 永久删除的**只读计划**：测量目录 / 字节 / 账本归属、筛盘上后代、组计划与清册计划。
- * 计划函数不动盘；活体准入在计划阶段、任何写之前完成（ADR-0027）。
+ * 计划函数不动盘；活体准入在计划阶段、任何写之前完成（首笔写前再复查一次，ADR-0027）。
  */
 import { sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
 import type { TrashGroupView } from '../trash/groups.js'
@@ -32,13 +32,13 @@ interface DirProbe {
   readonly bytes: number
 }
 
-/** 递归量尺寸撞到 ENOENT 时按调用方的用途处置：读路径折叠成「不在」，写计划必须响亮失败（ADR-0078）。 */
+/** 递归测量遇到 ENOENT 时，预览可按缺席处理，删除计划必须复核根目录（ADR-0078）。 */
 type DirRacePolicy = 'absent' | 'throw'
 
 /** `exists → sizeOfDir` 的唯一一条度量口径（成员目录与回收站目录共用）：先问在不在，再量字节；缺席（ENOENT / ENOTDIR）才是不在，
  *  别的错误照旧响亮（ADR-0039）。**递归里撞到的 ENOENT 不等于根目录没了**：子文件恰在这一拍消失时会报同一个码。
  *  写计划（`race: 'throw'`）要再确认根目录也不在——否则跳过删目录、照样摘清册行，留下「行没了、目录还在」的孤儿；
- *  读路径（`race: 'absent'`）没有删除动作，沿用 ADR-0027 的折叠：清单面板不因一次瞬态竞态整张读失败。 */
+ *  读路径（`race: 'absent'`）没有删除动作，沿用瞬态竞态折叠：清单面板不因一次瞬态竞态整张读失败。 */
 async function probeDir(deps: CoreDeps, dir: string, race: DirRacePolicy): Promise<DirProbe> {
   if (!(await deps.fs.exists(dir))) return { present: false, bytes: 0 }
   try {
@@ -51,7 +51,7 @@ async function probeDir(deps: CoreDeps, dir: string, race: DirRacePolicy): Promi
 }
 
 /** 成员的盘上目录与字节（扫描、清单与 purge 共用一条口径）；目录缺席回 `undefined`，不拿旧读数冒充盘上残留。
- *  `race` 决定递归 ENOENT 的处置（ADR-0078）：读路径 `'absent'`，删除计划 `'throw'`。 */
+ *  `race` 决定递归 ENOENT 的处置：读路径 `'absent'`，删除计划 `'throw'`。 */
 export async function measureMemberDir(
   deps: CoreDeps,
   member: { readonly sessionId: string; readonly projectDir: string },
@@ -71,8 +71,7 @@ export interface MeasuredMember {
   readonly bytes: number
 }
 
-/** 只测量（目录 + 实测字节）：`/list` 的只读计划只吃这一支，零账本读；目录不在的成员跳过。为什么不顺手问归属：
- *  `/list` 只用字节与条数，那一格立刻被丢弃——每开一次回收站为它付 N 次宿主调用，还把账本归属读拉进失败面。 */
+/** 只测量目录与字节，跳过缺席的成员。预览不需要账本归属，逐个查归属会增加宿主调用，查询失败还会阻断预览。 */
 export async function measureMembers(
   deps: CoreDeps,
   members: readonly { readonly sessionId: string; readonly projectDir: string }[],
@@ -104,7 +103,7 @@ async function planMemberRemovals(
   })
 }
 
-/** 回收站里的一条要删的行：目录、在不在、实测字节（缺席 = 0）。purge 与 `/list` 都由它量。 */
+/** 回收站里的一条要删的行：目录、在不在、实测字节（缺席 = 0）。purge 与释放量预览都由它量。 */
 export interface PlannedTrashRow {
   readonly entry: TrashEntry
   readonly dir: string
@@ -234,7 +233,7 @@ export async function planGroups(
   }))
 }
 
-/** `/list` 的一行（一组）：`releaseBytes` 是这一组**实测**会释放的字节；`members` 是测量读数（无账本归属格）。 */
+/** 释放量预览的一组：`releaseBytes` 是这一组**实测**会释放的字节；`members` 是测量读数（无账本归属格）。 */
 export interface VisibleTrashGroup extends TrashGroupView {
   readonly trash: readonly PlannedTrashRow[]
   readonly members: readonly MeasuredMember[]
@@ -244,13 +243,13 @@ export interface VisibleTrashGroup extends TrashGroupView {
   readonly strandedCount: number
 }
 
-/** `/list` 只读计划的盘上测量预算：`/list` 一次可能几百组、每组几百孩子，无界 `Promise.all`
+/** 释放量预览的盘上测量预算：一次可能选中几百组、每组几百孩子，无界 `Promise.all`
  *  会把上千个 `exists` / `sizeOfDir` 挂起抢同一个盘；它与逐行读数的旋钮分家（那边是宿主投影读，同一个数没有同一条理由）。
  *  组与组内孩子排同一条队列，成员组随后另起一条（各 ≤8），不再叠出「8 组 × 8 孩子」。 */
 const VISIBLE_MEASURE_CONCURRENCY = 8
 
 /**
- * `/list` 的只读计划：一行 = 一组。释放量与 purge 同口径——回收站目录与成员目录**现测**，不用清册记的 `sizeBytes`（盘上早变了）。
+ * `/release-preview` 按选中的组实测回收站目录与成员目录，和 purge 共用测量逻辑（ADR-0094）。
  * 盘上后代经 `selectStrandedMembers` 选出；目录不在的成员不进 `members`。成员只吃 `measureMembers`：**零账本读**。
  * 两级都有界（`VISIBLE_MEASURE_CONCURRENCY`）；输出按 `groups` 原序（`mapLimit` 按 index 落位），首个失败原样抛。
  */
@@ -311,7 +310,7 @@ function selectGroupsByIds(groups: readonly TrashGroupView[], ids: readonly stri
   return groups.filter((group) => wanted.has(group.root.id))
 }
 
-/** 旧名保留：`/list` 已改走 {@link planGroups}；purge 与既有测例仍按「全量实测」语义读这一支。 */
+/** 保留全量实测入口供既有测例使用。`/list` 走 {@link planGroups}，预览按选中组调用 {@link measureGroups}。 */
 export async function planVisibleTrash(
   deps: CoreDeps,
   rows: readonly TrashEntry[],

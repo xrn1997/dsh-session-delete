@@ -157,7 +157,7 @@ it('deps 切片的收窄是运行期事实：core 没有删除能力与时钟', 
   expect(slices.core).not.toHaveProperty('attachments')
   expect(slices.core.fs).not.toHaveProperty('removeDir')
   expect(slices.core.fs).not.toHaveProperty('removeFile')
-  // 名单是收窄的唯一依据（ADR-0032）：运行期带的方法**恰好**是 `FS_CORE_METHODS` 那一串，
+  // 名单是收窄的唯一依据：运行期带的方法**恰好**是 `FS_CORE_METHODS` 那一串，
   // 多给一格就是类型上说得通、盘上却递出了能力。
   expect(Object.keys(slices.core.fs).sort()).toEqual([...FS_CORE_METHODS].sort())
   expect(slices.core.config).toBe(deps.config)
@@ -165,7 +165,7 @@ it('deps 切片的收窄是运行期事实：core 没有删除能力与时钟', 
   expect(slices.removal).not.toHaveProperty('now')
   expect(slices.removal.fs).toHaveProperty('removeDir')
   expect(slices.removal.fs).toHaveProperty('removeFile')
-  // `removal` 也是**现切**的一片（ADR-0032）：恰好是基础面 + 删除能力，不是整颗 `full.fs`。
+  // `removal` 也是**现切**的一片：恰好是基础面 + 删除能力，不是整颗 `full.fs`。
   expect(Object.keys(slices.removal.fs).sort()).toEqual([...FS_CORE_METHODS, ...FS_REMOVAL_METHODS].sort())
   expect(slices.removal.fs).not.toBe(deps.fs)
   expect(slices.full).toBe(deps)

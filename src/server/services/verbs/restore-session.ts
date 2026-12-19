@@ -12,7 +12,7 @@ import { writeProgress } from './write-progress.js'
 /**
  * 恢复：把移入回收站那次按原路退回，并按组走。预检整组（不写盘）：回收站目录与原项目目录必须在，账本缺席不算硬失败（归「未分组」）。
  * 逐个恢复：文件先回来 → 挂账本 →（旧条目）取消归档 → 摘清册行；中途失败由 journal 回滚当前成员，已恢复的兄弟按相反顺序退回。
- * 通告归批量层（ADR-0002）。
+ * 通告归批量层。
  */
 export function restoreSession(deps: CoreDeps) {
   const presence = deps.presence
@@ -178,7 +178,7 @@ async function memberRestore(
   return {
     journal: withPresenceTail(presence, journal, {
       sessionId: entry.sessionId,
-      // run 不动在场：恢复的「回到可见面」由批量层一次 `announceRestored(ids)` 发起（ADR-0002）；组级回滚时目录真的退回回收站了才发 removed。
+      // run 不动在场：恢复的「回到可见面」由批量层一次 `announceRestored(ids)` 发起；组级回滚时目录真的退回回收站了才发 removed。
       onUndone: (undo) => ({ kind: 'leave', backInTrash: undo.restored('dir') }),
     }),
   }

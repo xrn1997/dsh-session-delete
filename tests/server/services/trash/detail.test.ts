@@ -562,7 +562,7 @@ it('折不进这一条的下一代不进展详情段（中间行自己占清单�
   const rootDetail = await readTrashDetail(deps)(id)
   // 根只接住直接孩子；孙辈的父本身也是孩子，折不进根
   expect(rootDetail.subagents?.map((child) => child.id)).toEqual([kidId])
-  // 中间行不是组根：孙辈自己占清单行，详情不再重复给入口（ADR-0055 否掉的双入口）
+  // 中间行不是组根：孙辈自己占清单行，详情不再重复给入口（否掉双入口）
   const childDetail = await readTrashDetail(deps)(kidId)
   expect(childDetail.subagents).toBeUndefined()
 })
@@ -615,7 +615,7 @@ it('子会话行补 label：日志 `subagent/catalog` 的 label 按 bare id 配�
 
 it('独立子会话（没有父详情可兜）从自己的 `subagent/descriptor` 取 label，随详情过线', async () => {
   // 这是删除时清册标题已经起错、父条目又不在回收站里的存量条目：父日志的 catalog 读不到，
-  // 但子会话自己的日志第一帧就有 `subagent/descriptor`，label 与工作中同名（ADR-0058 的边界）。
+  // 但子会话自己的日志第一帧就有 `subagent/descriptor`，label 与工作中同名。
   const log = body(
     {
       type: 'subagent/descriptor',

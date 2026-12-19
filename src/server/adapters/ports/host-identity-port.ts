@@ -23,7 +23,7 @@ export interface HostIdentityPort {
    *  清单行上的 `projectRank` 由它派生。`list()` 抛错照抛——顺序读不出来不静默换一种排法。 */
   projectOrder(): Promise<readonly string[]>
   /** 移入回收站时**尽力**取的会话显示名，**与宿主工作中同名**：子会话（`subagent` 投影有 label）取 label，其余取 `title` 投影；取不到返回空串，
-   *  绝不因此让删除失败。子会话不按 `title` 起名：同批子会话会撞成同名分不清（ADR-0058）。名字只存在于宿主自己的账本/缓存里 ⇒ 取数面归宿主端口。 */
+   *  绝不因此让删除失败。子会话不按 `title` 起名：同批子会话会撞成同名分不清。名字只存在于宿主自己的账本/缓存里 ⇒ 取数面归宿主端口。 */
   titleOf(sessionId: string): Promise<string>
   /** 子会话显示名的**投影 label 本体**（`subagent` 行的 `label`）：空串 = 没有，**不回落标题**——回落是 {@link HostIdentityPort.titleOf} 的口径。 */
   labelOf(sessionId: string): Promise<string>

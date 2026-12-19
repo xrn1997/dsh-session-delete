@@ -1,6 +1,6 @@
 // 主 subject：`src/server/services/verbs/batch.ts`。文件按主 subject 落位（目录与 `src/` 严格 1:1 镜像）。
 /**
- * 同批已带走集（ADR-0002 的内部实现）：entry 域与 session 域各一个 adapter，两域都有
+ * 同批已带走集（批量内部实现）：entry 域与 session 域各一个 adapter，两域都有
  * claim / take，但 claim 形状不同；收缩中的当前视图不再外递（purge 那一半的实例住
  * `src/server/services/verbs/permanent-removal.ts`）。entry 适配是 `src/server/services/trash/groups.ts` 的
  * `createShrinkingView` 薄壳（持有机制在那边，判据仍读 `src/server/services/trash/groups.ts` 的 `claimOf`，

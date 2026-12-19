@@ -111,7 +111,7 @@ export interface SessionDetailWire {
   prompts?: TrashDetailPromptWire[]
 }
 
-/** 回收站单条详情的线上形状（`POST /detail`）：基座 + 清册身份 + 子会话段。 */
+/** 回收站单条详情的线上形状（`POST /detail`）：基座 + 清册身份 + 子会话段（ADR-0029）。 */
 export interface TrashDetailWire extends SessionDetailWire {
   entryId: string
   /** 折进这一行的孩子（清册里 `parentEntryId` 指向它，判据复用 `visibleGroups`），按清册原序。
@@ -286,7 +286,7 @@ export interface AttachmentOrphanReportWire {
 /** 清空回收站的聚合回执（字段清单住 `PURGE_STATS_SCHEMA`）；`attachments` 缺席 = 这一轮没有读数。 */
 export type PurgeStatsWire = z.infer<typeof PURGE_STATS_SCHEMA>
 
-/** 孤儿投影缓存报告：只念条数（ADR-0021）；读面读不出时 `io` 失败，不拿 0 冒充。 */
+/** 孤儿投影缓存报告：只念条数（ADR-0099）；读面读不出时 `io` 失败，不拿 0 冒充。 */
 export interface ProjectionCacheOrphanReportWire {
   count: number
 }

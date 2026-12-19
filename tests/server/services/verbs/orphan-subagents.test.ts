@@ -146,7 +146,7 @@ describe('扫描报告与清理', () => {
     expect(fs.sizeOfDir.mock.calls.map(([p]) => p)).toEqual([sessionDirOf('--p--', 'session-a', HOME)])
   })
 
-  // 读路径没有删除动作（ADR-0078）：递归量尺寸撞 ENOENT 只让这一条少算字节，不许整张扫描失败。
+  // 读路径没有删除动作：递归量尺寸撞 ENOENT 只让这一条少算字节，不许整张扫描失败。
   it('递归量尺寸撞 ENOENT、根目录仍在 ⇒ 这一条按 0 字节报，不整张失败', async () => {
     const { d, fs } = deps([s('session-root', { parentSessionId: 'session-gone' })])
     const dir = sessionDirOf('--p--', 'session-root', HOME)
@@ -263,7 +263,7 @@ describe('扫描报告与清理', () => {
       'unarchive(session-root)',
       'unarchive(session-kid)',
       'detach(session-kid,ws-1)',
-      // 永久删除只摘活体、不发 removed（ADR-0088）：这些行在移入回收站时就已从客户端列表消失。
+      // 永久删除只摘活体、不发 removed：这些行在移入回收站时就已从客户端列表消失。
       'evictLive(session-root)',
       'evictLive(session-kid)',
     ])

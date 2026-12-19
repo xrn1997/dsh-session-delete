@@ -207,7 +207,7 @@ async function archiveCellsOf(deps: CoreDeps): Promise<ArchiveCell[]> {
   if (!corpus.available) throw verbErrorText('io', failureText('corpus-unavailable'), '归档语料不可见，检索无法进行')
   const byId = new Map(corpus.value.map((identity) => [identity.sessionId, identity]))
   /** 语料里没有的归档 id（ghost）不参与标题读，但**仍占一格**：续页拿 `archivedSessionIds` 的规模验身份，
-   *  首页的成员集必须与它同源——「归档集有、语料已无」的一条会把翻页在第二页折断（ADR-0091）。 */
+   *  首页的成员集必须与它同源——「归档集有、语料已无」的一条会把翻页在第二页折断。 */
   const identities = archived.flatMap((sessionId) => {
     const identity = byId.get(sessionId)
     return identity === undefined ? [] : [identity]
@@ -217,7 +217,7 @@ async function archiveCellsOf(deps: CoreDeps): Promise<ArchiveCell[]> {
     ? await mapLimit(identities, ROW_READ_CONCURRENCY, async (identity) => {
         const logTitle = titles.value.get(identity.sessionId) ?? ''
         if (!identity.subagent) return { sessionId: identity.sessionId, title: logTitle }
-        // 子代理的显示名是 label；空 label 才回落日志标题（与 Node 半的显示名同序，ADR-0058）。
+        // 子代理的显示名是 label；空 label 才回落日志标题（与 Node 半的显示名同序）。
         const label = await deps.host.labelOf(identity.sessionId)
         return { sessionId: identity.sessionId, title: preferredNameOf({ label, title: logTitle }) }
       })

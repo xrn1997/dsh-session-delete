@@ -494,7 +494,7 @@ export type FakeDeps = Omit<DeleteDeps, 'fs' | 'host'> & {
  *
  * 这也是"端口窄到可以假"的量尺：这份文件比 `host-port.ts` 的 29 个方法短，说明那 29 个方法没有藏
  * 第二个概念。五个角色切面已就位（`HostIdentityPort` / `HostPresencePort` / `HostCorpusPort` /
- * `HostProjectionPort` / `HostColdFillPort`，ADR-0007 / ADR-0062 / ADR-0086），
+ * `HostProjectionPort` / `HostColdFillPort`，ADR-0019 / ADR-0062 / ADR-0086），
  * 这份假件仍实现复合面——因为它们共用一颗 adapter，用例也只交一个 `deps`。
  *
  * **raw 清单与 `fs` 的路径树世界是两个独立的账**：过去 `dirs` 缺省从**实时**清册行集派生，

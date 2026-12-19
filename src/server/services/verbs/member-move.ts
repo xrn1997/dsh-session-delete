@@ -13,7 +13,7 @@ import { failureText, rollbackReason, type VerbError, verbErrorText, withRollbac
 
 const RETRYABLE_RENAME_CODES: ReadonlySet<string> = new Set(['EPERM', 'EBUSY', 'EACCES'])
 
-/** 重试间隔（毫秒）：第 n 个间隔对应第 n 次重试。导出给测试与 ADR 引用的读数，不在调用点另抄一份。 */
+/** 只短暂等待 Windows 上可能释放的目录句柄，长时间重试会堵住后续写入。每个间隔对应一次重试。 */
 export const MOVE_DIR_RETRY_DELAYS_MS = [50, 150] as const
 
 export interface MoveDirectoryOptions {
@@ -33,7 +33,8 @@ function isRetryableRenameError(error: unknown): boolean {
   return typeof code === 'string' && RETRYABLE_RENAME_CODES.has(code)
 }
 
-/** 搬目录：瞬态占用按固定小步数重试；判据错误与非瞬态码一次都不重试。 */
+/** 只重试这次目录 rename。让客户端重发会重做整趟写入，把重试放进 FsPort 又会拖慢无关操作。
+ *  目标冲突或跨卷时直接失败，交给上层处理回滚。 */
 export async function moveDirectoryWithRetry(
   rename: (from: string, to: string) => Promise<void>,
   from: string,
@@ -255,20 +256,20 @@ export type PresenceAnnounce =
 export interface PresenceTail {
   readonly sessionId: string
   /** `run()` 成功后补离场通告（删除用）。省略 = run 不动在场（恢复的 run 本来就不该发东西）。
-   *  `'leave-deferred'` = 只摘活体、把该通告的 id 记进 {@link goneSink}，由批尾一次发（ADR-0088）。 */
+   *  `'leave-deferred'` = 只摘活体、把该通告的 id 记进 {@link goneSink}，由批尾一次发。 */
   readonly onDone?: 'leave' | 'leave-deferred'
   /** 延迟通告的收集处（`onDone: 'leave-deferred'` 时给；回滚会把本成员从中撤掉）。 */
   readonly goneSink?: Set<string>
   /** 这个成员在不在宿主客户端的可见面里（未归档 + 有工作区归属）。缺省 true（单条/旧行为）。
    *  无归属的冷会话与已归档会话从不上客户端侧栏（按工作区分组、归档即隐藏），给它们发 removed 只会让宿主
-   *  客户端逐条重建整表（ADR-0088）；刚摘掉的**活体**例外：它可能以「运行中」出现在客户端，必须通告。 */
+   *  客户端逐条重建整表；刚摘掉的**活体**例外：它可能以「运行中」出现在客户端，必须通告。 */
   readonly announceVisible?: boolean
   /** `undo()` 完成后按逐步结果发通告。 */
   onUndone(undo: JournalUndo): PresenceAnnounce
 }
 
 /**
- * 给一次成员移动的 journal 补上「在场那条尾巴」：run 完全成功之后离场，undo 之后按事实归位或离场。
+ * 给一次成员移动的 journal 补上「在场那条尾巴」：run 完全成功之后离场，undo 后只有目录和工作区归属都恢复才通告归位（ADR-0005）。
  * `memberGone` 的早退与 `memberBack` 的两件齐备真值表归 `createMemberPresence`；这里只把事实原样递过去。
  */
 export function withPresenceTail(presence: PresenceCapability, journal: Journal, tail: PresenceTail): Journal {

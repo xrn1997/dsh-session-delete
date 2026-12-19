@@ -1,7 +1,7 @@
 /**
  * 活体准入：删除 / 永久删除 / 孤儿清理之前逐个问会话**有没有活动**；判据与宿主端口 `isLive` 一致
  * （`workspace/session-activity` waterfall 非空即算），任一有活动就整组拒绝、零副作用（ADR-0008）。
- * 「有活动」不只 turn 在跑（后台 job、活动定时任务都算），所以一律问 waterfall，不按 family 现推；何时查归调用方（ADR-0027）。
+ * 「有活动」不只 turn 在跑（后台 job、活动定时任务都算），所以一律问 waterfall，不按 family 现推；何时查归调用方（计划期与首笔写前各查一次）。
  */
 import type { HostIdentityPort } from '../../adapters/ports/host-port.js'
 import { failureText, verbErrorText } from '../../errors.js'

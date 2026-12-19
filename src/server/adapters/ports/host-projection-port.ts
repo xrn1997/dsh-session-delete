@@ -12,7 +12,7 @@ import type { CorpusRead } from './host-corpus-port.js'
  *
  * 读面只认**已打开的存储域**，不拿缓存服务缺席当「没有记录」：旧版本或另一份 composition 可能留下记录，
  * 服务没挂时更要报 `{ available: false }`。域不可用、形状不符或 `keys()` 抛错都算读面不可用。
- * 读/写再分两片：`HostCorePort` 只拿读面，`dropProjectionCache` 只进 `HostRemovalPort`（最小权限，ADR-0032）。
+ * 读/写再分两片：`HostCorePort` 只拿读面，`dropProjectionCache` 只进 `HostRemovalPort`（最小权限）。
  */
 export interface HostProjectionReadPort {
   /** `session_projcache` 域 `sessions` 表的全部键（**键就是会话 id**；`session-` 与 bare 两代写法原样返回）。域不可用 ⇒ `{ available: false }`。 */

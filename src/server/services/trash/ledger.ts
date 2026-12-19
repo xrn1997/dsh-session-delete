@@ -147,7 +147,7 @@ export async function reconcileTrash(deps: ReconcileDeps): Promise<TrashEntry[]>
   }
   if (drops.length === 0 && rebuilds.length === 0) return rows
 
-  // 一次批删 + 一次批加：逐条写会把"手工动过回收站"的对账拖成 O(n) 次 fsync（ADR-0087）。
+  // 一次批删 + 一次批加：逐条写会把"手工动过回收站"的对账拖成 O(n) 次 fsync。
   await deps.manifest.removeMany(drops.map((row) => row.id))
   await deps.manifest.addMany(rebuilds)
   return await deps.manifest.list()

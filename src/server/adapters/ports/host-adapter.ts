@@ -194,7 +194,9 @@ export function createHostPort(ctx: unknown): HostPort {
     },
 
     /**
-     * 通告这组会话回来了：拉一次宿主会话表，按 id 逐条发 `api-session/added`；摘要直接用 `sessionController.list()` 的形状，取不到就不发（批量只预取一次）。
+     * 恢复通告只收 id 列表（ADR-0019）。每次调用读一次宿主会话表，只为有摘要的 id 发 `api-session/added`。
+     * 单独提供批量入口或让调用方传预取表，都容易因选错入口或漏传而逐条扫描全表。
+     * 整批恢复只调用一次，回滚则按成员逐次确认归位，每次只传一个 id（ADR-0005）。
      */
     async announceRestored(sessionIds) {
       if (sessionIds.length === 0) return

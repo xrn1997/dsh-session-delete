@@ -37,7 +37,7 @@ function memoryDomain(seed: ReadonlyArray<{ key: string; value: ManifestRecord }
 
 const entry = (id: string, over: Partial<TrashEntry> = {}): TrashEntry => trashEntry(id, over)
 
-describe('清单 · 按批分记录（ADR-0087）', () => {
+describe('清单 · 按批分记录', () => {
   let world: ReturnType<typeof memoryDomain>
   let m: ReturnType<typeof createStorageManifest>
   beforeEach(() => {

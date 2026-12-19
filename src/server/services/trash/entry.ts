@@ -13,7 +13,7 @@ export interface TrashEntry {
   /** 删除前的归档态，只作事实记录：删除不再改变归档，恢复也不按它还原可见性。旧条目迁移用它区分“删除时被我们归档的”与“用户删前自己归档的”。 */
   wasArchived: boolean
   deletedAt: number
-  /** 删除时**尽力**取的**显示名**（与工作中同名：子会话取 `subagent` 投影的 label，其余取 `title`；判据住 `src/server/adapters/ports/host-identity-port.ts` 的 `titleOf`（实现住 `host-adapter.ts`），ADR-0058）。
+  /** 删除时**尽力**取的**显示名**（与工作中同名：子会话取 `subagent` 投影的 label，其余取 `title`；判据住 `src/server/adapters/ports/host-identity-port.ts` 的 `titleOf`（实现住 `host-adapter.ts`））。
    *  取不到存空串，绝不因此让删除失败；存量条目的读时兜底（父日志 catalog / 子会话自己的日志）不回写这一格，见 `src/server/services/trash/detail.ts`。 */
   title: string
   /** 删除时用 `fs.sizeOfDir` 量到的会话目录字节数。 */
@@ -39,7 +39,7 @@ export const REQUIRED_ENTRY_FIELDS = {
   sizeBytes: 'number',
 } as const
 
-/** 清册行 → 线上清册行形状。**显式字面量、不用 `...row`**：线上多一格必填时这里编译不过；`/list` 与详情的子会话摘要共用这一份（否则会有两份会漂移的投影）。 */
+/** 清册行 → 线上清册行形状（ADR-0003）。**显式字面量、不用 `...row`**：线上多一格必填时这里编译不过；`/list` 与详情的子会话摘要共用这一份（否则会有两份会漂移的投影）。 */
 export function entryWire(row: TrashEntry): TrashEntryWire {
   return {
     id: row.id,

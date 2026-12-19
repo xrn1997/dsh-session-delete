@@ -1,5 +1,5 @@
 /**
- * 「这一批」的契约（ADR-0002）：去重保序、幂等（已被同批前一条带走）、逐条信封、一批一次通告、
+ * 「这一批」的契约：去重保序、幂等（已被同批前一条带走）、逐条信封、一批一次通告、
  * 清册只读一次。
  *
  * 这些断言此前散在路由层用例里（`tests/integration/server/contract/routes.test.ts` 通过 http 看同一件事）。收成一份的直接原因：
@@ -198,7 +198,7 @@ describe('批量层 · 已被同批前一条带走 = 幂等成功', () => {
     expect(manifest.writes()).toEqual({ adds: 0, batchAdds: 10, flushes: 1 })
   })
 
-  it('delete：可见会话的批量离场通告攒到批尾一次发（ADR-0088）；单条仍立即通告', async () => {
+  it('delete：可见会话的批量离场通告攒到批尾一次发；单条仍立即通告', async () => {
     // 只有「未归档 + 有工作区归属」的会话在宿主客户端侧栏里，才需要发 removed。
     const batchWorld = world([], { workspaceOf: () => 'ws-1' })
     const announceMany = vi.spyOn(batchWorld.deps.presence, 'announceRemovedMany')

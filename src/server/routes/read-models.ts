@@ -50,7 +50,7 @@ export function toWire(row: TrashEntry, readouts: TrashRowReadouts): TrashRowWir
 /** 装配成「一行 = 一组」：孩子折进父行，父行不在时孩子自己占一行（否则看不见也清不掉）。
  *  派生值只加在这次回信上、不落清册；取数失败照抛。字节与计数只由 `planGroups` 一处算。 */
 export async function assembleTrashRows(deps: CoreDeps, rows: readonly TrashEntry[]): Promise<TrashRowWire[]> {
-  // 「折进谁」与「谁露面」由 `trash/groups.ts` 算出（ADR-0001）：**接得住孩子的只有根行**。
+  // 「折进谁」与「谁露面」由 `trash/groups.ts` 算出：**接得住孩子的只有根行**。
   const groups = visibleGroups(rows)
   // 三个取数面可并行：`planGroups` 只算计数与快照合计、`isWorkspaceMissing` 按**工作区**去重后只读、顺序位表一次读；
   // 同一工作区的多组行问一次就够（工作区缺失是工作区的属性，不是行的）。按工作区键控，不靠下标。

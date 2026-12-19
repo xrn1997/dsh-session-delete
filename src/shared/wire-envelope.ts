@@ -41,7 +41,7 @@ export interface SessionDeleteConfigWire {
   maxJsonRefBytes: number
 }
 
-/** 三只数字可调项的接受范围；表单与归一共用这一格，各写一份就会「表单说能存、激活时说越界」。 */
+/** 数值字段的整数闭区间供表单和激活校验共用（ADR-0110）。分开维护会让表单放行的值在激活时越界。 */
 export const CONFIG_LIMITS = {
   orphanPreviewLimit: { min: 1, max: 10_000 },
   maxAttachmentBytes: { min: 1, max: 200 * 1024 * 1024 },
@@ -51,7 +51,7 @@ export const CONFIG_LIMITS = {
   { readonly min: number; readonly max: number }
 >
 
-/** 可调项非法值的中文原文：HTTP body 闸与激活归一共用这一句，避免两处措辞漂移。 */
+/** 共享配置校验与服务端归一共用同一条范围提示。 */
 export function configIntegerError(key: Exclude<keyof SessionDeleteConfigWire, 'agent'>): string {
   const { min, max } = CONFIG_LIMITS[key]
   return `配置项 ${key} 需为 ${min}..${max} 的整数`

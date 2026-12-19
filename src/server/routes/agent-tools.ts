@@ -320,6 +320,7 @@ export function registerAgentTools(
         previous?.dispose()
         active.delete(action)
         if (access !== 'ask' && access !== 'allow') continue
+        // 每次注册独享审批生命周期，撤权再开启也不能让旧请求继续（ADR-0125）。
         const lifetime = new AbortController()
         const name = 'dsh_session_delete_' + suffix
         const unregister = registry.register({

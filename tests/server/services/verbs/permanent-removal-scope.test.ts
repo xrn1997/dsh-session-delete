@@ -43,7 +43,7 @@ const imageLog = () =>
 const NOTHING_CLEANED = { removed: 0, freedBytes: 0, failed: 0 } as const
 
 /** 内存里那第二个 adapter（`tests/support/fake-deps.ts`）：世界由参数描述，不再自己凑端口。
- *  日志只记 evictLive 一件——彻底删除只摘宿主内存，不发 removed（这些行在归入回收站时已从客户端消失，ADR-0088）。 */
+ *  日志只记 evictLive 一件——彻底删除只摘宿主内存，不发 removed（这些行在归入回收站时已从客户端消失）。 */
 function deps(seed: TrashEntry[]) {
   const made = createLogWorld({
     seed,
@@ -109,7 +109,7 @@ describe('彻底删除', () => {
   })
 
   // 彻底删除也必须把宿主内存里那一份请掉（否则文件与清单都没了，宿主还能 resume 它）。
-  // 但不发 removed：这些行在移入回收站时就从客户端列表消失了，逐条发只会让客户端整表重建（ADR-0088）。
+  // 但不发 removed：这些行在移入回收站时就从客户端列表消失了，逐条发只会让客户端整表重建。
   it('条目不在清单里时报 trash-empty，且原文点名那条 id', async () => {
     const { purge } = deps([])
     const message: unknown = expect.stringContaining('nope')
@@ -194,7 +194,7 @@ describe('彻底删除', () => {
     expect(await manifest.list()).toHaveLength(1)
   })
 
-  // 迁移前后有意接受的差异（ADR-0027 决定 3；原 ADR-0006 行为差异第 1 条）：过去 purge 只查盘上后代，
+  // 迁移前后有意接受的差异：过去 purge 只查盘上后代，
   // target 自己在跑也照删；现在计划先查 targets、再查后代，任一在跑整条拒绝。
   it('target 自己在跑 ⇒ live，同样零副作用（目标不再能绕过活体准入）', async () => {
     const { fs, host, purge, manifest } = deps([trashEntry('p')])
@@ -208,7 +208,7 @@ describe('彻底删除', () => {
 
   // 宿主目录段编码（`src/shared/session-path.ts`）：`../escape` 不是"响亮失败"，而是先编成安全段
   // `..~002Fescape` 再拼路径——寻址永远留在 `sessions/<项目>/` 下，递归删除带不出根外。
-  // ADR-0001 的行为收口：此前这里是 `id === x || parentEntryId === x`，不认根行 ⇒ 在**嵌套组**
+  // 组根行为收口：此前这里是 `id === x || parentEntryId === x`，不认根行 ⇒ 在**嵌套组**
   // （父行自己也是孩子）上会把不属于这一组的孙代一起删掉，而彻底删除不可恢复。
   it('unarchive 失败 ⇒ io，目录与清册行都不动', async () => {
     const { fs, host, purge, manifest } = deps([trashEntry('p')])

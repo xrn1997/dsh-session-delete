@@ -1,5 +1,5 @@
 /**
- * 永久删除的**执行器**：按计划动盘、回执读数、批级附件尾。准入在执行首笔写前再查一次（ADR-0027）。
+ * 永久删除的**执行器**：按计划动盘、回执读数、批级附件尾。准入在执行首笔写前再查一次。
  */
 import {
   executeImageAttachmentRemoval,
@@ -78,7 +78,7 @@ export async function executeRemoval(
     )
   }
 
-  /** 永久删除只摘活体、**不发** removed（ADR-0088）：这些会话在移入回收站时已经从客户端列表里消失
+  /** 永久删除只摘活体、**不发** removed：这些会话在移入回收站时已经从客户端列表里消失
    *  （可见的那些当时就通告过），再逐条发只会让宿主客户端为每条重建一次整表。 */
   const evictGone = async (sessionId: string): Promise<void> => {
     await presence.evictOnly(sessionId)
@@ -116,7 +116,7 @@ export async function executeRemoval(
   /** 目录已经真删掉的 id：没有归档态可放回去，跳过——否则会在 registry 里留下幽灵 id。 */
   const deleted = new Set<string>()
   /**
-   * 清册摘除按批（ADR-0089）：一份计划里的多行只读一次域、每个 chunk 只重写一次。单行走原路径——
+   * 清册摘除按批：一份计划里的多行只读一次域、每个 chunk 只重写一次。单行走原路径——
    * 一条计划一条行时批没有收益，逐行写失败的当场语义也不变。批只在计划范围内存在（跨计划共享会让失败计划的行
    * 与下一份抢同一段缓冲）。
    */
@@ -125,7 +125,7 @@ export async function executeRemoval(
   const settledRows = new Map<string, PlannedTrashRow>()
   /**
    * 批内**已落盘**的那一段：`remove` 到水位会自己落盘，提交点不只在循环末尾。批只回报哪些 id 真的落了盘，
-   * 这里逐段取走并补通告——水位先成功、之后一段失败时，前一段的通告不会丢（ADR-0089 决定 3）。
+   * 这里逐段取走并补通告——水位先成功、之后一段失败时，前一段的通告不会丢。
    */
   const finalizeCommitted = async (): Promise<void> => {
     if (ledgerBatch === undefined) return

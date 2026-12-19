@@ -151,7 +151,7 @@ interface MemberMoveInput {
   readonly prefetchedTitle?: string
 }
 
-/** 批级共享现场：**一次批只建一次**的那几件（根目录闸 / 清册缓冲 / 待通告名单，ADR-0083 · 0087 · 0088）。
+/** 批级共享现场：**一次批只建一次**的那几件（根目录闸、清册缓冲和待通告名单）。
  *  单条与组内跟随者都交 `{}`——接口从十个位置参数收到两个对象，调用点不再靠参数顺序对号。 */
 interface MoveBatch {
   readonly ensureTrashRoot?: () => Promise<void>
@@ -210,7 +210,7 @@ async function memberMove(
         writeProgress.step('measuring')
         entry.title = prefetchedTitle ?? (await deps.host.titleOf(sessionId))
         entry.sizeBytes = await deps.fs.sizeOfDir(sessionDir)
-        // 第一笔写之前的复查（ADR-0027 的同一纪律）：查完到搬目录之间可能被 resume 起来；
+        // 第一笔写之前的复查（计划期与首笔写前双准入）：查完到搬目录之间可能被 resume 起来；
         // 这里不通过就整组回滚，不替用户终止活体。
         await assertNoLive(deps.host, recheckIds)
       },
@@ -244,7 +244,7 @@ async function memberMove(
         try {
           // 同一步里两格是两个动作点：搬完目录后写清册行前回到 ledger。
           writeProgress.step('ledger')
-          // 批内走缓冲：一次 `/apply` 的清册写收成一段一次原子写（ADR-0087）；单条仍走整条 add。
+          // 批内走缓冲：一次 `/apply` 的清册写收成一段一次原子写；单条仍走整条 add。
           if (manifestBatch === undefined) await deps.ledger.add(entry)
           else await manifestBatch.add(entry)
         } catch (error) {
@@ -292,7 +292,7 @@ async function memberMove(
     journal: withPresenceTail(presence, observed, {
       sessionId,
       // 搬完之后才把「离开可见面」补上：摘活体与如实通告都不抛，且只在完全搬成之后有意义。
-      // 批量搬移把通告攒到批尾一次发（ADR-0088）：宿主客户端每收一条 removed 就整表重建一次。
+      // 批量搬移把通告攒到批尾一次发：宿主客户端每收一条 removed 就整表重建一次。
       onDone: deferredRemoved === undefined ? 'leave' : 'leave-deferred',
       ...(deferredRemoved === undefined ? {} : { goneSink: deferredRemoved }),
       // 只有「未归档 + 有工作区归属」的会话会出现在宿主客户端侧栏：其余不发 removed，省掉一次整表重建。

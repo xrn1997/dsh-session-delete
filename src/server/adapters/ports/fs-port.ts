@@ -42,7 +42,7 @@ export interface FsPort {
   removeFile: (p: string) => Promise<void>
 }
 
-/** 动词的基础面：读与搬移都有，**不拿删除**。名单是运行期收窄的**唯一依据**（ADR-0032）：`src/server/routes/dispatch.ts` 的
+/** 动词的基础面：读与搬移都有，**不拿删除**。名单是运行期收窄的**唯一依据**：`src/server/routes/dispatch.ts` 的
  *  `coreDepsOf` 按它挑方法，所以「基础面不含删除」既在类型上、也在运行期成立。 */
 export const FS_CORE_METHODS = [
   'exists',
@@ -89,7 +89,7 @@ export type FsReconcilePort = Pick<FsPort, (typeof FS_RECONCILE_METHODS)[number]
 export type FsReferenceScanPort = Pick<FsPort, (typeof FS_REFERENCE_SCAN_METHODS)[number]>
 export type FsReferenceScanRemovalPort = Pick<FsPort, (typeof FS_REFERENCE_SCAN_REMOVAL_METHODS)[number]>
 
-/** 按名单从全量端口切一片（复制方法引用；端口方法都是属性、不读 `this`）。**运行期真的只带这些方法**（ADR-0032 的收窄
+/** 按名单从全量端口切一片（复制方法引用；端口方法都是属性、不读 `this`）。**运行期真的只带这些方法**（收窄
  *  不是类型投影）；入参按 **K 的键集**收窄，`RemovalDeps` 那样已切过一片的面不必先长回全量面才能再切。 */
 export function fsSlice<const K extends readonly (keyof FsPort)[]>(
   port: Pick<FsPort, K[number]>,

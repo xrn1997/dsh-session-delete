@@ -1,6 +1,6 @@
 /**
  * 宿主端口 · 会话语料切面：整表身份、缓存投影读与子会话闭包。
- * 缺席写成显式的 `CorpusRead`；缺席之后怎么办归调用方。
+ * 缺席写成显式的 `CorpusRead`；缺席之后怎么办归调用方（ADR-0007）。
  */
 import type { SessionIdentity, SubagentMember } from './host-identity-port.js'
 

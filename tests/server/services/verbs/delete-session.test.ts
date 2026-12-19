@@ -75,7 +75,7 @@ describe('删除动词', () => {
   })
 
   // 真机 2026-11-26 复现的形态：Windows 目录里有打开的句柄时 rename 回 EPERM；一次批量里一条成员被占用、
-  // 另一条正常。这里钉住"瞬态占用由动词层小步重试吞掉，成功落地且不触发回滚"（ADR-0073）。
+  // 另一条正常。这里钉住"瞬态占用由动词层小步重试吞掉，成功落地且不触发回滚"。
   it('目录搬移遇瞬态 EPERM：重试后成功落地，不回滚账本', async () => {
     const { deps: d, calls, fs, manifest } = deps()
     const realRename = fs.rename

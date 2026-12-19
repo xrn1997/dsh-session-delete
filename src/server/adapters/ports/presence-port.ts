@@ -19,7 +19,7 @@ export interface PresenceCapability {
    *  `facts` 缺席按「正常退回」处理（`createMemberPresence` 的缺省）。 */
   memberGone(sessionId: string, facts?: { readonly backInTrash: boolean }): Promise<void>
   /** 只摘活体、**不发** removed 通告，返回三态让调用方自己记「该通告谁」。批量搬移用它把逐条 removed 攒到批尾一次发：
-   *  宿主客户端每收到一条 removed 都会整表重建一次，几千条逐条发会把浏览器主线程按在 O(n×m) 上（ADR-0088）。 */
+   *  宿主客户端每收到一条 removed 都会整表重建一次，几千条逐条发会把浏览器主线程按在 O(n×m) 上。 */
   evictOnly(sessionId: string, facts?: { readonly backInTrash: boolean }): Promise<EvictionOutcome>
   /** 一次发多条 removed（宿主只有单条事件，这里按批一鼓作气发；每 {@link ANNOUNCE_REMOVED_CHUNK} 条让出一拍）。 */
   announceRemovedMany(sessionIds: Iterable<string>): Promise<void>

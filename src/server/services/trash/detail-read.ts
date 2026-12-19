@@ -67,7 +67,7 @@ export function readTrashDetail(deps: DetailDeps, limits: DetailLimits = DEFAULT
 
     const fold = createDetailFold(limits, before)
     /** 子会话的显示名（bare id → label）：父日志的 `subagent/catalog` 事件逐孩子记着委派时的 `description`（与宿主工作中同名）。
-     *  清册标题是删除那一刻的快照，起错名的存量条目靠它兜（ADR-0058）。登记住这里、不住折叠核心：它只服务回收站子会话段。 */
+     *  清册标题是删除那一刻的快照，起错名的存量条目靠它兜。登记住这里、不住折叠核心：它只服务回收站子会话段。 */
     const subagentLabels = new Map<string, string>()
 
     // 解压或帧边界一旦不对，**整条判失败**：半截正文比"读不出来"更坏（用户会照着它决定删不删）
@@ -96,7 +96,7 @@ export function readTrashDetail(deps: DetailDeps, limits: DetailLimits = DEFAULT
 
     const detail: TrashDetail = { entryId: record.id, ...fold.finish() }
 
-    // 子会话摘要：只列**折进这一条**的孩子——折的判据复用 `visibleGroups`（ADR-0001/0029），不在这里另写一份「parentEntryId 指向谁」。
+    // 子会话摘要：只列**折进这一条**的孩子——折的判据复用 `visibleGroups`，不在这里另写一份「parentEntryId 指向谁」。
     // 父行不在、或自己也是孩子时，下一代接不住、自己占清单行；详情不重复给它们开入口。
     const kids = visibleGroups(all).find((group) => group.root.id === record.id)?.kids ?? []
     if (kids.length > 0) {
@@ -131,7 +131,7 @@ export function readTrashDetail(deps: DetailDeps, limits: DetailLimits = DEFAULT
         listed.push(own === undefined || own === kid.title ? entryWire(kid) : { ...entryWire(kid), label: own })
       }
       detail.subagents = listed
-      // 合计按**全部**孩子算（判据住本文件）：摘要条报的是清册大小合计，不是已列前 N 条的和（ADR-0055）；清册大小必填 ⇒ 这一格恒出线。
+      // 合计按**全部**孩子算（ADR-0064）：摘要条报的是清册大小合计，不是已列前 N 条的和；清册大小必填 ⇒ 这一格恒出线。
       detail.subagentsSizeBytes = summary.sizeBytes
       // 超闸只报「前 N 条 + 总数」，不静默截断：整组仍按整组释放，删前核对的合计由确认框念。
       if (summary.total !== undefined) detail.subagentsTotal = summary.total

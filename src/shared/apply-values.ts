@@ -23,7 +23,7 @@ export const TRASH_ENTRY_SCHEMA = z.object({
   sizeBytes: FINITE,
   /** 跟着父一起进回收站的子会话 ⇒ 父那一行的条目 id；缺席 = 父行或单独删除。 */
   parentEntryId: z.string().optional(),
-  /** 子会话显示名（ADR-0058）；只在详情 `subagents` 行过线，缺席 = 界面回落 `title`。 */
+  /** 子会话显示名；只在详情 `subagents` 行过线，缺席 = 界面回落 `title`。 */
   label: z.string().optional(),
 })
 

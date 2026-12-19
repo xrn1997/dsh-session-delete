@@ -21,7 +21,7 @@ export const MANIFEST_CHUNK_KEY_PREFIX = 'chunk-'
  *  它同时是**崩溃时的元数据窗口**：进程崩在「目录已搬、这段缓冲还没落盘」之间，最多这么多行要由对账按目录重建
  *  （`title` / `workspaceId` / `wasArchived` 降级，会话本体不丢）。取小值把窗口压到与单条搬移同一量级，
  *  写次数仍远低于每条一次（10k 条目 / 256 ≈ 40 条 chunk 记录）。摘除侧反过来：目录已删而清册行还在，
- *  由对账按「目录不在」收掉（ADR-0089）。 */
+ *  由对账按「目录不在」收掉。 */
 export const MANIFEST_BATCH_FLUSH_SIZE = 256
 
 /** 一条 chunk 记录：批量搬移时一段缓冲里的全部行。 */
@@ -77,7 +77,7 @@ export interface ManifestPort {
   addMany: (entries: readonly TrashEntry[]) => Promise<void>
   remove: (id: string) => Promise<void>
   removeMany: (ids: readonly string[]) => Promise<void>
-  /** 开一个批内缓冲（ADR-0087 / 0089）：批量搬移与批量摘除用它把每条一次写收成一段一次写。 */
+  /** 开一个批内缓冲（ADR-0087、ADR-0089）：批量搬移与批量摘除用它把每条一次写收成一段一次写。 */
   beginBatch: () => ManifestBatch
 }
 
@@ -306,8 +306,7 @@ function defineDomain<T extends DomainSpecLike>(spec: T): T {
  * 记录校验器：**域要的那种 schema** 只有一个方法会被域调用——`open()` 里对每条已存记录 `tableSpec.valueSchema.parse(raw)`。
  * 必填那几格的清单**不在这里**，它住在 `src/server/services/trash/entry.ts` 紧贴 `TrashEntry` 接口（ADR-0003）——抄一份在这里，运行期校验就看不见接口的变更了。
  *
- * 官方配方里记录 schema 是 **zod**；`zod` 解析不到 ⇒ 这里按域要求的**那一个方法**写本地校验器。
- * 这是本插件唯一一处偏离官方配方的地方：换 zod 只需把这张对象换成 `z.object({...})`，`spec` 其余部分一字不动。
+ * 线上值改用 zod 后，存储域仍只实现 `parse`，避免再维护一份清册字段表（ADR-0042、ADR-0101）。
  * **本仓的契约面**只提供 `parse`；测试钉不住宿主换用 `safeParse` / `_def` 时仍成立——宿主换代先用真实 `storageDomain.open` 做一次冒烟。
  */
 /** 一条行记录的字段校验（旧装机的单条文档与 chunk 文档里的每一行共用这一份）。 */

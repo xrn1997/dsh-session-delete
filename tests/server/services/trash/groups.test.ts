@@ -1,5 +1,5 @@
 /**
- * 组语义（ADR-0001）：**接得住孩子的只有组根**。
+ * 组语义：**接得住孩子的只有组根**。
  *
  * 这一份是那条判据唯一的测试落点。此前它写在四个文件里（`api/dispatch.ts` 的行装配、
  * `verbs/batch.ts`（当时叫 `apply.ts`）、`verbs/restore-session.ts` 与当时的 purge 动词 glue

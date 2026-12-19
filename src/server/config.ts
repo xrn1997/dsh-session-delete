@@ -36,7 +36,7 @@ function configSchema(live: boolean) {
     return live && typeof capability.volatile === 'function' ? capability.volatile() : schema
   }
   return Schema.object({
-    // 只有叶子可写。标记整个 agent 会使宿主在保存其他字段时覆盖未知子键。
+    // 只有叶子可写（ADR-0125）。标记整个 agent 会使宿主在保存其他字段时覆盖未知子键。
     agent: Schema.object({
       enabled: field(Schema.boolean().default(false)),
       list: field(permission()),

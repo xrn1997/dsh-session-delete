@@ -43,7 +43,7 @@ it('header 合成：readSession 的 session 头喂出 cwd/createdAt/parentSessio
     cwd: 'C:/p',
     createdAt: 10,
     logTitle: '自己的标题',
-    // fork 子会话没有 descriptor：自己的日志标题就是显示名（ADR-0058 的兜底链）。
+    // fork 子会话没有 descriptor：自己的日志标题就是显示名（显示名兜底链）。
     label: '自己的标题',
   })
   expect(wire.blocks.map((block) => block.kind)).toEqual(['user'])

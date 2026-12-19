@@ -59,7 +59,7 @@ it('部分孩子缺大小：合计出线，只加已知的那几条', () => {
 })
 
 it('全部孩子都缺大小：合计不出线（0 个已知 ≠ 0 字节）', () => {
-  // 归档详情：大小读面缺席 / 逐行全缺时走这一支（ADR-0064 的「并非全部孩子都缺大小才给合计」）。
+  // 归档详情：大小读面缺席 / 逐行全缺时走这一支（并非全部孩子都缺大小才给合计）。
   const summary = summarizeSubagents({ count: 3, sizes: sizes({ sum: 0, missing: 3 }) })
   expect(summary).toMatchObject({ sizeBytes: 0, sizeBytesIncluded: false })
 })

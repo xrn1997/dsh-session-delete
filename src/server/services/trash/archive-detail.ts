@@ -191,7 +191,7 @@ async function readArchiveSubagents(
         wantsLabel: true,
       })),
     )
-    // 摘要条报的是**全部**孩子的合计，不是已列前 N 条的和（ADR-0055）；超闸只报总数，不静默截断。
+    // 摘要条报的是**全部**孩子的合计，不是已列前 N 条的和；超闸只报总数，不静默截断。
     // 这三条判据（显示条数之外）归 `subagent-summary.ts`：这里只交合计 / 缺席计数。
     totals = sizeTotalsForIds(
       kids.map((kid) => kid.sessionId),

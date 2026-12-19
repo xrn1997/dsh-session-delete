@@ -1,4 +1,4 @@
-/** 路由表（ADR-0004；deps 切片见 ADR-0032）：段名 → { 方法, 纯度, 读面, body, deps 切片, 处理 }。
+/** 路由表（ADR-0004）：段名 → { 方法, 纯度, 读面, body, deps 切片, 处理 }。
  *  该纯的判成写会堵住读段，该写的判成纯会让写动作绕开到达序链；误判由这张表与 `tests/integration/server/contract/routes.test.ts` 兜。
  *  段名、方法与字段组住 `shared/routes.ts`；这张表只回答「怎么处理」。 */
 import { APPLY_ACTION_INDEX } from '../../shared/apply-actions.js'
@@ -80,7 +80,7 @@ interface BaseRouteSpec<S extends RouteSlice> {
   readonly purity: Purity
   /** 同源取数闸（ADR-0033）：只有能被别的页面渲染消费的段需要，判据住 `connection-route.ts`。 */
   readonly fetchGate?: 'same-origin'
-  /** 请求体字段闸（ADR-0003 的字段组）：**由分发器在边界调一次**，返回这一段的 typed 字段。
+  /** 请求体字段闸（ADR-0090）：**由分发器在边界调一次**，返回这一段的 typed 字段。
    *  只有 none / query 无 JSON 字段。 */
   readonly parse?: (body: JsonBody) => JsonBody
 }
@@ -414,7 +414,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'none',
     response: 'json',
-    // 进度记录不进 deps（遥测不是世界依赖），处理就是把单例快照交出去。
+    // 读取当前 dispatcher 的进度快照。若跟写入一起排队，要等被观察的写入结束才能读到进度。
     // eslint-disable-next-line @typescript-eslint/require-await -- `run` 的契约面是 Promise（路由处理器统一 await）；读快照是同步的，为一条写法规则把这一格改成同步值等于改契约。
     run: async () => readWriteProgress(),
   }),
@@ -423,7 +423,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'raw',
     response: 'json',
-    // 读单条详情走 POST：字段栅栏、请求栅栏与错误映射都挂同一张路由表（ADR-0004）。
+    // 读单条详情走 POST：字段栅栏、请求栅栏与错误映射都挂同一张路由表。
     // 读清册 raw 索引、不对账：pure 不进链，行在 raw 里而目录不在时详情自己判 io。
     run: async (deps, body, read) => {
       const fields = fieldsOf(body, BODY_SCHEMAS.entry)

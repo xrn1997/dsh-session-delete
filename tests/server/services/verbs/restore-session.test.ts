@@ -70,7 +70,7 @@ describe('恢复动词', () => {
     expect(host.archive).not.toHaveBeenCalled()
   })
 
-  // 与删除侧对称（ADR-0073）：Windows 目录被占用时 rename 回 EPERM，恢复同样按小步重试；
+  // 与删除侧对称：Windows 目录被占用时 rename 回 EPERM，恢复同样按小步重试；
   // 成功落地不触发回滚，账本照挂。
   it('原本已归档的：恢复后仍处归档态，不动归档集', async () => {
     const { d, calls } = deps()
@@ -278,7 +278,7 @@ describe('恢复动词 · 整组（父回则孩子一起回）', () => {
     const fromTrash = fs.rename.mock.calls.filter((c) => c[0].includes('session-trash'))
     expect(fromTrash).toHaveLength(3)
     expect(await manifest.list()).toEqual([])
-    // 通告归批量层：一次批量只调一次 `announceRestored(ids)`（ADR-0002）。
+    // 通告归批量层：一次批量只调一次 `announceRestored(ids)`。
     // 「一次调用交回整组的三个 id」那条断言搬去了 `tests/server/services/verbs/batch.test.ts`（契约还在，只是换了家）。
     expect(host.announceRestored).not.toHaveBeenCalled()
   })
@@ -336,7 +336,7 @@ describe('恢复动词 · 整组（父回则孩子一起回）', () => {
 })
 
 // 步骤级 tick（写入进度）：映射住 `src/server/services/verbs/write-progress.ts`。恢复的收尾步是**批尾通告**（动词自己不发
-// 通告，ADR-0002），所以这条走 `applyActions` 整条动作，批尾那一格也钉进序列。放行点读记录器，不加测试专用状态。
+// 通告），所以这条走 `applyActions` 整条动作，批尾那一格也钉进序列。放行点读记录器，不加测试专用状态。
 describe('恢复动词 · 步骤级 tick', () => {
   it('moving（搬回）→ ledger（挂账本）→ ledger（旧条目取消归档）→ ledger（摘清册行）→ finishing（批尾通告）', async () => {
     resetWriteProgress()
