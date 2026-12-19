@@ -241,6 +241,33 @@ describe('集成 · 路由边界的失败面（真盘零副作用）', () => {
     expect(JSON.stringify(detail.blocks)).toContain('这条会话里的正文')
   })
 
+  it('父子已同组移入，只有在册孩子能找到的盘上孙会话也进入清单提示和永久删除预览', async () => {
+    const child = { sessionId: 'session-child', projectDir: PROJECT_DIR }
+    const grand = { sessionId: 'session-grand', projectDir: PROJECT_DIR }
+    const w = await world({
+      host: {
+        ...hostOptions([sessionA(), child, grand]),
+        members: {
+          'session-a': [child],
+          [child.sessionId]: [grand],
+        },
+      },
+    })
+    await seedSession(w.home, sessionA())
+    await seedSession(w.home, child)
+    const root = entryOutcomeOf(pick(await w.apply('delete', ['session-a']), 0))
+    const dir = await seedSession(w.home, grand)
+    const rows = await w.list()
+    const preview = okValue(
+      await w.request(ROUTES.releasePreview.path, { method: 'POST', body: { ids: [root.id] } }),
+    ) as ReleasePreviewWire
+    const purged = purgeOutcomeOf(pick(await w.apply('purge', [root.id]), 0))
+    expect(purged.removed).toBe(3)
+    expect(await pathExists(dir)).toBe(false)
+    expect.soft(rows[0]?.strandedSubagents).toBe(1)
+    expect(preview.groups).toMatchObject([{ id: root.id, bytes: purged.freedBytes }])
+  })
+
   it('/release-preview 现测选中组：字节来自盘上目录，不是清册快照的算术', async () => {
     const w = await world({ host: hostOptions([sessionA()]) })
     await seedSession(w.home, sessionA())

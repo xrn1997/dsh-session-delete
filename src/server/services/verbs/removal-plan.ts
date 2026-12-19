@@ -131,25 +131,32 @@ export function manifestSessionIds(rows: readonly TrashEntry[]): ReadonlySet<str
   return new Set(rows.map((row) => bareSessionId(row.sessionId)))
 }
 
-/** 一份 `subagentMembersOf` 读数按父 id 分桶：排除全部清册 id、按 bare 全局去重（`firstByBare`）、
+/** 在册的中间节点已经离开宿主语料，从根未必还能找到它的盘上后代。每个在册成员都是查询起点。 */
+function groupParentIds({ root, kids }: TrashGroupView): string[] {
+  return [root.sessionId, ...kids.map((row) => row.sessionId)]
+}
+
+/** 一份 `subagentMembersOf` 读数按清册组分桶：排除全部清册 id、按 bare 全局去重（`firstByBare`）、
  *  同一个 bare id 只认遍历顺序里第一次出现的那条。判据与宿主读面无关，批级一次读与逐组读共用这一份。 */
 function strandedBuckets(
   read: Record<string, readonly SubagentMember[]>,
   manifestIds: ReadonlySet<string>,
-  parentIds: readonly string[],
+  groups: readonly (readonly string[])[],
 ): SubagentMember[][] {
   // 每条候选与它第一次出现的组号绑成一条记录；全局去重仍走 `firstByBare`——跨根共享的后代只算给先出现的组根。
   const flat: GroupedMember[] = []
-  parentIds.forEach((parentId, groupIndex) => {
-    for (const member of read[parentId] ?? []) {
-      if (manifestIds.has(bareSessionId(member.sessionId))) continue
-      flat.push({ sessionId: member.sessionId, projectDir: member.projectDir, member, groupIndex })
+  groups.forEach((parents, groupIndex) => {
+    for (const parentId of parents) {
+      for (const member of read[parentId] ?? []) {
+        if (manifestIds.has(bareSessionId(member.sessionId))) continue
+        flat.push({ sessionId: member.sessionId, projectDir: member.projectDir, member, groupIndex })
+      }
     }
   })
-  const out: SubagentMember[][] = parentIds.map(() => [])
+  const out: SubagentMember[][] = groups.map(() => [])
   for (const entry of firstByBare(flat)) {
     const bucket = out[entry.groupIndex]
-    // 组号来自 `parentIds.forEach` 的下标，必在界内；这一句只满足 `noUncheckedIndexedAccess`。
+    // 组号来自 `groups.forEach` 的下标，必在界内；这一句只满足 `noUncheckedIndexedAccess`。
     if (bucket === undefined) {
       throw verbErrorText(
         'io',
@@ -171,13 +178,13 @@ export function strandedMembersFrom(
   manifestIds: ReadonlySet<string>,
   parentIds: readonly string[],
 ): SubagentMember[] {
-  return strandedBuckets(read, manifestIds, parentIds).flat()
+  return strandedBuckets(read, manifestIds, [parentIds])[0] ?? []
 }
 
 /**
  * 盘上后代的选择判据（`/list` 与 purge 共用）：`subagentMembersOf` 一次问全部父，再按 `bareSessionId` **排除全部清册 id**，
  * 同一个 bare id 只认**遍历顺序里第一次**出现的那条（去重口径住 `firstByBare`）。语料看不见 ⇒ 每个根按空成员收（盘上残留留给 `GET /orphans`）。
- * 结果按传入父 id 的原序分组、组内保持宿主交回的顺序。
+ * 结果按传入的清册组原序分组、组内保持各父交回的顺序。
  *
  * **单行读数与单行回执可能差一条**：同一个 bare id 挂在两个组根下时，全局去重只把它算给第一个根；单独 purge 那一组时它仍算进那一组
  * ⇒ 那条的 `releaseBytes` 与 `freedBytes` 在共享后代上可以不等（全部可见行之和与 `/empty` 的回执仍相等）。数据有环或两代写法混杂才撞上。
@@ -185,11 +192,11 @@ export function strandedMembersFrom(
 async function selectStrandedMembers(
   host: Pick<HostCorpusPort, 'subagentMembersOf'>,
   manifestIds: ReadonlySet<string>,
-  parentIds: readonly string[],
+  groups: readonly (readonly string[])[],
 ): Promise<SubagentMember[][]> {
-  const read = await host.subagentMembersOf(parentIds)
-  if (!read.available) return parentIds.map(() => [])
-  return strandedBuckets(read.value, manifestIds, parentIds)
+  const read = await host.subagentMembersOf([...new Set(groups.flat())])
+  if (!read.available) return groups.map(() => [])
+  return strandedBuckets(read.value, manifestIds, groups)
 }
 
 /** 列表读的一组：只有计数与清册快照合计（O(行)），零递归 `sizeOfDir`。
@@ -211,11 +218,7 @@ export async function planGroups(
   groups: readonly TrashGroupView[],
 ): Promise<GroupPlan[]> {
   const manifestIds = manifestSessionIds(rows)
-  const candidates = await selectStrandedMembers(
-    deps.host,
-    manifestIds,
-    groups.map((group) => group.root.sessionId),
-  )
+  const candidates = await selectStrandedMembers(deps.host, manifestIds, groups.map(groupParentIds))
   const strandedCounts = await mapLimit(candidates, VISIBLE_MEASURE_CONCURRENCY, async (members) => {
     let count = 0
     for (const member of members) {
@@ -261,11 +264,7 @@ export async function measureGroups(
 ): Promise<VisibleTrashGroup[]> {
   const manifestIds = manifestSessionIds(rows)
   const selected = ids === undefined ? groups : selectGroupsByIds(groups, ids)
-  const candidates = await selectStrandedMembers(
-    deps.host,
-    manifestIds,
-    selected.map((group) => group.root.sessionId),
-  )
+  const candidates = await selectStrandedMembers(deps.host, manifestIds, selected.map(groupParentIds))
   const measured = await mapLimit(
     selected.flatMap(({ root, kids }) => [root, ...kids]),
     VISIBLE_MEASURE_CONCURRENCY,
@@ -364,13 +363,7 @@ export async function planTrashRemoval(
   writeProgress.step('measuring')
   const stranded =
     candidates ??
-    (
-      await selectStrandedMembers(
-        deps.host,
-        manifestIds,
-        targets.map((entry) => entry.sessionId),
-      )
-    ).flat()
+    (await selectStrandedMembers(deps.host, manifestIds, [targets.map((entry) => entry.sessionId)])).flat()
   // 准入住在计划里、量目录与任何写之前（判据与那句原文住 `verbs/live-admission.ts`）。
   await assertNoLive(deps.host, [
     ...targets.map((entry) => entry.sessionId),
@@ -409,11 +402,7 @@ export async function plannedAttachmentDirs(
   const dirs = targets.map((entry) => trashDirOf(entry.id, deps.home))
   try {
     const candidates = (
-      await selectStrandedMembers(
-        deps.host,
-        manifestIds,
-        targets.map((entry) => entry.sessionId),
-      )
+      await selectStrandedMembers(deps.host, manifestIds, [targets.map((entry) => entry.sessionId)])
     ).flat()
     const members = await measureMembers(deps, candidates, 'throw')
     return { dirs: [...dirs, ...members.map((member) => member.dir)], complete: true }
