@@ -1,6 +1,6 @@
 # ADR-0007 — 宿主端口按角色切成三片：身份、在场、语料（缺席显式成 `CorpusRead`）
 
-Status: superseded by 0019
+Status: accepted
 
 ## 背景
 
