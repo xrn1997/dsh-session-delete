@@ -399,10 +399,8 @@
   "menu.deleteLive": "Mover para a lixeira (em execução)",
   "batch.row.pick": "Selecionar «{title}» para mover em lote para a lixeira",
   "batch.bar.count": "{n} selecionadas",
-  "batch.bar.pickHint": "Clique em uma linha de sessão para selecioná-la",
+  "batch.bar.pickHint": "Clique em uma sessão para selecionar · Shift para intervalo · Esc para sair",
   "batch.bar.kids": "{k} sessões de subagente vêm junto",
-  "batch.bar.review": "Revisar seleção",
-  "batch.bar.reviewClose": "Ocultar lista",
   "batch.bar.remove": "Desmarcar «{title}»",
   "batch.bar.selectAll": "Selecionar tudo",
   "batch.bar.selectNone": "Desmarcar tudo",
@@ -506,5 +504,13 @@
   "undo.movedBatch.one": "{n} sessão foi movida para a lixeira",
   "undo.movedBatchArchived.one": "{n} sessão foi movida para a lixeira; as arquivadas voltam às arquivadas ao desfazer",
   "config.unavailable": "Configurações indisponíveis. Edite cordis.patch.yml e reinicie.",
-  "config.readOnly": "Configurações somente para leitura."
+  "config.readOnly": "Configurações somente para leitura.",
+  "batch.bar.selectAllVisible": "Visíveis ({n})",
+  "batch.bar.skippedLive": "{k} em execução ignoradas",
+  "batch.bar.skippedLive.one": "{k} em execução ignorada",
+  "list.select.countOf": "{count} / {visible} selecionadas",
+  "list.select.hiddenCount": "Desmarcar {count} sessões ocultas",
+  "list.select.hiddenCount.one": "Desmarcar {count} sessão oculta",
+  "list.select.groupHint": "Selecionar todas as {count} sessões (incluindo recolhidas ou ocultas)",
+  "list.select.groupHint.one": "Selecionar a {count} sessão (incluindo recolhida ou oculta)"
 }

@@ -838,21 +838,25 @@ button.sd-disclosure-leading {
    **层级必须低于确认框（`.sd-modal-root` 1200）**：2026-10-17 真机发现浮条在 1100 时会盖住确认框、
    还能抢它的按钮；撤销横幅与 Tooltip 是瞬时通告、保持 1100（同样低于确认框）。列方向：清单在上、
    操作行在下；清单限高可滚，默认收起（见 `batch-bar.tsx`）。**宽度按内容展开**（`max-content`，
-   最多视口减 48）：只写 `left:50% + width:auto` 时 shrink-to-fit 只拿左半屏，新增「全选/取消全选」
-   后会把「退出多选」挤到第二行；窄到 max-width 还放不下才由 `.sd-batch-bar-main` 的 `flex-wrap` 兜底。 */
+   最多视口减 48）：只写 `left:50% + width:auto` 时 shrink-to-fit 只拿左半屏；窄到 max-width 还放不下
+   就由 `.sd-batch-bar-main` 的 `flex-wrap` 折行兜底。 */
 .sd-batch-bar {
+  --dsh-session-delete-batch-bottom: min(120px, 18vh);
   position: fixed;
-  bottom: 24px;
+  bottom: var(--dsh-session-delete-batch-bottom);
   left: 50%;
   transform: translateX(-50%);
   z-index: 900;
   width: max-content;
   max-width: calc(100vw - 48px);
+  /* 低矮视口给主操作留位，已选列表在剩余高度内滚动。 */
+  max-height: calc(100vh - var(--dsh-session-delete-batch-bottom) - 32px);
+  overflow: auto;
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 6px 8px;
   background: var(--dsw-alias-bg-layer-2);
   border: 0.5px solid var(--sd-border-l4);
   border-radius: var(--sd-radius-lg);
@@ -868,8 +872,99 @@ button.sd-disclosure-leading {
   flex-wrap: wrap;
 }
 
+.sd-batch-bar-exit {
+  flex: none;
+  color: var(--sd-label-secondary);
+}
+
+.sd-batch-bar-sep {
+  width: 1px;
+  height: 16px;
+  flex: none;
+  background: var(--dsw-alias-border-l2);
+}
+
+.sd-batch-bar-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--sd-radius-sm);
+  background: none;
+  font: inherit;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sd-batch-bar-toggle:hover {
+  background: var(--sd-interactive-bg-hover);
+}
+
+.sd-batch-bar-kids {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--sd-label-tertiary);
+}
+
+.sd-batch-bar-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--sd-label-tertiary);
+  transform: rotate(180deg);
+  transition: transform 0.14s ease;
+}
+
+.sd-batch-bar-chevron[data-open="true"] {
+  transform: rotate(0deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-batch-bar-chevron {
+    transition: none;
+  }
+}
+
+.sd-batch-bar-skipped {
+  color: var(--sd-label-secondary);
+}
+
 .sd-batch-bar-hint {
   color: var(--sd-label-tertiary);
+}
+
+.sd-selection-lead {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sd-selection-count {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-selection-hidden-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--dsw-alias-label-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.sd-selection-hidden-btn:hover {
+  color: var(--dsw-alias-label-primary);
 }
 
 .sd-batch-bar-list-head {
@@ -889,6 +984,7 @@ button.sd-disclosure-leading {
   flex-direction: column;
   gap: 2px;
   max-height: 240px;
+  min-height: 24px;
   overflow: auto;
   margin: 0;
   padding: 0 0 8px;

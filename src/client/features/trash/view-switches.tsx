@@ -1,10 +1,10 @@
 /**
- * 两档工具行的**视图开关**（全部折叠 / 展开、多选，以及多选态的「全选 / 取消全选」）与**排序菜单**——唯一实现。
+ * 两档工具行的**视图开关**（全部折叠 / 展开、多选）与**排序菜单**——唯一实现。
  * 两档各写一份就是「归档档工具行走形」那类漂移的温床；这里只收状态与回调。
  *
  * 图标语义：
  * - 折叠 / 展开：折叠按钮只在「按项目」且未检索时出现；
- * - 多选：非多选态只画叠层勾选框入口；已经进来后换「全选 / 取消全选 + 退出多选」两颗文字钮，折叠入口退场。
+ * - 多选：非多选态只画叠层勾选框入口；已经进来后只留「退出多选」，折叠入口退场（「全选」移到底栏三态勾选框）。
  * - 排序：触发钮显示当前方式，点开菜单选三种排序之一。
  */
 import type { ReactElement } from 'react'
@@ -32,10 +32,6 @@ export interface ViewSwitchesProps {
   readonly selectDisabled: boolean
   readonly onToggleAll: () => void
   readonly onToggleSelect: () => void
-  /** 多选态「全选 / 取消全选」：只作用于调用方给的当前可见行；没可见行时禁用。 */
-  readonly selectAllDisabled: boolean
-  readonly selectAllChecked: boolean
-  readonly onSelectAll: () => void
   readonly t: Translate
 }
 
@@ -47,29 +43,15 @@ export function ViewSwitches({
   selectDisabled,
   onToggleAll,
   onToggleSelect,
-  selectAllDisabled,
-  selectAllChecked,
-  onSelectAll,
   t,
 }: ViewSwitchesProps): ReactElement {
   const collapseLabel = allCollapsed ? t('list.group.expandAll') : t('list.group.collapseAll')
   const selectLabel = t('list.select.enter')
   if (selectMode) {
     return (
-      <>
-        <button
-          type="button"
-          className="sd-tool-text"
-          style={{ marginLeft: 'auto' }}
-          disabled={selectAllDisabled}
-          onClick={onSelectAll}
-        >
-          {selectAllChecked ? t('list.select.unselectAll') : t('list.select.all')}
-        </button>
-        <button type="button" className="sd-tool-btn" onClick={onToggleSelect}>
-          {t('list.select.exit')}
-        </button>
-      </>
+      <button type="button" className="sd-tool-btn" style={{ marginLeft: 'auto' }} onClick={onToggleSelect}>
+        {t('list.select.exit')}
+      </button>
     )
   }
   return (

@@ -286,7 +286,24 @@ describe('选择面 · 范围勾选（Shift+点）', () => {
     expect(result.current.checkedIds).toEqual(['a2', 'b1'])
   })
 
-  it('反向 rangeCheck、取消勾选立锚、连续 range 不移锚', () => {
+  it('enterSelect(seedId) 进入多选并勾上该行立锚；uncheckIds 剔除指定行', () => {
+    const { result } = mount()
+    act(() => {
+      result.current.enterSelect('a2')
+    })
+    expect(result.current.selectMode).toBe(true)
+    expect(result.current.checkedIds).toEqual(['a2'])
+    act(() => {
+      result.current.rangeCheck('b1')
+    })
+    expect(result.current.checkedIds).toEqual(['a2', 'a1', 'b1'])
+    act(() => {
+      result.current.uncheckIds(['a2', 'b1'])
+    })
+    expect(result.current.checkedIds).toEqual(['a1'])
+  })
+
+  it('反向 rangeCheck、取消勾选立锚（Gmail 规则：未勾锚点取消整段）、连续 range 不移锚', () => {
     const { result } = mount()
     act(() => {
       result.current.toggleCheck('b1')
@@ -295,17 +312,14 @@ describe('选择面 · 范围勾选（Shift+点）', () => {
       result.current.rangeCheck('a2')
     })
     expect(result.current.checkedIds).toEqual(['a2', 'a1', 'b1'])
-    // 取消勾选 a1 后锚点落在 a1，再 Shift+点 a2 只勾 a2..a1（不重勾已被取消的 b1）
-    act(() => {
-      result.current.toggleCheck('b1')
-    })
+    // 取消勾选 a1 后锚点落在 a1（未勾态），再 Shift+点 a2 应取消 a2..a1，仅保留 b1
     act(() => {
       result.current.toggleCheck('a1')
     })
     act(() => {
       result.current.rangeCheck('a2')
     })
-    expect(result.current.checkedIds).toEqual(['a2', 'a1'])
+    expect(result.current.checkedIds).toEqual(['b1'])
   })
 
   it('清单更新删掉锚点行后，rangeCheck 退化为单条', () => {
@@ -317,6 +331,43 @@ describe('选择面 · 范围勾选（Shift+点）', () => {
       result.current.toggleCheck('a2')
     })
     rerender({ rows: rows.filter((entry) => entry.id !== 'a2') })
+    act(() => {
+      result.current.rangeCheck('b1')
+    })
+    expect(result.current.checkedIds).toEqual(['b1'])
+  })
+
+  it('批量全选 / 清空改了锚点的勾选态就清锚：Shift+点重新起段', () => {
+    const { result } = mount()
+    act(() => {
+      result.current.toggleCheck('a1')
+    })
+    act(() => {
+      result.current.toggleVisible(rows)
+    })
+    act(() => {
+      result.current.toggleVisible(rows)
+    })
+    expect(result.current.checkedIds).toEqual([])
+    act(() => {
+      result.current.rangeCheck('b1')
+    })
+    expect(result.current.checkedIds).toEqual(['b1'])
+  })
+
+  it('组头批量取消把锚点变成未勾时清锚：Shift+点重新起段', () => {
+    const { result } = mount()
+    const groupA = { rows: rows.filter((entry) => entry.projectDir === '--A--') }
+    act(() => {
+      result.current.toggleCheck('a2')
+    })
+    act(() => {
+      result.current.toggleGroupCheck(groupA)
+    })
+    act(() => {
+      result.current.toggleGroupCheck(groupA)
+    })
+    expect(result.current.checkedIds).toEqual([])
     act(() => {
       result.current.rangeCheck('b1')
     })

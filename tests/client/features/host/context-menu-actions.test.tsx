@@ -1,6 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { isSelecting } from '../../../../src/client/state/batch-selection-store.js'
+import { getPicks, isSelecting } from '../../../../src/client/state/batch-selection-store.js'
+import { registerHostRowInfo, unregisterHostRowInfo } from '../../../../src/client/state/host-rows.js'
 import {
   createSessionMenuContribution,
   ICON_BATCH,
@@ -59,8 +60,9 @@ describe('0.2.2 contextMenus 数据动作', () => {
     })
   })
 
-  it('多选动作按当前模式切换文案，run 进入/退出模式', async () => {
+  it('多选动作按当前模式切换文案，run 进入时勾上当前行（运行中不勾），再点退出清空', async () => {
     const b = bench()
+    registerHostRowInfo(TARGET.sessionId)
     const first = b.contribution.resolve(TARGET)
     expect(first[0]?.label).toBe('多选')
     const firstAction = first[0]
@@ -68,6 +70,7 @@ describe('0.2.2 contextMenus 数据动作', () => {
 
     await firstAction.run()
     expect(isSelecting()).toBe(true)
+    expect(getPicks()).toEqual([{ sessionId: 'session-a', title: '/code-review' }])
     const second = b.contribution.resolve(TARGET)
     expect(second[0]?.label).toBe('退出多选')
     const secondAction = second[0]
@@ -75,6 +78,41 @@ describe('0.2.2 contextMenus 数据动作', () => {
 
     await secondAction.run()
     expect(isSelecting()).toBe(false)
+    expect(getPicks()).toEqual([])
+
+    b.setRunning(true)
+    const liveAction = b.contribution.resolve(TARGET)[0]
+    if (liveAction === undefined) throw new Error('缺少多选动作')
+    await liveAction.run()
+    expect(isSelecting()).toBe(true)
+    expect(getPicks()).toEqual([])
+  })
+
+  it('可选服务缺席时，菜单进入多选仍跳过槽位已标记运行中的行', async () => {
+    const b = bench({ sessions: false })
+    registerHostRowInfo(TARGET.sessionId, { title: TARGET.displayTitle, live: true })
+    await b.contribution.resolve(TARGET)[0]?.run()
+    expect(isSelecting()).toBe(true)
+    expect(getPicks()).toEqual([])
+  })
+
+  it('菜单展开后开始运行的会话不能预选', async () => {
+    const b = bench()
+    registerHostRowInfo(TARGET.sessionId)
+    const action = b.contribution.resolve(TARGET)[0]
+    b.setRunning(true)
+    await action?.run()
+    expect(isSelecting()).toBe(true)
+    expect(getPicks()).toEqual([])
+  })
+
+  it('菜单展开后行槽位卸载，只进入多选，不勾选已经离开的行', async () => {
+    registerHostRowInfo(TARGET.sessionId)
+    const action = bench().contribution.resolve(TARGET)[0]
+    unregisterHostRowInfo(TARGET.sessionId)
+    await action?.run()
+    expect(isSelecting()).toBe(true)
+    expect(getPicks()).toEqual([])
   })
 
   it('删除动作 run 发布即删动作；运行中改文案并置灰', () => {

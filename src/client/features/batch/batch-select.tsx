@@ -64,30 +64,32 @@ export function BatchPickCheckbox({
   if (!selecting) return null
   const name = title === '' ? t('common.untitled') : title
   return (
-    <span
-      className="sd-batch-pick-leading"
-      data-dsh-session-delete="batch-pick"
-      data-seat="leading"
-      data-checked={on ? 'true' : 'false'}
-    >
-      <Checkbox
-        checked={on}
-        disabled={live}
-        label={t('batch.row.pick', { title: name })}
-        onClick={(event) => {
-          shiftRef.current = event.shiftKey
-        }}
-        onChange={() => {
-          const item = { sessionId, title }
-          if (shiftRef.current) {
-            shiftRef.current = false
-            rangePick(item)
-            return
-          }
-          togglePick(item)
-        }}
-      />
-    </span>
+    <Tooltip label={t('menu.live')} side="right" portal disabled={!live}>
+      <span
+        className="sd-batch-pick-leading"
+        data-dsh-session-delete="batch-pick"
+        data-seat="leading"
+        data-checked={on ? 'true' : 'false'}
+      >
+        <Checkbox
+          checked={on}
+          disabled={live}
+          label={t('batch.row.pick', { title: name })}
+          onClick={(event) => {
+            shiftRef.current = event.shiftKey
+          }}
+          onChange={() => {
+            const item = { sessionId, title }
+            if (shiftRef.current) {
+              shiftRef.current = false
+              rangePick(item)
+              return
+            }
+            togglePick(item)
+          }}
+        />
+      </span>
+    </Tooltip>
   )
 }
 

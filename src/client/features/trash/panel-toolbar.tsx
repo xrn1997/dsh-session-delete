@@ -1,7 +1,6 @@
 /**
- * 两档工具行的**唯一内容**：检索框、排序开关、折叠/多选开关与多选态的「全选」。检索框在多选态也
- * 留着——筛选是清单的一种读法，不是另一套「批量心智」，用户要能边搜边勾。回收站与归档此前各拼一遍
- * 同一串（顺序与禁用判据各写一份）。
+ * 两档工具行的**唯一内容**：检索框、排序开关、折叠/多选开关。检索框在多选态也
+ * 留着——筛选是清单的一种读法，不是另一套「批量心智」，用户要能边搜边勾；「全选」三态框住底部批量条。
  *
  * 容器不在这里：工具行是 `PanelTabFrame` 的槽位，包一层自宽 flex 会按内容宽收缩、检索框拿不到 240px
  * basis（2026-12-02 真机反馈的「走形」）。这里只交内容片段。
@@ -33,10 +32,6 @@ export interface PanelToolbarProps {
   readonly collapseDisabled: boolean
   /** 没东西可选时不进多选，但已经进来的要能自己退出去。 */
   readonly selectDisabled: boolean
-  /** 多选态「全选」：只作用于当前可见行，没可见行时禁用。 */
-  readonly selectAllDisabled: boolean
-  readonly selectAllChecked: boolean
-  readonly onSelectAll: () => void
   readonly t: Translate
 }
 
@@ -49,9 +44,6 @@ export function PanelToolbar({
   searchInputRef,
   collapseDisabled,
   selectDisabled,
-  selectAllDisabled,
-  selectAllChecked,
-  onSelectAll,
   t,
 }: PanelToolbarProps): ReactElement {
   return (
@@ -60,7 +52,7 @@ export function PanelToolbar({
       <div className="sd-shelf-search">
         <SearchBox query={searchQuery} onQuery={onSearchQuery} inputRef={searchInputRef} t={t} />
       </div>
-      {/* 工具行：非多选态是「当前排序 + 折叠/多选」，多选态是「多选中 + 全选 + 退出多选」。 */}
+      {/* 工具行：非多选态是「当前排序 + 折叠/多选」，多选态是「多选中 + 退出多选」。 */}
       <div className="sd-shelf-tools">
         {selection.selectMode ? (
           <span className="sd-shelf-select-label">{t('list.select.active')}</span>
@@ -73,9 +65,6 @@ export function PanelToolbar({
           showCollapse={sortMode === 'folder' && searchQuery.trim() === ''}
           collapseDisabled={collapseDisabled}
           selectDisabled={selectDisabled}
-          selectAllDisabled={selectAllDisabled}
-          selectAllChecked={selectAllChecked}
-          onSelectAll={onSelectAll}
           onToggleAll={() => {
             selection.toggleAllGroups()
           }}

@@ -145,6 +145,8 @@ export interface PanelTab<Q, R, S, D extends OutlineDetailLike, C extends PanelT
   /** 清单排序方式：按文件夹分组（默认）/ 按时间倒序 / 按时间正序。两档各一份，切档不丢。 */
   readonly sortMode: ListSortMode
   readonly setSortMode: (mode: ListSortMode) => void
+  /** Esc 与多选快捷键的作用域根。 */
+  readonly scope: RefObject<HTMLElement | null>
 }
 
 export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends PanelTabController<R, S, D>>(
@@ -185,8 +187,8 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
   useEffect(() => {
     if (activeId !== null) revealRow(activeId)
   }, [activeId, revealRow])
-  /** 详情栏的 DOM 判据：宽档常驻；窄档由本档的「已下钻」条件给。 */
-  const detailMounted = split || controller.nav.detailMountedNarrow
+  /** 宽档常驻详情。多选时缩到窄档仍显示清单与批量条，不能对看不见的名单执行快捷键。 */
+  const detailMounted = split || (!selection.selectMode && controller.nav.detailMountedNarrow)
   /** 详情帧的挂载判据：缺省与 DOM 判据同一份，归档档另加档位门。 */
   const framePaneMounted =
     controller.nav.framePaneMounted?.({
@@ -205,10 +207,12 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
     idOf: adapter.idOf,
     selectedId: activeId,
     selectMode: selection.selectMode,
-    drillEnabled: !split && ctx.active,
+    drillEnabled: !split && ctx.active && !selection.selectMode,
     drilled: controller.nav.drilled,
     select: controller.nav.select,
     toggleCheck: selection.toggleCheck,
+    rangeCheck: selection.rangeCheck,
+    enterSelect: selection.enterSelect,
     back: controller.back,
     focusRow,
     scope: ctx.scope,
@@ -234,6 +238,7 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
     activeId,
     sortMode,
     setSortMode,
+    scope: ctx.scope,
   }
 }
 

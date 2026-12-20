@@ -12,6 +12,7 @@ import type { DelayedPrefetch } from '../../state/use-prefetch.js'
 import { intentPrefetchHandlers } from '../../state/use-prefetch.js'
 import { Button } from '../../ui/Button.js'
 import { Checkbox } from '../../ui/Checkbox.js'
+import { Tooltip } from '../../ui/Tooltip.js'
 import {
   IconChevronDownOutlineRegular,
   IconChevronRightOutlineRegular,
@@ -205,7 +206,7 @@ function SessionRowInner<R>({
       }}
       onClick={(event) => {
         // 多选态下点行是「勾上/取消这一条」，不再切详情。
-        // Shift+点 = 范围勾选（锚点→本行整段）。
+        // Shift+点 = 范围勾选（锚点→本行整段对齐锚点勾选态）。
         if (selectMode) {
           if (event.shiftKey) {
             onRangeCheck(view.id)
@@ -309,7 +310,10 @@ export function SessionList<R>({
       }
       aria-multiselectable={gridActive && selection.selectMode ? true : undefined}
       tabIndex={-1}
-      onKeyDown={nav.onListKeyDown}
+      onKeyDown={(event) => {
+        const row = event.target instanceof Element ? event.target.closest(`[${dom.idAttr}]`) : null
+        nav.onListKeyDown(event, row?.getAttribute(dom.idAttr) ?? null)
+      }}
       style={LIST_COLUMN}
     >
       {notice}
@@ -394,14 +398,18 @@ export function SessionList<R>({
                   {/* 组头一格收勾选框与折叠钮：row 的直接子代必须是 cell，colspan 与条目行对齐。 */}
                   <div role="gridcell" aria-colspan={COLUMN_COUNT} style={GROUP_CELL}>
                     {selection.selectMode ? (
-                      <Checkbox
-                        checked={selection.groupFullyChecked(group)}
-                        indeterminate={selection.groupPartiallyChecked(group)}
-                        label={t('list.select.group', { project: group.label, count: group.rows.length })}
-                        onChange={() => {
-                          selection.toggleGroupCheck(group)
-                        }}
-                      />
+                      <Tooltip label={t('list.select.groupHint', { count: group.rows.length })} side="right" portal>
+                        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+                          <Checkbox
+                            checked={selection.groupFullyChecked(group)}
+                            indeterminate={selection.groupPartiallyChecked(group)}
+                            label={t('list.select.group', { project: group.label, count: group.rows.length })}
+                            onChange={() => {
+                              selection.toggleGroupCheck(group)
+                            }}
+                          />
+                        </span>
+                      </Tooltip>
                     ) : null}
                     {/* 折叠头抄宿主 `DisclosureRow`（文件夹图标 + 悬停三角，条件住 `layout.css`）：差异① 可点部分是 `<button>`，显式 `text-align:start`；
                       ② 多选勾选框住在按钮外（`<input>` 不能嵌进 `<button>`）。组头不跟着收掉，计数仍可见。 */}

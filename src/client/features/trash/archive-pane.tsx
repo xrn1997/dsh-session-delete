@@ -36,9 +36,12 @@ import {
   PANEL_FOOTER_STYLE,
   PanelTabFrame,
   SELECTION_BAR_STYLE,
+  SelectionFooterLead,
   toolbarVisible,
+  usePanelSelectionShortcuts,
   type PanelTabFrameLayout,
 } from './panel-tab.js'
+import { withKeyHint } from '../../ui/selection-keys.js'
 import {
   usePanelTab,
   type PanelTab,
@@ -229,69 +232,76 @@ export function ArchiveList({
 
 export interface ArchiveFooterProps {
   selection: ListSelection<ArchiveRowWire>
-  controller: Pick<ArchivePanelController, 'unarchive' | 'deleteMany' | 'busy'>
+  readonly busy: boolean
+  readonly moving: boolean
+  readonly onDelete: () => void
+  readonly onUnarchive: () => void
   /** 归档清单的合计读数（`ready` 才有）；非多选态页脚用它，缺席就不摆假 0。 */
   readonly totalBytes?: number
   readonly missingSizeCount?: number
   t: Translate
 }
 
-/** 页脚随档位：多选态 = 「解除所选」（无确认框）/「移入回收站所选」（普通主按钮，可恢复动作不用实心红）；
- *  非多选态 = 归档合计（大小缺席条数另标）。勾中行读 `checkedRows` 派生，不从 groups 重算。 */
-export function ArchiveFooter({ selection, controller, totalBytes, missingSizeCount = 0, t }: ArchiveFooterProps) {
-  const [moving, setMoving] = useState(false)
+/** 页脚随档位：多选态 = 三态全选 + 「已选 N / M」+ 解除所选 / 移入回收站所选；
+ *  非多选态 = 归档合计（大小缺席条数另标）。按钮和快捷键共用同一份名单与执行动作。 */
+export function ArchiveFooter({
+  selection,
+  busy,
+  moving,
+  onDelete,
+  onUnarchive,
+  totalBytes,
+  missingSizeCount = 0,
+  t,
+}: ArchiveFooterProps) {
   if (!selection.selectMode && totalBytes === undefined) return null
   const checkedRows = selection.checkedRows
-  const runDelete = async (): Promise<void> => {
-    setMoving(true)
-    try {
-      await controller.deleteMany(checkedRows.map((row) => row.sessionId))
-    } finally {
-      setMoving(false)
-    }
-  }
   return (
     <div style={selection.selectMode ? SELECTION_BAR_STYLE : PANEL_FOOTER_STYLE}>
-      {selection.selectMode ? null : (
-        <span style={{ display: 'inline-flex', flex: 'none', alignItems: 'center' }} aria-hidden="true">
-          <IconDriveOutlineRegular size={15} />
-        </span>
+      {selection.selectMode ? (
+        <SelectionFooterLead selection={selection} t={t} />
+      ) : (
+        <>
+          <span style={{ display: 'inline-flex', flex: 'none', alignItems: 'center' }} aria-hidden="true">
+            <IconDriveOutlineRegular size={15} />
+          </span>
+          <span style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {totalBytes === undefined
+              ? null
+              : `${t('archive.footer.total', { size: fileSizeText(totalBytes) })}${
+                  missingSizeCount > 0 ? t('archive.summary.missingSize', { count: missingSizeCount }) : ''
+                }`}
+          </span>
+        </>
       )}
-      <span style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-        {selection.selectMode
-          ? t('list.select.count', { count: checkedRows.length })
-          : totalBytes === undefined
-            ? null
-            : `${t('archive.footer.total', { size: fileSizeText(totalBytes) })}${
-                missingSizeCount > 0 ? t('archive.summary.missingSize', { count: missingSizeCount }) : ''
-              }`}
-      </span>
       {selection.selectMode ? (
         <span style={{ marginLeft: 'auto', flex: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Tooltip label={t('list.select.needOne')} side="top" portal disabled={checkedRows.length > 0}>
+          <Tooltip
+            label={
+              checkedRows.length > 0
+                ? withKeyHint(t('archive.select.unarchive', { count: checkedRows.length }), 'alt')
+                : t('list.select.needOne')
+            }
+            side="top"
+            portal
+          >
             <span>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={checkedRows.length === 0 || controller.busy}
-                onClick={() => {
-                  void controller.unarchive(checkedRows.map((row) => row.sessionId)).catch(logSettledWriteError)
-                }}
-              >
+              <Button variant="primary" size="sm" disabled={checkedRows.length === 0 || busy} onClick={onUnarchive}>
                 {t('archive.select.unarchive', { count: checkedRows.length })}
               </Button>
             </span>
           </Tooltip>
-          <Tooltip label={t('list.select.needOne')} side="top" portal disabled={checkedRows.length > 0}>
+          <Tooltip
+            label={
+              checkedRows.length > 0
+                ? withKeyHint(t('archive.select.delete', { count: checkedRows.length }), 'run')
+                : t('list.select.needOne')
+            }
+            side="top"
+            portal
+          >
             <span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={checkedRows.length === 0 || controller.busy}
-                onClick={() => {
-                  void runDelete().catch(logSettledWriteError)
-                }}
-              >
+              <Button variant="outline" size="sm" disabled={checkedRows.length === 0 || busy} onClick={onDelete}>
                 {moving ? (
                   <>
                     <span className="sd-spinner" aria-hidden="true" />
@@ -598,15 +608,26 @@ export function ArchiveTabView({
             />
           ),
         }
-  /** 「全选」作用域 = 屏幕当前可见的行：展开组 + 渲染窗口；多选检索时只含命中行；加载/空态没有可选行。 */
-  const searchBlocked = multiSearch && searchNotice !== null
-  const { isCollapsed, visibleRowsOf } = selection
-  const visibleRows = useMemo(() => {
-    if (searchBlocked) return []
-    return listGroups.filter((group) => !isCollapsed(group.projectDir)).flatMap((group) => visibleRowsOf(group))
-  }, [searchBlocked, listGroups, isCollapsed, visibleRowsOf])
-  const allVisibleChecked =
-    visibleRows.length > 0 && visibleRows.every((row) => selection.checked.has(archiveRowIdOf(row)))
+  const [moving, setMoving] = useState(false)
+  const moveChecked = (): void => {
+    setMoving(true)
+    void controller
+      .deleteMany(selection.checkedIds)
+      .catch(logSettledWriteError)
+      .finally(() => setMoving(false))
+  }
+  const unarchiveChecked = (): void => {
+    void controller.unarchive(selection.checkedIds).catch(logSettledWriteError)
+  }
+  usePanelSelectionShortcuts({
+    selection,
+    scope: tab.scope,
+    busy: controller.busy,
+    searchQuery,
+    onSearchQuery,
+    onRun: moveChecked,
+    onAlt: unarchiveChecked,
+  })
   return (
     <PanelTabFrame
       split={tab.split}
@@ -625,11 +646,6 @@ export function ArchiveTabView({
             searchInputRef={searchInputRef}
             collapseDisabled={groups.length === 0 || !groupsCollapsible(tab.sortMode)}
             selectDisabled={groups.length === 0 && !selection.selectMode}
-            selectAllDisabled={visibleRows.length === 0}
-            selectAllChecked={allVisibleChecked}
-            onSelectAll={() => {
-              selection.toggleVisible(visibleRows)
-            }}
             t={t}
           />
         ) : null
@@ -644,7 +660,10 @@ export function ArchiveTabView({
       footer={
         <ArchiveFooter
           selection={selection}
-          controller={controller}
+          busy={controller.busy}
+          moving={moving}
+          onDelete={moveChecked}
+          onUnarchive={unarchiveChecked}
           {...(query.list.status === 'ready'
             ? { totalBytes: query.list.totalBytes, missingSizeCount: query.list.missingSizeCount }
             : {})}

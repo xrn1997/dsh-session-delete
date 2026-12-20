@@ -81,7 +81,7 @@ describe('归档档 · 用户场景', () => {
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
     fireEvent.click(screen.getByRole('row', { name: /第一条/ }))
     fireEvent.click(screen.getByRole('row', { name: /第二条/ }))
-    expect(await screen.findByText('已选 2 条')).toBeInTheDocument()
+    expect(await screen.findByText('已选 2 / 2')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /解除所选/ }))
     await waitFor(() => {

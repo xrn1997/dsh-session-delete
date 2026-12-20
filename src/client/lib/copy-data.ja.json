@@ -399,10 +399,8 @@
   "menu.deleteLive": "ゴミ箱へ移動（実行中）",
   "batch.row.pick": "「{title}」を選択して一括でゴミ箱へ移動",
   "batch.bar.count": "{n}件を選択中",
-  "batch.bar.pickHint": "クリックでセッション行を選択",
+  "batch.bar.pickHint": "セッション行をクリックして選択 · Shift で範囲選択 · Esc で終了",
   "batch.bar.kids": "サブエージェントのセッション{k}件も一緒に移動します",
-  "batch.bar.review": "選択内容を確認",
-  "batch.bar.reviewClose": "一覧を隠す",
   "batch.bar.remove": "「{title}」の選択を解除",
   "batch.bar.selectAll": "すべて選択",
   "batch.bar.selectNone": "選択を解除",
@@ -474,5 +472,10 @@
   "failure.untrusted-origin": "信頼されていない取得元です。",
   "list.separator": "、",
   "config.unavailable": "設定を利用できません。cordis.patch.yml を編集して再起動してください。",
-  "config.readOnly": "設定は読み取り専用です。"
+  "config.readOnly": "設定は読み取り専用です。",
+  "batch.bar.selectAllVisible": "表示中を選択 ({n})",
+  "batch.bar.skippedLive": "実行中の {k} 件をスキップしました",
+  "list.select.countOf": "{count} / {visible} 件選択中",
+  "list.select.hiddenCount": "非表示の {count} 件の選択を解除",
+  "list.select.groupHint": "全 {count} 件を選択（折りたたみ・未表示を含む）"
 }

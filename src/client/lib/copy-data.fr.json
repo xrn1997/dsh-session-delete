@@ -399,10 +399,8 @@
   "menu.deleteLive": "Déplacer vers la corbeille (en cours)",
   "batch.row.pick": "Sélectionner « {title} » pour un déplacement groupé vers la corbeille",
   "batch.bar.count": "{n} sélectionnées",
-  "batch.bar.pickHint": "Cliquez sur une ligne de session pour la sélectionner",
+  "batch.bar.pickHint": "Cliquez sur une session pour sélectionner · Maj pour plage · Échap pour quitter",
   "batch.bar.kids": "{k} sessions de sous-agent suivent",
-  "batch.bar.review": "Examiner la sélection",
-  "batch.bar.reviewClose": "Masquer la liste",
   "batch.bar.remove": "Désélectionner « {title} »",
   "batch.bar.selectAll": "Tout sélectionner",
   "batch.bar.selectNone": "Tout désélectionner",
@@ -506,5 +504,13 @@
   "undo.movedBatch.one": "{n} session déplacée vers la corbeille",
   "undo.movedBatchArchived.one": "{n} session déplacée vers la corbeille ; les archivées reviennent dans les archives à l’annulation",
   "config.unavailable": "Paramètres indisponibles. Modifiez cordis.patch.yml et redémarrez.",
-  "config.readOnly": "Paramètres en lecture seule."
+  "config.readOnly": "Paramètres en lecture seule.",
+  "batch.bar.selectAllVisible": "Visibles ({n})",
+  "batch.bar.skippedLive": "{k} en cours ignorées",
+  "batch.bar.skippedLive.one": "{k} en cours ignorée",
+  "list.select.countOf": "{count} / {visible} sélectionnées",
+  "list.select.hiddenCount": "Désélectionner {count} sessions masquées",
+  "list.select.hiddenCount.one": "Désélectionner {count} session masquée",
+  "list.select.groupHint": "Sélectionner les {count} sessions (repliées ou non affichées comprises)",
+  "list.select.groupHint.one": "Sélectionner la {count} session (repliée ou non affichée comprise)"
 }

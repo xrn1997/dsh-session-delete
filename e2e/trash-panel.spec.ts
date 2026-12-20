@@ -362,6 +362,23 @@ test('多选态：行首勾选框与标题留出间距', async ({ page }) => {
   expect(title.x - (box.x + box.width)).toBeGreaterThanOrEqual(4)
 })
 
+test('窄屏用键盘扩选后，删除仍需确认，取消后保留勾选', async ({ page }) => {
+  await page.setViewportSize({ width: 560, height: 720 })
+  const first = page.getByRole('row').filter({ hasText: '会话甲' })
+  const second = page.getByRole('row').filter({ hasText: '会话乙' })
+  await first.focus()
+  await page.keyboard.press('x')
+  await expect(first.getByRole('checkbox')).toBeChecked()
+  await page.keyboard.press('Shift+ArrowDown')
+  await expect(second).toBeFocused()
+  await expect(second.getByRole('checkbox')).toBeChecked()
+  await page.keyboard.press('Delete')
+  await expect(page.getByRole('dialog')).toContainText('彻底删除 2 个会话')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: '取消全选' })).toBeChecked()
+})
+
 test('多选态保留检索框：只留命中行，勾选跨检索保留', async ({ page }) => {
   await page.getByRole('button', { name: '多选' }).click()
   const box = page.getByRole('searchbox')

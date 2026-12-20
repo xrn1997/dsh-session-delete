@@ -13,6 +13,7 @@
  */
 import type { ComponentType } from 'react'
 import { enterSelection, exitSelection, isSelecting } from '../../state/batch-selection-store.js'
+import { pickableRowOf } from '../../state/host-rows.js'
 import type { ClientContextLike } from '../../lib/context.js'
 import { requestDelete } from '../../state/delete-action.js'
 import { PLUGIN_KEY_PREFIX } from '../../lib/plugin.js'
@@ -93,8 +94,11 @@ export function createSessionMenuContribution(
           separatorBefore: true,
           afterContent: true,
           run: () => {
-            if (isSelecting()) exitSelection()
-            else enterSelection()
+            if (isSelecting()) return exitSelection()
+            // 菜单展开后运行态可能变化，宿主的可选 sessions 服务也可能缺席。
+            const { sessionId, displayTitle } = target
+            const canPick = pickableRowOf(sessionId) !== undefined && !liveOf(sessionList, sessionId)
+            enterSelection(canPick ? { sessionId, title: displayTitle } : undefined)
           },
         },
         {

@@ -399,10 +399,8 @@
   "menu.deleteLive": "Move to trash (running)",
   "batch.row.pick": "Select “{title}” for batch move to trash",
   "batch.bar.count": "{n} selected",
-  "batch.bar.pickHint": "Click a session row to select",
+  "batch.bar.pickHint": "Click a session row to select · Shift for range · Esc to exit",
   "batch.bar.kids": "{k} subagent sessions come along",
-  "batch.bar.review": "Review selected",
-  "batch.bar.reviewClose": "Hide list",
   "batch.bar.remove": "Unselect “{title}”",
   "batch.bar.selectAll": "Select all",
   "batch.bar.selectNone": "Deselect all",
@@ -506,5 +504,13 @@
   "undo.movedBatch.one": "{n} session was moved to the trash",
   "undo.movedBatchArchived.one": "{n} session was moved to the trash; archived ones return to Archive on undo",
   "config.unavailable": "Settings unavailable. Edit cordis.patch.yml and restart.",
-  "config.readOnly": "Settings are read-only."
+  "config.readOnly": "Settings are read-only.",
+  "batch.bar.selectAllVisible": "Select visible ({n})",
+  "batch.bar.skippedLive": "Skipped {k} running",
+  "batch.bar.skippedLive.one": "Skipped {k} running",
+  "list.select.countOf": "{count} / {visible} selected",
+  "list.select.hiddenCount": "Deselect {count} hidden sessions",
+  "list.select.hiddenCount.one": "Deselect {count} hidden session",
+  "list.select.groupHint": "Select all {count} sessions (including collapsed or hidden)",
+  "list.select.groupHint.one": "Select the {count} session (including collapsed or hidden)"
 }

@@ -307,7 +307,7 @@ describe('两档共用检索框 · 归档档', () => {
     const input = screen.getByRole('searchbox')
     fireEvent.change(input, { target: { value: '甲' } })
     fireEvent.click(await screen.findByRole('button', { name: '继续检索' }))
-    const all = () => screen.getByRole('button', { name: '全选' })
+    const all = () => screen.getByRole('checkbox', { name: '全选' })
     await waitFor(() => expect(all()).toBeEnabled())
     fireEvent.change(input, { target: { value: '乙' } })
     expect(all()).toBeDisabled()
@@ -334,11 +334,11 @@ describe('两档共用检索框 · 归档档', () => {
       expect(document.querySelectorAll('[data-dsh-session-delete="archive-row"]')).toHaveLength(1)
     })
     fireEvent.change(input, { target: { value: '新词' } })
-    expect(screen.getByRole('button', { name: '全选' })).toBeDisabled()
-    await waitFor(() => expect(screen.getByRole('button', { name: '全选' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: '全选' }))
+    expect(screen.getByRole('checkbox', { name: '全选' })).toBeDisabled()
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: '全选' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选' }))
     expect(archiveRow('归档二：基线')).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByText('已选 1 条')).toBeInTheDocument()
+    expect(screen.getByText('已选 1 / 1')).toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: '' } })
     await waitFor(() => {
@@ -346,7 +346,7 @@ describe('两档共用检索框 · 归档档', () => {
     })
     expect(archiveRow('归档二：基线')).toHaveAttribute('aria-selected', 'true')
     expect(archiveRow('归档一：附件边界')).toHaveAttribute('aria-selected', 'false')
-    expect(screen.getByText('已选 1 条')).toBeInTheDocument()
+    expect(screen.getByText('已选 1 / 2')).toBeInTheDocument()
   })
 
   it('回收站档同样支持多选态检索：只留命中行，勾选后页脚计数不变', async () => {
@@ -449,7 +449,7 @@ describe('两档共用检索框 · 归档档', () => {
     fireEvent.click(archiveRow('归档三：边界乙'), { shiftKey: true })
     // 中间那条「归档二」被检索过滤掉了，不该被 Shift 范围顺带勾上。
     expect(screen.getByRole('button', { name: '移入回收站所选 2 条' })).toBeInTheDocument()
-    expect(screen.queryByText('已选 3 条')).not.toBeInTheDocument()
+    expect(screen.queryByText(/已选 3/)).not.toBeInTheDocument()
   })
 
   it('检索中进入多选只让结果视图退场（右栏留在当前详情），清空检索仍还原检索前选中', async () => {

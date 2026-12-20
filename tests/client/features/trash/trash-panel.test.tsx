@@ -628,9 +628,9 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
     fireEvent.click(rowOf(container, 'b'))
     expect(boxes(container).map((box) => box.checked)).toEqual([false, true, false])
-    expect(screen.getByText('已选 1 条')).toBeInTheDocument()
+    expect(screen.getByText('已选 1 / 3')).toBeInTheDocument()
     fireEvent.click(rowOf(container, 'b'))
-    expect(screen.getByText('已选 0 条')).toBeInTheDocument()
+    expect(screen.getByText('已选 0 / 3')).toBeInTheDocument()
     expect(detail()).toBe(before)
   })
 
@@ -686,7 +686,7 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
     expect(screen.getByRole('button', { name: '退出多选' })).toBeInTheDocument()
   })
 
-  it('多选态「全选」只勾当前可见行：折叠组里的行不被带上，再点一次取消这些可见行', async () => {
+  it('多选态「全选」只勾当前可见行：折叠组里的行不被带上，再点一次取消这些可见行，并支持清理不可见勾选', async () => {
     const grouped = [
       { ...pick(rows, 0), id: 'a', projectDir: '--P-one--', title: '甲组第一条', deletedAt: 300 },
       { ...pick(rows, 0), id: 'b', projectDir: '--P-one--', title: '甲组第二条', deletedAt: 200 },
@@ -698,15 +698,100 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
     // 折掉甲组（两条）：可见的只剩乙组那一条。
     fireEvent.click(must(heads()[0], '甲组组头'))
-    fireEvent.click(screen.getByRole('button', { name: '全选' }))
-    expect(screen.getByText('已选 1 条')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选' }))
+    expect(screen.getByText('已选 1 / 1')).toBeInTheDocument()
     fireEvent.click(must(heads()[0], '甲组组头'))
     expect(boxes(container).map((box) => box.checked)).toEqual([false, false, true])
-    // 再点全选：把当前三条可见行都带上；再点一次取消它们。
-    fireEvent.click(screen.getByRole('button', { name: '全选' }))
+    // 再点全选：把当前三条可见行都带上；再折掉甲组会出现「其中 2 条不在当前视图」清理按钮。
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选' }))
+    expect(screen.getByText('已选 3 / 3')).toBeInTheDocument()
+    fireEvent.click(must(heads()[0], '甲组组头'))
     expect(screen.getByText('已选 3 条')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '取消全选' }))
-    expect(screen.getByText('已选 0 条')).toBeInTheDocument()
+    expect(footerButton('恢复 3 条')).toBeEnabled()
+    fireEvent.click(footerButton('取消勾选隐藏的 2 条'))
+    expect(screen.getByText('已选 1 / 1')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox', { name: '取消全选' }))
+    expect(screen.getByText('已选 0 / 1')).toBeInTheDocument()
+  })
+
+  it('多选快捷键：X 进入多选并勾当前行、Shift+ArrowDown 扩选、Esc 退出', async () => {
+    const { container } = renderNarrow(depsOf())
+    await screen.findAllByText('第一条')
+    const rowA = rowOf(container, 'a')
+    rowA.focus()
+    fireEvent.keyDown(rowA, { key: 'x' })
+    expect(screen.getByText('已选 1 / 3')).toBeInTheDocument()
+
+    fireEvent.keyDown(rowOf(container, 'a'), { key: 'ArrowDown', shiftKey: true })
+    expect(boxes(container).map((box) => box.checked)).toEqual([true, true, false])
+    expect(rowOf(container, 'b')).toHaveFocus()
+
+    fireEvent.keyDown(rowOf(container, 'b'), { key: 'Escape' })
+    expect(screen.queryByRole('button', { name: '退出多选' })).toBeNull()
+  })
+
+  it('多选时从焦点所在行扩选，不从右侧详情所在行起步', async () => {
+    const { container } = renderWide(depsOf())
+    await screen.findAllByText('第一条')
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    const second = pick(boxes(container), 1)
+    second.focus()
+    fireEvent.click(second)
+    fireEvent.keyDown(second, { key: 'ArrowDown', shiftKey: true })
+    expect(boxes(container).map((box) => box.checked)).toEqual([false, true, true])
+    expect(rowOf(container, 'c')).toHaveFocus()
+  })
+
+  it('焦点在提问目录抽屉里时，Esc 只关抽屉，保留勾选', async () => {
+    const { container } = renderWide(
+      makeDeps({
+        detail: vi.fn(async () => remoteOk({ ...detailFixture, prompts: [{ id: '0', at: 1, preview: '先看改动' }] })),
+      }),
+    )
+    const toggle = await screen.findByRole('button', { name: /提问目录/ })
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    fireEvent.click(rowOf(container, 'a'))
+    fireEvent.click(toggle)
+    const drawer = await screen.findByRole('navigation', { name: '提问目录' })
+    fireEvent.keyDown(within(drawer).getByRole('button', { name: /先看改动/ }), { key: 'Escape' })
+    expect(drawer).not.toBeInTheDocument()
+    expect(footerButton('恢复 1 条')).toBeEnabled()
+  })
+
+  it('多选快捷键：Ctrl+A 全选可见、Ctrl+Enter 走恢复、Delete 走彻底删除；面板外的按键不归面板', async () => {
+    renderWide(depsOf())
+    await screen.findAllByText('第一条')
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+
+    // 焦点在面板外时，同一组键不归面板（不给面板开确认框）。
+    const outside = document.createElement('button')
+    document.body.append(outside)
+    fireEvent.keyDown(outside, { key: 'a', ctrlKey: true })
+    expect(screen.getByText('已选 0 / 3')).toBeInTheDocument()
+    outside.remove()
+
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true })
+    expect(screen.getByText('已选 3 / 3')).toBeInTheDocument()
+
+    fireEvent.keyDown(document, { key: 'Enter', ctrlKey: true })
+    expect(await screen.findByText('恢复 3 个会话？')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    fireEvent.keyDown(document, { key: 'Delete' })
+    expect(await screen.findByText('彻底删除 3 个会话？')).toBeInTheDocument()
+  })
+
+  it('多选态焦点在行上按 Ctrl+Enter 只走次动作，不顺带切换该行勾选', async () => {
+    const { container } = renderWide(depsOf())
+    await screen.findAllByText('第一条')
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    fireEvent.click(rowOf(container, 'a'))
+    const rowB = rowOf(container, 'b')
+    rowB.focus()
+    fireEvent.keyDown(rowB, { key: 'Enter', ctrlKey: true })
+    expect(await screen.findByText('恢复 1 个会话？')).toBeInTheDocument()
+    expect(screen.getByText('已选 1 / 3')).toBeInTheDocument()
   })
 
   it('多选态：grid 声明可多选，aria-selected 说的是勾选；退出后回到"选中看详情"那套', async () => {
@@ -1029,6 +1114,47 @@ describe('归档档（平级分段）', () => {
       expect(rowCount(container, 'trash-row')).toBe(1)
     })
     expect(screen.getByRole('button', { name: '清空回收站…' })).toBeInTheDocument()
+  })
+
+  it('归档多选从宽屏缩到窄屏后，勾选与批量动作仍在眼前', async () => {
+    const { observer } = renderWide(makeArchiveDeps())
+    fireEvent.click(archiveTab())
+    fireEvent.click(await screen.findByRole('button', { name: '多选' }))
+    fireEvent.click(pick(rowCheckboxes(), 1))
+    act(() => observer.pump(400))
+    expect(screen.getByRole('button', { name: '移入回收站所选 1 条' })).toBeEnabled()
+    expect(pick(rowCheckboxes(), 1)).toBeChecked()
+  })
+
+  it('归档档快捷键：Ctrl+Enter 解除所选、Delete 移入回收站所选', async () => {
+    const applyOutcomes = vi.fn(async (action: ApplyAction, ids: readonly string[]) =>
+      remoteOk(
+        action === 'delete' ? ids.map((id) => ok('delete', id, trashRow(`entry-${id}`, id))) : outcomesOf(action, ids),
+      ),
+    )
+    const deps = makeArchiveDeps({ applyOutcomes })
+    const { container } = renderWide(deps)
+    fireEvent.click(archiveTab())
+    await waitFor(() => {
+      expect(rowCount(container, 'archive-row')).toBe(2)
+    })
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true })
+    expect(await screen.findByText('已选 2 / 2')).toBeInTheDocument()
+
+    fireEvent.keyDown(document, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => {
+      expect(applyOutcomes).toHaveBeenCalledWith('unarchive', ['session-x', 'session-y'])
+    })
+
+    // 假清单原样返回，勾选保留；等这一趟落定再按主动作。
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '移入回收站所选 2 条' })).toBeEnabled()
+    })
+    fireEvent.keyDown(document, { key: 'Delete' })
+    await waitFor(() => {
+      expect(applyOutcomes).toHaveBeenCalledWith('delete', ['session-x', 'session-y'])
+    })
   })
 
   it('移入已归档会话后撤销横幅带归档句：面板即执行 → 撤销提示整条链', async () => {

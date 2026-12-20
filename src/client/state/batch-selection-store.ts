@@ -25,6 +25,12 @@ export interface SelectionState {
   readonly picks: readonly PickItem[]
 }
 
+/** 最近一次 Shift 范围选择跳过的运行中行数量；seq 递增以便重复跳过相同条数也能重新触发提示。 */
+export interface SkippedLiveNotice {
+  readonly count: number
+  readonly seq: number
+}
+
 /** Store 内部多带一份 Set 以支撑 O(1) 单行选中判定与翻转查重；外部快照仍保持 SelectionState。 */
 interface InternalSelectionState {
   readonly state: SelectionState
@@ -33,6 +39,7 @@ interface InternalSelectionState {
 
 const INITIAL_PUBLIC: SelectionState = { selecting: false, picks: [] }
 const INITIAL: InternalSelectionState = { state: INITIAL_PUBLIC, pickedIds: new Set() }
+const INITIAL_SKIPPED: SkippedLiveNotice = { count: 0, seq: 0 }
 
 /** 一台批量选中现场：读快照 / 模式与名单的翻转 / 收缩 / 收场。 */
 export interface BatchSelectionScene {
@@ -45,16 +52,22 @@ export interface BatchSelectionScene {
   useIsPicked(sessionId: string): boolean
   /** 窄选择器：只订是否在多选模式内，勾选变化不触发重渲。 */
   useIsSelecting(): boolean
-  /** 「⋯ → 多选」按下时进入；重复进入幂等（同一份快照，不发通告）。 */
-  enter(): void
+  /** 返回当前范围勾选锚点 id，供 `batch-pick` 计算跨过的运行中行。 */
+  anchor(): string | null
+  /** 「⋯ → 多选」按下时进入；传入 seed 时同时勾上该行并设锚点；重复进入无 seed 幂等。 */
+  enter(seed?: PickItem): void
   exit(): void
   /** 翻转一条：没选过就排队尾，选过就摘掉（列表里永远不会有重复 id）。 */
   toggle(item: PickItem): void
-  /** Shift+点：按 `rows` 序勾上「锚点→item」整段（等价 add，去重保序）；锚点缺失或段内任一端不在
-   *  `rows` 里 ⇒ 退化为 `toggle` 并立锚（范围无从谈起）。锚点 = 最近一次 `toggle` 的那条；范围不移锚。 */
+  /** Shift+点：按 `rows` 序将「锚点→item」整段对齐到锚点当前状态（Gmail 规则：锚点勾着就整段勾上，
+   *  取消着就整段取消）；锚点缺失或段内任一端不在 `rows` 里 ⇒ 退化为 `toggle` 并立锚。范围不移锚。 */
   toggleRange(item: PickItem, rows: readonly PickItem[]): void
   /** 清空名单但**留在多选态**（「取消全选」那颗）；已经空了就不发通告。 */
   clear(): void
+  /** 记一次 Shift 范围勾选跨过的运行中行数；浮条订阅它做短暂提示。 */
+  noteSkippedLive(count: number): void
+  /** 供浮条订阅的跳过提示快照。 */
+  useSkippedLiveNotice(): SkippedLiveNotice
   /** 只追加还没选过的条目；原有选中在前、新条目按传入序接在后面。 */
   add(items: readonly PickItem[]): void
   /** 按本批失败名单收缩选中集；传入 `submittedSessionIds` 时只剔除本批成功项，保留失败项及在飞期间新勾选的会话。 */
@@ -64,6 +77,7 @@ export interface BatchSelectionScene {
 
 export function createBatchSelectionScene(): BatchSelectionScene {
   const selectionStore = createStore(INITIAL)
+  const skippedLiveStore = createStore(INITIAL_SKIPPED)
   /** 范围勾选的锚点（Shift+点的起点）；只活在场景内部，不进 SelectionState 快照。exit/clear/reset 或被收缩剔除时清掉。 */
   let anchor: string | null = null
   /** `add` 的去重追加逻辑（`toggleRange` 与 `add` 共用一份判据）。 */
@@ -78,6 +92,20 @@ export function createBatchSelectionScene(): BatchSelectionScene {
     if (additions.length === 0) return current
     return {
       state: { ...current.state, picks: [...current.state.picks, ...additions] },
+      pickedIds: nextIds,
+    }
+  }
+  /** 从区间里剔除指定的 id；没有任何命中时返回原引用。 */
+  const removeIds = (current: InternalSelectionState, items: readonly PickItem[]): InternalSelectionState => {
+    const drop = new Set<string>()
+    for (const item of items) {
+      if (current.pickedIds.has(item.sessionId)) drop.add(item.sessionId)
+    }
+    if (drop.size === 0) return current
+    const nextIds = new Set(current.pickedIds)
+    for (const id of drop) nextIds.delete(id)
+    return {
+      state: { ...current.state, picks: current.state.picks.filter((item) => !drop.has(item.sessionId)) },
       pickedIds: nextIds,
     }
   }
@@ -115,13 +143,17 @@ export function createBatchSelectionScene(): BatchSelectionScene {
     useIsSelecting(): boolean {
       return selectionStore.useSelector((entry) => entry.state.selecting)
     },
-    enter(): void {
-      selectionStore.update((current) =>
-        current.state.selecting ? current : { ...current, state: { ...current.state, selecting: true } },
-      )
+    anchor: (): string | null => anchor,
+    enter(seed?: PickItem): void {
+      if (seed !== undefined) anchor = seed.sessionId
+      selectionStore.update((current) => {
+        const next = seed === undefined ? current : appendNew(current, [seed])
+        return next.state.selecting ? next : { ...next, state: { ...next.state, selecting: true } }
+      })
     },
     exit(): void {
       anchor = null
+      skippedLiveStore.reset()
       selectionStore.update((current) =>
         current.state.selecting || current.state.picks.length > 0 ? INITIAL : current,
       )
@@ -130,14 +162,18 @@ export function createBatchSelectionScene(): BatchSelectionScene {
       flip(item)
     },
     toggleRange(item: PickItem, rows: readonly PickItem[]): void {
-      const from = anchor === null ? -1 : rows.findIndex((candidate) => candidate.sessionId === anchor)
+      const currentAnchor = anchor
+      const from = currentAnchor === null ? -1 : rows.findIndex((candidate) => candidate.sessionId === currentAnchor)
       const to = rows.findIndex((candidate) => candidate.sessionId === item.sessionId)
-      if (from === -1 || to === -1) {
+      if (currentAnchor === null || from === -1 || to === -1) {
         flip(item)
         return
       }
       const [lo, hi] = from <= to ? [from, to] : [to, from]
-      selectionStore.update((current) => appendNew(current, rows.slice(lo, hi + 1)))
+      const slice = rows.slice(lo, hi + 1)
+      selectionStore.update((current) =>
+        current.pickedIds.has(currentAnchor) ? appendNew(current, slice) : removeIds(current, slice),
+      )
     },
     clear(): void {
       anchor = null
@@ -145,8 +181,22 @@ export function createBatchSelectionScene(): BatchSelectionScene {
         current.state.picks.length === 0 ? current : { state: { ...current.state, picks: [] }, pickedIds: new Set() },
       )
     },
+    noteSkippedLive(count: number): void {
+      if (count <= 0) return
+      skippedLiveStore.update((current) => ({ count, seq: current.seq + 1 }))
+    },
+    useSkippedLiveNotice(): SkippedLiveNotice {
+      return skippedLiveStore.useSelector((value) => value)
+    },
     add(items: readonly PickItem[]): void {
+      const currentAnchor = anchor
+      const anchorWillBePicked =
+        currentAnchor !== null &&
+        !selectionStore.get().pickedIds.has(currentAnchor) &&
+        items.some((item) => item.sessionId === currentAnchor)
       selectionStore.update((current) => appendNew(current, items))
+      // 批量追加改掉锚点的勾选态时清锚：Gmail 规则只认用户单条翻转留下的锚点。
+      if (anchorWillBePicked) anchor = null
     },
     shrinkToFailures(failedSessionIds: readonly string[], submittedSessionIds?: readonly string[]): void {
       const failed = new Set(failedSessionIds)
@@ -174,6 +224,7 @@ export function createBatchSelectionScene(): BatchSelectionScene {
     },
     reset(): void {
       anchor = null
+      skippedLiveStore.reset()
       selectionStore.reset()
     },
   }
@@ -204,8 +255,12 @@ export function useIsSelecting(): boolean {
   return useClientScene().batchSelection.useIsSelecting()
 }
 
-export function enterSelection(): void {
-  getDefaultClientScene().batchSelection.enter()
+export function getSelectionAnchor(): string | null {
+  return getDefaultClientScene().batchSelection.anchor()
+}
+
+export function enterSelection(seed?: PickItem): void {
+  getDefaultClientScene().batchSelection.enter(seed)
 }
 
 export function exitSelection(): void {
@@ -222,6 +277,14 @@ export function toggleRangePick(item: PickItem, rows: readonly PickItem[]): void
 
 export function clearPicks(): void {
   getDefaultClientScene().batchSelection.clear()
+}
+
+export function noteSkippedLive(count: number): void {
+  getDefaultClientScene().batchSelection.noteSkippedLive(count)
+}
+
+export function useSkippedLiveNotice(): SkippedLiveNotice {
+  return useClientScene().batchSelection.useSkippedLiveNotice()
 }
 
 export function addPicks(items: readonly PickItem[]): void {

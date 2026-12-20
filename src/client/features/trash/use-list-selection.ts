@@ -22,6 +22,8 @@ export interface ListSelection<R> {
   readonly checkedRows: readonly R[]
   /** 按**清单从上往下**排好的勾选 id（页脚两颗与批量执行都读这一份）。 */
   readonly checkedIds: readonly string[]
+  /** 已勾选但被折叠、窗口或检索过滤挡住的行，仍计入批量动作。 */
+  readonly hiddenCheckedIds: readonly string[]
   /** 键盘 ↑↓ 与下钻走这个顺序：**只含展开的组内当前已展开渲染窗口**（没挂进 DOM 的行，方向键与范围勾选别跨过去）。 */
   readonly ordered: readonly R[]
   readonly allCollapsed: boolean
@@ -34,14 +36,17 @@ export interface ListSelection<R> {
   showMoreInGroup: (projectDir: string) => void
   /** 若目标行落在该组当前渲染窗口之后，把窗口扩到覆盖该行，供检索跳转或选中时自动显现。 */
   revealRow: (id: string) => void
-  enterSelect: () => void
+  enterSelect: (seedId?: string) => void
   exitSelect: () => void
   toggleGroup: (projectDir: string) => void
   toggleAllGroups: () => void
   toggleCheck: (id: string) => void
-  /** Shift+点：按 `ordered`（可见行）序勾上「锚点→id」整段；锚点缺失/不在 `ordered` ⇒ 退化
-   *  `toggleCheck(id)`（范围只跨可见行）。锚点 = 最近一次 `toggleCheck` 的那条；`exitSelect` 清锚。 */
+  /** Shift+点 / Shift+↑↓：按 `ordered`（可见行）序将「锚点→id」整段对齐到锚点当前状态
+   *  （Gmail 规则：锚点勾着就整段勾上，取消着就整段取消）；锚点缺失/不在 `ordered` ⇒ 退化
+   *  `toggleCheck(id)`（范围只跨可见行）。锚点 = 最近一次 `toggleCheck` 或带 seed 的 `enterSelect`。 */
   rangeCheck: (id: string) => void
+  /** 剔除指定的勾选项，如底栏的取消隐藏勾选。 */
+  uncheckIds: (ids: readonly string[]) => void
   /** 组头那颗：说的是"这个项目的全部会话"，折叠起来的行也算。勾满再点 = 整组取消。 */
   toggleGroupCheck: (group: { rows: readonly R[] }) => void
   /** 「全选」只作用于清单当前可见的行（展开组 + 当前渲染窗口；多选检索时是命中行）。勾满再点 = 取消这些行。 */
@@ -185,11 +190,32 @@ export function useListSelection<R>({
     () => visibleGroups.filter((group) => !collapsedOf(group)).flatMap((group) => visibleRowsOf(group)),
     [visibleGroups, collapsedOf, visibleRowsOf],
   )
+  const hiddenCheckedIds = useMemo(() => {
+    if (checkedIds.length === 0) return checkedIds
+    const visible = new Set(ordered.map(keyOf))
+    return checkedIds.filter((id) => !visible.has(id))
+  }, [checkedIds, ordered, keyOf])
 
   const groupFullyChecked = (group: { rows: readonly R[] }): boolean =>
     group.rows.length > 0 && group.rows.every((row) => checked.has(keyOf(row)))
   const groupPartiallyChecked = (group: { rows: readonly R[] }): boolean =>
     !groupFullyChecked(group) && group.rows.some((row) => checked.has(keyOf(row)))
+  /** 组头和底栏只差行的范围。批量切换改掉锚点的勾选态时清锚。 */
+  const toggleRows = (rows: readonly R[]): void => {
+    if (rows.length === 0) return
+    const ids = rows.map(keyOf)
+    const clear = ids.every((id) => checked.has(id))
+    const anchor = anchorRef.current
+    if (anchor !== null && ids.includes(anchor) && checked.has(anchor) === clear) anchorRef.current = null
+    setChecked((current) => {
+      const next = new Set(current)
+      for (const id of ids) {
+        if (clear) next.delete(id)
+        else next.add(id)
+      }
+      return next
+    })
+  }
 
   /** 单条翻转（`toggleCheck` 与 `rangeCheck` 的退化支共用）：翻哪条，锚点就落在哪条。 */
   const flipCheck = useCallback((id: string): void => {
@@ -208,33 +234,67 @@ export function useListSelection<R>({
   const rangeCheck = useCallback(
     (id: string): void => {
       const order = orderedLatest.current.map(keyOf)
-      const from = anchorRef.current === null ? -1 : order.indexOf(anchorRef.current)
+      const currentAnchor = anchorRef.current
+      const from = currentAnchor === null ? -1 : order.indexOf(currentAnchor)
       const to = order.indexOf(id)
-      if (from === -1 || to === -1) {
+      if (currentAnchor === null || from === -1 || to === -1) {
         // 锚点缺失/不可见或目标不可见：范围无从谈起，退化单条（退化本身照旧立锚）。
         flipCheck(id)
         return
       }
       const [lo, hi] = from <= to ? [from, to] : [to, from]
-      setChecked((current) => new Set([...current, ...order.slice(lo, hi + 1)]))
+      const slice = order.slice(lo, hi + 1)
+      setChecked((current) => {
+        const shouldSelect = current.has(currentAnchor)
+        const next = new Set(current)
+        let changed = false
+        for (const item of slice) {
+          if (shouldSelect) {
+            if (!next.has(item)) {
+              next.add(item)
+              changed = true
+            }
+          } else if (next.delete(item)) {
+            changed = true
+          }
+        }
+        return changed ? next : current
+      })
     },
     [orderedLatest, keyOf, flipCheck],
   )
+
+  const uncheckIds = useCallback((ids: readonly string[]): void => {
+    if (ids.length === 0) return
+    const drop = new Set(ids)
+    if (anchorRef.current !== null && drop.has(anchorRef.current)) anchorRef.current = null
+    setChecked((current) => {
+      if (current.size === 0) return current
+      const next = new Set([...current].filter((id) => !drop.has(id)))
+      return next.size === current.size ? current : next
+    })
+  }, [])
+
+  const enterSelect = useCallback((seedId?: string): void => {
+    setSelectMode(true)
+    if (seedId === undefined) return
+    anchorRef.current = seedId
+    setChecked((current) => (current.has(seedId) ? current : new Set([...current, seedId])))
+  }, [])
 
   return {
     selectMode,
     checked,
     checkedRows,
     checkedIds,
+    hiddenCheckedIds,
     ordered,
     allCollapsed,
     isCollapsed,
     visibleRowsOf,
     showMoreInGroup,
     revealRow,
-    enterSelect: () => {
-      setSelectMode(true)
-    },
+    enterSelect,
     /** 退出模式并清空名单：多选态和选中集是同一次交互的两半，退出后不该留下看不见的名单。 */
     exitSelect: () => {
       anchorRef.current = null
@@ -256,30 +316,9 @@ export function useListSelection<R>({
     },
     toggleCheck: flipCheck,
     rangeCheck,
-    toggleGroupCheck: (group) => {
-      const ids = group.rows.map(keyOf)
-      const clear = groupFullyChecked(group)
-      setChecked((current) => {
-        const next = new Set(current)
-        for (const id of ids) {
-          if (clear) next.delete(id)
-          else next.add(id)
-        }
-        return next
-      })
-    },
-    toggleVisible: (rows) => {
-      const ids = rows.map(keyOf)
-      setChecked((current) => {
-        const clear = ids.length > 0 && ids.every((id) => current.has(id))
-        const next = new Set(current)
-        for (const id of ids) {
-          if (clear) next.delete(id)
-          else next.add(id)
-        }
-        return next
-      })
-    },
+    uncheckIds,
+    toggleGroupCheck: (group) => toggleRows(group.rows),
+    toggleVisible: toggleRows,
     setScopeGroups,
     groupFullyChecked,
     groupPartiallyChecked,

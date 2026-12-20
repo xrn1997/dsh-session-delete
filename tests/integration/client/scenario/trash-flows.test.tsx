@@ -12,7 +12,9 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { BatchBar } from '../../../../src/client/features/batch/index.js'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
+import { enterSelection } from '../../../../src/client/state/batch-selection-store.js'
 import type { ApplyOutcome, SearchPageWire, SearchPreviewWire, TrashRowWire } from '../../../../src/shared/wire.js'
 import type { ApplyAction } from '../../../../src/shared/routes.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
@@ -136,7 +138,7 @@ describe('回收站 · 用户场景', () => {
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
     fireEvent.click(screen.getByRole('row', { name: /第一条/ }))
     fireEvent.click(screen.getByRole('row', { name: /第二条/ }))
-    expect(await screen.findByText('已选 2 条')).toBeInTheDocument()
+    expect(await screen.findByText('已选 2 / 2')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '恢复 2 条' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '恢复' }))
     await waitFor(() => {
@@ -185,6 +187,42 @@ describe('回收站 · 用户场景', () => {
       expect(deps.emptyTrash).toHaveBeenCalledTimes(1)
     })
     expect(await screen.findByText('回收站是空的')).toBeInTheDocument()
+  })
+
+  it('宿主批量多选同时开着时，面板内多选快捷键归面板：Delete 不误删宿主勾选集', async () => {
+    const deps = makeDeps({
+      list: vi.fn(async () => remoteOk([row('a', '待彻底删除的会话')])),
+    })
+    const observer = installWidthObserver()
+    render(
+      <>
+        <TrashPanel deps={deps} />
+        <BatchBar deps={deps} />
+      </>,
+    )
+    act(() => {
+      observer.pump(1200)
+    })
+    await screen.findAllByText('待彻底删除的会话')
+
+    // 宿主侧栏先按自己的菜单进了批量多选，并勾着一条会话。
+    act(() => {
+      enterSelection({ sessionId: 'host-session', title: '宿主会话' })
+    })
+    // 即使面板尚未进多选，焦点明确在面板中时也不能写宿主名单。
+    const panelRow = screen.getByRole('row', { name: /待彻底删除的会话/ })
+    await act(async () => {
+      fireEvent.keyDown(panelRow, { key: 'Delete' })
+    })
+    expect(deps.applyOutcomes).not.toHaveBeenCalledWith('delete', ['host-session'])
+    // 面板自己的多选与勾选也开着。
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    fireEvent.click(screen.getByRole('row', { name: /待彻底删除的会话/ }))
+    expect(await screen.findByText('已选 1 / 1')).toBeInTheDocument()
+
+    fireEvent.keyDown(screen.getByRole('row', { name: /待彻底删除的会话/ }), { key: 'Delete' })
+    expect(await screen.findByText('彻底删除 1 个会话？')).toBeInTheDocument()
+    expect(deps.applyOutcomes).not.toHaveBeenCalledWith('delete', ['host-session'])
   })
 
   it('检索 → 预览：输入查询命中后，选中一处命中就看到那段正文', async () => {

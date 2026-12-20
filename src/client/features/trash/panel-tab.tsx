@@ -4,10 +4,16 @@
  * 两栏成立时清单可拖定宽、详情吃余下，否则铺满。工具行**不是常驻格**：清单没有行时整条不画
  * （{@link toolbarVisible}），视图交 `null`，本组件连容器一起不渲染。
  */
-import type { CSSProperties, ReactNode, RefObject } from 'react'
+import { useEffect, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
 import type { Translate } from '../../lib/copy.js'
+import { Checkbox } from '../../ui/Checkbox.js'
+import { Tooltip } from '../../ui/Tooltip.js'
+import { isEditableTarget, keyHint, selectionKeyIntent } from '../../ui/selection-keys.js'
+import { hasTopLayer } from '../../ui/top-layer.js'
 import { DetailPane } from './detail-pane.js'
 import type { ListDom } from './session-list.js'
+import type { ListSelection } from './use-list-selection.js'
+import { isPanelKeyTarget } from './trash-nav.js'
 import type { ColumnResizeHandleProps } from './use-column-resize.js'
 import type { DetailOutline } from '../detail/index.js'
 
@@ -107,6 +113,92 @@ export interface ToolbarVisibility {
  */
 export function toolbarVisible({ hasRows, selectMode, searchQuery }: ToolbarVisibility): boolean {
   return hasRows || selectMode || searchQuery !== ''
+}
+
+/** 总勾选框只算可见行。若有隐藏勾选，另列取消入口，合计与写入名单保持一致。 */
+export function SelectionFooterLead<R>({ selection, t }: { selection: ListSelection<R>; t: Translate }): ReactElement {
+  const { checkedIds, ordered, hiddenCheckedIds } = selection
+  const checkedCount = checkedIds.length
+  const visibleCount = ordered.length
+  const hiddenCount = hiddenCheckedIds.length
+  const visibleChecked = checkedCount - hiddenCount
+  const allVisibleChecked = visibleCount > 0 && visibleChecked === visibleCount
+  return (
+    <span className="sd-selection-lead">
+      <Tooltip label={keyHint('all')} side="top" portal disabled={visibleCount === 0}>
+        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+          <Checkbox
+            checked={allVisibleChecked}
+            indeterminate={visibleChecked > 0 && !allVisibleChecked}
+            disabled={visibleCount === 0}
+            label={allVisibleChecked ? t('list.select.unselectAll') : t('list.select.all')}
+            onChange={() => selection.toggleVisible(ordered)}
+          />
+        </span>
+      </Tooltip>
+      <span className="sd-selection-count">
+        {visibleCount > 0 && hiddenCount === 0
+          ? t('list.select.countOf', { count: checkedCount, visible: visibleCount })
+          : t('list.select.count', { count: checkedCount })}
+      </span>
+      {hiddenCount > 0 ? (
+        <button
+          type="button"
+          className="sd-selection-hidden-btn"
+          onClick={() => selection.uncheckIds(hiddenCheckedIds)}
+        >
+          {t('list.select.hiddenCount', { count: hiddenCount })}
+        </button>
+      ) : null}
+    </span>
+  )
+}
+
+interface PanelSelectionShortcutsInput<R> {
+  readonly selection: ListSelection<R>
+  readonly scope: RefObject<HTMLElement | null>
+  readonly busy: boolean
+  readonly searchQuery: string
+  readonly onSearchQuery: (next: string) => void
+  readonly onRun: () => void
+  readonly onAlt: () => void
+}
+
+/**
+ * 面板两档共用的多选态快捷键：Esc 分层退出、Ctrl/⌘+A 全选可见、Delete 删除侧动作、Ctrl/⌘+Enter 恢复侧动作。
+ * 冒泡顺序是控件 → document 上的面板 → window 上的侧栏浮条，已处理的键由 preventDefault 标记。
+ */
+export function usePanelSelectionShortcuts<R>(input: PanelSelectionShortcutsInput<R>): void {
+  const { selection, scope, busy, searchQuery, onSearchQuery, onRun, onAlt } = input
+  useEffect(() => {
+    // 只有当前档的视图挂载。
+    if (!selection.selectMode) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || !isPanelKeyTarget(event, scope) || isEditableTarget(event.target)) return
+      const intent = selectionKeyIntent(event)
+      if (intent === null || hasTopLayer(document)) return
+      // 忙、没勾选或长按重复时也不能漏给宿主侧栏。
+      event.preventDefault()
+      if (event.repeat) return
+      if (intent === 'exit') {
+        if (searchQuery.trim() !== '') onSearchQuery('')
+        else selection.exitSelect()
+        return
+      }
+      if (busy) return
+      if (intent === 'all') {
+        selection.toggleVisible(selection.ordered)
+        return
+      }
+      if (selection.checkedIds.length === 0) return
+      if (intent === 'run') onRun()
+      else onAlt()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [selection, scope, busy, searchQuery, onSearchQuery, onRun, onAlt])
 }
 
 /** 详情格的槽位：外壳由帧统一画，调用方只交外壳要的四格（档位、滚动容器、目录接线、正文）。 */

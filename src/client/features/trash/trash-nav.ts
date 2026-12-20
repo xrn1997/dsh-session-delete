@@ -6,10 +6,11 @@
 import { useCallback, useEffect, useRef } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react'
 import { hasTopLayer } from '../../ui/top-layer.js'
+import { EDITABLE_SELECTOR } from '../../ui/selection-keys.js'
 
 /**
  * 导航要的面。`ordered` 是屏幕上的顺序（只含展开的组）；`drillEnabled` 是这一档支不支持整行下钻。
- * 四个动作都由调用方注入：`select`（带 `drill` 才下钻）、`back`（两程回退）、`focusRow`。
+ * 选中、勾选、回退和焦点动作都由调用方注入。
  */
 export interface TrashNavInput<R> {
   ordered: readonly R[]
@@ -19,9 +20,13 @@ export interface TrashNavInput<R> {
   selectMode: boolean
   drillEnabled: boolean
   drilled: boolean
-  /** 四个动作都是**属性声明**：被摘下来交接，实现体不读 `this`；方法简写会被 `unbound-method` 报成可疑。 */
+  /** 动作都是**属性声明**：被摘下来交接，实现体不读 `this`；方法简写会被 `unbound-method` 报成可疑。 */
   select: (row: R, options?: { drill?: boolean }) => Promise<void>
   toggleCheck: (rowId: string) => void
+  /** 多选态 Shift+↑/↓ 范围勾选。 */
+  rangeCheck: (rowId: string) => void
+  /** 非多选态焦点在行上按 X：进入多选并勾上该行。 */
+  enterSelect: (rowId: string) => void
   back: () => void
   focusRow: (rowId: string) => void
   /** Esc 的作用域（面板根节点）：**焦点在面板外**的 Esc 不归清单；根还没挂上时无从判断，不处理。 */
@@ -33,21 +38,14 @@ export interface TrashNav {
   readonly activeDescendantId: string | null
   /** 清单里唯一拿着 `tabIndex=0` 的那一行；清单空时是 `null`。 */
   readonly tabStopId: string | null
-  /** 直接挂到清单容器的 `onKeyDown`：属性声明（见上）让「摘下来挂事件」不被误报。 */
-  onListKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void
+  /** 清单交回事件所在行。点行勾选不会切换详情，所以焦点与选中行可能不同。 */
+  onListKeyDown: (event: ReactKeyboardEvent<HTMLElement>, rowId: string | null) => void
 }
 
 /**
  * 键盘归属按**键**判：方向键是光标（可编辑控件里归它自己，行内按钮 / 勾选框仍归清单）；
  * Enter / Space 是激活键（按钮 / 链接 / 输入 / 菜单项归控件）。
  */
-// 注意：逗号**之前**全体是一个 `input` 复合选择器（多条 `:not(...)` 必须连续拼在 `input` 后面）；
-// 逗号之后才是并列的 textarea / select / contenteditable。重排或插行会让选择器静默变形。
-const EDITABLE_SELECTOR =
-  'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"])' +
-  ':not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), ' +
-  'textarea, select, [contenteditable]:not([contenteditable="false"])'
-
 const ACTIVATABLE_SELECTOR = [
   'button, a, input, select, textarea',
   '[role="menuitem"], [role="menu"], [role="button"], [role="link"]',
@@ -68,8 +66,8 @@ function isListOwnedEvent(event: ReactKeyboardEvent<HTMLElement>, activation: bo
   return !within(target, activation ? ACTIVATABLE_SELECTOR : EDITABLE_SELECTOR)
 }
 
-/** 这条 Esc 该不该归清单。焦点在页面空地或 `document` 上没有"面板外"的证据，按清单处理；其余按作用域根判。 */
-function shouldHandleEsc(event: KeyboardEvent, scope: RefObject<HTMLElement | null>): boolean {
+/** 焦点在页面空地或 document 上时，按面板内处理。 */
+export function isPanelKeyTarget(event: KeyboardEvent, scope: RefObject<HTMLElement | null>): boolean {
   const target = event.target
   if (!(target instanceof Node)) return true
   if (target === document || target === document.body || target === document.documentElement) return true
@@ -78,7 +76,20 @@ function shouldHandleEsc(event: KeyboardEvent, scope: RefObject<HTMLElement | nu
 }
 
 export function useTrashNav<R>(input: TrashNavInput<R>): TrashNav {
-  const { ordered, idOf, selectedId, selectMode, drillEnabled, drilled, select, toggleCheck, back, focusRow } = input
+  const {
+    ordered,
+    idOf,
+    selectedId,
+    selectMode,
+    drillEnabled,
+    drilled,
+    select,
+    toggleCheck,
+    rangeCheck,
+    enterSelect,
+    back,
+    focusRow,
+  } = input
   /** Esc 退出下钻后要交还焦点的那一行；等 `drilled` 落地、清单回到 DOM 之后再用一次。 */
   const refocusRow = useRef<string | null>(null)
 
@@ -88,9 +99,11 @@ export function useTrashNav<R>(input: TrashNavInput<R>): TrashNav {
   const tabStopId = activeDescendantId ?? (first === undefined ? null : idOf(first))
 
   const onListKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLElement>): void => {
-      if (ordered.length === 0) return
-      const index = ordered.findIndex((row) => idOf(row) === selectedId)
+    (event: ReactKeyboardEvent<HTMLElement>, rowId: string | null): void => {
+      if (event.defaultPrevented || event.nativeEvent.isComposing || ordered.length === 0) return
+      // 普通导航首次按方向键仍落到首行。多选时从实际焦点行（含行内勾选框）起步。
+      const currentId = selectMode ? (rowId ?? selectedId) : selectedId
+      const index = ordered.findIndex((row) => idOf(row) === currentId)
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         // 方向键在可编辑控件里归它自己（光标移动）；行内按钮 / 勾选框上仍归清单。
         if (!isListOwnedEvent(event, false)) return
@@ -102,11 +115,23 @@ export function useTrashNav<R>(input: TrashNavInput<R>): TrashNav {
         if (target === undefined) return
         void select(target)
         focusRow(idOf(target))
+        if (selectMode && event.shiftKey) {
+          rangeCheck(idOf(target))
+        }
+        return
+      }
+      if (!selectMode && (event.key === 'x' || event.key === 'X')) {
+        if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+        if (rowId === null || !isListOwnedEvent(event, true) || !isListOwnedEvent(event, false)) return
+        event.preventDefault()
+        enterSelect(rowId)
         return
       }
       if (event.key === 'Enter' || event.key === ' ') {
         // Enter / Space 是激活键：按钮 / 链接 / 输入 / 菜单项的那一下归它们自己。
         if (!isListOwnedEvent(event, true)) return
+        // Ctrl/⌘+Enter 是多选态的次动作，不是行勾选开关。
+        if (selectMode && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) return
         // 选中行被折叠时 `index` 是 -1；拿 tab 落点的那一条就是焦点所在，Enter / Space 该落在它上面。
         const target = ordered[index >= 0 ? index : 0]
         if (target === undefined) return
@@ -120,7 +145,7 @@ export function useTrashNav<R>(input: TrashNavInput<R>): TrashNav {
         else void select(target)
       }
     },
-    [drillEnabled, focusRow, idOf, ordered, select, selectMode, selectedId, toggleCheck],
+    [drillEnabled, enterSelect, focusRow, idOf, ordered, rangeCheck, select, selectMode, selectedId, toggleCheck],
   )
 
   // 监听挂 `document`：窄档下钻时清单不在 DOM 里，挂容器上的 Esc 收不到。宽档残留 `drilled` 也不归清单；
@@ -130,7 +155,7 @@ export function useTrashNav<R>(input: TrashNavInput<R>): TrashNav {
     if (!drilled || !drillEnabled) return
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (!shouldHandleEsc(event, scope)) return
+      if (!isPanelKeyTarget(event, scope)) return
       if (hasTopLayer(document)) return
       refocusRow.current = selectedId
       back()

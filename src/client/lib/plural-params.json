@@ -1,7 +1,10 @@
 {
   "batch.bar.kids": "k",
+  "batch.bar.skippedLive": "k",
   "list.group.count": "count",
   "list.select.group": "count",
+  "list.select.groupHint": "count",
+  "list.select.hiddenCount": "count",
   "maintenance.attachments.cleanFailed": "count",
   "maintenance.attachments.count": "count",
   "maintenance.filter.allSummary": "total",

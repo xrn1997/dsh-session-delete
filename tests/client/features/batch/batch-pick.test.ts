@@ -1,10 +1,15 @@
 // 模式内整行点击守卫（2026-11-25 起带 Shift+点范围勾选）：普通 click 切换单条、
-// Shift+click 勾上「锚点→目标」整段、双击的第二下（detail>1）不翻转。
+// Shift+click 将整段对齐到锚点勾选态、双击的第二下（detail>1）不翻转。
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { useSelectionRowClickGuard } from '../../../../src/client/features/batch/batch-pick.js'
-import { enterSelection, getPicks, togglePick } from '../../../../src/client/state/batch-selection-store.js'
-import { registerHostRowInfo } from '../../../../src/client/state/host-rows.js'
+import { orderPicksVisually, useSelectionRowClickGuard } from '../../../../src/client/features/batch/batch-pick.js'
+import {
+  enterSelection,
+  getPicks,
+  togglePick,
+  useSkippedLiveNotice,
+} from '../../../../src/client/state/batch-selection-store.js'
+import { registerHostRowInfo, updateHostRowInfo } from '../../../../src/client/state/host-rows.js'
 
 const ids = (): string[] => getPicks().map((item) => item.sessionId)
 
@@ -112,5 +117,70 @@ describe('rangePick 的 DOM 视觉序与锚点', () => {
     })
     clickRow(rowAt('b'), { shiftKey: true })
     expect(ids()).toEqual(['d', 'b', 'c'])
+  })
+
+  it('取消勾选立锚后 Shift+click 按未勾态取消整段（Gmail 规则）', () => {
+    enterSelection()
+    renderHook(() => {
+      useSelectionRowClickGuard()
+    })
+    for (const key of ['a', 'b', 'c', 'd']) registerHostRowInfo(key, { title: key.toUpperCase(), live: false })
+    const rowAt = mountRows(['a', 'b', 'c', 'd'])
+    clickRow(rowAt('a'))
+    clickRow(rowAt('d'), { shiftKey: true })
+    expect(ids()).toEqual(['a', 'b', 'c', 'd'])
+    clickRow(rowAt('b'))
+    clickRow(rowAt('c'), { shiftKey: true })
+    expect(ids()).toEqual(['a', 'd'])
+  })
+
+  it('只有实际扩选跨过运行中行才提示跳过；未勾锚点取消整段不重报', () => {
+    enterSelection()
+    renderHook(() => {
+      useSelectionRowClickGuard()
+    })
+    const notice = renderHook(() => useSkippedLiveNotice())
+    registerHostRowInfo('a', { title: 'A', live: false })
+    registerHostRowInfo('b', { title: 'B', live: true })
+    registerHostRowInfo('c', { title: 'C', live: false })
+    const rowAt = mountRows(['a', 'b', 'c'])
+
+    act(() => {
+      clickRow(rowAt('a'))
+    })
+    act(() => {
+      clickRow(rowAt('c'), { shiftKey: true })
+    })
+    expect(ids()).toEqual(['a', 'c'])
+    expect(notice.result.current).toEqual({ count: 1, seq: 1 })
+
+    // 取消 a 立未勾锚点，再 Shift+点 c：整段取消，不产生「跳过运行中」的新提示。
+    act(() => {
+      clickRow(rowAt('a'))
+    })
+    act(() => {
+      clickRow(rowAt('c'), { shiftKey: true })
+    })
+    expect(ids()).toEqual([])
+    expect(notice.result.current).toEqual({ count: 1, seq: 1 })
+  })
+
+  it('已选清单按屏幕视觉顺序排列，不在 DOM 的条目按原序附在末尾', () => {
+    mountRows(['d', 'a', 'b', 'c'])
+    const picks = ['c', 'd', 'x'].map((sessionId) => ({ sessionId, title: sessionId.toUpperCase() }))
+    expect(orderPicksVisually(picks).map((item) => item.sessionId)).toEqual(['d', 'c', 'x'])
+  })
+
+  it('锚点开始运行后退化为单条切换，不误报扩选跳过的行数', () => {
+    enterSelection()
+    renderHook(() => useSelectionRowClickGuard())
+    const notice = renderHook(() => useSkippedLiveNotice())
+    for (const key of ['a', 'b', 'c']) registerHostRowInfo(key)
+    const rowAt = mountRows(['a', 'b', 'c'])
+    clickRow(rowAt('a'))
+    updateHostRowInfo('a', { title: 'A', live: true })
+    act(() => clickRow(rowAt('c'), { shiftKey: true }))
+    expect(ids()).toEqual(['a', 'c'])
+    expect(notice.result.current.count).toBe(0)
   })
 })

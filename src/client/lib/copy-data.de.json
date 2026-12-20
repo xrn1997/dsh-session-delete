@@ -399,10 +399,8 @@
   "menu.deleteLive": "In den Papierkorb verschieben (läuft)",
   "batch.row.pick": "„{title}“ für das gebündelte Verschieben in den Papierkorb auswählen",
   "batch.bar.count": "{n} ausgewählt",
-  "batch.bar.pickHint": "Klicken Sie auf eine Sitzungszeile, um sie auszuwählen",
+  "batch.bar.pickHint": "Sitzungszeile klicken zum Auswählen · Shift für Bereich · Esc zum Beenden",
   "batch.bar.kids": "{k} Subagent-Sitzungen kommen mit",
-  "batch.bar.review": "Auswahl prüfen",
-  "batch.bar.reviewClose": "Liste ausblenden",
   "batch.bar.remove": "Auswahl von „{title}“ aufheben",
   "batch.bar.selectAll": "Alle auswählen",
   "batch.bar.selectNone": "Auswahl aufheben",
@@ -506,5 +504,13 @@
   "undo.movedBatch.one": "{n} Sitzung in den Papierkorb verschoben",
   "undo.movedBatchArchived.one": "{n} Sitzung wurde in den Papierkorb verschoben; archivierte kehren beim Rückgängigmachen ins Archiv zurück",
   "config.unavailable": "Einstellungen nicht verfügbar. Bitte cordis.patch.yml bearbeiten und neu starten.",
-  "config.readOnly": "Einstellungen sind schreibgeschützt."
+  "config.readOnly": "Einstellungen sind schreibgeschützt.",
+  "batch.bar.selectAllVisible": "Sichtbare ({n})",
+  "batch.bar.skippedLive": "{k} laufende übersprungen",
+  "batch.bar.skippedLive.one": "{k} laufende übersprungen",
+  "list.select.countOf": "{count} / {visible} ausgewählt",
+  "list.select.hiddenCount": "{count} ausgeblendete Sitzungen abwählen",
+  "list.select.hiddenCount.one": "{count} ausgeblendete Sitzung abwählen",
+  "list.select.groupHint": "Alle {count} Sitzungen auswählen (einschl. eingeklappt)",
+  "list.select.groupHint.one": "Die {count} Sitzung auswählen (einschl. eingeklappt)"
 }

@@ -44,12 +44,11 @@ function renderFlow(deps: FakeRemote): void {
   )
 }
 
-/** 进多选常态并勾上两行（点的是宿主行自己的标题，就与用户点行同一条路径）。 */
+/** 进多选态并勾上两行（从 s1 菜单进入会自动勾上 s1，再点 s2 凑齐两行）。 */
 function pickBothRows(): void {
   fireEvent.click(screen.getByRole('menuitem', { name: '多选' }))
-  const first = hostRow('s1', '会话一')
+  hostRow('s1', '会话一')
   const second = hostRow('s2', '会话二')
-  fireEvent.click(first.title)
   fireEvent.click(second.title)
 }
 
@@ -97,6 +96,12 @@ describe('批量移入回收站 · 用户场景', () => {
     // 失败那行留在勾选里，用户可以直接补一次；成功那条不再占名单。
     expect(await screen.findByRole('button', { name: '移入回收站 1 条' })).toBeInTheDocument()
 
+    // 按住删除键不放，不能在部分失败落定后擅自重试剩下的一条。
+    await act(async () => {
+      fireEvent.keyDown(document, { key: 'Delete', repeat: true })
+    })
+    expect(applyOutcomes).not.toHaveBeenCalledWith('delete', ['s2'])
+
     fireEvent.click(screen.getByRole('button', { name: '撤销' }))
     await waitFor(() => {
       expect(applyOutcomes).toHaveBeenCalledWith('restore', ['entry-s1'])
@@ -117,7 +122,7 @@ describe('批量移入回收站 · 用户场景', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: '多选' }))
     hostRow('s1', '会话一')
     hostRow('s2', '会话二')
-    fireEvent.click(screen.getByRole('button', { name: '全选' }))
+    fireEvent.click(screen.getByRole('button', { name: '全选可见 (2)' }))
     fireEvent.click(await screen.findByRole('button', { name: '移入回收站 2 条' }))
 
     const alert = await screen.findByRole('alert')
@@ -197,5 +202,36 @@ describe('批量移入回收站 · 用户场景', () => {
       releaseDelete(remoteOk([landed('s1'), landed('s2')]))
     })
     expect(await screen.findByRole('alert')).toHaveTextContent('2 条会话已移入回收站')
+  })
+
+  it('快捷键：Esc 退出多选；Ctrl+A 全选可见（输入框内不劫持）；Delete 执行批量移入', async () => {
+    const applyOutcomes = vi.fn(async (action: ApplyAction, ids: readonly string[]) => {
+      if (action === 'count') return remoteOk(countOutcomes(ids))
+      return remoteOk(action === 'delete' ? ids.map((id) => landed(id)) : ids.map((id) => undone(id)))
+    })
+    const deps = makeDeps({ applyOutcomes })
+    renderFlow(deps)
+
+    fireEvent.click(screen.getByRole('menuitem', { name: '多选' }))
+    hostRow('s1', '会话一')
+    hostRow('s2', '会话二')
+    // 菜单进入已勾 s1；放一个输入框验证 Ctrl+A 在可编辑控件里不劫持。
+    const input = document.createElement('input')
+    document.body.append(input)
+    input.focus()
+    fireEvent.keyDown(input, { key: 'a', ctrlKey: true })
+    expect(screen.getByRole('button', { name: '移入回收站 1 条' })).toBeInTheDocument()
+    input.remove()
+
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true })
+    expect(screen.getByRole('button', { name: '移入回收站 2 条' })).toBeInTheDocument()
+
+    fireEvent.keyDown(document, { key: 'Delete' })
+    await waitFor(() => {
+      expect(applyOutcomes).toHaveBeenCalledWith('delete', ['s1', 's2'])
+    })
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('button', { name: '退出多选' })).toBeNull()
   })
 })

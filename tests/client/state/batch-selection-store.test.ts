@@ -13,11 +13,13 @@ import {
   getPicks,
   getSelection,
   isSelecting,
+  noteSkippedLive,
   resetSelection,
   shrinkPicksToFailures,
   togglePick,
   toggleRangePick,
   useSelection,
+  useSkippedLiveNotice,
 } from '../../../src/client/state/batch-selection-store.js'
 
 const ids = (): string[] => getPicks().map((item) => item.sessionId)
@@ -184,16 +186,54 @@ describe('范围勾选（Shift+点）', () => {
     expect(ids()).toEqual(['d', 'b', 'c'])
   })
 
-  it('取消勾选某条也以它立锚，且连续 Shift+点不移锚', () => {
+  it('enter(seed) 同时勾上目标行并设锚点；重复 enter(同 seed) 幂等', () => {
+    enterSelection({ sessionId: 'a', title: 'A' })
+    expect(isSelecting()).toBe(true)
+    expect(ids()).toEqual(['a'])
+    const snapshot = getSelection()
+    enterSelection({ sessionId: 'a', title: 'A' })
+    expect(getSelection()).toBe(snapshot)
+  })
+
+  it('跳过提示按 seq 重触发；exit 清零，退出再进不会重放上一批提示', () => {
+    const { result } = renderHook(() => useSkippedLiveNotice())
+    expect(result.current).toEqual({ count: 0, seq: 0 })
+    act(() => {
+      noteSkippedLive(0)
+    })
+    expect(result.current).toEqual({ count: 0, seq: 0 })
+
+    act(() => {
+      noteSkippedLive(2)
+    })
+    expect(result.current).toEqual({ count: 2, seq: 1 })
+    act(() => {
+      noteSkippedLive(2)
+    })
+    expect(result.current).toEqual({ count: 2, seq: 2 })
+
+    act(() => {
+      exitSelection()
+    })
+    expect(result.current).toEqual({ count: 0, seq: 0 })
+    act(() => {
+      noteSkippedLive(1)
+    })
+    expect(result.current).toEqual({ count: 1, seq: 1 })
+  })
+
+  it('取消勾选某条也以它立锚；锚点未勾时 Shift+点取消整段，且连续 Shift+点不移锚', () => {
     togglePick(item('a'))
     togglePick(item('b'))
-    // 取消 b，锚点落在 b
+    togglePick(item('c'))
+    // 取消 b，锚点落在 b（未勾态）
     togglePick(item('b'))
+    toggleRangePick(item('c'), rows)
+    expect(ids()).toEqual(['a'])
+    // 连续 Shift+点从 b 到 d（仍未勾态）：d 被移除（本就没有），a 不受影响
     toggleRangePick(item('d'), rows)
-    expect(ids()).toEqual(['a', 'b', 'c', 'd'])
-    // 锚点仍是 b，不因上一次 range 移走：清掉 d 后再 Shift+点 a 应勾上 a..b，不把 c/d 重勾回来
-    togglePick(item('d'))
-    // 重新以 b 立锚验证连续 range 不移锚
+    expect(ids()).toEqual(['a'])
+    // 重新以 b 勾上立锚，验证连续 range 不移锚且按勾上态扩选
     clearPicks()
     togglePick(item('b'))
     toggleRangePick(item('d'), rows)
@@ -215,6 +255,15 @@ describe('范围勾选（Shift+点）', () => {
     shrinkPicksToFailures(['b'])
     toggleRangePick(item('d'), rows)
     expect(ids()).toEqual(['b', 'd'])
+  })
+
+  it('批量追加把未勾锚点带上后清锚：Shift+点重新起段', () => {
+    togglePick(item('a'))
+    togglePick(item('a'))
+    addPicks(rows.slice(0, 2))
+    expect(ids()).toEqual(['a', 'b'])
+    toggleRangePick(item('d'), rows)
+    expect(ids()).toEqual(['a', 'b', 'd'])
   })
 })
 

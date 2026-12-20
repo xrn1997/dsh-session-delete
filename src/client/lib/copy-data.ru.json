@@ -399,10 +399,8 @@
   "menu.deleteLive": "Переместить в корзину (выполняется)",
   "batch.row.pick": "Выбрать «{title}» для группового перемещения в корзину",
   "batch.bar.count": "Выбрано: {n}",
-  "batch.bar.pickHint": "Нажмите на строку сессии, чтобы выбрать её",
+  "batch.bar.pickHint": "Нажмите на строку для выбора · Shift — диапазон · Esc — выход",
   "batch.bar.kids": "вместе пойдут субагентские сессии ({k})",
-  "batch.bar.review": "Проверить выбор",
-  "batch.bar.reviewClose": "Скрыть список",
   "batch.bar.remove": "Снять выбор с «{title}»",
   "batch.bar.selectAll": "Выбрать все",
   "batch.bar.selectNone": "Снять выбор",
@@ -506,5 +504,13 @@
   "undo.movedBatch.one": "Сессии перемещены в корзину ({n})",
   "undo.movedBatchArchived.one": "Сессии перемещены в корзину ({n}); архивные при отмене вернутся в архив",
   "config.unavailable": "Настройки недоступны. Измените cordis.patch.yml и перезапустите приложение.",
-  "config.readOnly": "Настройки доступны только для чтения."
+  "config.readOnly": "Настройки доступны только для чтения.",
+  "batch.bar.selectAllVisible": "Видимые ({n})",
+  "batch.bar.skippedLive": "Пропущено выполняющихся: {k}",
+  "batch.bar.skippedLive.one": "Пропущено выполняющихся: {k}",
+  "list.select.countOf": "Выбрано: {count} / {visible}",
+  "list.select.hiddenCount": "Снять выделение со скрытых ({count})",
+  "list.select.hiddenCount.one": "Снять выделение со скрытой сессии ({count})",
+  "list.select.groupHint": "Выбрать все (включая свёрнутые): {count}",
+  "list.select.groupHint.one": "Выбрать все (включая свёрнутые): {count}"
 }

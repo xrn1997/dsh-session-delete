@@ -34,9 +34,12 @@ import {
   PANEL_FOOTER_STYLE,
   PanelTabFrame,
   SELECTION_BAR_STYLE,
+  SelectionFooterLead,
   toolbarVisible,
+  usePanelSelectionShortcuts,
   type PanelTabFrameLayout,
 } from './panel-tab.js'
+import { withKeyHint } from '../../ui/selection-keys.js'
 import { SearchPageFooter, SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
 import { NO_DETAIL_OUTLINE } from '../detail/index.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
@@ -398,14 +401,17 @@ export function TrashTabView({
     />
   )
 
-  /** 「全选」作用域 = 屏幕当前可见的行：展开组 + 渲染窗口；多选检索时只含命中行；加载/空态没有可选行。 */
-  const searchBlocked = multiSearch && searchNotice !== null
-  const { isCollapsed, visibleRowsOf } = selection
-  const visibleRows = useMemo(() => {
-    if (searchBlocked) return []
-    return listGroups.filter((group) => !isCollapsed(group.projectDir)).flatMap((group) => visibleRowsOf(group))
-  }, [searchBlocked, listGroups, isCollapsed, visibleRowsOf])
-  const allVisibleChecked = visibleRows.length > 0 && visibleRows.every((row) => selection.checked.has(entryIdOf(row)))
+  const purgeChecked = () => controller.request({ kind: 'entries', ids: selection.checkedIds })
+  const restoreChecked = () => controller.request({ kind: 'restore', ids: selection.checkedIds })
+  usePanelSelectionShortcuts({
+    selection,
+    scope: tab.scope,
+    busy: controller.busy,
+    searchQuery,
+    onSearchQuery,
+    onRun: purgeChecked,
+    onAlt: restoreChecked,
+  })
   /**
    * 视图开关住面板体顶端，不进滚动容器；宽度上限跟清单列走。**清单没有行时整条不画**（空表 /
    * 读失败 / 首读在飞；多选态与带检索词是例外，判据住 `panel-tab.tsx` 的 `toolbarVisible`）。
@@ -424,50 +430,61 @@ export function TrashTabView({
       collapseDisabled={!hasEntries || !groupsCollapsible(tab.sortMode)}
       // 多选态永远留出口：清单被清空或读失败后 `hasEntries` 为假，退出按钮仍要能点。
       selectDisabled={!hasEntries && !selection.selectMode}
-      selectAllDisabled={visibleRows.length === 0}
-      selectAllChecked={allVisibleChecked}
-      onSelectAll={() => {
-        selection.toggleVisible(visibleRows)
-      }}
       t={t}
     />
   )
 
   /**
-   * 页脚：非多选态「移入合计 + 清空回收站…」，多选态「已选 N 条」+ 恢复（主色）+ 彻底删除（红字钮）。
+   * 页脚：非多选态「移入合计 + 清空回收站…」，多选态「三态全选 + 已选 N / M + 隐藏项清理」+ 恢复（主色）+ 彻底删除（红字钮）。
    */
   const footer = !hasEntries ? null : (
     <div style={selection.selectMode ? SELECTION_BAR_STYLE : PANEL_FOOTER_STYLE} title={footerNote}>
-      {/* 清单页脚：非多选态是 drive 图标 + 移入时合计，多选态念已选条数；完整说明（数据目录、不自动过期、
-          清空不可恢复）留在 title 里，窄货架不被长句占满。 */}
-      {selection.selectMode ? null : (
-        <span style={{ display: 'inline-flex', flex: 'none', alignItems: 'center' }} aria-hidden="true">
-          <IconDriveOutlineRegular size={15} />
-        </span>
+      {/* 清单页脚：非多选态是 drive 图标 + 移入时合计，多选态是三态全选 + 已选计数。 */}
+      {selection.selectMode ? (
+        <SelectionFooterLead selection={selection} t={t} />
+      ) : (
+        <>
+          <span style={{ display: 'inline-flex', flex: 'none', alignItems: 'center' }} aria-hidden="true">
+            <IconDriveOutlineRegular size={15} />
+          </span>
+          <span style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {t('trash.footer.total', { size: fileSizeText(totalBytes) })}
+          </span>
+        </>
       )}
-      <span style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-        {selection.selectMode
-          ? t('list.select.count', { count: selection.checkedIds.length })
-          : t('trash.footer.total', { size: fileSizeText(totalBytes) })}
-      </span>
       <span style={{ marginLeft: 'auto', flex: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>
-        {/* 多选态两颗：恢复（主色 CTA，带确认框）与彻底删除（红色文字钮）；一条没勾时置灰，原因走 Tooltip——
-            置灰按钮自己不吃 hover，anchor 用一层 span。 */}
+        {/* 多选态两颗：恢复（主色 CTA，带确认框）与彻底删除（红色文字钮）；一条没勾时置灰，原因走 Tooltip。 */}
         {selection.selectMode ? (
           <>
-            <Tooltip label={t('list.select.needOne')} side="top" portal disabled={selection.checkedIds.length > 0}>
+            <Tooltip
+              label={
+                selection.checkedIds.length > 0
+                  ? withKeyHint(t('trash.select.restore', { count: selection.checkedIds.length }), 'alt')
+                  : t('list.select.needOne')
+              }
+              side="top"
+              portal
+            >
               <span>
                 <Button
                   variant="primary"
                   size="sm"
                   disabled={selection.checkedIds.length === 0 || controller.busy}
-                  onClick={() => controller.request({ kind: 'restore', ids: selection.checkedIds })}
+                  onClick={restoreChecked}
                 >
                   {t('trash.select.restore', { count: selection.checkedIds.length })}
                 </Button>
               </span>
             </Tooltip>
-            <Tooltip label={t('list.select.needOne')} side="top" portal disabled={selection.checkedIds.length > 0}>
+            <Tooltip
+              label={
+                selection.checkedIds.length > 0
+                  ? withKeyHint(t('trash.select.purge', { count: selection.checkedIds.length }), 'run')
+                  : t('list.select.needOne')
+              }
+              side="top"
+              portal
+            >
               <span>
                 <Button
                   variant="ghost"
@@ -475,7 +492,7 @@ export function TrashTabView({
                   className="sd-danger-ghost"
                   style={QUIET_DANGER}
                   disabled={selection.checkedIds.length === 0 || controller.busy}
-                  onClick={() => controller.request({ kind: 'entries', ids: selection.checkedIds })}
+                  onClick={purgeChecked}
                 >
                   {t('trash.select.purge', { count: selection.checkedIds.length })}
                 </Button>

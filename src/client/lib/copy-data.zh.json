@@ -399,10 +399,8 @@
   "menu.deleteLive": "移入回收站（运行中）",
   "batch.row.pick": "勾选「{title}」以批量移入回收站",
   "batch.bar.count": "已选 {n} 条",
-  "batch.bar.pickHint": "点击会话行选择",
+  "batch.bar.pickHint": "点击会话行选择 · Shift 连选 · Esc 退出",
   "batch.bar.kids": "含 {k} 个子会话，跟着整组走",
-  "batch.bar.review": "查看已选",
-  "batch.bar.reviewClose": "收起已选",
   "batch.bar.remove": "取消勾选「{title}」",
   "batch.bar.selectAll": "全选",
   "batch.bar.selectNone": "取消全选",
@@ -474,5 +472,10 @@
   "failure.untrusted-origin": "非受信来源",
   "list.separator": "；",
   "config.unavailable": "当前宿主未提供此设置，请编辑 cordis.patch.yml 后重启。",
-  "config.readOnly": "设置只读。"
+  "config.readOnly": "设置只读。",
+  "batch.bar.selectAllVisible": "全选可见 ({n})",
+  "batch.bar.skippedLive": "已跳过 {k} 条运行中",
+  "list.select.countOf": "已选 {count} / {visible}",
+  "list.select.hiddenCount": "取消勾选隐藏的 {count} 条",
+  "list.select.groupHint": "勾选全部 {count} 条（含已折叠或未展开的）"
 }

@@ -7,6 +7,9 @@
 import { useEffect } from 'react'
 import {
   addPicks,
+  getPicks,
+  getSelectionAnchor,
+  noteSkippedLive,
   togglePick,
   toggleRangePick,
   useIsSelecting,
@@ -19,17 +22,26 @@ export function selectAllVisible(): void {
   addPicks(readVisibleSelectableRows())
 }
 
-/** 按屏幕 DOM 视觉顺序收集当前可见的可选行；DOM 无会话节点（孤立控件单测）时回退登记序。 */
-function readVisualSelectableRows(): PickItem[] {
+/** 按屏幕 DOM 视觉顺序收集当前可见的会话行 ID；DOM 无会话节点时返回空数组。 */
+function readVisualAllSessionIds(): string[] {
   const nodes = document.querySelectorAll('[data-row-key^="session:"]')
-  if (nodes.length === 0) return readVisibleSelectableRows()
   const seen = new Set<string>()
-  const rows: PickItem[] = []
+  const ids: string[] = []
   for (const node of nodes) {
     const key = node.getAttribute('data-row-key') ?? ''
     const sessionId = key.slice('session:'.length)
     if (sessionId === '' || seen.has(sessionId)) continue
     seen.add(sessionId)
+    ids.push(sessionId)
+  }
+  return ids
+}
+
+/** 按屏幕 DOM 视觉顺序收集当前可见的可选行；DOM 无会话节点（孤立控件单测）时回退登记序。 */
+function readVisualSelectableRows(allIds: readonly string[]): PickItem[] {
+  if (allIds.length === 0) return readVisibleSelectableRows()
+  const rows: PickItem[] = []
+  for (const sessionId of allIds) {
     const info = pickableRowOf(sessionId)
     if (info === undefined) continue
     rows.push({ sessionId, title: info.title })
@@ -37,9 +49,42 @@ function readVisualSelectableRows(): PickItem[] {
   return rows
 }
 
-/** Shift+点的范围勾选：以最近一次翻转的那条为锚，按屏幕可见行序勾上整段（锚点语义住选中集现场）。 */
+/** 将已选清单按当前屏幕视觉顺序排列；当前不在 DOM 的条目按原序附在末尾。 */
+export function orderPicksVisually(picks: readonly PickItem[]): PickItem[] {
+  if (picks.length <= 1) return [...picks]
+  const visualOrder = readVisualAllSessionIds()
+  if (visualOrder.length === 0) return [...picks]
+  const rank = new Map<string, number>()
+  visualOrder.forEach((id, index) => rank.set(id, index))
+  return picks
+    .map((item, fallback) => ({ item, order: rank.get(item.sessionId) ?? visualOrder.length + fallback }))
+    .sort((a, b) => a.order - b.order)
+    .map((entry) => entry.item)
+}
+
+/** Shift+点的范围勾选：以最近一次翻转的那条为锚，按屏幕可见行序对齐到锚点状态；扩选区间若跨过运行中的行则记录跳过数。 */
 export function rangePick(item: PickItem): void {
-  toggleRangePick(item, readVisualSelectableRows())
+  const anchor = getSelectionAnchor()
+  const allIds = readVisualAllSessionIds()
+  const rows = readVisualSelectableRows(allIds)
+  if (
+    anchor !== null &&
+    pickableRowOf(anchor) !== undefined &&
+    getPicks().some((picked) => picked.sessionId === anchor)
+  ) {
+    const from = allIds.indexOf(anchor)
+    const to = allIds.indexOf(item.sessionId)
+    if (from !== -1 && to !== -1) {
+      const [lo, hi] = from <= to ? [from, to] : [to, from]
+      let skipped = 0
+      for (let i = lo; i <= hi; i += 1) {
+        const id = allIds[i]
+        if (id !== undefined && registeredHostRowOf(id)?.live === true) skipped += 1
+      }
+      noteSkippedLive(skipped)
+    }
+  }
+  toggleRangePick(item, rows)
 }
 
 /** 切换口显示「全选」还是「取消全选」：有选中而没有可见行时也算「取消全选」（此时点它只能清空）。 */
@@ -94,7 +139,7 @@ export function useSelectionRowClickGuard(): void {
       const info = pickableRowOf(sessionId)
       if (info === undefined) return
       const item = { sessionId, title: info.title }
-      // Shift+click = 范围勾选（锚点→本行整段）；其余修饰键与裸 click 同路 = 切换单条。
+      // Shift+click = 范围勾选（锚点→本行整段对齐锚点勾选态）；其余修饰键与裸 click 同路 = 切换单条。
       if (event.shiftKey) {
         rangePick(item)
         return
