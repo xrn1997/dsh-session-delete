@@ -6,10 +6,11 @@
  * 写入用 `applyOutcomes` / `emptyTrash`。不钉 pending 状态机内部，也不钉行上 `data-*` 钩子。
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
 import type { PurgeResultLike, RemoteOutcome } from '../../../../src/client/api/remote.js'
 import type { ApplyOutcome, TrashRowWire, WriteProgressWire } from '../../../../src/shared/wire.js'
+import { getDefaultClientScene } from '../../../../src/client/scene.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
 import { createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
 import { ok, trashRow } from '../../../client/support/outcomes.js'
@@ -46,6 +47,122 @@ function progressOf(
 }
 
 describe('彻底删除与清空 · 用户场景', () => {
+  afterEach(() => {
+    getDefaultClientScene().capabilities.reset()
+  })
+
+  it('未授权彻底删除时隐藏导入清单（空表不留工具栏）；撤权会收起已打开的导入弹窗', async () => {
+    const scene = getDefaultClientScene()
+    scene.capabilities.setPurgeSelection(false)
+    const deps = createFakeRemote({ list: vi.fn().mockResolvedValue(remoteOk([])) })
+    renderWide(deps)
+    await screen.findByText('回收站是空的')
+    expect(screen.queryByRole('button', { name: '导入清单' })).toBeNull()
+    act(() => {
+      scene.capabilities.setPurgeSelection(true)
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '导入清单' }))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    act(() => {
+      scene.capabilities.setPurgeSelection(false)
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('button', { name: '导入清单' })).toBeNull()
+  })
+
+  it('输入错误、修改清单码或取消都保留原勾选，晚到的查询结果不能套到新码上', async () => {
+    getDefaultClientScene().capabilities.setPurgeSelection(true)
+    const before = row('a', '已选会话')
+    const target = row('b', '另一个会话')
+    const selection = remoteOk({ total: 1, entries: [target] })
+    let resolveLookup!: (value: typeof selection) => void
+    const pending = new Promise<typeof selection>((resolve) => {
+      resolveLookup = resolve
+    })
+    const deps = createFakeRemote({ list: vi.fn().mockResolvedValue(remoteOk([before, target])) })
+    deps.purgeSelection.mockReturnValueOnce(pending)
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '多选' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /已选会话/ }))
+    fireEvent.click(screen.getByRole('button', { name: '导入清单' }))
+    const dialog = within(screen.getByRole('dialog'))
+    const input = dialog.getByRole('textbox')
+    const lookup = () => fireEvent.click(dialog.getByRole('button', { name: '导入并勾选' }))
+    fireEvent.change(input, { target: { value: 'bad' } })
+    lookup()
+    expect(dialog.getByRole('alert')).toBeVisible()
+    expect(deps.purgeSelection).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: 'K7M9-X2PF' } })
+    lookup()
+    fireEvent.change(input, { target: { value: 'AP23-AP23' } })
+    lookup()
+    expect(await dialog.findByRole('alert')).toBeVisible()
+    await act(async () => {
+      resolveLookup(selection)
+      await pending
+    })
+    expect(dialog.queryByText(target.title)).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: '取消' }))
+    expect(screen.getByRole('checkbox', { name: /已选会话/ })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /另一个会话/ })).not.toBeChecked()
+    expect(deps.applyOutcomes).not.toHaveBeenCalled()
+  })
+
+  it('清单码全部匹配时自动关窗并进入多选，直接勾选对应条目且不发写请求', async () => {
+    getDefaultClientScene().capabilities.setPurgeSelection(true)
+    const first = row('a', '原来的会话')
+    const target = row('b', '待删除的会话')
+    const deps = createFakeRemote({
+      list: vi.fn().mockResolvedValue(remoteOk([first, target])),
+      purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: 1, entries: [target] })),
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '导入清单' }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'K7M9-X2PF' } })
+    fireEvent.click(dialog.getByRole('button', { name: '导入并勾选' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('checkbox', { name: /原来的会话/ })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /待删除的会话/ })).toBeChecked()
+    expect(deps.applyOutcomes).not.toHaveBeenCalled()
+  })
+
+  it('清单码只替换勾选：原选择不混入，跳过失效项，仍须手动确认才发送明确条目', async () => {
+    getDefaultClientScene().capabilities.setPurgeSelection(true)
+    const before = row('a', '原来的勾选')
+    const target = row('b', '助手移入的会话')
+    const deps = createFakeRemote({
+      list: vi
+        .fn()
+        .mockResolvedValueOnce(remoteOk([before]))
+        .mockResolvedValue(remoteOk([before, target])),
+      purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: 2, entries: [target] })),
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '多选' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /原来的勾选/ }))
+    expect(deps.purgeSelection).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '导入清单' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(/替换.*1/)).toBeVisible()
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: ' k7m9x2pf ' } })
+    fireEvent.click(dialog.getByRole('button', { name: '导入并勾选' }))
+    expect(await dialog.findByText(/跳过.*1/)).toBeVisible()
+    fireEvent.click(dialog.getByRole('button', { name: '选中 1 组' }))
+    expect(screen.getByRole('checkbox', { name: /原来的勾选/ })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /助手移入的会话/ })).toBeChecked()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(deps.applyOutcomes).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '彻底删除 1 条' }))
+    const confirm = within(screen.getByRole('dialog'))
+    expect(confirm.getByText(target.title)).toBeVisible()
+    expect(confirm.queryByText(before.title)).toBeNull()
+    expect(deps.applyOutcomes).not.toHaveBeenCalled()
+    fireEvent.click(confirm.getByRole('button', { name: '彻底删除' }))
+    await waitFor(() => expect(deps.applyOutcomes).toHaveBeenCalledWith('purge', ['b'], { selectionCode: 'K7M9-X2PF' }))
+    expect(deps.emptyTrash).not.toHaveBeenCalled()
+  })
+
   it('彻底删除：先确认再发请求；在飞时出进度行，落定后行消失、框收起', async () => {
     let releasePurge!: (value: RemoteOutcome<ApplyOutcome[]>) => void
     const applyOutcomes = vi.fn(

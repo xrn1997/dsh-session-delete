@@ -52,6 +52,7 @@ const SAMPLES: Readonly<Record<string, unknown>> = {
   detail: { entryId: 'missing-entry' },
   apply: { action: 'count', ids: ['missing-id'] },
   releasePreview: { ids: ['missing-id'] },
+  purgeSelection: { selectionCode: 'K7M9-X2PF' },
   archiveDetail: { sessionId: 'missing-session' },
   search: { query: 'contract' },
   archiveSearch: { query: 'contract' },
@@ -288,6 +289,7 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
       ROUTES.searchPreview.path,
       ROUTES.archiveSearchPreview.path,
       ROUTES.releasePreview.path,
+      ROUTES.purgeSelection.path,
       ROUTES.filterPreview.path,
       ROUTES.rowTitles.path,
       ROUTES.projectionWarm.path,
@@ -301,6 +303,7 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
   it('纯度：登记进链的写段与不进链的读段', () => {
     for (const path of [
       ROUTES.list.path,
+      ROUTES.purgeSelection.path,
       ROUTES.empty.path,
       ROUTES.attachmentClean.path,
       ROUTES.projectionClean.path,

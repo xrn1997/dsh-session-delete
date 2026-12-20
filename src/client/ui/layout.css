@@ -231,6 +231,14 @@
   margin: 1px 10px 5px;
 }
 
+.sd-shelf-tools-end {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+  margin-left: auto;
+}
+
 /* 检索框：35px 高 elevated 输入框，右侧显示宿主绑定的键帽（聚焦 / 有词时让位给清除钮）。 */
 .sd-search-box {
   box-sizing: border-box;

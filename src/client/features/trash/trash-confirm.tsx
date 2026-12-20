@@ -14,6 +14,40 @@ import { ELLIPSIS } from '../../ui/recipe.js'
 import { CARD, CARD_LIST, projectLabel } from '../../ui/trash-view.js'
 import type { PendingAction } from './use-trash-panel-controller.js'
 
+/** 导入预览和最终确认展示相同的标题、项目和随行范围。 */
+export function TrashEntryCards({
+  entries,
+  restore = false,
+  t,
+}: {
+  entries: readonly TrashEntryLike[]
+  restore?: boolean
+  t: Translate
+}) {
+  if (!entries.length) return null
+  return (
+    <div style={CARD_LIST}>
+      {entries.map((entry) => (
+        <div
+          key={entry.id}
+          style={{ ...CARD, flexDirection: 'column', alignItems: 'stretch', gap: 2, padding: '9px 12px' }}
+          className="sd-selection-row"
+        >
+          <bdi>{entry.title || t('common.untitled')}</bdi>
+          <small>
+            {projectLabel(entry.projectDir, t)} · {absoluteText(entry.deletedAt)}
+            {entry.subagentCount ? ' · ' + t('trash.row.subagents', { n: entry.subagentCount }) : ''}
+            {!restore && entry.strandedSubagents
+              ? ' · ' + t('trash.row.strandedSubagents', { n: entry.strandedSubagents })
+              : ''}
+          </small>
+          {restore && entry.workspaceMissing === true ? <small>{t('trash.row.workspaceGone')}</small> : null}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /** 批量确认展示完整勾选名单，包括当前检索词未命中的条目。 */
 export function TrashConfirm({
   deps,
@@ -83,30 +117,7 @@ export function TrashConfirm({
     }
   }, [deps, entryId])
 
-  const cards =
-    pendingEntries.length === 0 ? null : (
-      <div style={CARD_LIST}>
-        {pendingEntries.map((entry) => (
-          <div
-            key={entry.id}
-            style={{ ...CARD, flexDirection: 'column', alignItems: 'stretch', gap: 2, padding: '9px 12px' }}
-          >
-            <div style={{ ...ELLIPSIS, fontSize: 13.5, lineHeight: '19px' }}>
-              {entry.title === '' ? t('common.untitled') : entry.title}
-            </div>
-            <div style={{ ...ELLIPSIS, fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
-              {projectLabel(entry.projectDir, t)}
-            </div>
-            {/* 逐条说清去向：这一条的原工作区不存在，回去后会在「未分组」。 */}
-            {pending.kind === 'restore' && entry.workspaceMissing === true ? (
-              <div style={{ fontSize: 12, lineHeight: '16px', color: 'var(--sd-label-tertiary)' }}>
-                {t('trash.row.workspaceGone')}
-              </div>
-            ) : null}
-          </div>
-        ))}
-      </div>
-    )
+  const cards = <TrashEntryCards entries={pendingEntries} restore={pending.kind === 'restore'} t={t} />
   if (pending.kind === 'restore') {
     return (
       <ConfirmDialog

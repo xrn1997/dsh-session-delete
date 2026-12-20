@@ -6,6 +6,7 @@ import { SESSION_DELETE_API_PREFIX } from '../../shared/routes.js'
 import { FS_CORE_METHODS, FS_REMOVAL_METHODS, fsSlice } from '../adapters/ports/fs-port.js'
 import { routeError } from '../errors.js'
 import type { CoreDeps, DeleteDeps } from '../deps.js'
+import { createPurgeSelections, type PurgeSelections } from './purge-selections.js'
 import {
   routeOf,
   type BinaryResponse,
@@ -97,10 +98,16 @@ function depsFor<S extends RouteSlice>(spec: { readonly slice: S }, slices: Slic
 
 /** 分发函数：查段 → 方法闸 → 读面 → 处理。 */
 export type Dispatch = (input: ApiInput) => Promise<ApiResult>
+export type AgentDispatcher = Dispatch & { readonly issueSelection: PurgeSelections['issue'] }
 
 /** 路由执行器：查段 → 方法闸 → 读面 → 处理；返回归一结果。组合根只建一次。 */
-export function createDispatcher(deps: DeleteDeps): Dispatch {
+export function createDispatcher(
+  deps: DeleteDeps,
+  options?: { readonly purgeSelectionAvailable?: () => boolean },
+): AgentDispatcher {
   const slices = slicesOf(deps)
+  const { issue, find, invalidate } = createPurgeSelections(() => deps.now())
+  const selections = { find, invalidate }
   const withProgress = createProgressScope()
   /** 到达序串行链：`tail` 永不 reject（任务失败留在交回给请求的那个 promise 上），一次失败不卡死链。 */
   let tail: Promise<void> = Promise.resolve()
@@ -113,7 +120,7 @@ export function createDispatcher(deps: DeleteDeps): Dispatch {
     return started
   }
 
-  return async function dispatch(input: ApiInput): Promise<ApiResult> {
+  async function dispatch(input: ApiInput): Promise<ApiResult> {
     const spec = resolveRoute(input.method, input.rest)
     // 字段闸在边界只过一次（ADR-0090）：`run` 拿到的就是这一段的 typed 字段，忘解析不可能发生。
     // 请求本身不对在这里就是 400，早于纯度判定与到达序链（零字段段原样透传）。
@@ -123,11 +130,17 @@ export function createDispatcher(deps: DeleteDeps): Dispatch {
     const signal = input.signal ?? NEVER_ABORTED
     const task = (): Promise<unknown> => {
       if (spec.response === 'binary') return spec.run(rowDeps, input.search)
-      const context: RouteContext = input.prepareApply ? { signal, prepareApply: input.prepareApply } : { signal }
+      const context: RouteContext = {
+        signal,
+        selections,
+        ...(options?.purgeSelectionAvailable ? { purgeSelectionAvailable: options.purgeSelectionAvailable } : {}),
+        ...(input.prepareApply ? { prepareApply: input.prepareApply } : {}),
+      }
       if (spec.read === 'none') return spec.run(rowDeps, body, context)
       let rowsPromise: ReturnType<RouteRead['rows']> | undefined
       const read: RouteRead = {
         signal,
+        selections,
         rows() {
           rowsPromise ??= spec.read === 'list' ? deps.ledger.list() : deps.ledger.raw()
           return rowsPromise
@@ -139,4 +152,5 @@ export function createDispatcher(deps: DeleteDeps): Dispatch {
     if (spec.response === 'binary') return { kind: 'binary', body: result as BinaryResponse }
     return { kind: 'json', status: 200, body: { ok: true, value: result } }
   }
+  return Object.assign(dispatch, { issueSelection: issue })
 }

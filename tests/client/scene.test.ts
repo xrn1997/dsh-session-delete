@@ -177,6 +177,7 @@ describe('场景实例 · Provider 下发', () => {
     scene.hostRows.register('session-a', { title: '甲', live: false })
     scene.deleteAction.request({ sessionId: 'session-a', title: '标题' })
     scene.capabilities.setWarm(false)
+    scene.capabilities.setPurgeSelection(true)
     scene.searchTarget.set(() => searchTarget)
     scene.searchBinding.set({ keys: ['K'], aria: 'K' })
 
@@ -187,11 +188,23 @@ describe('场景实例 · Provider 下发', () => {
     expect(scene.batchSelection.get()).toEqual({ selecting: false, picks: [] })
     expect(scene.hostRows.readVisible()).toEqual([])
     expect(scene.capabilities.warm()).toBeUndefined()
+    expect(scene.capabilities.purgeSelection()).toBeUndefined()
     expect(scene.searchTarget.get()).toBeNull()
     expect(scene.searchBinding.get()).toBeNull()
     // 动作现场只能经 hook 读；`reset` 后没有待执行请求 → Provider 里的读数回初值。
     render(createElement(ClientSceneProvider, { scene }, createElement(Probe)))
     expect(probeText()).toBe('rev:0|notice:-|selecting:no|delete:-|rows:0')
+  })
+
+  it('`capabilities.issueProbe()` 跨签发与 `reset()` 作废旧票据', () => {
+    const scene: ClientScene = createClientScene()
+    const first = scene.capabilities.issueProbe()
+    expect(first.current).toBe(true)
+    const second = scene.capabilities.issueProbe()
+    expect(first.current).toBe(false)
+    expect(second.current).toBe(true)
+    scene.reset()
+    expect(second.current).toBe(false)
   })
 })
 

@@ -17,7 +17,7 @@
  *   的**判据本身**——Escape 只在"自己就是文档里最后一个 `[role="dialog"][aria-modal="true"]`
  *   或 `[role="menu"]`"时生效（`isTopLayer`，名单与判据住 `ui/top-layer.ts`）。这一条不能省：
  *   菜单/对话框先后打开时，"谁在最上面谁收 Escape"是用户能看见的规矩。
- * - **输入法合成守卫**（`observeComposition`）：本插件的对话框里没有文本输入框，不可能处在合成态。
+ * - 清单码输入期间用原生 isComposing 保护输入法的 Escape。
  */
 import { useLayoutEffect, useRef, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
@@ -71,7 +71,14 @@ function useModalLayer(dialog: RefObject<HTMLDivElement | null>, open: boolean, 
     const initial = initialFocusOf(element)
     if (!element.contains(doc.activeElement)) focusWithoutRing(initial)
     const keydown = (event: KeyboardEvent): void => {
-      if (!isTopLayer(element) || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) {
+      if (
+        event.isComposing ||
+        !isTopLayer(element) ||
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey
+      ) {
         return
       }
       if (event.key === 'Escape' && !event.shiftKey) {

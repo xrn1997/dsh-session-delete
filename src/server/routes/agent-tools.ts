@@ -9,10 +9,11 @@ import {
   isDomainErrorCode,
   isRemoteResult,
   type AgentAction,
+  type AgentPermissions,
 } from '../../shared/wire.js'
 import type { DeleteDeps } from '../deps.js'
 import { AgentScopeError, agentScope, resolveAgentWorkspace, type AgentCall } from '../services/verbs/agent-scope.js'
-import type { Dispatch } from './dispatch.js'
+import type { AgentDispatcher, Dispatch } from './dispatch.js'
 
 interface Caller {
   readonly id: string
@@ -37,7 +38,7 @@ export interface ApprovalService {
   request(question: ApprovalRequest): Promise<unknown>
 }
 
-// never 与人工拒绝都返回 rejected。请求前的策略只用于解释结果，不能代替宿主审批或省略审计。
+// never 与人工拒绝都返回 rejected。策略用于解释拒绝，不能代替宿主审批或省略审计。
 function approvalPolicy(service: ApprovalService, agent: Caller): string | undefined {
   if (agent.session == null || !service.overrideOf) return undefined
   try {
@@ -82,7 +83,6 @@ function safeToolError(error: unknown, aborted: boolean): Error {
   // 宿主按 AbortError 识别取消，同时保留 message，不能直接交还 signal.reason。
   if (aborted) return new DOMException('工具调用已取消，请在回收站界面核对结果', 'AbortError')
   if (error instanceof AgentScopeError) return error
-  if (error instanceof z.ZodError) return new Error('工具参数无效，请检查工具声明')
   const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
   return new Error(`工具调用未完成（${safeToolCode(code)}），请在回收站界面核对结果`)
 }
@@ -126,11 +126,18 @@ const tools = [
   ],
 ] as const satisfies readonly (readonly [AgentAction, string, string])[]
 
+// 交接指引只给模型，不放进用户的审批弹窗与审计理由。
+const manualHint =
+  ' A manual-required result means nothing was deleted. Show the user the selectionCode, groupCount and expiry (expiresIn seconds). Trash → Import selection only preselects entries. The user may edit or exit multi-select, or choose Permanently delete and confirm. Do not retry or confirm for them.'
+
 const defaultLimit = 25
 const maxLimit = 100
+const maxCursorLength = 1024
+const maxIds = 100
+const maxIdLength = 512
 const listArgs = z.strictObject({
   limit: z.int().min(1).max(maxLimit).default(defaultLimit),
-  cursor: z.string().min(1).max(1024).optional(),
+  cursor: z.string().min(1).max(maxCursorLength).optional(),
 })
 const withIds = z.strictObject({
   ids: z
@@ -138,19 +145,67 @@ const withIds = z.strictObject({
       z
         .string()
         .min(1)
-        .max(512)
+        .max(maxIdLength)
         .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u),
     )
     .min(1)
-    .max(100),
+    .max(maxIds),
 })
 
+// 只解释入参校验失败，不回显参数值、未知键或宿主异常。
+function parseArgs<T>(schema: z.ZodType<T>, args: unknown): T {
+  const result = schema.safeParse(args)
+  if (result.success) return result.data
+  const issue = result.error.issues[0]
+  const [field, index] = issue?.path ?? []
+  let hint = '请传入工具声明的参数对象'
+  if (field === 'limit') hint = `limit 必须是 1–${maxLimit} 的整数`
+  else if (field === 'cursor') hint = `cursor 必须是长度为 1–${maxCursorLength} 的字符串，查询首页时请省略`
+  else if (field === 'ids')
+    hint =
+      typeof index === 'number'
+        ? `ids[${index}] 必须是长度为 1–${maxIdLength} 的字符串，不能含控制符、格式字符或行段分隔符`
+        : `ids 必须是包含 1–${maxIds} 个标识的数组`
+  else if (issue?.code === 'unrecognized_keys') hint = '请移除工具声明以外的字段'
+  throw new AgentScopeError(`工具参数无效，${hint}`)
+}
+
 const rowsSchema = { type: 'array', items: { type: 'object', additionalProperties: true } }
+const manualSchema = {
+  type: 'object',
+  properties: {
+    status: { type: 'string', const: 'manual-required' },
+    selectionCode: { type: 'string' },
+    groupCount: { type: 'integer' },
+    expiresIn: { type: 'integer', description: 'Seconds until expiry' },
+    deleted: { type: 'boolean', const: false },
+  },
+  required: ['status', 'selectionCode', 'groupCount', 'expiresIn', 'deleted'],
+  additionalProperties: false,
+}
+const purgeSchema = { oneOf: [rowsSchema, manualSchema] }
 const pageSchema = {
   type: 'object',
   properties: { items: rowsSchema, nextCursor: { oneOf: [{ type: 'string' }, { type: 'null' }] } },
   required: ['items', 'nextCursor'],
   additionalProperties: false,
+}
+
+/** 切换权限会重新注册。仅发码时不向模型声明删除能力或逐条删除回执。 */
+function toolContract(action: AgentAction, access: ToolContext['access'], description: string) {
+  if (action !== 'purge') return { description, schema: action === 'list' ? pageSchema : rowsSchema }
+  if (access === 'manual') {
+    return {
+      description:
+        'Prepare a selection code from trash entry IDs for manual review. This tool cannot delete sessions.' +
+        manualHint,
+      schema: manualSchema,
+    }
+  }
+  return {
+    description: description + ' With approval policy never, only a selection code is returned.' + manualHint,
+    schema: purgeSchema,
+  }
 }
 
 function parameters(action: AgentAction) {
@@ -164,7 +219,8 @@ function parameters(action: AgentAction) {
       },
       additionalProperties: false,
     }
-  const description = action === 'restore' || action === 'purge' ? 'Trash entry IDs (1–100)' : 'Session IDs (1–100)'
+  const kind = action === 'restore' || action === 'purge' ? 'Trash entry' : 'Session'
+  const description = `${kind} IDs (1–${maxIds})`
   return {
     type: 'object',
     properties: { ids: { type: 'array', items: { type: 'string' }, description } },
@@ -280,11 +336,11 @@ interface ToolContext {
   name: string
   description: string
   label: string
-  access: 'ask' | 'allow'
+  access: Exclude<AgentPermissions[AgentAction], 'deny'>
   lifetime: AbortSignal
   approval: () => ApprovalService | undefined
   deps: DeleteDeps
-  dispatch: Dispatch
+  dispatch: AgentDispatcher
 }
 
 async function executeTool(
@@ -319,10 +375,18 @@ async function executeTool(
       displayReason: { en: description + display, zh: label + display },
     })
     check()
+    // 唯一能转交人工选择的结果。策略不明、途中切换及人工拒绝都不能发码。
+    if (action === 'purge') {
+      const current = approvalPolicy(service, agent)
+      if (policy === 'never' && current === 'never' && answer === 'rejected') return 'manual-required'
+      if (answer === 'allowed-once' && (policy === 'never' || current === 'never'))
+        throw new AgentScopeError('审批结果与当前策略不一致，未执行彻底删除')
+    }
     requireApproval(answer, policy)
+    return 'approved'
   }
   if (action === 'list') {
-    const page = listArgs.parse(args)
+    const page = parseArgs(listArgs, args)
     if (access === 'ask') await ask()
     if ((await resolveAgentWorkspace(deps.host, agent.id)) !== workspace) throw new AgentScopeError('工作区已变化')
     check()
@@ -330,7 +394,7 @@ async function executeTool(
     check()
     return result
   }
-  const ids = [...new Set(withIds.parse(args).ids)]
+  const ids = [...new Set(parseArgs(withIds, args).ids)]
   const call = { action, ids, workspace, caller: agent.id, signal }
   if (action === 'preview') {
     const { targets } = await agentScope(deps, call, false)
@@ -351,7 +415,13 @@ async function executeTool(
   let approved: string | undefined
   if (access === 'ask' || action === 'purge') {
     const { targets } = await agentScope(deps, call, false)
-    await ask(approvalLines(targets, false), approvalLines(targets, true))
+    // 仅发码沿用整组范围检查，不发起审批，也不进入写队列。
+    const decision =
+      access === 'manual' ? 'manual-required' : await ask(approvalLines(targets, false), approvalLines(targets, true))
+    if (decision === 'manual-required') {
+      check()
+      return dispatch.issueSelection(call, targets, lifetime)
+    }
     approved = JSON.stringify(targets)
   }
   check()
@@ -363,8 +433,8 @@ export function registerAgentTools(
   registry: ToolRegistry,
   approval: () => ApprovalService | undefined,
   deps: DeleteDeps,
-  dispatch: Dispatch,
-): (() => void) & { sync(): void } {
+  dispatch: AgentDispatcher,
+): (() => void) & { sync(): void; hasPurge(): boolean } {
   const active = new Map<AgentAction, { access: string; dispose(): void }>()
   let closed = false
   const clear = () => {
@@ -381,17 +451,18 @@ export function registerAgentTools(
         if (previous?.access === access) continue
         previous?.dispose()
         active.delete(action)
-        if (access !== 'ask' && access !== 'allow') continue
+        if (access !== 'ask' && access !== (action === 'purge' ? 'manual' : 'allow')) continue
         // 每次注册独享审批生命周期，撤权再开启也不能让旧请求继续（ADR-0125）。
         const lifetime = new AbortController()
         const name = AGENT_TOOL_NAMES[action]
+        const contract = toolContract(action, access, description)
         const unregister = registry.register({
           name,
-          description,
+          description: contract.description,
           host: 'independent',
           parameters: parameters(action),
           output: {
-            schema: action === 'list' ? pageSchema : rowsSchema,
+            schema: contract.schema,
             render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
           },
           async execute(args, exec) {
@@ -425,6 +496,6 @@ export function registerAgentTools(
       closed = true
       clear()
     },
-    { sync },
+    { sync, hasPurge: () => active.has('purge') },
   )
 }

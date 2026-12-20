@@ -37,6 +37,9 @@ export interface ListSelection<R> {
   /** 若目标行落在该组当前渲染窗口之后，把窗口扩到覆盖该行，供检索跳转或选中时自动显现。 */
   revealRow: (id: string) => void
   enterSelect: (seedId?: string) => void
+  /** 整批替换（包括隐藏勾选），不继承旧的范围锚点。 */
+  replaceChecked: (ids: readonly string[], code: string) => void
+  readonly selectionCode: string | undefined
   exitSelect: () => void
   toggleGroup: (projectDir: string) => void
   toggleAllGroups: () => void
@@ -58,6 +61,15 @@ export interface ListSelection<R> {
   groupPartiallyChecked: (group: { rows: readonly R[] }) => boolean
 }
 
+type ImportedSelection = { readonly code: string; readonly ids: readonly string[] }
+type SelectionState = { readonly checked: ReadonlySet<string>; readonly imported: ImportedSelection | null }
+const EMPTY_SELECTION: SelectionState = { checked: new Set(), imported: null }
+
+function withChecked(current: SelectionState, next: ReadonlySet<string>): SelectionState {
+  const imported = current.imported?.ids.some((id) => next.has(id)) ? current.imported : null
+  return next === current.checked && imported === current.imported ? current : { checked: next, imported }
+}
+
 export function useListSelection<R>({
   rows,
   groups,
@@ -71,7 +83,8 @@ export function useListSelection<R>({
 }): ListSelection<R> {
   const pageSize = Math.max(1, Math.floor(rawPageSize ?? GROUP_PAGE_SIZE))
   const [selectMode, setSelectMode] = useState(false)
-  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
+  const [selectionState, setSelectionState] = useState<SelectionState>(EMPTY_SELECTION)
+  const { checked, imported } = selectionState
   /** 视图过滤后的可见分组（多选态检索命中）；不在视图里时用完整分组。 */
   const [scopeGroups, setScopeGroups] = useState<readonly ProjectGroup<R>[] | null>(null)
   const visibleGroups = scopeGroups ?? groups
@@ -94,10 +107,10 @@ export function useListSelection<R>({
     if (rows === null) return
     const alive = new Set(rows.map(keyOf))
     if (anchorRef.current !== null && !alive.has(anchorRef.current)) anchorRef.current = null
-    setChecked((current) => {
-      if (current.size === 0) return current
-      const next = new Set([...current].filter((id) => alive.has(id)))
-      return next.size === current.size ? current : next
+    setSelectionState((current) => {
+      if (current.checked.size === 0) return current
+      const next = new Set([...current.checked].filter((id) => alive.has(id)))
+      return next.size === current.checked.size ? current : withChecked(current, next)
     })
   }, [rows, keyOf])
 
@@ -207,24 +220,24 @@ export function useListSelection<R>({
     const clear = ids.every((id) => checked.has(id))
     const anchor = anchorRef.current
     if (anchor !== null && ids.includes(anchor) && checked.has(anchor) === clear) anchorRef.current = null
-    setChecked((current) => {
-      const next = new Set(current)
+    setSelectionState((current) => {
+      const next = new Set(current.checked)
       for (const id of ids) {
         if (clear) next.delete(id)
         else next.add(id)
       }
-      return next
+      return withChecked(current, next)
     })
   }
 
   /** 单条翻转（`toggleCheck` 与 `rangeCheck` 的退化支共用）：翻哪条，锚点就落在哪条。 */
   const flipCheck = useCallback((id: string): void => {
     anchorRef.current = id
-    setChecked((current) => {
-      const next = new Set(current)
-      if (next.delete(id)) return next
+    setSelectionState((current) => {
+      const next = new Set(current.checked)
+      if (next.delete(id)) return withChecked(current, next)
       next.add(id)
-      return next
+      return { checked: next, imported: current.imported }
     })
   }, [])
 
@@ -244,9 +257,9 @@ export function useListSelection<R>({
       }
       const [lo, hi] = from <= to ? [from, to] : [to, from]
       const slice = order.slice(lo, hi + 1)
-      setChecked((current) => {
-        const shouldSelect = current.has(currentAnchor)
-        const next = new Set(current)
+      setSelectionState((current) => {
+        const shouldSelect = current.checked.has(currentAnchor)
+        const next = new Set(current.checked)
         let changed = false
         for (const item of slice) {
           if (shouldSelect) {
@@ -258,7 +271,7 @@ export function useListSelection<R>({
             changed = true
           }
         }
-        return changed ? next : current
+        return changed ? withChecked(current, next) : current
       })
     },
     [orderedLatest, keyOf, flipCheck],
@@ -268,10 +281,10 @@ export function useListSelection<R>({
     if (ids.length === 0) return
     const drop = new Set(ids)
     if (anchorRef.current !== null && drop.has(anchorRef.current)) anchorRef.current = null
-    setChecked((current) => {
-      if (current.size === 0) return current
-      const next = new Set([...current].filter((id) => !drop.has(id)))
-      return next.size === current.size ? current : next
+    setSelectionState((current) => {
+      if (current.checked.size === 0) return current
+      const next = new Set([...current.checked].filter((id) => !drop.has(id)))
+      return next.size === current.checked.size ? current : withChecked(current, next)
     })
   }, [])
 
@@ -279,7 +292,11 @@ export function useListSelection<R>({
     setSelectMode(true)
     if (seedId === undefined) return
     anchorRef.current = seedId
-    setChecked((current) => (current.has(seedId) ? current : new Set([...current, seedId])))
+    setSelectionState((current) =>
+      current.checked.has(seedId)
+        ? current
+        : { checked: new Set([...current.checked, seedId]), imported: current.imported },
+    )
   }, [])
 
   return {
@@ -295,11 +312,27 @@ export function useListSelection<R>({
     showMoreInGroup,
     revealRow,
     enterSelect,
+    selectionCode: imported?.code,
+    replaceChecked: (ids, code) => {
+      if (!ids.length) return
+      anchorRef.current = null
+      setSelectMode(true)
+      const next = new Set(ids)
+      setSelectionState({ checked: next, imported: { code, ids } })
+      setCollapsedGroups((current) => {
+        const expanded = new Set(current)
+        for (const group of groups) {
+          if (expanded.has(group.projectDir) && group.rows.some((row) => next.has(keyOf(row))))
+            expanded.delete(group.projectDir)
+        }
+        return expanded
+      })
+    },
     /** 退出模式并清空名单：多选态和选中集是同一次交互的两半，退出后不该留下看不见的名单。 */
     exitSelect: () => {
       anchorRef.current = null
       setSelectMode(false)
-      setChecked(new Set())
+      setSelectionState(EMPTY_SELECTION)
     },
     toggleGroup: (projectDir) => {
       setCollapsedGroups((current) => {

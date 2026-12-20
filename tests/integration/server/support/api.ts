@@ -11,7 +11,7 @@ import { createFsPort, type FsPort } from '../../../../src/server/adapters/ports
 import { DEFAULT_CONFIG, type SessionDeleteConfig } from '../../../../src/server/config.js'
 import type { DeleteDeps } from '../../../../src/server/deps.js'
 import { registerConnectionRoutes } from '../../../../src/server/routes/connection-route.js'
-import { createDispatcher, type Dispatch } from '../../../../src/server/routes/dispatch.js'
+import { createDispatcher, type AgentDispatcher } from '../../../../src/server/routes/dispatch.js'
 import { makeConnectionService } from '../../../support/connection.js'
 import { createTrashLedger, type TrashLedger } from '../../../../src/server/services/trash/ledger.js'
 import {
@@ -59,7 +59,7 @@ export interface IntegrationWorld {
   readonly manifest: ManifestPort
   readonly ledger: TrashLedger
   readonly deps: DeleteDeps
-  readonly dispatch: Dispatch
+  readonly dispatch: AgentDispatcher
   /** 删除时刻的时钟：条目 id 由它算出；跨两次删除的用例显式 `advance`。 */
   readonly clock: { value: number; advance(ms: number): void }
   request(path: string, init?: CallInit): Promise<ApiResponse>
@@ -74,6 +74,8 @@ export interface WorldOptions {
   readonly host?: FakeHostOptions | undefined
   readonly now?: number | undefined
   readonly config?: SessionDeleteConfig | undefined
+  /** `/capabilities` 的真实工具注册状态回调；缺省按 config 兜底。 */
+  readonly purgeSelectionAvailable?: (() => boolean) | undefined
 }
 
 /** 固定的删除时刻（条目 id 要可预期，测试不能拿 `Date.now()`）。 */
@@ -120,7 +122,10 @@ export async function createWorld(over: WorldOptions = {}): Promise<IntegrationW
   }
 
   const { routes, service: connection } = makeConnectionService()
-  const dispatch = createDispatcher(deps)
+  const dispatch = createDispatcher(
+    deps,
+    over.purgeSelectionAvailable === undefined ? undefined : { purgeSelectionAvailable: over.purgeSelectionAvailable },
+  )
   const dispose = registerConnectionRoutes(connection, dispatch)
 
   const request = async (path: string, init: CallInit = {}): Promise<ApiResponse> => {

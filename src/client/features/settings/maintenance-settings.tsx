@@ -10,7 +10,8 @@ import type {
   OrphanReportWire,
   ProjectionCacheOrphanReportWire,
 } from '../../../shared/wire.js'
-import type { OneShotDeps } from '../../api/remote.js'
+import { probeCapabilities, type OneShotDeps } from '../../api/remote.js'
+import { useClientScene } from '../../scene.js'
 import { zhTranslate, type Translate } from '../../lib/copy.js'
 import { fileSizeText } from '../../lib/format.js'
 import { AttachmentStrip } from '../../ui/attachment-view.js'
@@ -522,6 +523,7 @@ interface NavItem {
 }
 
 export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceViewProps): ReactElement {
+  const scene = useClientScene()
   const filter = filterStatus(state.filter, t)
   const orphans = sectionStatus({
     phase: state.orphans.phase,
@@ -606,7 +608,21 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
       hint: t('agent.nav'),
       title: t('agent.hint'),
       status: null,
-      pane: <ConfigPane key="agent" agentMode t={t} />,
+      pane: (
+        <ConfigPane
+          key="agent"
+          agentMode
+          onAgentSaved={() => {
+            const ticket = scene.capabilities.issueProbe()
+            void probeCapabilities(deps).then((caps) => {
+              if (!ticket.current || caps === undefined) return
+              scene.capabilities.setWarm(caps.warm)
+              scene.capabilities.setPurgeSelection(caps.purgeSelection)
+            })
+          }}
+          t={t}
+        />
+      ),
     },
   ]
   const active = navItems.find((item) => item.id === state.activePane) ?? navItems[0]

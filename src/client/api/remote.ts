@@ -21,6 +21,7 @@ import {
   type ProjectionCacheOrphanReportWire,
   type ProjectionWarmWire,
   type PurgeStatsWire,
+  type PurgeSelectionWire,
   type ReleasePreviewWire,
   type RemoteFailure,
   type RowTitlesWire,
@@ -47,6 +48,7 @@ import { localizeFailure } from '../lib/failure.js'
 export type TrashEntryLike = TrashRowWire
 
 export type PurgeResultLike = PurgeStatsWire
+export type ApplyGuard = FilterMoveGuard | { readonly selectionCode: string }
 
 /** 回收站单条详情：线上只有日志里读出来的那几件，清册已有字段不过线（组件按 `entryId` 与手上清单配对）；
  *  例外是 `subagents`——孩子不在客户端清单里，只能随详情过线（单级随详情带出）。 */
@@ -81,6 +83,7 @@ export interface SessionDeleteRemote {
    *  `signal` 由探测方给——可选读不能把 `activate` 吊住。 */
   capabilities(signal?: AbortSignal): Promise<RemoteOutcome<CapabilitiesWire>>
   list(signal?: AbortSignal): Promise<RemoteOutcome<TrashEntryLike[]>>
+  purgeSelection(selectionCode: string, signal?: AbortSignal): Promise<RemoteOutcome<PurgeSelectionWire>>
   /** 纯读：确认框打开时现测选中组的「将释放」字节；缺席的 id = 测不到（客户端落「无法测量」）。 */
   releasePreview(ids: readonly string[], signal?: AbortSignal): Promise<RemoteOutcome<ReleasePreviewWire>>
   /** 纯读：扫描无主子会话；不清理（清理是 `apply` 的 `orphan-clean`），读不到是失败，不折成「零条残留」。 */
@@ -129,11 +132,7 @@ export interface SessionDeleteRemote {
     signal?: AbortSignal,
   ): Promise<RemoteOutcome<SearchPreviewLike>>
   /** 一组 id 上的同一动作：顶层 `ok:false` 只表示整次调用没办成，单条成败住在 `ApplyOutcome` 里。 */
-  applyOutcomes(
-    action: ApplyAction,
-    ids: readonly string[],
-    filterGuard?: FilterMoveGuard,
-  ): Promise<RemoteOutcome<ApplyOutcome[]>>
+  applyOutcomes(action: ApplyAction, ids: readonly string[], guard?: ApplyGuard): Promise<RemoteOutcome<ApplyOutcome[]>>
   emptyTrash(): Promise<RemoteOutcome<PurgeResultLike>>
   /** 纯读：在飞写入的进度快照（`idle` = 没写在飞，是成功值不是失败）。进度是小读，走独立短上限。 */
   progress(signal?: AbortSignal): Promise<RemoteOutcome<WriteProgressWire>>
@@ -346,6 +345,14 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
       requestOutcome<CapabilitiesWire>(ROUTES.capabilities, {}, WIRE_VALUE_GUARDS.capabilities, timeoutMs, signal),
     // 清单测量工作量随回收站会话数量线性变长，大批量移入后需走慢请求档防 30s 超时。
     list: (signal) => requestOutcome<TrashEntryLike[]>(ROUTES.list, {}, WIRE_VALUE_GUARDS.list, slowTimeoutMs, signal),
+    purgeSelection: (selectionCode, signal) =>
+      requestOutcome<PurgeSelectionWire>(
+        ROUTES.purgeSelection,
+        { [PARAMS.selectionCode]: selectionCode },
+        WIRE_VALUE_GUARDS.purgeSelection,
+        slowTimeoutMs,
+        signal,
+      ),
     scanOrphans: (signal) =>
       requestOutcome<OrphanReportWire>(ROUTES.orphans, {}, WIRE_VALUE_GUARDS.orphans, slowTimeoutMs, signal),
     scanAttachmentOrphans: (signal) =>
@@ -473,13 +480,17 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         signal,
       ),
     // 慢请求分档：聚合写恒慢；其余动作一批多个 id 时也慢（逐条搬目录 / 写清册随条数线性增长）。
-    applyOutcomes: (action, ids, filterGuard) =>
+    applyOutcomes: (action, ids, guard) =>
       requestOutcome<ApplyOutcome[]>(
         ROUTES.apply,
         {
           [PARAMS.action]: action,
           [PARAMS.ids]: [...ids],
-          ...(filterGuard === undefined ? {} : { [PARAMS.filterGuard]: filterGuard }),
+          ...(guard === undefined
+            ? {}
+            : 'selectionCode' in guard
+              ? { [PARAMS.selectionCode]: guard.selectionCode }
+              : { [PARAMS.filterGuard]: guard }),
         },
         WIRE_VALUE_GUARDS.apply,
         isSlowApplyRequest(action, ids.length) ? slowTimeoutMs : timeoutMs,
@@ -528,12 +539,14 @@ export async function probeChannel(deps: SessionDeleteRemote, options: ProbeOpti
   }
 }
 
-/** 可选能力探测：`/capabilities` 成功才交回 `warm`；旧服务端 404 / 任何失败都交回 `undefined`（未知），
- *  不把一次可选读变成激活失败——未知时 UI 保持既有行为，不假装宿主支持或不支持。 */
-export async function probeCapabilities(deps: SessionDeleteRemote): Promise<boolean | undefined> {
+/** 可选能力探测：`/capabilities` 成功才交回能力摘要；旧服务端 404 / 任何失败都交回 `undefined`（未知），
+ *  不把一次可选读变成激活失败。 */
+export async function probeCapabilities(
+  deps: Pick<SessionDeleteRemote, 'capabilities'>,
+): Promise<CapabilitiesWire | undefined> {
   try {
     const result = await deps.capabilities(AbortSignal.timeout(PROBE_TIMEOUT_MS))
-    return result.ok ? result.value.warm : undefined
+    return result.ok ? result.value : undefined
   } catch {
     return undefined
   }

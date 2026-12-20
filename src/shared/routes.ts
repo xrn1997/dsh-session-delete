@@ -23,6 +23,8 @@ export type RouteBody = (typeof ROUTES)[keyof typeof ROUTES]['body']
  *  单条是长度为 1 的批量，仓里不留第二条执行路径。各段语义见下。 */
 export const ROUTES = {
   list: { path: '/list', method: 'GET', body: 'none' },
+  /** 按码核对可勾选的回收站组，清单码不放进 URL。 */
+  purgeSelection: { path: '/purge-selection', method: 'POST', body: 'purgeSelection' },
   /** 通道的"在不在"专用：没有入参、没有副作用、没有磁盘读。 */
   ping: { path: '/ping', method: 'GET', body: 'none' },
   /** 只读能力探测（不暴露宿主版本）：启动时与 `/ping` 各问一次，UI 据此隐藏当前宿主永远做不了的动作。 */
@@ -89,6 +91,7 @@ export const PARAMS = {
   action: 'action',
   ids: 'ids',
   filterGuard: 'filterGuard',
+  selectionCode: 'selectionCode',
   attachmentId: 'id',
   attachmentKind: 'kind',
   attachmentName: 'name',
@@ -152,9 +155,18 @@ export const FILTER_MOVE_GUARD = z.object({
 })
 export type FilterMoveGuard = z.infer<typeof FILTER_MOVE_GUARD>
 
+/** 清单码只定位一批条目，不是授权。输入允许省略中间的连字符。 */
+export const SELECTION_CODE = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-HJ-NP-Z2-9]{4}-?[A-HJ-NP-Z2-9]{4}$/u, '清单码格式无效')
+  .transform((code) => (code.length === 8 ? code.slice(0, 4) + '-' + code.slice(4) : code))
+
 export const BODY_SCHEMAS = {
   none: null,
   query: null,
+  purgeSelection: z.object({ [PARAMS.selectionCode]: SELECTION_CODE }),
   entry: z.object({
     [PARAMS.entryId]: requiredString(PARAMS.entryId),
     [PARAMS.before]: optionalCursor(PARAMS.before),
@@ -165,6 +177,8 @@ export const BODY_SCHEMAS = {
     }),
     [PARAMS.ids]: idArray(PARAMS.ids),
     [PARAMS.filterGuard]: FILTER_MOVE_GUARD.optional(),
+    /** 导入后的手动操作仍须给出明确 ids。此字段只会额外拒绝已失效的选择。 */
+    [PARAMS.selectionCode]: SELECTION_CODE.optional(),
   }),
   /** 确认预览：组根 id 列表；去重、映射到可见组与测量住 `src/server/routes/read-models.ts`。 */
   releasePreview: z.object({ [PARAMS.ids]: idArray(PARAMS.ids) }),

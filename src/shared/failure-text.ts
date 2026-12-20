@@ -34,6 +34,7 @@ export const FAILURE_TEXT_CODES = [
   'rollback-incomplete',
   'workspace-changed',
   'filter-changed',
+  'selection-changed',
   'orphan-scan-unavailable',
   'projection-unavailable',
   'preview-unavailable',

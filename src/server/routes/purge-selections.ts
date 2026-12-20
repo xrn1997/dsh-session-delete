@@ -1,0 +1,129 @@
+/** 清单码只能还原勾选。每个 dispatcher 独享，撤权沿用工具注册的生命周期；不存标题、路径或审批凭据。 */
+import { createHash, randomInt } from 'node:crypto'
+import type { PurgeSelectionWire } from '../../shared/wire.js'
+import type { CoreDeps, DeleteDeps } from '../deps.js'
+import { failureText, verbErrorText } from '../errors.js'
+import type { TrashEntry } from '../services/trash/entry.js'
+import { visibleGroups } from '../services/trash/groups.js'
+import { AgentScopeError, scopeFromRows, type AgentCall } from '../services/verbs/agent-scope.js'
+
+const expiresIn = 30 * 60
+const capacity = 20
+const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+type Targets = Awaited<ReturnType<typeof scopeFromRows>>['targets']
+
+interface Selection {
+  readonly caller: string
+  readonly workspace: string
+  readonly lifetime: AbortSignal
+  readonly expiresAt: number
+  readonly groups: Map<string, string>
+}
+
+// 固定大小的组快照覆盖清册成员、毫秒级移入时间与盘上后代。顺序变化也保守地要求重选。
+function fingerprint(members: Targets[number]['members']): string {
+  return createHash('sha256').update(JSON.stringify(members)).digest('hex')
+}
+
+export function createPurgeSelections(now: () => number) {
+  const active = new Map<string, Selection>()
+  function find(code: string) {
+    const time = now()
+    for (const [key, item] of active) {
+      if (item.lifetime.aborted || item.expiresAt <= time) active.delete(key)
+    }
+    return active.get(code)
+  }
+  function issue(call: AgentCall, targets: Targets, lifetime: AbortSignal) {
+    const groups = new Map<string, string>()
+    for (const { id, members } of targets) {
+      const root = members[0]
+      if (!root || root.entryId !== id || root.groupId !== id)
+        throw new AgentScopeError('仅可为回收站中的现有组根生成清单码，请重新查询条目')
+      groups.set(id, fingerprint(members))
+    }
+    let selectionCode: string
+    do {
+      const chars = Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('')
+      selectionCode = chars.slice(0, 4) + '-' + chars.slice(4)
+    } while (find(selectionCode))
+    if (active.size >= capacity) {
+      const oldest = active.keys().next().value
+      if (oldest !== undefined) active.delete(oldest)
+    }
+    active.set(selectionCode, {
+      caller: call.caller,
+      workspace: call.workspace,
+      lifetime,
+      groups,
+      expiresAt: now() + expiresIn * 1000,
+    })
+    return { status: 'manual-required', selectionCode, groupCount: groups.size, expiresIn, deleted: false }
+  }
+  // 恢复后立即再移入，连毫秒时间都可能相同。旧清单不能重新命中新条目，仍保留原组数供界面报告。
+  function invalidate(ids: readonly string[]) {
+    for (const item of active.values()) {
+      for (const id of ids) if (item.groups.has(id)) item.groups.set(id, '')
+    }
+  }
+  return { issue, find, invalidate }
+}
+
+export type PurgeSelections = ReturnType<typeof createPurgeSelections>
+
+function changed() {
+  return verbErrorText('not-found', failureText('selection-changed'), '清单已失效或范围已变化，请重新核对')
+}
+
+function scopeFailure(error: unknown): never {
+  if (error instanceof AgentScopeError) throw changed()
+  throw error
+}
+
+/** 导入跳过不再匹配的组。提交时仍勾选的导入组若有变化，整批停止。 */
+export async function readPurgeSelection(
+  deps: CoreDeps,
+  selection: Selection,
+  rows: readonly TrashEntry[],
+  signal: AbortSignal,
+): Promise<PurgeSelectionWire> {
+  const { caller, workspace, groups } = selection
+  const ids = visibleGroups(rows)
+    .filter(({ root }) => groups.get(root.id) && root.workspaceId === workspace)
+    .map(({ root }) => root.id)
+  const { targets } = await scopeFromRows(deps, { action: 'purge', ids, workspace, caller, signal }, rows, [], {
+    skipInvalidGroups: true,
+  }).catch(scopeFailure)
+  const entries = targets.flatMap(({ id, members }) => {
+    const deletedAt = members[0]?.deletedAt
+    return deletedAt !== undefined && groups.get(id) === fingerprint(members) ? [{ id, deletedAt }] : []
+  })
+  return { total: groups.size, entries }
+}
+
+export async function guardSelection(
+  deps: DeleteDeps,
+  find: PurgeSelections['find'],
+  code: string,
+  ids: string[],
+  signal: AbortSignal,
+) {
+  const selection = find(code)
+  if (!selection) throw changed()
+  const { caller, workspace, groups } = selection
+  const imported = ids.filter((id) => groups.has(id))
+  if (!imported.length) throw changed()
+  const rows = await deps.ledger.list()
+  const { targets, scoped } = await scopeFromRows(
+    deps,
+    { action: 'purge', ids: imported, workspace, caller, signal },
+    rows,
+    ids.filter((id) => !groups.has(id)),
+  ).catch(scopeFailure)
+  if (find(code) !== selection) throw changed()
+  for (const { id, members } of targets) {
+    if (!members.length || groups.get(id) !== fingerprint(members)) throw changed()
+  }
+  return scoped
+}

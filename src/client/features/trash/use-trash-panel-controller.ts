@@ -23,8 +23,7 @@ import { rowsOf, type TrashQuery } from './use-trash-query.js'
 export type PendingAction =
   | { kind: 'entry'; entry: TrashEntryLike }
   | { kind: 'all'; ids: readonly string[] }
-  | { kind: 'entries'; ids: readonly string[] }
-  | { kind: 'restore'; ids: readonly string[] }
+  | { kind: 'entries' | 'restore'; ids: readonly string[]; selectionCode?: string | undefined }
 
 /**
  * 控制器要的面：`query` 取清单、`reload`、清空与附件读数上屏；`ordered` 是屏幕上的顺序。
@@ -288,6 +287,10 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
       const seat = {
         deps,
         ids,
+        guard:
+          (pending?.kind === 'entries' || pending?.kind === 'restore') && pending.selectionCode
+            ? { selectionCode: pending.selectionCode }
+            : undefined,
         gate,
         refreshAfterWrite: settle,
         writeSucceeded,
@@ -297,7 +300,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
       // 被闸挡回（这一趟没跑）：框、清单、逐行原文的后续都由在飞那一趟收尾（旧原文已清过）。
       if (run.kind === 'blocked') return
     },
-    [clearRowFailures, deps, entries, gate, reload, noteAttachmentCleanup, setRowFailures],
+    [clearRowFailures, deps, entries, gate, pending, reload, noteAttachmentCleanup, setRowFailures],
   )
 
   /**

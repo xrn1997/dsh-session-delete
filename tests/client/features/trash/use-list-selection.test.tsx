@@ -454,3 +454,36 @@ describe('选择面 · 分组渐进渲染窗口', () => {
     expect(result.current.ordered.map((r) => r.id)).toContain('a1')
   })
 })
+
+describe('选择面 · 导入清单码生命周期', () => {
+  it('取消全部导入勾选或清单移除全部导入项后，手动重勾同 id 不再挂回旧清单码', () => {
+    const { result, rerender } = renderHook(
+      ({ rows: list }) => useListSelection({ rows: list, groups: groupByProject(list, zhTranslate, trashKeys), idOf }),
+      { initialProps: { rows } },
+    )
+    act(() => {
+      result.current.replaceChecked(['a1'], 'K7M9-X2PF')
+    })
+    expect(result.current.selectionCode).toBe('K7M9-X2PF')
+    act(() => {
+      result.current.toggleCheck('a1')
+    })
+    expect(result.current.selectionCode).toBeUndefined()
+    act(() => {
+      result.current.toggleCheck('a1')
+    })
+    expect(result.current.selectionCode).toBeUndefined()
+
+    act(() => {
+      result.current.replaceChecked(['a1'], 'AP23-AP23')
+    })
+    expect(result.current.selectionCode).toBe('AP23-AP23')
+    rerender({ rows: rows.filter((entry) => entry.id !== 'a1') })
+    expect(result.current.selectionCode).toBeUndefined()
+    rerender({ rows })
+    act(() => {
+      result.current.toggleCheck('a1')
+    })
+    expect(result.current.selectionCode).toBeUndefined()
+  })
+})

@@ -2,13 +2,24 @@
  * 回收站档：adapter（两档差异的回收站那一半）+ 本档四个视图件（清单行读数 / 详情投影 / 工具行 / 页脚）。
  * 装配线住 `use-panel-tab.ts`，四格版面住 `panel-tab.tsx`；判据与 DOM 身份不变。
  */
-import { useCallback, useLayoutEffect, useMemo, type ReactElement, type ReactNode, type RefObject } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { TRASH_DIR_LABEL, type SearchPreviewWire, type TrashEntryWire } from '../../../shared/wire.js'
+import { useClientScene } from '../../scene.js'
 import type { Translate } from '../../lib/copy.js'
 import { absoluteText, minuteBucket, unitWord } from '../../lib/copy.js'
 import { fileSizeText, relativeTime } from '../../lib/format.js'
 import {
   IconDriveOutlineRegular,
+  IconImportOutlineRegular,
   IconRestoreOutlineRegular,
   IconSearchOutlineRegular,
   IconTrashOutlineRegular,
@@ -46,6 +57,7 @@ import type { PanelTabDeps } from './use-panel-tab.js'
 import { restorePersistOf, useTabSearch } from './use-tab-search.js'
 import { PanelSearchResults, SearchPreviewDetail } from './panel-search-results.js'
 import { PanelToolbar } from './panel-toolbar.js'
+import { PurgeSelectionDialog } from './purge-selection-dialog.js'
 
 /** 回收站相对宿主**数据根**的位置。**不写 `~/.dsh/`**：数据根可以是 `$DSH_HOME` 指的别处；
  *  字面量住 `shared/wire.ts` 的 `TRASH_DIR_LABEL`（ADR-0003）。 */
@@ -401,8 +413,29 @@ export function TrashTabView({
     />
   )
 
-  const purgeChecked = () => controller.request({ kind: 'entries', ids: selection.checkedIds })
-  const restoreChecked = () => controller.request({ kind: 'restore', ids: selection.checkedIds })
+  const canImportSelection = useClientScene().capabilities.usePurgeSelection() === true
+  const [importOpen, setImportOpen] = useState(false)
+  useEffect(() => {
+    if (!canImportSelection) setImportOpen(false)
+  }, [canImportSelection])
+  const importAction = (compact: boolean): ReactNode =>
+    canImportSelection ? (
+      <Tooltip label={t('selection.import')} side="bottom">
+        <button
+          type="button"
+          className={compact ? 'sd-icon-btn' : 'sd-tool-text'}
+          aria-label={t('selection.import')}
+          disabled={controller.busy}
+          onClick={() => setImportOpen(true)}
+        >
+          <IconImportOutlineRegular size={14} />
+          {compact ? null : <span>{t('selection.import')}</span>}
+        </button>
+      </Tooltip>
+    ) : null
+  const batch = { ids: selection.checkedIds, selectionCode: selection.selectionCode }
+  const purgeChecked = () => controller.request({ kind: 'entries', ...batch })
+  const restoreChecked = () => controller.request({ kind: 'restore', ...batch })
   usePanelSelectionShortcuts({
     selection,
     scope: tab.scope,
@@ -413,13 +446,13 @@ export function TrashTabView({
     onAlt: restoreChecked,
   })
   /**
-   * 视图开关住面板体顶端，不进滚动容器；宽度上限跟清单列走。**清单没有行时整条不画**（空表 /
-   * 读失败 / 首读在飞；多选态与带检索词是例外，判据住 `panel-tab.tsx` 的 `toolbarVisible`）。
+   * 视图开关住面板体顶端，不进滚动容器；空表仍可导入助手刚移入的清单。
    * 检索框排最左（这一行里唯一可编辑的控件），多选态也留在原处；排序开关多选态退场。
    * 不设「刷新」按钮：每次读清单都会先对账。
    */
   const toolbar = (
     <PanelToolbar
+      importAction={importAction(true)}
       selection={selection}
       sortMode={tab.sortMode}
       onSelectSort={tab.setSortMode}
@@ -589,14 +622,21 @@ export function TrashTabView({
           ),
         }
 
-  return (
+  const frame = (
     <PanelTabFrame
       split={tab.split}
       detailMounted={tab.detailMounted}
       {...layout}
       toolbarAttr="trash-toolbar"
-      // 工具行出场判据住 `panel-tab.tsx` 的 `toolbarVisible`（清单没有行时整条退场；多选态 / 检索词例外）。
-      toolbar={toolbarVisible({ hasRows: hasEntries, selectMode: selection.selectMode, searchQuery }) ? toolbar : null}
+      toolbar={
+        toolbarVisible({ hasRows: hasEntries, selectMode: selection.selectMode, searchQuery }) ? (
+          toolbar
+        ) : canImportSelection && query.list.status === 'ready' ? (
+          <div className="sd-shelf-tools">
+            <div className="sd-shelf-tools-end">{importAction(false)}</div>
+          </div>
+        ) : null
+      }
       list={
         <>
           {list}
@@ -607,6 +647,26 @@ export function TrashTabView({
       footer={footer}
       t={t}
     />
+  )
+  return (
+    <>
+      {frame}
+      {canImportSelection && importOpen && (
+        <PurgeSelectionDialog
+          deps={deps}
+          query={query}
+          rows={entriesById}
+          checkedCount={selection.checkedIds.length}
+          onClose={() => setImportOpen(false)}
+          onSelect={(ids, code) => {
+            onSearchQuery('')
+            selection.replaceChecked(ids, code)
+            setImportOpen(false)
+          }}
+          t={t}
+        />
+      )}
+    </>
   )
 }
 

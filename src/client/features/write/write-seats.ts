@@ -6,7 +6,7 @@
  */
 import type { Translate } from '../../lib/copy.js'
 import type { BusyGate, GateRun } from './busy-gate.js'
-import type { OneShotDeps, TrashEntryLike } from '../../api/remote.js'
+import type { ApplyGuard, OneShotDeps, TrashEntryLike } from '../../api/remote.js'
 import type { PickItem } from '../../state/batch-selection-store.js'
 import { readReceipt, summarizeReceipt, type ReceiptSummary } from '../../api/receipt.js'
 import { afterDelete, afterRestore, forgetMainView } from '../../state/main-view.js'
@@ -129,7 +129,7 @@ export async function moveSessionsFromMaintenance(
     action: 'delete',
     ids,
     presentation: options?.deferInvalidate === true ? noPresentation('delete') : { invalidate: invalidateTrash },
-    filterGuard: options?.filterGuard,
+    guard: options?.filterGuard,
     refresh,
   })
 }
@@ -169,6 +169,7 @@ export async function restoreFromUndo(deps: OneShotDeps, notice: UndoNotice, t: 
 
 /** 面板两个 `/apply` 座位共用的那一半：依赖、条目 id、闸、重读与账本失效。 */
 interface PanelWriteInput<A extends 'restore' | 'purge'> {
+  guard?: { readonly selectionCode: string } | undefined
   deps: OneShotDeps
   ids: readonly string[]
   gate: BusyGate
@@ -192,6 +193,7 @@ export function restoreFromPanel(input: PanelRestoreInput): Promise<GateRun<Writ
     deps: input.deps,
     action: 'restore',
     ids: input.ids,
+    guard: input.guard,
     single: input.single,
     // already-gone 回执不带行，sessionId 只能从面板当前清单反查，取不到就跳过。
     sessionIdOfEntry: (entryId) => input.entries?.find((entry) => entry.id === entryId)?.sessionId,
@@ -212,6 +214,7 @@ export function purgeFromPanel(input: PanelWriteInput<'purge'>): Promise<GateRun
     deps: input.deps,
     action: 'purge',
     ids: input.ids,
+    guard: input.guard,
     presentation: {
       dismissUndo: dismissUndoNotice,
       writeSucceeded: input.writeSucceeded,
@@ -357,7 +360,7 @@ function settleWrite<A extends SeatedAction>(success: SettledFacts<A>, presentat
 
 /** 一次逐条 `/apply` 写入的输入面（模块私有）：座位交上来的就是这张表的自己那几格。 */
 interface WriteInput<A extends SeatedAction> {
-  readonly filterGuard?: FilterMoveGuard | undefined
+  readonly guard?: ApplyGuard | undefined
   readonly deps: OneShotDeps
   readonly action: A
   readonly ids: readonly string[]
@@ -394,9 +397,9 @@ async function runWrite<A extends SeatedAction>(
 
   const lifecycle = async (): Promise<WriteOutcome<A>> => {
     const outcome =
-      input.filterGuard === undefined
+      input.guard === undefined
         ? await input.deps.applyOutcomes(input.action, ids)
-        : await input.deps.applyOutcomes(input.action, ids, input.filterGuard)
+        : await input.deps.applyOutcomes(input.action, ids, input.guard)
 
     if (!outcome.ok) {
       const failures = new Map(ids.map((id) => [id, outcome.failure.message] as const))

@@ -9,6 +9,7 @@ import {
   ARCHIVE_LIST_VALUE,
   ARCHIVE_ROW_VALUE,
   FILTER_MOVE_SCOPE,
+  PURGE_SELECTION_VALUE,
   RELEASE_PREVIEW_VALUE,
   TRASH_ROW_VALUE,
 } from './wire-values.js'
@@ -18,6 +19,7 @@ export type TrashEntryWire = z.infer<typeof TRASH_ENTRY_SCHEMA>
 /** `GET /list` 真正发出去的那一行：清册身份 + 现算现给的只读数（字段表住 `TRASH_ROW_VALUE`，
  *  判形与类型同源；只读数不落清册，「缺席」与「是 0」是两件事）。 */
 export type TrashRowWire = z.infer<typeof TRASH_ROW_VALUE>
+export type PurgeSelectionWire = z.infer<typeof PURGE_SELECTION_VALUE>
 
 /** `POST /release-preview` 的回包：只含**测量成功**的组；缺席的 id 由客户端落「无法测量」。 */
 export type ReleasePreviewWire = z.infer<typeof RELEASE_PREVIEW_VALUE>
@@ -156,6 +158,8 @@ export type ProjectionWarmWire =
 export interface CapabilitiesWire {
   /** 宿主有没有冷日志回写面（`coldSnapshot`）：0.3.x 起恒 false，补暖入口随之隐藏。 */
   readonly warm: boolean
+  /** 服务端是否已注册 `dsd_purge`（含 `tools` 就绪、`agent.enabled` 且 `purge` 非 `deny`）。旧服务端缺席按关闭处理。 */
+  readonly purgeSelection?: boolean
 }
 
 /** 归档详情里的一个只读子会话（宿主闭包 + 投影）：字段表住 `ARCHIVE_CHILD_VALUE`。 */

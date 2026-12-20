@@ -49,7 +49,7 @@ export function ViewSwitches({
   const selectLabel = t('list.select.enter')
   if (selectMode) {
     return (
-      <button type="button" className="sd-tool-btn" style={{ marginLeft: 'auto' }} onClick={onToggleSelect}>
+      <button type="button" className="sd-tool-btn" onClick={onToggleSelect}>
         {t('list.select.exit')}
       </button>
     )
@@ -61,7 +61,6 @@ export function ViewSwitches({
           <button
             type="button"
             className="sd-icon-btn"
-            style={{ marginLeft: 'auto' }}
             aria-label={collapseLabel}
             disabled={collapseDisabled}
             onClick={onToggleAll}
@@ -74,7 +73,6 @@ export function ViewSwitches({
         <button
           type="button"
           className="sd-tool-text"
-          style={showCollapse ? undefined : { marginLeft: 'auto' }}
           aria-label={selectLabel}
           disabled={selectDisabled}
           onClick={onToggleSelect}

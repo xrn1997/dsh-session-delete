@@ -918,6 +918,27 @@ describe('Node 半组合根的接线', () => {
     await expect(tool.execute({}, exec)).rejects.toThrow()
   })
 
+  it('/capabilities 的 purgeSelection 跟随 tools 注册状态：未挂载或未授权为 false，挂载后为 true，卸载回落 false', async () => {
+    const env = makeRootEnv()
+    plugin.apply(env.ctx as never, { agent: { enabled: true, purge: 'manual' } })
+    const route = must(
+      env.exact.find((item) => item.path.endsWith(ROUTES.capabilities.path)),
+      '能力探测段',
+    )
+    const readPurgeSelection = async (): Promise<boolean | undefined> => {
+      const response = await route.fetch(new Request(`http://127.0.0.1${route.path}`))
+      expect(response.status).toBe(200)
+      const body = (await response.json()) as { ok: boolean; value?: { purgeSelection?: boolean } }
+      expect(body.ok).toBe(true)
+      return body.value?.purgeSelection
+    }
+    await expect(readPurgeSelection()).resolves.toBe(false)
+    expect(env.attachTools()).toBe(true)
+    await expect(readPurgeSelection()).resolves.toBe(true)
+    env.detachTools()
+    await expect(readPurgeSelection()).resolves.toBe(false)
+  })
+
   it('loader/volatile-update 事件只同步受影响的工具并撤下旧定义', async () => {
     const env = makeRootEnv()
     const raw = Config({ agent: { enabled: true, list: 'ask', preview: 'allow' } })

@@ -499,9 +499,12 @@ describe('apply 的装配面', () => {
     expect(injected.filter((key) => key === 'contextMenu.icon')).toHaveLength(2)
   })
 
-  it('探测通过后读一次 /capabilities：warm:false 落到场景，维护档据此隐藏补暖入口', async () => {
-    await bootstrap(rawRemote({ capabilities: async () => ({ ok: true, value: { warm: false } }) }))
+  it('探测通过后读一次 /capabilities：warm 与 purgeSelection 落到场景', async () => {
+    await bootstrap(
+      rawRemote({ capabilities: async () => ({ ok: true, value: { warm: false, purgeSelection: true } }) }),
+    )
     expect(getDefaultClientScene().capabilities.warm()).toBe(false)
+    expect(getDefaultClientScene().capabilities.purgeSelection()).toBe(true)
   })
 
   it('样式随激活装、随卸载摘：入口 effect 拥有 style 标签（工厂零副作用）', async () => {

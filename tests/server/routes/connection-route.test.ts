@@ -34,6 +34,7 @@ describe('connection exact Fetch 路由 · 注册', () => {
       ['/capabilities', 'GET'],
       ['/detail', 'POST'],
       ['/apply', 'POST'],
+      ['/purge-selection', 'POST'],
       ['/release-preview', 'POST'],
       ['/empty', 'POST'],
       ['/orphans', 'GET'],

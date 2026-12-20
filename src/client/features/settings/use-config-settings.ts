@@ -40,7 +40,7 @@ function record(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }
 
-export function useConfigSettings(forms: ConfigForms, agentMode: boolean, t: Translate) {
+export function useConfigSettings(forms: ConfigForms, agentMode: boolean, t: Translate, onAgentSaved?: () => void) {
   const scene = useClientScene()
   const { form, mirror } = useMemo(() => ({ form: forms.get(ENTRY_ID), mirror: forms.describe() }), [forms])
   const snapshot = useSyncExternalStore(
@@ -164,6 +164,7 @@ export function useConfigSettings(forms: ConfigForms, agentMode: boolean, t: Tra
         if (accepted) {
           setDraft({})
           setSave({ kind: 'saved', revision: form.getSnapshot().revision })
+          if (agentMode) onAgentSaved?.()
         } else {
           setSave({ kind: 'failed', message: t('config.rejected') })
         }

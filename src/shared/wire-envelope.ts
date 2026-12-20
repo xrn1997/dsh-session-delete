@@ -8,7 +8,8 @@ import type { ApplyAction } from './routes.js'
 import { APPLY_VALUE_SCHEMAS } from './apply-values.js'
 
 export const AGENT_ACCESS = ['deny', 'ask', 'allow'] as const
-export const PURGE_ACCESS = ['deny', 'ask'] as const
+/** manual 只生成供用户勾选的清单码；ask 保持逐次审批语义。 */
+export const PURGE_ACCESS = ['deny', 'manual', 'ask'] as const
 const access = z.enum(AGENT_ACCESS)
 export const AGENT_PERMISSIONS = z.object({
   enabled: z.boolean(),

@@ -258,10 +258,15 @@ async function activate(client: ClientContextLike): Promise<void> {
   if (!(await probeChannel(deps))) return
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `disposed` 由卸载闭包写成 true，TS 看不见闭包写入；删了会让探测回来的续拍注册进已销毁的注册表。
   if (disposed) return
-  // 可选能力探测（不阻塞注册的成败）：拿到 `warm:false` 时维护档直接隐藏补暖入口；拿不到按未知保留既有 UI。
-  scene.capabilities.setWarm(await probeCapabilities(deps))
+  // 可选能力探测（不阻塞注册的成败）：`warm:false` 隐藏补暖入口，`purgeSelection:true` 才显示「导入清单」。
+  const probeTicket = scene.capabilities.issueProbe()
+  const caps = await probeCapabilities(deps)
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- 同上一行：`disposed` 的闭包写入 TS 看不见。
   if (disposed) return
+  if (probeTicket.current) {
+    scene.capabilities.setWarm(caps?.warm)
+    scene.capabilities.setPurgeSelection(caps?.purgeSelection)
+  }
   // 样式与指针模态归这次激活的 effect：条目卸载 / HMR 换代时由清理函数摘掉；探测不过时不装（没有 UI 要它，也不留全局监听）。
   if (typeof client.effect === 'function') {
     client.effect(() => installStyles(), 'session-delete: styles')

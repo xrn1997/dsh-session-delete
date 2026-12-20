@@ -45,6 +45,7 @@ interface Props {
 
 export function AgentSettings({ value, saving, onChange, t, user, inherited, revision, stale }: Props): ReactElement {
   const prefix = useId()
+  const purgeHint = value.purge === 'deny' ? null : t(`agent.purge.${value.purge}Hint`)
   const [pending, setConfirm] = useState<{
     key: 'enabled' | 'trash' | 'restore'
     unset: boolean
@@ -133,6 +134,7 @@ export function AgentSettings({ value, saving, onChange, t, user, inherited, rev
                 aria-describedby={[
                   prefix + action + '-tool',
                   action === 'purge' && prefix + '-danger',
+                  action === 'purge' && purgeHint && prefix + '-purge-hint',
                   stale.has(action) && prefix + action + '-stale',
                 ]
                   .filter(Boolean)
@@ -143,7 +145,7 @@ export function AgentSettings({ value, saving, onChange, t, user, inherited, rev
               >
                 {(action === 'purge' ? PURGE_ACCESS : AGENT_ACCESS).map((mode) => (
                   <option key={mode} value={mode}>
-                    {t(`agent.${mode}`)}
+                    {t(action === 'purge' && mode === 'ask' ? 'agent.purge.ask' : `agent.${mode}`)}
                   </option>
                 ))}
               </select>
@@ -151,6 +153,11 @@ export function AgentSettings({ value, saving, onChange, t, user, inherited, rev
             </li>
           ))}
         </ul>
+        {purgeHint && (
+          <div id={prefix + '-purge-hint'} className="sd-agent-purge-hint" aria-live="polite">
+            {purgeHint}
+          </div>
+        )}
       </fieldset>
       {confirm !== null && (
         <ConfirmDialog

@@ -33,6 +33,27 @@
   opacity: 0.6;
 }
 
+.sd-config-input.sd-selection-code {
+  width: 100%;
+  margin-block-end: 10px;
+  font: 16px monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.sd-selection-row {
+  flex: none;
+  font-size: 13.5px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
+
+.sd-selection-row small {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sd-label-secondary);
+}
+
 .sd-maint-form .sd-config-input {
   inline-size: clamp(140px, 42cqi, 176px);
   max-inline-size: 100%;
@@ -124,7 +145,7 @@
   color: var(--sd-label-secondary);
 }
 
-/* 长译文或冲突提示能撑高整组，所有工具仍等高。 */
+/* 彻底删除的说明接在最后一行下方，切换说明不改变五行控件的高度。 */
 .sd-agent-tools {
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(34%) auto;
@@ -134,6 +155,23 @@
   list-style: none;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 12px;
+}
+.sd-agent-tools:not(:last-child) {
+  border-radius: 12px 12px 0 0;
+}
+.sd-agent-tools:last-child .sd-agent-row:last-child {
+  border-radius: 0 0 11px 11px;
+}
+.sd-agent-purge-hint {
+  padding: 10px 16px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-top: 0;
+  border-radius: 0 0 12px 12px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--sd-label-secondary);
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 .sd-agent-row {
   display: grid;
@@ -152,7 +190,6 @@
 }
 .sd-agent-row:last-child {
   border-color: transparent;
-  border-radius: 0 0 11px 11px;
 }
 .sd-agent-row:is(:hover, :focus-within) {
   background: var(--sd-interactive-bg-hover);
@@ -204,22 +241,29 @@
   color: var(--dsw-alias-brand-primary);
 }
 @container (width < 540px) {
-  .sd-agent-tools,
-  .sd-agent-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+  .sd-agent-tools {
+    grid-template-columns: minmax(0, 1fr);
   }
   .sd-agent-row {
+    display: flex;
+    flex-wrap: wrap;
     gap: 5px 8px;
     padding: 10px 12px;
   }
-  .sd-agent-name {
-    grid-column: 1 / -1;
+  .sd-agent-name,
+  .sd-agent-row .sd-config-error {
+    flex-basis: 100%;
   }
-  .sd-agent .sd-config-override {
+  /* 短标签对齐，译文较长时整颗下拉框换行，保留「恢复继承」的阅读宽度。 */
+  .sd-agent-row .sd-config-override {
+    min-inline-size: 40%;
     row-gap: 0;
   }
   .sd-agent .sd-config-input {
-    grid-area: 2 / 2;
+    flex-grow: 1;
+  }
+  .sd-agent-purge-hint {
+    padding-inline: 12px;
   }
 }
 .sd-agent select:enabled {

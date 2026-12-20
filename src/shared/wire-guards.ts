@@ -14,6 +14,7 @@ import {
   ARCHIVE_CHILD_VALUE,
   ARCHIVE_LIST_VALUE,
   FILTER_MOVE_SCOPE,
+  PURGE_SELECTION_VALUE,
   RELEASE_PREVIEW_VALUE,
   TRASH_ROWS_VALUE,
 } from './wire-values.js'
@@ -29,6 +30,7 @@ import type {
   ProjectionCacheCleanupWire,
   ProjectionCacheOrphanReportWire,
   PurgeStatsWire,
+  PurgeSelectionWire,
   ReleasePreviewWire,
   SearchPageWire,
   SearchPreviewWire,
@@ -417,9 +419,13 @@ export function isRowTitlesValue(value: unknown): value is RowTitlesWire {
   )
 }
 
-/** `/capabilities` 回包判形：只认 `warm` 布尔。 */
+/** `/capabilities` 回包判形：`warm` 必填布尔，`purgeSelection` 可选布尔（旧服务端缺席）。 */
 export function isCapabilitiesValue(value: unknown): value is CapabilitiesWire {
-  return isRecordValue(value) && isBooleanValue(value.warm)
+  return (
+    isRecordValue(value) &&
+    isBooleanValue(value.warm) &&
+    (value.purgeSelection === undefined || isBooleanValue(value.purgeSelection))
+  )
 }
 
 /** `/projection-warm` 回包判形：两个计数都是安全非负整数；游标可缺席；缺席面必带在册原因、不许带计数。 */
@@ -455,6 +461,7 @@ export const WIRE_VALUE_GUARDS = {
     isOptionalNumberValue(value.subagentsSizeBytes),
   apply: (value): value is ApplyOutcome[] => Array.isArray(value) && value.every(isApplyOutcomeValue),
   releasePreview: (value): value is ReleasePreviewWire => isValueOf(RELEASE_PREVIEW_VALUE, value),
+  purgeSelection: (value): value is PurgeSelectionWire => isValueOf(PURGE_SELECTION_VALUE, value),
   empty: isPurgeStatsValue,
   orphans: isOrphanReportValue,
   attachmentOrphans: isAttachmentOrphanReportValue,

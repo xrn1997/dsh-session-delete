@@ -71,7 +71,11 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
   const connection = ctx.get('connection') as ConnectionFetchServiceLike | undefined
   // `inject` 已保证就绪；再判一次把「服务被摘走」变成响亮错误，而不是静默注册零条路由。
   if (connection === undefined) throw new Error('session-delete: connection 服务缺席')
-  const dispatch = createDispatcher(deps)
+  // 只让工具子作用域等待可选服务，宿主没有 tools 时 UI 仍可用。
+  let registration: ReturnType<typeof registerAgentTools> | undefined
+  const dispatch = createDispatcher(deps, {
+    purgeSelectionAvailable: () => registration?.hasPurge() ?? false,
+  })
   ctx.effect(() => {
     const dispose = registerConnectionRoutes(connection, dispatch)
     return () => dispose()
@@ -87,8 +91,6 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     child.effect(() => configure({ auto: false }, ctx.fiber), 'session-delete: suppress auto settings page')
   })
 
-  // 只让工具子作用域等待可选服务，宿主没有 tools 时 UI 仍可用。
-  let registration: ReturnType<typeof registerAgentTools> | undefined
   // Loader 只向拥有 Config 的 fiber 派发变更。可选 tools 子作用域负责注册和卸载。
   const events = ctx as unknown as { on?(event: 'loader/volatile-update', listener: () => void): unknown }
   events.on?.('loader/volatile-update', () => registration?.sync())

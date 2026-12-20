@@ -24,6 +24,12 @@ function isRoot(row: TrashEntry): boolean {
   return row.parentEntryId === undefined
 }
 
+/** 同一份索引上找这一行在回收站露面的组根。父行缺失或自身也是孩子时，这一行单独露面。 */
+export function visibleRoot(index: GroupIndex, row: TrashEntry): TrashEntry {
+  const parent = row.parentEntryId === undefined ? undefined : index.byId.get(row.parentEntryId)
+  return parent !== undefined && isRoot(parent) ? parent : row
+}
+
 /** 把一份快照索引一次：`byId` 第一行胜（清册是存储域主键 KV，id 应唯一；首行胜与前实现的后者胜只在这类
  *  不可达输入上不同，`visibleGroups` / `rootIdOf` 共用这一份）。 */
 export function indexGroups(rows: readonly TrashEntry[]): GroupIndex {
@@ -44,13 +50,11 @@ export function indexGroups(rows: readonly TrashEntry[]): GroupIndex {
  * 折不进去的那两种孩子（父行不在 / 父行自己也是孩子）**自己站出来占一行**——`visibleGroups` 与 `groupOf` 共用这条判据。
  */
 export function visibleGroups(rows: readonly TrashEntry[]): TrashGroupView[] {
-  const { byId, kidsByParent } = indexGroups(rows)
+  const index = indexGroups(rows)
   const groups: TrashGroupView[] = []
   for (const root of rows) {
-    const parent = root.parentEntryId === undefined ? undefined : byId.get(root.parentEntryId)
-    // 父在且是组根 ⇒ 这一行折进父那一行；否则自己露面。
-    if (parent !== undefined && isRoot(parent)) continue
-    groups.push({ root, kids: isRoot(root) ? (kidsByParent.get(root.id) ?? []) : [] })
+    if (visibleRoot(index, root) !== root) continue
+    groups.push({ root, kids: isRoot(root) ? (index.kidsByParent.get(root.id) ?? []) : [] })
   }
   return groups
 }
@@ -78,9 +82,7 @@ export function groupOf(index: GroupIndex, id: string, present: (id: string) => 
 export function rootIdOf(rows: readonly TrashEntry[], id: string): string {
   const index = indexGroups(rows)
   const row = index.byId.get(id)
-  if (row === undefined || isRoot(row)) return id
-  const parent = row.parentEntryId === undefined ? undefined : index.byId.get(row.parentEntryId)
-  return parent !== undefined && isRoot(parent) ? parent.id : row.id
+  return row === undefined ? id : visibleRoot(index, row).id
 }
 
 /** 一条 id 在「原始快照 vs 当前视图」里的三态。判别联合：**只有 `fresh` 带当前这一组**——carried / absent 没有可交的组，调用方无从误用。 */

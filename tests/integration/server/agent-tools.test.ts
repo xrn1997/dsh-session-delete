@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { registerAgentTools, type AgentTool, type ApprovalRequest } from '../../../src/server/routes/agent-tools.js'
 import { AGENT_OFF, type AgentPermissions } from '../../../src/shared/wire.js'
+import { ROUTES } from '../../../src/shared/routes.js'
 import { DEFAULT_CONFIG } from '../../../src/server/config.js'
 import { pick } from '../../support/fixture.js'
 import { createWorld } from './support/api.js'
@@ -12,9 +13,11 @@ afterEach(async () => {
 })
 
 async function setup(patch: Partial<AgentPermissions>, withApproval = true) {
+  const state: { dispose?: ReturnType<typeof registerAgentTools> } = {}
   const w = await createWorld({
     config: { ...DEFAULT_CONFIG, agent: { ...AGENT_OFF, ...patch } },
     host: { workspaceOf: WORKSPACE_ID, projectDirOf: PROJECT_DIR },
+    purgeSelectionAvailable: () => state.dispose?.hasPurge() ?? false,
   })
   const tools = new Map<string, AgentTool>()
   const request = vi.fn((_question: ApprovalRequest) => Promise.resolve('allowed-once'))
@@ -37,6 +40,7 @@ async function setup(patch: Partial<AgentPermissions>, withApproval = true) {
     w.deps,
     w.dispatch,
   )
+  state.dispose = dispose
   cleanups.push(async () => {
     dispose()
     await w.cleanup()
@@ -47,8 +51,272 @@ async function setup(patch: Partial<AgentPermissions>, withApproval = true) {
     const agent = { id, session }
     return tool.execute(args, { agent, signal: new AbortController().signal, callId: 'test' })
   }
-  return { ...w, tools, request, approval, session, dispose, run }
+  const lookup = (selectionCode: string) =>
+    w.request(ROUTES.purgeSelection.path, { method: 'POST', body: { selectionCode } })
+  const manual = (selectionCode: string, ids: string[], action = 'purge') =>
+    w.request(ROUTES.apply.path, { method: 'POST', body: { action, ids, selectionCode } })
+  return { ...w, tools, request, approval, session, dispose, run, lookup, manual }
 }
+
+function codeOf(result: unknown): string {
+  if (!result || typeof result !== 'object' || !('selectionCode' in result) || typeof result.selectionCode !== 'string')
+    throw new Error('未收到清单码')
+  return result.selectionCode
+}
+
+it.each(['ask', 'never', 'unavailable'])('仅生成清单码，宿主为 %s 时均不请求审批、不写入', async (policy) => {
+  const w = await setup({ enabled: true, purge: 'manual' }, policy !== 'unavailable')
+  await seedSession(w.home, { sessionId: 'one' })
+  await w.apply('delete', ['one'])
+  const { id } = pick(await w.list(), 0)
+  w.approval.config.policy = policy
+  const result = await w.run('purge', { ids: [id] })
+  expect(result).toMatchObject({ status: 'manual-required', groupCount: 1, deleted: false })
+  expect((await w.lookup(codeOf(result))).body).toMatchObject({ ok: true, value: { entries: [{ id }] } })
+  expect(w.request).not.toHaveBeenCalled()
+  expect(w.approval.overrideOf).not.toHaveBeenCalled()
+  expect(await w.list()).toMatchObject([{ id }])
+})
+
+it('仅发码也拒绝越界、调用者及失效目标，不能在参数中夹带确认', async () => {
+  const w = await setup({ enabled: true, purge: 'manual' })
+  await seedSession(w.home, { sessionId: 'one' })
+  await w.apply('delete', ['one'])
+  const { id } = pick(await w.list(), 0)
+  const ids = [id]
+  await expect(w.run('purge', { ids }, 'one')).rejects.toThrow('当前会话')
+  await expect(w.run('purge', { ids: [id, 'gone'] })).rejects.toThrow()
+  await expect(w.run('purge', { ids, confirm: true })).rejects.toThrow('工具参数')
+  w.host.workspaceOf.mockResolvedValue('another')
+  await expect(w.run('purge', { ids })).rejects.toThrow('工作区')
+  expect(w.request).not.toHaveBeenCalled()
+  expect(await w.list()).toHaveLength(1)
+})
+
+it('审批中切到仅发码会撤销旧批准，切回审批会撤销旧清单并恢复逐次询问', async () => {
+  const w = await setup({ enabled: true, purge: 'ask' })
+  await seedSession(w.home, { sessionId: 'one' })
+  await w.apply('delete', ['one'])
+  const ids = [pick(await w.list(), 0).id]
+  const change = (purge: 'manual' | 'ask') => {
+    Object.assign(w.deps.config.agent ?? {}, { purge })
+    w.dispose.sync()
+  }
+  w.request.mockImplementationOnce(async () => {
+    change('manual')
+    return 'allowed-once'
+  })
+  await expect(w.run('purge', { ids })).rejects.toThrow()
+  const code = codeOf(await w.run('purge', { ids }))
+  expect(w.request).toHaveBeenCalledTimes(1)
+  change('ask')
+  expect((await w.lookup(code)).body).toEqual({ ok: true, value: { total: 0, entries: [] } })
+  expect((await w.manual(code, ids)).body.ok).toBe(false)
+  expect(await w.list()).toHaveLength(1)
+  await expect(w.run('purge', { ids })).resolves.toMatchObject([{ ok: true, action: 'purge' }])
+  expect(w.request).toHaveBeenCalledTimes(2)
+  expect(await w.list()).toHaveLength(0)
+})
+
+it('never 自动拒绝时仍留下宿主审计，只交回临时清单，查码不会执行删除', async () => {
+  const w = await setup({ enabled: true, purge: 'ask' })
+  await seedSession(w.home, { sessionId: 'one' })
+  await w.apply('delete', ['one'])
+  const { id, deletedAt } = pick(await w.list(), 0)
+  w.approval.overrideOf.mockReturnValue('never')
+  w.request.mockResolvedValue('rejected')
+  const result = await w.run('purge', { ids: [id, id] })
+  expect(w.request).toHaveBeenCalledTimes(1)
+  expect(result).toMatchObject({ status: 'manual-required', deleted: false, groupCount: 1, expiresIn: 1800 })
+  const code = codeOf(result)
+  expect(code).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/)
+  expect(JSON.stringify(result)).not.toContain(PROJECT_DIR)
+  const found = await w.lookup(code.replace('-', '').toLowerCase())
+  expect(found.body).toEqual({ ok: true, value: { total: 1, entries: [{ id, deletedAt }] } })
+  await expect(w.run('purge', { ids: [id], selectionCode: code })).rejects.toThrow()
+  expect((await w.manual(code, [])).status).toBe(400)
+  w.clock.advance(30 * 60 * 1000)
+  expect((await w.lookup(code)).body).toEqual({ ok: true, value: { total: 0, entries: [] } })
+  expect((await w.manual(code, [id])).body.ok).toBe(false)
+  expect(await w.list()).toMatchObject([{ id }])
+})
+
+it('只保留当前实例最近 20 份清单，淘汰的码和跨实例的码均不可用', async () => {
+  const w = await setup({ enabled: true, purge: 'ask' })
+  await seedSession(w.home, { sessionId: 'one' })
+  await w.apply('delete', ['one'])
+  const ids = [pick(await w.list(), 0).id]
+  w.approval.config.policy = 'never'
+  w.request.mockResolvedValue('rejected')
+  const issue = async () => codeOf(await w.run('purge', { ids }))
+  const first = await issue()
+  const second = await issue()
+  for (let i = 0; i < 19; i++) await issue()
+  const empty = { ok: true, value: { total: 0, entries: [] } }
+  expect((await w.lookup(first)).body).toEqual(empty)
+  expect((await w.lookup(second)).body).toMatchObject({ ok: true, value: { total: 1 } })
+  const other = await setup({ enabled: true, purge: 'ask' })
+  expect((await other.lookup(second)).body).toEqual(empty)
+  expect((await w.manual(second, ids, 'delete')).status).toBe(400)
+  expect(await w.list()).toHaveLength(1)
+})
+
+it('恢复后同一毫秒再次移入，旧清单跳过重用的条目；其余条目仍可单独确认', async () => {
+  const w = await setup({ enabled: true, purge: 'ask' })
+  for (const sessionId of ['one', 'two']) await seedSession(w.home, { sessionId })
+  await w.apply('delete', ['one', 'two'])
+  const rows = await w.list()
+  const first = pick(rows, 0)
+  const second = pick(rows, 1)
+  w.approval.config.policy = 'never'
+  w.request.mockResolvedValue('rejected')
+  const ids = [first.id, second.id]
+  const code = codeOf(await w.run('purge', { ids }))
+  await w.apply('restore', [first.id])
+  await w.apply('delete', [first.sessionId])
+  expect((await w.lookup(code)).body).toMatchObject({ ok: true, value: { total: 2, entries: [{ id: second.id }] } })
+  expect((await w.manual(code, ids)).body.ok).toBe(false)
+  expect(await w.list()).toHaveLength(2)
+  expect((await w.manual(code, [second.id])).body).toMatchObject({ ok: true, value: [{ ok: true, id: second.id }] })
+  expect(await w.list()).toMatchObject([{ id: first.id }])
+})
+
+it('发码、查码、确认分别核对整组：隐藏子条目不能升格，新增盘上后代后禁止沿旧范围写入', async () => {
+  const w = await setup({ enabled: true, purge: 'ask' })
+  for (const sessionId of ['parent', 'child', 'extra']) await seedSession(w.home, { sessionId })
+  const child = { sessionId: 'child', projectDir: PROJECT_DIR }
+  const extra = { sessionId: 'extra', projectDir: PROJECT_DIR }
+  w.host.subagentMembersOf.mockResolvedValue({ available: true, value: { parent: [child], child: [] } })
+  await w.apply('delete', ['parent'])
+  const { id } = pick(await w.list(), 0)
+  const hidden = pick(
+    (await w.manifest.list()).filter((row) => row.id !== id),
+    0,
+  )
+  w.approval.config.policy = 'never'
+  w.request.mockResolvedValue('rejected')
+  await expect(w.run('purge', { ids: [hidden.id] })).rejects.toThrow()
+  await expect(w.run('purge', { ids: [id, 'missing'] })).rejects.toThrow()
+  const code = codeOf(await w.run('purge', { ids: [id] }))
+  expect((await w.lookup(code)).body).toMatchObject({ ok: true, value: { entries: [{ id }] } })
+  w.host.subagentMembersOf.mockResolvedValue({ available: true, value: { parent: [child], child: [extra] } })
+  expect((await w.manual(code, [id])).body.ok).toBe(false)
+  expect((await w.lookup(code)).body).toEqual({ ok: true, value: { total: 1, entries: [] } })
+  expect(await w.manifest.list()).toHaveLength(2)
+})
+
+it('清单跟随可见分组，父条目已丢失的子会话能单独导入并手动恢复', async () => {
+  const w = await setup({ enabled: true, purge: 'ask' })
+  await seedSession(w.home, { sessionId: 'child' })
+  await w.apply('delete', ['child'])
+  const child = pick(await w.manifest.list(), 0)
+  await w.manifest.add({ ...child, parentEntryId: 'gone' })
+  w.approval.config.policy = 'never'
+  w.request.mockResolvedValue('rejected')
+  const ids = [child.id]
+  const code = codeOf(await w.run('purge', { ids }))
+  expect((await w.lookup(code)).body).toMatchObject({ ok: true, value: { entries: [{ id: child.id }] } })
+  expect((await w.manual(code, ids, 'restore')).body).toMatchObject({ ok: true, value: [{ ok: true }] })
+  expect(await w.list()).toHaveLength(0)
+})
+
+it('发码后调用者换工作区，查码与提交均提示清单变化且不写入', async () => {
+  const w = await setup({ enabled: true, purge: 'ask' })
+  await seedSession(w.home, { sessionId: 'one' })
+  await w.apply('delete', ['one'])
+  const ids = [pick(await w.list(), 0).id]
+  w.approval.config.policy = 'never'
+  w.request.mockResolvedValue('rejected')
+  const code = codeOf(await w.run('purge', { ids }))
+  w.host.workspaceOf.mockResolvedValue('another')
+  for (const reply of [await w.lookup(code), await w.manual(code, ids)]) {
+    expect(reply.body).toMatchObject({ ok: false, error: { details: { text: { code: 'selection-changed' } } } })
+  }
+  expect(await w.list()).toHaveLength(1)
+})
+
+it('清单不能跨工作区发码，允许用户另外手选其它工作区的条目并在同一次确认中处理', async () => {
+  const w = await setup({ enabled: true, purge: 'ask' })
+  for (const sessionId of ['one', 'foreign']) await seedSession(w.home, { sessionId })
+  w.host.workspaceOf.mockImplementation((id) => Promise.resolve(id === 'foreign' ? 'other' : WORKSPACE_ID))
+  await w.apply('delete', ['one', 'foreign'])
+  const rows = await w.list()
+  const own = pick(
+    rows.filter((row) => row.sessionId === 'one'),
+    0,
+  )
+  const ids = rows.map((row) => row.id)
+  w.approval.config.policy = 'never'
+  w.request.mockResolvedValue('rejected')
+  await expect(w.run('purge', { ids })).rejects.toThrow('工作区')
+  const code = codeOf(await w.run('purge', { ids: [own.id] }))
+  expect((await w.lookup(code)).body).toMatchObject({ ok: true, value: { total: 1, entries: [{ id: own.id }] } })
+  expect((await w.manual(code, ids)).body).toMatchObject({ ok: true, value: [{ ok: true }, { ok: true }] })
+  expect(await w.list()).toHaveLength(0)
+})
+
+it('查码预览跳过单个新增越界子会话或含调用者的组，不连累其余未变组', async () => {
+  const w = await setup({ enabled: true, purge: 'ask' })
+  for (const sessionId of ['keep', 'tainted', 'foreign-kid']) await seedSession(w.home, { sessionId })
+  w.host.workspaceOf.mockImplementation((id) => Promise.resolve(id === 'foreign-kid' ? 'other' : WORKSPACE_ID))
+  await w.apply('delete', ['keep', 'tainted'])
+  const rows = await w.list()
+  const keep = pick(
+    rows.filter((row) => row.sessionId === 'keep'),
+    0,
+  )
+  const tainted = pick(
+    rows.filter((row) => row.sessionId === 'tainted'),
+    0,
+  )
+  w.approval.config.policy = 'never'
+  w.request.mockResolvedValue('rejected')
+  const code = codeOf(await w.run('purge', { ids: [keep.id, tainted.id] }))
+  w.host.subagentMembersOf.mockImplementation(async (parents) => ({
+    available: true,
+    value: Object.fromEntries(
+      parents.map((id) => [id, id === 'tainted' ? [{ sessionId: 'foreign-kid', projectDir: PROJECT_DIR }] : []]),
+    ),
+  }))
+  expect((await w.lookup(code)).body).toEqual({
+    ok: true,
+    value: { total: 2, entries: [{ id: keep.id, deletedAt: keep.deletedAt }] },
+  })
+  expect((await w.manual(code, [keep.id, tainted.id])).body).toMatchObject({
+    ok: false,
+    error: { details: { text: { code: 'selection-changed' } } },
+  })
+  expect((await w.manual(code, [keep.id])).body).toMatchObject({ ok: true, value: [{ ok: true, id: keep.id }] })
+})
+
+it('关闭再开启彻底删除权限，之前发出的清单码不恢复，其他工具没有人工接手分支', async () => {
+  const w = await setup({ enabled: true, purge: 'ask', restore: 'ask', list: 'ask' })
+  await seedSession(w.home, { sessionId: 'one' })
+  await w.apply('delete', ['one'])
+  const ids = [pick(await w.list(), 0).id]
+  w.approval.config.policy = 'never'
+  w.request.mockResolvedValue('rejected')
+  const code = codeOf(await w.run('purge', { ids }))
+  await expect(w.run('restore', { ids })).rejects.toThrow(/never/)
+  await expect(w.run('list')).rejects.toThrow(/never/)
+  for (const purge of ['deny', 'ask']) {
+    Object.assign(w.deps.config.agent ?? {}, { purge })
+    w.dispose.sync()
+  }
+  expect((await w.lookup(code)).body).toEqual({ ok: true, value: { total: 0, entries: [] } })
+  expect((await w.manual(code, ids)).body.ok).toBe(false)
+  expect(await w.list()).toHaveLength(1)
+})
+
+it('审批服务返回值与 never 策略矛盾时，既不发码也不删除', async () => {
+  const w = await setup({ enabled: true, purge: 'ask' })
+  await seedSession(w.home, { sessionId: 'one' })
+  await w.apply('delete', ['one'])
+  const { id } = pick(await w.list(), 0)
+  w.approval.config.policy = 'never'
+  await expect(w.run('purge', { ids: [id] })).rejects.toThrow()
+  expect(await w.list()).toMatchObject([{ id }])
+})
 
 it('彻底删除保留宿主审批，区分会话策略、审批拒绝、取消和无通道，未获准均不写入', async () => {
   const w = await setup({ enabled: true, purge: 'ask' })
@@ -58,10 +326,10 @@ it('彻底删除保留宿主审批，区分会话策略、审批拒绝、取消�
   const purge = () => w.run('purge', { ids: [id] })
   w.request.mockResolvedValue('rejected')
   w.approval.overrideOf.mockReturnValueOnce('never')
-  await expect(purge()).rejects.toThrow(/never.*ask.*界面/)
+  await expect(purge()).rejects.toThrow()
   expect(w.approval.overrideOf).toHaveBeenCalledWith(w.session)
   w.approval.config.policy = 'never'
-  await expect(purge()).rejects.toThrow(/never.*ask/)
+  await expect(purge()).resolves.toMatchObject({ status: 'manual-required', deleted: false })
   w.approval.overrideOf.mockReturnValueOnce('ask')
   const rejected = purge()
   await expect(rejected).rejects.toThrow('拒绝')
@@ -374,7 +642,8 @@ it('清单在工作区内分页，拒绝越界条数和其他工作区的游标'
   const local = rows.filter((row) => row.sessionId !== 'foreign')
   const first = pick(local, 0)
   const second = pick(local, 1)
-  for (const limit of [0, 1.5, 101]) await expect(w.run('list', { limit })).rejects.toThrow()
+  for (const limit of [0, 1.5, 101]) await expect(w.run('list', { limit })).rejects.toThrow(/limit.*1.*100/)
+  await expect(w.run('list', { cursor: '' })).rejects.toThrow(/cursor.*1024/)
   expect(w.request).not.toHaveBeenCalled()
   await expect(w.run('list', { limit: 1 })).resolves.toMatchObject({
     items: [{ id: first.id }],
@@ -416,7 +685,10 @@ it('拒绝伪造的授权参数和缺失的身份，卸载会撤销正在等待�
   const ids = ['one']
   await expect(w.run('move', { ids, approved: true })).rejects.toThrow()
   await expect(w.run('move', { ids, action: 'purge' })).rejects.toThrow()
-  await expect(w.run('move', { ids: ['one\u2028forged'] })).rejects.toThrow()
+  await expect(w.run('move', { ids: [] })).rejects.toThrow(/ids.*1.*100/)
+  const invalid = w.run('move', { ids: ['one', 'two\u2028forged'] })
+  await expect(invalid).rejects.toThrow(/ids\[1\]/)
+  await expect(invalid).rejects.not.toThrow(/forged/)
   await expect(w.run('move', { ids }, '')).rejects.toThrow()
   expect(w.request).not.toHaveBeenCalled()
   w.request.mockImplementationOnce(({ signal }) => {
@@ -523,4 +795,28 @@ it('未归账的委派子代理沿 parentSession 解析工作区；嵌套子代�
   await expect(w.run('list', {}, 'plain-unattached')).rejects.toThrow('无法确定调用会话的工作区')
   await expect(w.run('list', {}, 'orphan')).rejects.toThrow('无法确定调用会话的工作区')
   await expect(w.run('list', {}, 'cycle-a')).rejects.toThrow('无法确定调用会话的工作区')
+})
+
+it('/capabilities 的 purgeSelection 反映真实注册状态，撤权或无 tools 均为 false', async () => {
+  const caps = async (w: Awaited<ReturnType<typeof setup>>) => {
+    const res = await w.dispatch({
+      method: ROUTES.capabilities.method,
+      rest: ROUTES.capabilities.path,
+      search: new URLSearchParams(),
+      body: null,
+    })
+    return res.kind === 'json' ? res.body : undefined
+  }
+  const denied = await setup({ enabled: true, purge: 'deny' })
+  expect(denied.dispose.hasPurge()).toBe(false)
+  expect(await caps(denied)).toMatchObject({ ok: true, value: { purgeSelection: false } })
+  const manual = await setup({ enabled: true, purge: 'manual' })
+  expect(manual.dispose.hasPurge()).toBe(true)
+  expect(await caps(manual)).toMatchObject({ ok: true, value: { purgeSelection: true } })
+  const ask = await setup({ enabled: true, purge: 'ask' })
+  expect(ask.dispose.hasPurge()).toBe(true)
+  expect(await caps(ask)).toMatchObject({ ok: true, value: { purgeSelection: true } })
+  const off = await setup({ enabled: false, purge: 'manual' })
+  expect(off.dispose.hasPurge()).toBe(false)
+  expect(await caps(off)).toMatchObject({ ok: true, value: { purgeSelection: false } })
 })

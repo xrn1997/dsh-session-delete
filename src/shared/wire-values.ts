@@ -51,6 +51,12 @@ export const TRASH_ROW_VALUE = TRASH_ENTRY_SCHEMA.extend({
 /** `GET /list` 的回包：一组 `TRASH_ROW_VALUE`。 */
 export const TRASH_ROWS_VALUE = z.array(TRASH_ROW_VALUE)
 
+/** 只返回通过复核的组根。total 是原始组数，0 表示清单码不可用。 */
+export const PURGE_SELECTION_VALUE = z.object({
+  total: z.int().nonnegative(),
+  entries: z.array(TRASH_ENTRY_SCHEMA.pick({ id: true, deletedAt: true })),
+})
+
 /** `/release-preview` 的一行：组根 id + 这一组**现测**的将释放字节。缺席的 id 不出现（客户端按「无法测量」落）。 */
 export const RELEASE_PREVIEW_VALUE = z.object({
   groups: z.array(z.object({ id: z.string(), bytes: FINITE })),

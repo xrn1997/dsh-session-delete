@@ -340,6 +340,27 @@ describe('createHttpRemote · /apply 一段管所有动作', () => {
     vi.unstubAllGlobals()
   })
 
+  it('查码只向查询段发送清单码，手动提交仍向 /apply 发送明确勾选的 ids', async () => {
+    const selectionCode = 'K7M9-X2PF'
+    const selection = { total: 1, entries: [{ id: 'e1', deletedAt: 123 }] }
+    const calls: unknown[] = []
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      if (typeof init.body === 'string') calls.push([path, init.method, JSON.parse(init.body)])
+      return envelope(path.endsWith(ROUTES.purgeSelection.path) ? selection : [])
+    })
+    const remote = createHttpRemote()
+    await expect(remote.purgeSelection(selectionCode)).resolves.toEqual({ ok: true, value: selection })
+    expect(calls).toEqual([
+      [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.purgeSelection.path, 'POST', { selectionCode }],
+    ])
+    await remote.applyOutcomes('purge', ['e1'], { selectionCode })
+    expect(pick(calls, 1)).toEqual([
+      OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.apply.path,
+      'POST',
+      { action: 'purge', ids: ['e1'], selectionCode },
+    ])
+  })
+
   it('维护移入随请求发送确认过的随行会话和工作区范围', async () => {
     const bodies: unknown[] = []
     vi.stubGlobal('fetch', async (_path: string, init: RequestInit) => {

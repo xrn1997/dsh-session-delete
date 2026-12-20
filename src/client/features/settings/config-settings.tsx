@@ -14,12 +14,13 @@ import { CONFIG_FIELDS, useConfigSettings } from './use-config-settings.js'
 interface ConfigCardProps {
   readonly agentMode: boolean
   readonly forms: ConfigForms
+  readonly onAgentSaved?: (() => void) | undefined
   readonly t: Translate
 }
 
-function ConfigCard({ forms, t, agentMode }: ConfigCardProps): ReactElement {
+function ConfigCard({ forms, t, agentMode, onAgentSaved }: ConfigCardProps): ReactElement {
   const idPrefix = useId()
-  const state = useConfigSettings(forms, agentMode, t)
+  const state = useConfigSettings(forms, agentMode, t, onAgentSaved)
   switch (state.kind) {
     case 'loading':
       return (
@@ -165,10 +166,11 @@ function ConfigCard({ forms, t, agentMode }: ConfigCardProps): ReactElement {
 
 export interface ConfigSettingsProps {
   readonly agentMode?: boolean
+  readonly onAgentSaved?: () => void
   readonly t?: Translate
 }
 
-export function ConfigPane({ agentMode = false, t = zhTranslate }: ConfigSettingsProps): ReactElement {
+export function ConfigPane({ agentMode = false, onAgentSaved, t = zhTranslate }: ConfigSettingsProps): ReactElement {
   const forms = useClientScene().settings.use()
   return (
     <section data-dsh-session-delete="config-card" className="sd-maint-pane">
@@ -177,7 +179,7 @@ export function ConfigPane({ agentMode = false, t = zhTranslate }: ConfigSetting
         hint={t(agentMode ? 'agent.hint' : 'config.hint')}
       />
       {forms ? (
-        <ConfigCard agentMode={agentMode} forms={forms} t={t} />
+        <ConfigCard agentMode={agentMode} forms={forms} onAgentSaved={onAgentSaved} t={t} />
       ) : (
         <p role="status" className="sd-maint-note">
           {t('config.unavailable')}

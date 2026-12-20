@@ -26,6 +26,7 @@ import { reportAttachmentOrphans } from './attachment.js'
 import { assembleTrashRows } from './read-models.js'
 import { assembleArchiveRows } from './read-models.js'
 import { loadReleasePreview } from './read-models.js'
+import { guardSelection, readPurgeSelection, type PurgeSelections } from './purge-selections.js'
 
 /** 请求体：`json` 才读下来（GET 一律不读；读两遍会把流消费掉）。 */
 export type BodyKind = 'none' | 'json'
@@ -52,6 +53,9 @@ export interface BinaryResponse {
 /** 不带清册读面的段也可读取请求的取消信号。 */
 export interface RouteContext {
   readonly signal: AbortSignal
+  readonly selections: Pick<PurgeSelections, 'find' | 'invalidate'>
+  /** 仅装配层传入：真实 `dsd_purge` 工具注册状态（含宿主 `tools` 服务在场）。 */
+  readonly purgeSelectionAvailable?: () => boolean
   /** 仅进程内的工具适配器提供。在写队列内复核授权，交出本批固定的成员与清册读面。 */
   readonly prepareApply?: (deps: DeleteDeps) => Promise<DeleteDeps>
 }
@@ -252,6 +256,20 @@ export function fieldsOf<S extends z.ZodType>(body: JsonBody, _schema: S): z.inf
 
 /** 段名表逐行：键由 `createRouteTable` 派生；`Record<段名, AnyRouteSpec>` 是闸，漏段编译不过。 */
 export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
+  purgeSelection: defineRoute('purgeSelection', {
+    slice: 'core',
+    purity: 'chained',
+    read: 'list',
+    run: async (deps, body, read) => {
+      const { selectionCode } = fieldsOf(body, BODY_SCHEMAS.purgeSelection)
+      const selection = read.selections.find(selectionCode)
+      if (selection) {
+        const result = await readPurgeSelection(deps, selection, await read.rows(), read.signal)
+        if (read.selections.find(selectionCode) === selection) return result
+      }
+      return { total: 0, entries: [] }
+    },
+  }),
   list: defineRoute('list', {
     slice: 'core',
     purity: 'chained',
@@ -274,8 +292,15 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'none',
     response: 'json',
-    // 能力探测：只问端口的方法面，不读盘；旧宿主没有这一面时客户端按「未知」保留既有 UI。
-    run: async (deps) => ({ warm: await deps.host.warmAvailable() }),
+    // 能力探测：只问端口方法面与当前工具注册状态，不读盘；旧宿主没有这一面时客户端按「未知」处理。
+    run: async (deps, _body, context) => ({
+      warm: await deps.host.warmAvailable(),
+      purgeSelection:
+        context.purgeSelectionAvailable?.() ??
+        Boolean(
+          deps.config.agent?.enabled && (deps.config.agent.purge === 'manual' || deps.config.agent.purge === 'ask'),
+        ),
+    }),
   }),
   attachment: defineRoute('attachment', {
     slice: 'attachment',
@@ -342,8 +367,16 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // 写动词的读面归动词自己（谁写谁读），路由只在读动作上选面。
     run: async (deps, body, context) => {
       const fields = fieldsOf(body, BODY_SCHEMAS.apply)
-      const scoped = context.prepareApply ? await context.prepareApply(deps) : deps
-      return applyActions(scoped, fields.action, fields.ids, fields.filterGuard)
+      let scoped = context.prepareApply ? await context.prepareApply(deps) : deps
+      if (fields.selectionCode !== undefined) {
+        if (fields.action !== 'purge' && fields.action !== 'restore')
+          throw routeError('bad-request', 400, '该动作不接受清单码')
+        scoped = await guardSelection(scoped, context.selections.find, fields.selectionCode, fields.ids, context.signal)
+      }
+      const results = await applyActions(scoped, fields.action, fields.ids, fields.filterGuard)
+      if (fields.action === 'restore' || fields.action === 'purge')
+        context.selections.invalidate(results.filter((row) => row.ok).map((row) => row.id))
+      return results
     },
   }),
   releasePreview: defineRoute('releasePreview', {
@@ -363,7 +396,12 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // 清空回收站：聚合回执，不按条回——这是它单独一段的理由。**先对账再清**：手工搬进
     // `session-trash/` 的那一格清册里还没有行，只按 raw 索引清会留下点不开的目录。
     // 批的驱动序（计划 → 一次批一扫 → 执行 → 批尾）归 `verbs/removal-scope.ts` 的 `runEmptyBatch`：路由只声明怎么处理。
-    run: async (deps, _body, read) => await runEmptyBatch(deps, await read.rows()),
+    run: async (deps, _body, read) => {
+      const rows = await read.rows()
+      const result = await runEmptyBatch(deps, rows)
+      read.selections.invalidate(rows.map((row) => row.id))
+      return result
+    },
   }),
   // 检索的四行按**语料**分行：读面是静态声明（不是运行期按 scope 分叉），归档两行不碰回收站清册。
   search: defineRoute('search', {

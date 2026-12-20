@@ -23,6 +23,7 @@ import { useProjectionWarm, type ProjectionWarmView } from './use-projection-war
 /** 维护面需要的远程面：三段孤儿检查清理 + 按条件筛选预览 + 批量写与进度认领。 */
 export type MaintenanceDeps = Pick<
   SessionDeleteRemote,
+  | 'capabilities'
   | 'scanOrphans'
   | 'applyOutcomes'
   | 'scanAttachmentOrphans'

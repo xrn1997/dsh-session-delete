@@ -25,6 +25,7 @@ import { useListSelection, type ListSelection } from './use-list-selection.js'
 export type PanelTabDeps = Pick<
   SessionDeleteRemote,
   | 'list'
+  | 'purgeSelection'
   | 'detail'
   | 'applyOutcomes'
   | 'emptyTrash'

@@ -162,6 +162,10 @@ export const fakeRemote: SessionDeleteRemote = {
   ping: async () => ok('pong'),
   capabilities: async () => ok({ warm: true }),
   list: async () => ok(trash),
+  purgeSelection: async (code) =>
+    code === 'K7M9-X2PF'
+      ? ok({ total: 1, entries: trash.filter((row) => row.id === 'entry-b') })
+      : ok({ total: 0, entries: [] }),
   releasePreview: async (ids) =>
     ok({ groups: ids.map((id) => ({ id, bytes: trash.find((row) => row.id === id)?.groupBytes ?? 2048 })) }),
   scanOrphans: async () => ok({ roots: [], totalSessions: 0, totalBytes: 0, missingParents: 0, groups: [] }),

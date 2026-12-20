@@ -3,7 +3,7 @@
  * 底部操作条确认清理、补暖、按条件筛选勾选并移入，以及「可调项」分层的读写闭环。
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { UndoToast } from '../../../../src/client/features/write/index.js'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
 import { FILTER_DELETE_CHUNK_SIZE } from '../../../../src/shared/apply-actions.js'
@@ -146,6 +146,10 @@ function clickMaintNav(name: string): void {
 }
 
 describe('面板维护与设置 · 用户场景', () => {
+  afterEach(() => {
+    getDefaultClientScene().capabilities.reset()
+  })
+
   it('整批移入时末项已随首块的父会话移走，尾块仍按批量判幂等，实际数含未命中的孩子', async () => {
     const sessionIds = [
       'mnemon-1',
@@ -442,7 +446,7 @@ describe('面板维护与设置 · 用户场景', () => {
     expect(within(pane).queryByRole('button', { name: '清理这些记录' })).toBeNull()
   })
 
-  it('Agent 权限：默认关闭，开启和免询问写入分别确认，彻底删除只能每次询问', async () => {
+  it('Agent 权限：默认关闭，开启和免询问写入分别确认，彻底删除不提供始终允许', async () => {
     const deps = makeDeps()
     renderWide(deps)
     fireEvent.click(await screen.findByRole('button', { name: '维护' }))
@@ -467,7 +471,10 @@ describe('面板维护与设置 · 用户场景', () => {
     fireEvent.click(screen.getByRole('button', { name: '继续配置' }))
     expect(trash).toHaveValue('deny')
     const purge = screen.getByRole('combobox', { name: '彻底删除' })
+    expect(purge).toHaveValue('deny')
     expect(within(purge).queryByRole('option', { name: '始终允许' })).toBeNull()
+    expect(within(trash).queryByRole('option', { name: '仅生成清单码' })).toBeNull()
+    expect(within(trash).getByRole('option', { name: '每次询问' })).toHaveValue('ask')
     fireEvent.change(purge, { target: { value: 'ask' } })
     fireEvent.change(trash, { target: { value: 'allow' } })
     fireEvent.click(screen.getByRole('button', { name: '取消' }))
@@ -493,6 +500,88 @@ describe('面板维护与设置 · 用户场景', () => {
     await waitFor(() =>
       expect(deps.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['agent', 'enabled'], value: false }], 1),
     )
+  })
+
+  it('读取已有 ask 权限不改配置，切换仅发码即时解释手动勾选，保存只修改彻底删除一项，并刷新导入清单入口', async () => {
+    const deps = makeDeps()
+    let purgeEnabled = false
+    deps.capabilities.mockImplementation(async () => remoteOk({ warm: true, purgeSelection: purgeEnabled }))
+    const origMutate = deps.mutate.getMockImplementation()
+    deps.mutate.mockImplementationOnce(async (ops, revision) => {
+      const ok = (await origMutate?.(ops, revision)) ?? false
+      if (ok) purgeEnabled = true
+      return ok
+    })
+    const existing = { ...DEFAULT_CONFIG, agent: { ...AGENT_OFF, enabled: true, purge: 'ask' } }
+    deps.publish({ value: existing, base: existing, revision: 4 })
+    getDefaultClientScene().capabilities.setPurgeSelection(false)
+    renderWide(deps)
+    expect(screen.queryByRole('button', { name: '导入清单' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('Agent 权限')
+    const purge = await screen.findByRole('combobox', { name: '彻底删除' })
+    expect(purge).toHaveValue('ask')
+    expect(within(purge).getByRole('option', { name: '请求宿主审批' })).toHaveValue('ask')
+    expect(purge).toHaveAccessibleDescription(/ask.*never.*清单码.*拒绝/)
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled()
+    expect(within(purge).getByRole('option', { name: '仅生成清单码' })).toHaveValue('manual')
+    fireEvent.change(purge, { target: { value: 'manual' } })
+    expect(purge).toHaveAccessibleDescription(/导入清单.*勾选.*确认/)
+    expect(purge).not.toHaveAccessibleDescription(/never/)
+    expect(deps.mutate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText('已保存，立即生效。')
+    expect(deps.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['agent', 'purge'], value: 'manual' }], 4)
+    expect(purge).toHaveValue('manual')
+    fireEvent.click(screen.getByRole('button', { name: '回收站' }))
+    expect(await screen.findByRole('button', { name: '导入清单' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '维护' }))
+    clickMaintNav('Agent 权限')
+    const purgeAgain = await screen.findByRole('combobox', { name: '彻底删除' })
+    fireEvent.click(screen.getByRole('button', { name: '恢复继承「彻底删除」' }))
+    expect(purgeAgain).toHaveValue('ask')
+    expect(purgeAgain).toHaveAccessibleDescription(/ask.*never/)
+    expect(deps.mutate).toHaveBeenCalledTimes(1)
+  })
+
+  it('切档往返后再次保存 Agent 权限，早先晚到的能力探测结果不会覆盖新状态', async () => {
+    const deps = makeDeps()
+    let resolveFirst!: (value: Awaited<ReturnType<FakeRemote['capabilities']>>) => void
+    let resolveSecond!: (value: Awaited<ReturnType<FakeRemote['capabilities']>>) => void
+    const first = new Promise<Awaited<ReturnType<FakeRemote['capabilities']>>>((resolve) => {
+      resolveFirst = resolve
+    })
+    const second = new Promise<Awaited<ReturnType<FakeRemote['capabilities']>>>((resolve) => {
+      resolveSecond = resolve
+    })
+    deps.capabilities.mockReturnValueOnce(first).mockReturnValueOnce(second)
+    const initial = { ...DEFAULT_CONFIG, agent: { ...AGENT_OFF, enabled: true, purge: 'deny' } }
+    deps.publish({ value: initial, base: initial, revision: 1 })
+    getDefaultClientScene().capabilities.setPurgeSelection(false)
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('Agent 权限')
+    fireEvent.change(await screen.findByRole('combobox', { name: '彻底删除' }), { target: { value: 'manual' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText('已保存，立即生效。')
+    fireEvent.click(screen.getByRole('button', { name: '回收站' }))
+    fireEvent.click(screen.getByRole('button', { name: '维护' }))
+    clickMaintNav('Agent 权限')
+    fireEvent.change(await screen.findByRole('combobox', { name: '彻底删除' }), { target: { value: 'deny' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText('已保存，立即生效。')
+    await act(async () => {
+      resolveSecond(remoteOk({ warm: false, purgeSelection: false }))
+      await second
+    })
+    await act(async () => {
+      resolveFirst(remoteOk({ warm: true, purgeSelection: true }))
+      await first
+    })
+    expect(getDefaultClientScene().capabilities.warm()).toBe(false)
+    expect(getDefaultClientScene().capabilities.purgeSelection()).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '回收站' }))
+    expect(screen.queryByRole('button', { name: '导入清单' })).toBeNull()
   })
 
   it('可调项保留非法输入和关联错误，放弃后恢复当前值且不写入', async () => {

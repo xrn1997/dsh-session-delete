@@ -47,8 +47,16 @@ installStyles()
 const root = document.getElementById('root')
 if (root === null) throw new Error('台架缺少 #root')
 
+const remote = {
+  ...fakeRemote,
+  capabilities: async () => ({
+    ok: true as const,
+    value: { warm: true, purgeSelection: value.agent.enabled && value.agent.purge !== 'deny' },
+  }),
+}
+
 createRoot(root).render(
   <div style={{ height: '100vh', width: '100vw' }}>
-    <TrashPanel deps={fakeRemote} />
+    <TrashPanel deps={remote} />
   </div>,
 )

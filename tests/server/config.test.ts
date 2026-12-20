@@ -64,7 +64,7 @@ describe('Config · 可调项（ADR-0110 / 0111）', () => {
     expect(normalizeConfig({})).toEqual(DEFAULT_CONFIG)
   })
 
-  it('Agent 总开关与各工具默认关闭，配置也不能跳过彻底删除审批', () => {
+  it('Agent 总开关与各工具默认关闭，旧彻底删除权限原样读回，新增的仅发码只适用于彻底删除', () => {
     const agent = { enabled: false, list: 'deny', preview: 'deny', trash: 'deny', restore: 'deny', purge: 'deny' }
     expect(normalizeConfig({}).agent).toEqual(agent)
     expect(normalizeConfig({ agent: { enabled: true, list: 'allow' } }).agent).toEqual({
@@ -72,7 +72,12 @@ describe('Config · 可调项（ADR-0110 / 0111）', () => {
       enabled: true,
       list: 'allow',
     })
+    for (const purge of ['deny', 'ask', 'manual']) {
+      expect(normalizeConfig({ agent: { enabled: true, purge } }).agent).toEqual({ ...agent, enabled: true, purge })
+    }
     expect(() => normalizeConfig({ agent: { purge: 'allow' } })).toThrow()
+    expect(() => normalizeConfig({ agent: { purge: 'unknown' } })).toThrow()
+    expect(() => normalizeConfig({ agent: { trash: 'manual' } })).toThrow()
     expect(() => normalizeConfig({ agent: { enabled: 'true' } })).toThrow()
   })
 
