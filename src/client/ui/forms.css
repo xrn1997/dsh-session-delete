@@ -86,28 +86,141 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
-.sd-agent .sd-settings-row {
-  padding-block: 12px;
+.sd-agent {
+  container-type: inline-size;
   color: var(--dsw-alias-label-primary);
   font-size: 14px;
 }
+.sd-agent-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding-block: 10px 18px;
+}
+.sd-agent-header > div,
+.sd-agent-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
+}
+.sd-agent-header > div {
+  justify-content: space-between;
+}
+.sd-agent label {
+  cursor: pointer;
+}
 .sd-agent fieldset {
-  margin: 20px 0 0;
+  margin: 0;
   padding: 0;
-  min-width: 0;
+  min-inline-size: 0;
   border: none;
 }
 .sd-agent legend {
-  padding: 0;
+  padding: 0 0 8px;
   font-weight: 600;
   font-size: 12.5px;
   color: var(--sd-label-secondary);
 }
-.sd-agent fieldset:last-of-type legend {
+
+/* 长译文或冲突提示能撑高整组，所有工具仍等高。 */
+.sd-agent-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(34%) auto;
+  grid-auto-rows: 1fr;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+}
+.sd-agent-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) fit-content(34%) auto;
+  grid-template-columns: subgrid;
+  align-items: center;
+  align-content: center;
+  gap: 4px 14px;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+  border-block-end: 1px solid var(--dsw-alias-border-l2);
+}
+.sd-agent-row:first-child {
+  border-radius: 11px 11px 0 0;
+}
+.sd-agent-row:last-child {
+  border-color: transparent;
+  border-radius: 0 0 11px 11px;
+}
+.sd-agent-row:is(:hover, :focus-within) {
+  background: var(--sd-interactive-bg-hover);
+}
+.sd-agent-name label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: calc(6em + 24px);
+  font-weight: 500;
+}
+.sd-agent-name svg {
+  flex: none;
+  color: var(--sd-label-secondary);
+}
+.sd-agent-name:has(.sd-agent-danger) svg,
+.sd-agent-danger {
   color: var(--dsw-alias-state-error-primary);
+}
+.sd-agent-danger {
+  font-size: 12px;
 }
 .sd-agent fieldset:disabled label {
   color: var(--sd-label-tertiary);
+}
+.sd-agent-tool {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--sd-markdown-inline-code);
+  color: var(--sd-label-secondary);
+  font:
+    12px / 1.4 ui-monospace,
+    Consolas,
+    monospace;
+  user-select: all;
+}
+.sd-agent .sd-config-error {
+  grid-column: 1 / -1;
+}
+.sd-agent .sd-config-input {
+  grid-area: 1 / 3;
+  inline-size: clamp(100px, 32cqi, 160px);
+  min-inline-size: max-content;
+}
+.sd-agent .sd-config-override .sd-button {
+  block-size: auto;
+  min-block-size: 28px;
+  padding-inline: 6px;
+  color: var(--dsw-alias-brand-primary);
+}
+@container (width < 540px) {
+  .sd-agent-tools,
+  .sd-agent-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .sd-agent-row {
+    gap: 5px 8px;
+    padding: 10px 12px;
+  }
+  .sd-agent-name {
+    grid-column: 1 / -1;
+  }
+  .sd-agent .sd-config-override {
+    row-gap: 0;
+  }
+  .sd-agent .sd-config-input {
+    grid-area: 2 / 2;
+  }
 }
 .sd-agent select:enabled {
   cursor: pointer;

@@ -412,15 +412,28 @@ test('维护各页使用可用宽度，窄屏滚动权限列表时保留保存�
   }
   await page.setViewportSize({ width: 360, height: 640 })
   const permission = page.getByRole('combobox', { name: '查看回收站', exact: true })
-  // 窄屏下控件应在原生关联标签下方。
-  const stacked = await permission.evaluate((element: HTMLSelectElement) => {
-    const label = element.labels[0]
-    if (!label) return false
-    return label.getBoundingClientRect().bottom <= element.getBoundingClientRect().top
-  })
-  expect(stacked).toBe(true)
+  await expect(permission).toHaveAccessibleDescription('dsd_list')
+  await page.getByRole('switch').click()
+  await page.getByRole('button', { name: '继续配置' }).click()
+  await permission.selectOption('ask')
   const save = page.getByRole('button', { name: '保存', exact: true })
   await expect(save).toBeInViewport({ ratio: 1 })
+  await save.click()
+  const tools = page.getByRole('group', { name: '按工具授权' }).getByRole('listitem')
+  const list = tools.filter({ has: permission })
+  const inherit = list.getByRole('button', { name: '恢复继承「查看回收站」' })
+  await expect(inherit).toBeVisible()
+  // 只有查看回收站被覆盖，其他工具继承。两种状态下每个工具占用同样的高度。
+  await expect(tools).toHaveCount(5)
+  await expect(tools.filter({ hasText: '已继承' })).toHaveCount(4)
+  const heights = await tools.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height))
+  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(1)
+  await permission.scrollIntoViewIfNeeded()
+  await expect(list.getByText('dsd_list', { exact: true })).toBeInViewport({ ratio: 1 })
+  await expect(inherit).toBeInViewport({ ratio: 1 })
+  await expect(permission).toBeInViewport({ ratio: 1 })
+  await inherit.click()
+  await expect(permission).toHaveValue('deny')
   await page.getByRole('combobox', { name: '彻底删除' }).scrollIntoViewIfNeeded()
   await expect(save).toBeInViewport({ ratio: 1 })
   await expect(nav.getByRole('button', { name: 'Agent 权限' })).toBeInViewport()

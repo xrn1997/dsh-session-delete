@@ -1,8 +1,21 @@
 import { useId, useState, type ReactElement } from 'react'
-import { AGENT_ACCESS, AGENT_PERMISSIONS, PURGE_ACCESS, type AgentPermissions } from '../../../shared/wire.js'
+import {
+  AGENT_ACCESS,
+  AGENT_PERMISSIONS,
+  AGENT_TOOL_NAMES,
+  PURGE_ACCESS,
+  type AgentPermissions,
+} from '../../../shared/wire.js'
 import type { Translate } from '../../lib/copy.js'
 import { Button } from '../../ui/Button.js'
 import { ConfirmDialog } from '../../ui/confirm-dialog.js'
+import {
+  IconListOutlineRegular,
+  IconRestoreOutlineRegular,
+  IconSearchOutlineRegular,
+  IconTrashOutlineRegular,
+  IconWarningOutlineRegular,
+} from '../../ui/icons.js'
 
 const labels = {
   list: 'agent.list',
@@ -11,10 +24,12 @@ const labels = {
   restore: 'trash.row.restore',
   purge: 'trash.row.purge',
 } as const
-const groups = [
-  { title: 'agent.read', actions: ['list', 'preview'] },
-  { title: 'agent.manage', actions: ['trash', 'restore'] },
-  { title: 'agent.danger', actions: ['purge'] },
+const tools = [
+  ['list', IconListOutlineRegular],
+  ['preview', IconSearchOutlineRegular],
+  ['trash', IconTrashOutlineRegular],
+  ['restore', IconRestoreOutlineRegular],
+  ['purge', IconWarningOutlineRegular],
 ] as const
 
 interface Props {
@@ -44,39 +59,42 @@ export function AgentSettings({ value, saving, onChange, t, user, inherited, rev
     }
     onChange(key, next, unset)
   }
-  const label = (key: keyof AgentPermissions) => {
-    const name = t(key === 'enabled' ? 'agent.enable' : labels[key])
+  const source = (key: keyof AgentPermissions) => {
     const base = inherited[key]
+    if (!Object.hasOwn(user, key)) {
+      return key !== 'enabled' && base !== undefined ? (
+        <span className="sd-config-override">{t('agent.inherited')}</span>
+      ) : null
+    }
     return (
-      <div className="sd-config-label">
-        <label htmlFor={prefix + key}>{name}</label>
-        {stale.has(key) && (
-          <span className="sd-maint-note sd-config-error" id={prefix + key + '-stale'}>
-            {t('config.reselect')}
-          </span>
-        )}
-        {Object.hasOwn(user, key) && (
-          <div className="sd-config-override">
-            {t('config.overridden')}
-            {base !== undefined && (
-              <Button
-                size="sm"
-                aria-label={t('config.inheritField', { field: name })}
-                disabled={saving}
-                onClick={() => choose(key, base, true)}
-              >
-                {t('config.inherit')}
-              </Button>
-            )}
-          </div>
+      <div className="sd-config-override">
+        {t('config.overridden')}
+        {base !== undefined && (
+          <Button
+            size="sm"
+            aria-label={t('config.inheritField', { field: t(key === 'enabled' ? 'agent.enable' : labels[key]) })}
+            disabled={saving}
+            onClick={() => choose(key, base, true)}
+          >
+            {t('config.inherit')}
+          </Button>
         )}
       </div>
     )
   }
+  const conflict = (key: keyof AgentPermissions) =>
+    stale.has(key) && (
+      <span className="sd-maint-note sd-config-error" id={prefix + key + '-stale'}>
+        {t('config.reselect')}
+      </span>
+    )
   return (
     <div className="sd-agent">
-      <div className="sd-settings-row sd-maint-subtitle">
-        {label('enabled')}
+      <div className="sd-agent-header sd-maint-subtitle">
+        <div>
+          <label htmlFor={prefix + 'enabled'}>{t('agent.enable')}</label>
+          {source('enabled')}
+        </div>
         <input
           id={prefix + 'enabled'}
           aria-describedby={stale.has('enabled') ? prefix + 'enabled-stale' : undefined}
@@ -88,16 +106,37 @@ export function AgentSettings({ value, saving, onChange, t, user, inherited, rev
           disabled={saving}
           onChange={() => choose('enabled', !value.enabled)}
         />
+        {conflict('enabled')}
       </div>
-      {groups.map((group) => (
-        <fieldset key={group.title} disabled={!value.enabled || saving}>
-          <legend>{t(group.title)}</legend>
-          {group.actions.map((action) => (
-            <div key={action} className="sd-settings-row">
-              {label(action)}
+      <fieldset disabled={!value.enabled || saving}>
+        <legend>{t('agent.nav')}</legend>
+        <ul className="sd-agent-tools">
+          {tools.map(([action, Icon]) => (
+            <li key={action} className="sd-agent-row">
+              <div className="sd-agent-name">
+                <label htmlFor={prefix + action}>
+                  <Icon size={16} />
+                  {t(labels[action])}
+                </label>
+                <code id={prefix + action + '-tool'} className="sd-agent-tool">
+                  {AGENT_TOOL_NAMES[action]}
+                </code>
+                {action === 'purge' && (
+                  <span id={prefix + '-danger'} className="sd-agent-danger">
+                    {t('agent.danger')}
+                  </span>
+                )}
+              </div>
+              {source(action)}
               <select
                 id={prefix + action}
-                aria-describedby={stale.has(action) ? prefix + action + '-stale' : undefined}
+                aria-describedby={[
+                  prefix + action + '-tool',
+                  action === 'purge' && prefix + '-danger',
+                  stale.has(action) && prefix + action + '-stale',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
                 className="sd-config-input"
                 value={value[action]}
                 onChange={(event) => choose(action, AGENT_PERMISSIONS.shape[action].parse(event.target.value))}
@@ -108,10 +147,11 @@ export function AgentSettings({ value, saving, onChange, t, user, inherited, rev
                   </option>
                 ))}
               </select>
-            </div>
+              {conflict(action)}
+            </li>
           ))}
-        </fieldset>
-      ))}
+        </ul>
+      </fieldset>
       {confirm !== null && (
         <ConfirmDialog
           title={confirm.key === 'enabled' ? t('agent.enable') : t(labels[confirm.key])}

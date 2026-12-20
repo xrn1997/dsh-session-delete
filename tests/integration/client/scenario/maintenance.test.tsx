@@ -449,6 +449,15 @@ describe('面板维护与设置 · 用户场景', () => {
     clickMaintNav('Agent 权限')
     const toggle = await screen.findByRole('switch', { name: '允许 Agent 使用会话管理工具' })
     const trash = screen.getByRole('combobox', { name: '移入回收站' })
+    for (const [name, description] of [
+      ['查看回收站', 'dsd_list'],
+      ['预览移入范围', 'dsd_preview'],
+      ['移入回收站', 'dsd_move'],
+      ['恢复', 'dsd_restore'],
+      ['彻底删除', 'dsd_purge 不可恢复'],
+    ] as const) {
+      expect(screen.getByRole('combobox', { name })).toHaveAccessibleDescription(description)
+    }
     expect(toggle).not.toBeChecked()
     expect(trash).toBeDisabled()
     fireEvent.click(toggle)
@@ -541,7 +550,7 @@ describe('面板维护与设置 · 用户场景', () => {
     fireEvent.change(await screen.findByRole('combobox', { name: '查看回收站' }), { target: { value: 'ask' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('重新选择')
-    expect(screen.getByText('请重新选择此项')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: '查看回收站' })).toHaveAccessibleDescription(/dsd_list.*请重新选择此项/)
     expect(screen.getByRole('combobox', { name: '查看回收站' })).toHaveValue('ask')
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: '覆盖保存' })).toBeNull()
