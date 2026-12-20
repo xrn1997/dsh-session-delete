@@ -96,6 +96,10 @@ export async function agentScope(deps: DeleteDeps, call: AgentCall, executing: b
       if (projectDir !== undefined) {
         if ((await resolveAgentWorkspace(deps.host, id)) !== workspace) throw outside()
         members.push({ sessionId: id, projectDir, title: await deps.host.titleOf(id) })
+      } else if (action === 'preview') {
+        // 缺失的组根不能用残留子会话补位，也不把这些子会话的标题带入审批。
+        targets.push({ id, members })
+        continue
       }
     }
     const kids = fromTrash

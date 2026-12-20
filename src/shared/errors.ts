@@ -31,6 +31,15 @@ export const SESSION_DELETE_CODES: Record<AllCodeSuffix, `sessiondelete/${AllCod
 /** 失败码的前缀。读码只走下面两条，别在调用点各写一份字面量。 */
 const CODE_PREFIX = `${SESSION_DELETE_ERROR_DOMAIN}/`
 
+/** 官方 `<域>/<名>` 形状的码：域与名各只含小写字母、数字和连字符。
+ *  本仓的码也走这个形状；两边共用这一条判定，调用点不各写一份。 */
+const DOMAIN_CODE = /^[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*$/
+
+/** 值是不是 `<域>/<名>` 形状的失败码。只判形状，不判域是否在册。 */
+export function isDomainErrorCode(value: unknown): value is string {
+  return typeof value === 'string' && DOMAIN_CODE.test(value)
+}
+
 /** `error.code` 是不是本仓的失败形状：只认前缀，后缀在不在册是 {@link verbCodeOf} 的问题。 */
 export function isSessionDeleteCodeError(error: unknown): boolean {
   const raw = (error as { code?: unknown } | undefined)?.code

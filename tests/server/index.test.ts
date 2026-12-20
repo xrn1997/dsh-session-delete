@@ -909,8 +909,8 @@ describe('Node 半组合根的接线', () => {
     expect(env.exact).toHaveLength(Object.values(ROUTES).length)
     expect(env.tools.size).toBe(0)
     expect(env.attachTools()).toBe(true)
-    expect([...env.tools.keys()]).toEqual(['dsh_session_delete_trash_list'])
-    const tool = must(env.tools.get('dsh_session_delete_trash_list'), '清单工具')
+    expect([...env.tools.keys()]).toEqual(['dsd_list'])
+    const tool = must(env.tools.get('dsd_list'), '清单工具')
     const exec = { agent: { id: 'caller' }, callId: 'test', signal: new AbortController().signal }
     await expect(tool.execute({}, exec)).rejects.toThrow('批准')
     env.detachTools()
@@ -923,17 +923,17 @@ describe('Node 半组合根的接线', () => {
     const raw = Config({ agent: { enabled: true, list: 'ask', preview: 'allow' } })
     plugin.apply(env.ctx as never, raw)
     env.attachTools()
-    expect([...env.tools.keys()].sort()).toEqual(['dsh_session_delete_delete_preview', 'dsh_session_delete_trash_list'])
-    const preview = must(env.tools.get('dsh_session_delete_delete_preview'), '预览工具')
-    const list = must(env.tools.get('dsh_session_delete_trash_list'), '清单工具')
+    expect([...env.tools.keys()].sort()).toEqual(['dsd_list', 'dsd_preview'])
+    const preview = must(env.tools.get('dsd_preview'), '预览工具')
+    const list = must(env.tools.get('dsd_list'), '清单工具')
     const write: unique symbol = Symbol.for('cosmokit.volatile.write')
     type Ref = { [write](next: unknown): void }
     const live = raw as unknown as { agent: { list: Ref; preview: Ref } }
     const exec = { agent: { id: 'caller' }, callId: 'test', signal: new AbortController().signal }
     live.agent.preview[write]('deny')
     env.emit('loader/volatile-update')
-    expect([...env.tools.keys()]).toEqual(['dsh_session_delete_trash_list'])
-    expect(env.tools.get('dsh_session_delete_trash_list')).toBe(list)
+    expect([...env.tools.keys()]).toEqual(['dsd_list'])
+    expect(env.tools.get('dsd_list')).toBe(list)
     await expect(preview.execute({}, exec)).rejects.toThrow()
     live.agent.list[write]('deny')
     env.emit('loader/volatile-update')

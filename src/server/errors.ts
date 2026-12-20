@@ -2,6 +2,7 @@
  *  以及宿主抛出物 → 过线失败信封的映射（`toRemoteFailure`）。 */
 import {
   isDSHRemoteError,
+  isDomainErrorCode,
   isSessionDeleteCodeError,
   SESSION_DELETE_CODES,
   verbCodeOf,
@@ -153,9 +154,6 @@ function messageOf(error: unknown): string {
   return String(error)
 }
 
-/** 官方 `<域>/<名>` 形状的 code。动词码也是这个形状，所以调用方另要**排除本域**才作数。 */
-const OFFICIAL_CODE = /^[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*$/
-
 /** 抛出物自己身上挂的结构化字段（`sessionId` / `workspaceId` / `path` / `activity`）；一件都没有就 `undefined`。
  *  `activity` 过一遍 JSON 往返，既保结构也避开循环引用。 */
 function ownDetailsOf(error: unknown): Record<string, unknown> | undefined {
@@ -200,7 +198,7 @@ export function toRemoteFailure(error: unknown): RemoteFailure {
   }
 
   const raw = (error as { code?: unknown } | undefined)?.code
-  if (typeof raw === 'string' && OFFICIAL_CODE.test(raw) && !isSessionDeleteCodeError(error)) {
+  if (isDomainErrorCode(raw) && !isSessionDeleteCodeError(error)) {
     const details = detailsOf(error)
     return { code: raw, message: messageOf(error), ...(details === undefined ? {} : { details }) }
   }

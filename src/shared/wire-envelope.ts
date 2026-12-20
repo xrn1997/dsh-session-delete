@@ -20,6 +20,14 @@ export const AGENT_PERMISSIONS = z.object({
 })
 export type AgentPermissions = z.infer<typeof AGENT_PERMISSIONS>
 export type AgentAction = Exclude<keyof AgentPermissions, 'enabled'>
+/** dsd 取自 dsh-session-delete。注册、审批与权限页共用全名。 */
+export const AGENT_TOOL_NAMES = {
+  list: 'dsd_list',
+  preview: 'dsd_preview',
+  trash: 'dsd_move',
+  restore: 'dsd_restore',
+  purge: 'dsd_purge',
+} as const satisfies Record<AgentAction, `dsd_${string}`>
 export const AGENT_OFF: AgentPermissions = Object.freeze({
   enabled: false,
   list: 'deny',
