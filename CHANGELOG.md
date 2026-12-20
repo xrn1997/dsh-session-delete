@@ -2,6 +2,28 @@
 
 只记已发布版本的用户可见变化；逐提交明细看 git。条目与版本号在同一次发版提交里写，**开发期间不预写**。版本号与 tag 规则见 `AGENTS.md` 的「发版」。
 
+## [0.22.0] - 2026-12-20
+
+### 变更
+
+- **Agent 工具改名并收进权限页**：五个工具改为 `dsd_list`、`dsd_preview`、`dsd_move`、`dsd_restore`、`dsd_purge`，旧 `dsh_session_delete_*` 不再注册；「维护 → Agent 权限」按工具列出完整名称，并显示继承 / 覆盖状态与 `ask` / `never` 审批策略说明。注册、审批与权限页共用同一份名称表；插件权限按动作键保存，升级后保留（ADR-0124、ADR-0127）。
+
+### 修复
+
+- **审批被宿主策略拒绝时不再伪装成用户拒绝**：读取会话的 `overrideOf(session)` 与默认策略，区分 `never` 自动拒绝、人工拒绝、取消与无审批通道，并提示改为 `ask` 或在回收站界面手动处理；仍不绕过宿主审批，未获准时零写入。
+
+- **预览不存在的会话逐项返回 not-found**：缺少项目目录的会话返回 `{ ok: false, error: { code: "sessiondelete/not-found", reason: "session-missing" } }`，不再返回空 `members`；缺失的组根不会用残留子会话补位或带进审批。
+
+- **工具异常只向模型带安全的错误码**：面向模型的异常与逐条失败回执保留官方 `<域>/<名>` 形状的码或已知系统码，路径、宿主原文与取消原因不外传，并与面板共用同一套失败码过滤口径。
+
+### 升级注意
+
+- **Agent 工具名全量变更**：`dsh_session_delete_trash_list` → `dsd_list`、`dsh_session_delete_delete_preview` → `dsd_preview`、`dsh_session_delete_trash` → `dsd_move`、`dsh_session_delete_restore` → `dsd_restore`、`dsh_session_delete_purge` → `dsd_purge`。脚本、提示词与宿主权限规则须同步更新；插件自身的权限配置（按动作保存）保留。
+
+- **需要审批的工具要求 DSH 会话审批策略为 `ask`**：`never` 下宿主自动拒绝且不弹窗，请改 `ask` 或在回收站界面手动处理。
+
+- **Node 半、浏览器半与共享契约都有改动**：升级后重启宿主；浏览器半走 HMR，页面仍跑旧 bundle 时硬刷新（Ctrl+Shift+R）。
+
 ## [0.21.0] - 2026-12-20
 
 ### 新增
