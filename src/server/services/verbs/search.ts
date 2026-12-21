@@ -25,6 +25,7 @@ import { ROW_READ_CONCURRENCY } from '../trash/session-rows.js'
 import { readPreview } from '../search/preview.js'
 import { scanBody, SEARCH_MAX_LOG_BYTES, SEARCH_MAX_TEXT_CHARS } from '../search/scan.js'
 import {
+  WorkerPoolDisposedError,
   WorkerTaskFailureError,
   type PreviewEventsTask,
   type PreviewRawTask,
@@ -61,6 +62,23 @@ export interface SearchRequest {
 /** 请求是否已被宿主 bridge 取消（函数形式绕开 TS 对 `signal.aborted` 的控制流窄化）。 */
 function isAborted(signal: AbortSignal | undefined): boolean {
   return signal !== undefined && signal.aborted
+}
+
+/** 扫一条会话的 worker 路线与主线程回退：仅池基础设施不可用时回落同步实现，
+ *  毒任务（超时 / 崩溃 / 序列化失败）与已取消、池已关闭绝不回落主线程。 */
+async function scanWithWorker(
+  deps: CoreDeps,
+  task: ScanRawTask | ScanEventsTask,
+  signal?: AbortSignal,
+): Promise<ScanOutcome> {
+  try {
+    return mapScanOutcome(await deps.searchScan.scan(task, signal))
+  } catch (error) {
+    if (isAborted(signal)) return { ok: true, lastHitIndex: -1, hits: [], hasMore: false, cancelled: true }
+    if (error instanceof WorkerTaskFailureError || error instanceof WorkerPoolDisposedError)
+      return { ok: false, reason: 'unreadable' }
+  }
+  return mapScanOutcome(scanBody(task, signal === undefined ? undefined : () => isAborted(signal)))
 }
 
 /** `/search-preview` 与 `/archive-search-preview` 的请求。 */
@@ -163,16 +181,7 @@ async function scanOne(
     limit,
   }
 
-  // worker 路线：解码 + 抽取在 worker 里；仅池基础设施不可用时回落主线程同步扫描，
-  // 毒任务（超时 / 崩溃 / 序列化失败）与已取消请求绝不回落主线程。
-  try {
-    return mapScanOutcome(await deps.searchScan.scan(task, signal))
-  } catch (error) {
-    if (isAborted(signal)) return { ok: true, lastHitIndex: -1, hits: [], hasMore: false, cancelled: true }
-    if (error instanceof WorkerTaskFailureError) return { ok: false, reason: 'unreadable' }
-  }
-
-  return mapScanOutcome(scanBody(task, signal === undefined ? undefined : () => isAborted(signal)))
+  return await scanWithWorker(deps, task, signal)
 }
 
 /* ── 归档语料：宿主 readSession 的整本事件流，平铺（一行一条会话） ────────────────── */
@@ -262,14 +271,7 @@ async function scanArchiveOne(
     afterMessageIndex,
     limit,
   }
-  // worker 路线：事件流结构化克隆过去；仅池故障回落同一条同步实现，毒任务与已取消不回落主线程。
-  try {
-    return mapScanOutcome(await deps.searchScan.scan(task, signal))
-  } catch (error) {
-    if (isAborted(signal)) return { ok: true, lastHitIndex: -1, hits: [], hasMore: false, cancelled: true }
-    if (error instanceof WorkerTaskFailureError) return { ok: false, reason: 'unreadable' }
-  }
-  return mapScanOutcome(scanBody(task, signal === undefined ? undefined : () => isAborted(signal)))
+  return await scanWithWorker(deps, task, signal)
 }
 
 /* ── 一页检索的驱动：分页 / 预算 / 游标的状态机只写一遍 ───────────────────────────── */
@@ -512,7 +514,8 @@ async function runPreview(
   try {
     remote = await deps.searchScan.scan(task, signal)
   } catch (error) {
-    if (error instanceof WorkerTaskFailureError || isAborted(signal)) throwPreviewFailure('unreadable')
+    if (error instanceof WorkerTaskFailureError || error instanceof WorkerPoolDisposedError || isAborted(signal))
+      throwPreviewFailure('unreadable')
     remote = readPreview(task, signal === undefined ? undefined : () => isAborted(signal))
   }
   // worker 发出消息后，主线程收到消息前，连接仍可能断开。

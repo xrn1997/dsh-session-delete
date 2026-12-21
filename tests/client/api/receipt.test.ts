@@ -4,7 +4,6 @@ import {
   landedEntryIds,
   missingOutcomeMessage,
   readReceipt,
-  readSingleReceipt,
   restoredSessionIds,
   summarizeReceipt,
 } from '../../../src/client/api/receipt.js'
@@ -93,20 +92,6 @@ describe('readReceipt', () => {
   it('single: null 是协议错，不再是 already-gone', () => {
     const receipt = readReceipt('delete', ['a'], [gone('a')], { single: true })
     expect(receipt.verdicts[0]).toEqual({
-      kind: 'failed',
-      id: 'a',
-      error: { code: 'client/unknown', message: '单条动作回了幂等空值：delete a' },
-    })
-  })
-
-  it('readSingleReceipt：正常成功支仍是 ok，且类型面不含 already-gone', () => {
-    const receipt = readSingleReceipt('delete', 'a', [entry('a')])
-    expect(receipt.verdicts[0]).toMatchObject({ kind: 'ok', id: 'a', value: { id: 'a' } })
-  })
-
-  it('readSingleReceipt：null 折成 failed，single 读法不产生 already-gone', () => {
-    const receipt = readSingleReceipt('delete', 'a', [gone('a')])
-    expect(receipt.verdicts[0]).toMatchObject({
       kind: 'failed',
       id: 'a',
       error: { code: 'client/unknown', message: '单条动作回了幂等空值：delete a' },

@@ -13,9 +13,9 @@ export function createTrashRevisionScene(): TrashRevisionScene {
   return createRevisionScene()
 }
 
-/** 兼容自由函数（旧调用点与测试）：委托默认场景的实例。 */
-export function invalidateTrash(): void {
-  getDefaultClientScene().trashRevisions.invalidate()
+/** 兼容自由函数：给了场景就用它，缺席（旧调用点与测试）才委托默认场景的实例。 */
+export function invalidateTrash(scene?: { readonly trashRevisions: TrashRevisionScene }): void {
+  ;(scene ?? getDefaultClientScene()).trashRevisions.invalidate()
 }
 
 /** 供面板订阅（生产走 Provider 的那一份；测试无 Provider 回退默认场景）。 */

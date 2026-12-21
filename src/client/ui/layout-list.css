@@ -1,0 +1,386 @@
+/**
+ * 清单行 / 行内动作 / 工作步骤开关 / 提问目录 / 正文复制的**本插件自造规则**（不在抄本对照表里）。
+ *
+ * 为什么不并进 `ui.css`：那份是照宿主 `dsh-client-ui-primitives` 明文逐字抄的对照表，
+ * 要求与官方逐属性一致（来源表见 `ui.css` 文件头，差异只允许文件头列出的那几处）。
+ * 把自造规则混进去会把那次核对弄脏——同 `forms.css` 文件头给的理由。
+ *
+ * 为什么非要有个 CSS 文件：`trash-view.ts` 的 `ROW` 是 inline style，而 inline style 表达不了
+ * `:hover` / `:focus-within` / `prefers-reduced-motion`。动作列的低强调与提亮、分段开关的选中态
+ * 本身就是伪类。
+ *
+ * 配色只用宿主**公开** token（`--dsw-alias-*`）与本插件的 `--sd-*` 别名层（后者在 `ui.css` 顶部
+ * 定义、逐条退到公开 token）。**悬停一律走 `--sd-interactive-bg-hover`**（宿主交互悬停档，半透明叠色）：
+ * `bg-layer-1` / `bg-layer-2` 在浅色主题下与页面底色同值，拿它们做悬停等于没变色（2026-11-07 真机反馈）。
+ */
+
+/* 行右留白：桌面给竖排的两颗动作留一列（24px + 4px 边距 + 8px 呼吸）；触屏横排时加宽，见文件下方的
+   `@media (hover: none)`。搜索结果是另一种行，自己覆盖自己的留白。 */
+.sd-session-row {
+  padding-right: 36px;
+}
+
+/* 悬停档为什么是 `--sd-interactive-bg-hover`：判据住文件头注。
+   选中态由 `data-active='true'` 的容器底色与白卡规则承担，压过 `:hover`，
+   所以选中 + 悬停同时成立时看到的是选中那一档，不会在鼠标经过时闪回浅色。
+   行与组头认的是 `session-list.tsx` 交出的**类名**，不是档位的 `data-*` 值：两档吃同一份规则，
+   少写一条就只会有一档变样——2026-11 那次归档档缺焦点环、缺提亮就是这么漂出来的。 */
+.sd-session-row:hover {
+  background: var(--sd-interactive-bg-hover);
+}
+
+/* 选中行：白底卡片 + 细描边 + 轻投影 + 左侧 8px 缩进处 3px 色条，标题走品牌色加粗。 */
+.sd-session-row[data-active="true"] {
+  background: var(--dsw-alias-bg-layer-2);
+  border-color: var(--dsw-alias-border-l2);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
+}
+
+.sd-session-row[data-active="true"]:hover {
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.sd-session-row[data-active="true"]::before {
+  position: absolute;
+  top: 13px;
+  bottom: 13px;
+  left: 8px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--sd-link);
+  content: "";
+  pointer-events: none;
+}
+
+.sd-session-row[data-active="true"] .sd-session-title {
+  color: var(--sd-link);
+  font-weight: 600;
+}
+
+/* 多选态：勾选框绝对定位回行首（行内 padding 由 `session-list.tsx` 随态换），取消 hot 卡片，改为 chosen 淡品牌色底 + 描边。 */
+.sd-session-row[data-checking="true"][data-active="true"] {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.sd-session-row[data-checking="true"][data-active="true"]::before {
+  display: none;
+}
+
+.sd-session-row[data-checking="true"][data-active="true"] .sd-session-title {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 400;
+}
+
+.sd-session-row[data-checking="true"][data-checked="true"] {
+  background: color-mix(in srgb, var(--sd-link) 9%, transparent);
+  border-color: color-mix(in srgb, var(--sd-link) 22%, var(--dsw-alias-border-l2));
+}
+
+.sd-session-row[data-checking="true"][data-checked="true"] .sd-session-title {
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-row-check-cell {
+  position: absolute;
+  top: 14px;
+  left: 10px;
+  z-index: 2;
+}
+
+.sd-row-check-cell .sd-checkbox input {
+  width: 15px;
+  height: 15px;
+}
+
+.sd-row-actions {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 6px;
+  background: var(--sd-interactive-bg-hover);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition: opacity 120ms ease-out;
+}
+
+.sd-session-row[data-active="true"] .sd-row-actions {
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.sd-session-row:hover .sd-row-actions,
+.sd-session-row:focus-within .sd-row-actions,
+.sd-session-row[data-active="true"] .sd-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sd-session-row[data-checking="true"] .sd-row-actions {
+  display: none;
+}
+
+/*
+ * 行内动作：两颗图标按钮默认低强调，悬停 / 键盘落到这一行 / 这一行被选中时提亮；
+ * 窄档（面板根 `.sd-narrow`）常亮——触屏没有 hover，点行即下钻，不能要求"先选中才出场"。
+ *
+ * 用 `opacity` 而不是 `visibility` 或 `display`：两颗按钮始终住在自己的 `gridcell` 里、
+ * 始终在可访问性树内（清单行状态）。
+ */
+.sd-icon-btn {
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 0;
+  border: none;
+  border-radius: var(--sd-radius-sm);
+  background: transparent;
+  color: var(--sd-label-tertiary);
+  cursor: pointer;
+  opacity: 0.55;
+  transition:
+    opacity 120ms ease-out,
+    background-color 120ms ease-out,
+    color 120ms ease-out;
+}
+
+.sd-icon-btn:hover:not(:disabled) {
+  background: var(--sd-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-icon-btn-danger:hover:not(:disabled) {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.sd-session-row .sd-row-action {
+  width: 24px;
+  height: 23px;
+  border-radius: var(--sd-radius-md);
+  color: var(--sd-label-secondary);
+  opacity: 1;
+}
+
+.sd-session-row .sd-row-action:hover:not(:disabled) {
+  background: var(--sd-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-session-row .sd-row-action.sd-icon-btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/*
+ * 触屏没有悬停那一层：动作常亮，横排在行尾（两颗 28px 目标 + 4px 间距）。
+ * 竖排的浮层药丸在触屏上会一直占着整行高度、相邻两行的药丸连成一根长条；横排后去掉底板，
+ * 行右留白同步加宽到 68px（搜索结果的另一种行不受影响）。
+ */
+@media (hover: none) {
+  .sd-row-actions {
+    flex-direction: row;
+    right: 6px;
+    gap: 4px;
+    padding: 0;
+    background: transparent;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .sd-session-row[data-active="true"] .sd-row-actions {
+    background: transparent;
+  }
+
+  .sd-session-row {
+    padding-right: 68px;
+  }
+
+  .sd-session-row .sd-row-action {
+    width: 28px;
+    height: 28px;
+  }
+}
+
+/* 清单货架（`panel-tab.tsx`）：搜索/工具在货架顶部两行；排序显示当前方式，文字钮只在多选态出现。 */
+.sd-shelf-search {
+  display: flex;
+  min-width: 0;
+  margin: 14px 12px 4px;
+}
+
+.sd-shelf-search > [data-dsh-session-delete="search-box"] {
+  flex: 1 1 auto;
+}
+
+.sd-shelf-tools {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  min-height: 34px;
+  margin: 1px 10px 5px;
+}
+
+.sd-shelf-tools-end {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+  margin-left: auto;
+}
+
+/* 检索框：35px 高 elevated 输入框，右侧显示宿主绑定的键帽（聚焦 / 有词时让位给清除钮）。 */
+.sd-search-box {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 240px;
+  min-width: 0;
+  height: 35px;
+  padding: 0 9px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--sd-radius-lg);
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
+  color: var(--sd-label-tertiary);
+}
+
+.sd-search-box:focus-within {
+  border-color: var(--sd-link);
+}
+
+.sd-search-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 30px;
+  border: none;
+  outline: none;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-search-field::placeholder {
+  color: var(--sd-label-tertiary);
+  opacity: 1;
+}
+
+.sd-search-kbd {
+  display: inline-flex;
+  flex: none;
+  white-space: nowrap;
+  padding: 1px 4px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--sd-radius-sm);
+  background: var(--dsw-specific-sidebar-fill);
+  color: var(--sd-label-tertiary);
+  font:
+    11px / 1.35 "Segoe UI",
+    sans-serif;
+}
+
+.sd-search-box:focus-within .sd-search-kbd {
+  display: none;
+}
+
+.sd-search-clear {
+  width: 18px;
+  height: 18px;
+  opacity: 1;
+}
+
+.sd-sort-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sd-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sd-sort-switch:hover {
+  background: var(--sd-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-sort-switch:focus-visible,
+.sd-tool-text:focus-visible,
+.sd-tool-btn:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.sd-shelf-select-label {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--sd-label-tertiary);
+}
+
+.sd-tool-text,
+.sd-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sd-tool-text {
+  height: 32px;
+  padding: 0 7px;
+  border: 0;
+  background: transparent;
+  color: var(--sd-label-secondary);
+}
+
+.sd-tool-text:hover:not(:disabled) {
+  background: var(--sd-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-tool-text[aria-pressed="true"] {
+  color: var(--sd-link);
+}
+
+.sd-tool-btn {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-tool-btn:hover:not(:disabled) {
+  background: var(--sd-interactive-bg-hover);
+}
+
+.sd-tool-text:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

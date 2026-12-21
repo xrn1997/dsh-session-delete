@@ -9,10 +9,9 @@
  * 时必须 portal，否则气泡被裁掉）。
  *
  * **砍掉的**：`shortcutKeys`（检索键帽由输入框显示）、`openOnClick`/`pinned` 与随之而来的
- * `useDismissOnOutsidePointer`、`aria-describedby` 关联（官方只在 pinned 时挂）、
- * `TooltipSuppression`（那是给 HoverCard 预览用的互相压制）、`delayMs`/`focusDelayMs`/`maxWidth`
+ * `useDismissOnOutsidePointer`、`TooltipSuppression`（那是给 HoverCard 预览用的互相压制）、`delayMs`/`focusDelayMs`/`maxWidth`
  * （本插件唯一一处用的是零延迟默认值）。**没有砍掉 `side`/`gap`**：定位数学是三行分支，
- * 留着才与官方同形。
+ * 留着才与官方同形。可见期间挂 `aria-describedby`、Escape 收起并跟随滚动重算位置。
  *
  * **与官方的一处差异**：官方把锚点自己的 `ref` 与它的 `ref` 合并后一起挂；这里 `cloneElement`
  * 会直接覆写 `children` 的 `ref`，因此要求锚点**不带自己的 ref**（现有调用点为 `<span>` 与 `<button>`，
@@ -23,9 +22,11 @@ import {
   cloneElement,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from 'react'
@@ -66,6 +67,7 @@ export function Tooltip({
 }: TooltipProps): ReactElement {
   const anchor = useRef<HTMLElement | null>(null)
   const bubble = useRef<HTMLSpanElement | null>(null)
+  const tooltipId = useId()
   const [rect, setRect] = useState<AnchorRect | null>(null)
   const visible = rect !== null && !disabled
 
@@ -129,6 +131,23 @@ export function Tooltip({
     setRect(null)
   }, [])
 
+  /** 稳定回调 ref：每渲染新建函数会让 React 反复旧 ref(null) → 新 ref(node)，锚点每次重渲都解绑重挂。 */
+  const setAnchor = useCallback((element: HTMLElement | null): void => {
+    anchor.current = element
+  }, [])
+
+  // 可见期间页面 / 容器滚动会让锚点移位：跟着重算，别把气泡留在旧位置。
+  useEffect(() => {
+    if (!visible) return
+    const onScroll = (): void => {
+      show()
+    }
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      window.removeEventListener('scroll', onScroll, true)
+    }
+  }, [visible, show])
+
   useEffect(() => {
     if (disabled) setRect(null)
   }, [disabled])
@@ -140,6 +159,7 @@ export function Tooltip({
     onClick?: (event: ReactMouseEvent) => void
     onFocus?: (event: ReactFocusEvent) => void
     onBlur?: (event: ReactFocusEvent) => void
+    onKeyDown?: (event: ReactKeyboardEvent) => void
   }
 
   /**
@@ -150,9 +170,8 @@ export function Tooltip({
    * （要求锚点不自带 `ref`，见头注）。
    */
   const anchorProps = {
-    ref: (element: HTMLElement | null) => {
-      anchor.current = element
-    },
+    ref: setAnchor,
+    ...(visible ? { 'aria-describedby': tooltipId } : {}),
     onMouseEnter: (event: ReactMouseEvent) => {
       inner.onMouseEnter?.(event)
       if (!disabled) show()
@@ -175,6 +194,11 @@ export function Tooltip({
       inner.onBlur?.(event)
       withdraw()
     },
+    onKeyDown: (event: ReactKeyboardEvent) => {
+      inner.onKeyDown?.(event)
+      // WCAG 1.4.13：悬停 / 聚焦出现的内容必须可被 Escape 关掉。
+      if (event.key === 'Escape') withdraw()
+    },
   }
 
   const anchorElement = cloneElement(children, anchorProps)
@@ -182,6 +206,7 @@ export function Tooltip({
   const content = visible ? (
     <span
       ref={bubble}
+      id={tooltipId}
       className="sd-tooltip-bubble"
       data-side={side}
       data-portal={portal ? 'true' : undefined}

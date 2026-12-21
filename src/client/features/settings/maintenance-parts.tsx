@@ -6,6 +6,8 @@ import type { ReactElement, ReactNode } from 'react'
 import type { Translate } from '../../lib/copy.js'
 import { BULK_DANGER, CARD } from '../../ui/trash-view.js'
 import { Button } from '../../ui/Button.js'
+import type { MaintenancePhase, MaintenanceSectionView } from './use-maintenance-section.js'
+import type { MaintenancePanelState } from './use-maintenance.js'
 import { IconCheckCircleOutlineRegular, IconSearchOutlineRegular, IconWarningOutlineRegular } from '../../ui/icons.js'
 
 /** 维护项共用外壳：滚动列按「头 / 正文 / 操作条」排，确认框挂在滚动域外（不跟着正文滚）。 */
@@ -177,4 +179,92 @@ export function MaintenanceFailure({
       </Button>
     </div>
   )
+}
+
+export type MaintenanceCountKey =
+  | 'maintenance.orphans.count'
+  | 'maintenance.attachments.count'
+  | 'maintenance.projection.count'
+
+/** 左栏项目分三组：批量写、检查与清理、设置。分组只改导航的组织方式，不改变右栏的档位与状态归属。 */
+export type NavGroup = 'write' | 'check' | 'config'
+
+/** 导航与页头使用同一份检查状态。 */
+export function sectionStatus(input: {
+  phase: MaintenancePhase | null
+  failure: string | null
+  count: number | null
+  countKey: MaintenanceCountKey
+  t: Translate
+}): MaintenanceStatus {
+  if (input.phase === 'cleaning') return { text: input.t('maintenance.cleaning'), tone: 'busy' }
+  if (input.phase === 'scanning') return { text: input.t('maintenance.scanning'), tone: 'busy' }
+  if (input.failure !== null) {
+    return { text: input.t('maintenance.checkFailed'), tone: 'error' }
+  }
+  if (input.count === null) return { text: input.t('maintenance.nav.unchecked'), tone: 'idle' }
+  if (input.count === 0) return { text: input.t('maintenance.none'), tone: 'done' }
+  return { text: input.t(input.countKey, { count: input.count }), tone: 'found' }
+}
+
+/** 按条件移入的左栏状态：筛选中 / 移入中 / 筛选失败 / 未筛选 / 命中 N 个。 */
+export function filterStatus(filter: MaintenancePanelState['filter'], t: Translate): MaintenanceStatus {
+  if (filter.scanning) return { text: t('maintenance.filter.scanning'), tone: 'busy' }
+  if (filter.moving !== null) return { text: t('progress.working'), tone: 'busy' }
+  if (filter.scanFailure !== null || filter.resultFailure !== null) {
+    return { text: t('maintenance.filter.failed'), tone: 'error' }
+  }
+  if (filter.report === null) return { text: t('maintenance.filter.idle'), tone: 'idle' }
+  const count = filter.report.totalSessions
+  return { text: t('maintenance.filter.navCount', { count }), tone: count === 0 ? 'done' : 'found' }
+}
+
+/** 孤儿三段共用的头部装配：状态读数与「检查」按钮都由段自己的状态机给。 */
+export function ScanHeader({
+  title,
+  hint,
+  status,
+  section,
+  t,
+}: {
+  title: string
+  hint: string
+  status: MaintenanceStatus
+  section: Pick<MaintenanceSectionView<unknown>, 'busy' | 'scan'>
+  t: Translate
+}): ReactElement {
+  return (
+    <PaneHeader
+      title={title}
+      hint={hint}
+      status={status.tone === 'idle' ? { ...status, text: t('maintenance.notScanned') } : status}
+      action={
+        <Button
+          variant="outline"
+          size="sm"
+          style={{ flex: 'none' }}
+          disabled={section.busy}
+          onClick={() => {
+            void section.scan()
+          }}
+        >
+          {t('maintenance.scan')}
+        </Button>
+      }
+    />
+  )
+}
+
+export function ScanEmpty({
+  section,
+  status,
+  t,
+}: {
+  section: MaintenanceSectionView<unknown>
+  status: MaintenanceStatus
+  t: Translate
+}): ReactElement | null {
+  if (section.idle) return <MaintenanceEmpty message={t('maintenance.notScannedHint')} />
+  if (status.tone !== 'done' || section.notice !== null || section.secondaryNotice !== null) return null
+  return <MaintenanceEmpty message={t('maintenance.noCleanup')} done />
 }

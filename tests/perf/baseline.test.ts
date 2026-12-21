@@ -302,7 +302,7 @@ describe.skipIf(!enabled)('性能基线', () => {
     for (let i = 0; i < 4; i++) {
       const t0 = performance.now()
       const res = await readAttachmentResponse(deps, query)
-      const wire = new Uint8Array(res.body)
+      const wire = Buffer.isBuffer(res.body) ? res.body : Buffer.from(await new Response(res.body).arrayBuffer())
       expect(wire.byteLength).toBe(size)
       if (i > 0) samples.push(performance.now() - t0)
     }

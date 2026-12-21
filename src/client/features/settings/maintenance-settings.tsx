@@ -5,17 +5,12 @@
  * 挂载与切档均零请求，四项状态由面板壳上的 `useMaintenancePanel` 持有。
  */
 import { useId, type ReactElement, type ReactNode } from 'react'
-import type {
-  AttachmentOrphanReportWire,
-  OrphanReportWire,
-  ProjectionCacheOrphanReportWire,
-} from '../../../shared/wire.js'
+import type { AttachmentOrphanReportWire, OrphanReportWire } from '../../../shared/wire.js'
 import { probeCapabilities, type OneShotDeps } from '../../api/remote.js'
 import { useClientScene } from '../../scene.js'
 import { zhTranslate, type Translate } from '../../lib/copy.js'
 import { fileSizeText } from '../../lib/format.js'
 import { AttachmentStrip } from '../../ui/attachment-view.js'
-import { Button } from '../../ui/Button.js'
 import { ConfirmDialog } from '../../ui/confirm-dialog.js'
 import { Notice } from '../../ui/notice.js'
 import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
@@ -32,106 +27,21 @@ import { projectLabel } from '../../ui/trash-view.js'
 import { ConfigPane } from './config-settings.js'
 import { FilterMovePane } from './filter-move.js'
 import {
+  filterStatus,
   MaintenanceActionBar,
   MaintenanceBanner,
-  MaintenanceEmpty,
   MaintenanceFailure,
   MaintenancePane,
+  ScanEmpty,
+  ScanHeader,
+  sectionStatus,
   type MaintenanceStatus,
-  PaneHeader,
+  type NavGroup,
 } from './maintenance-parts.js'
+import { ProjectionPane } from './projection-panes.js'
 import { OrphanConfirm } from './orphan-confirm.js'
 import type { MaintenanceDeps, MaintenancePaneId, MaintenancePanelState } from './use-maintenance.js'
-import type { MaintenancePhase, MaintenanceSectionView } from './use-maintenance-section.js'
-import type { ProjectionWarmView } from './use-projection-warm.js'
-
-type MaintenanceCountKey =
-  | 'maintenance.orphans.count'
-  | 'maintenance.attachments.count'
-  | 'maintenance.projection.count'
-
-/** 左栏项目分三组：批量写、检查与清理、设置。分组只改导航的组织方式，不改变右栏的档位与状态归属。 */
-type NavGroup = 'write' | 'check' | 'config'
-
-/** 导航与页头使用同一份检查状态。 */
-function sectionStatus(input: {
-  phase: MaintenancePhase | null
-  failure: string | null
-  count: number | null
-  countKey: MaintenanceCountKey
-  t: Translate
-}): MaintenanceStatus {
-  if (input.phase === 'cleaning') return { text: input.t('maintenance.cleaning'), tone: 'busy' }
-  if (input.phase === 'scanning') return { text: input.t('maintenance.scanning'), tone: 'busy' }
-  if (input.failure !== null) {
-    return { text: input.t('maintenance.checkFailed'), tone: 'error' }
-  }
-  if (input.count === null) return { text: input.t('maintenance.nav.unchecked'), tone: 'idle' }
-  if (input.count === 0) return { text: input.t('maintenance.none'), tone: 'done' }
-  return { text: input.t(input.countKey, { count: input.count }), tone: 'found' }
-}
-
-/** 按条件移入的左栏状态：筛选中 / 移入中 / 筛选失败 / 未筛选 / 命中 N 个。 */
-function filterStatus(filter: MaintenancePanelState['filter'], t: Translate): MaintenanceStatus {
-  if (filter.scanning) return { text: t('maintenance.filter.scanning'), tone: 'busy' }
-  if (filter.moving !== null) return { text: t('progress.working'), tone: 'busy' }
-  if (filter.scanFailure !== null || filter.resultFailure !== null) {
-    return { text: t('maintenance.filter.failed'), tone: 'error' }
-  }
-  if (filter.report === null) return { text: t('maintenance.filter.idle'), tone: 'idle' }
-  const count = filter.report.totalSessions
-  return { text: t('maintenance.filter.navCount', { count }), tone: count === 0 ? 'done' : 'found' }
-}
-
-/** 孤儿三段共用的头部装配：状态读数与「检查」按钮都由段自己的状态机给。 */
-function ScanHeader({
-  title,
-  hint,
-  status,
-  section,
-  t,
-}: {
-  title: string
-  hint: string
-  status: MaintenanceStatus
-  section: Pick<MaintenanceSectionView<unknown>, 'busy' | 'scan'>
-  t: Translate
-}): ReactElement {
-  return (
-    <PaneHeader
-      title={title}
-      hint={hint}
-      status={status.tone === 'idle' ? { ...status, text: t('maintenance.notScanned') } : status}
-      action={
-        <Button
-          variant="outline"
-          size="sm"
-          style={{ flex: 'none' }}
-          disabled={section.busy}
-          onClick={() => {
-            void section.scan()
-          }}
-        >
-          {t('maintenance.scan')}
-        </Button>
-      }
-    />
-  )
-}
-
-function ScanEmpty({
-  section,
-  status,
-  t,
-}: {
-  section: MaintenanceSectionView<unknown>
-  status: MaintenanceStatus
-  t: Translate
-}): ReactElement | null {
-  if (section.idle) return <MaintenanceEmpty message={t('maintenance.notScannedHint')} />
-  if (status.tone !== 'done' || section.notice !== null || section.secondaryNotice !== null) return null
-  return <MaintenanceEmpty message={t('maintenance.noCleanup')} done />
-}
+import type { MaintenanceSectionView } from './use-maintenance-section.js'
 
 function OrphansPane({
   status,
@@ -369,135 +279,6 @@ function AttachmentsPane({
           </p>
         </>
       ) : null}
-    </MaintenancePane>
-  )
-}
-
-function ProjectionWarmSection({ warm, t }: { warm: ProjectionWarmView; t: Translate }): ReactElement {
-  return (
-    <section data-dsh-session-delete="maintenance-warm" className="sd-maint-sub">
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
-        <div className="sd-maint-headtext">
-          <div className="sd-maint-subtitle">{t('maintenance.warm.title')}</div>
-          <div className="sd-maint-note">{t('maintenance.warm.hint')}</div>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          style={{ flex: 'none' }}
-          disabled={warm.busy}
-          onClick={() => {
-            void warm.run()
-          }}
-        >
-          {warm.busy ? t('maintenance.warm.running') : t('maintenance.warm.run')}
-        </Button>
-      </div>
-      {warm.failure === null ? null : (
-        <MaintenanceFailure
-          slot="maintenance-warm-failure"
-          message={warm.failure}
-          busy={warm.busy}
-          t={t}
-          onRetry={() => {
-            void warm.run()
-          }}
-        />
-      )}
-      {warm.result === null ? null : (
-        <div data-dsh-session-delete="maintenance-warm-result" className="sd-maint-lead">
-          {t('maintenance.warm.result', { filled: warm.result.filled })}
-          {warm.result.failed > 0 ? ` · ${t('maintenance.warm.failed', { failed: warm.result.failed })}` : ''}
-        </div>
-      )}
-      {warm.notice === null ? null : <Notice message={warm.notice} />}
-      <div className="sd-maint-note">{t('maintenance.warm.note')}</div>
-    </section>
-  )
-}
-
-function ProjectionPane({
-  status,
-  section,
-  warm,
-  t,
-}: {
-  status: MaintenanceStatus
-  section: MaintenanceSectionView<ProjectionCacheOrphanReportWire>
-  warm: ProjectionWarmView
-  t: Translate
-}): ReactElement {
-  const { report, failure, notice, confirm, busy } = section
-  const hasMatches = !busy && report !== null && report.count > 0
-
-  return (
-    <MaintenancePane
-      slot="maintenance-projection"
-      header={
-        <ScanHeader
-          title={t('maintenance.projection.title')}
-          hint={t('maintenance.projection.hint')}
-          status={status}
-          section={section}
-          t={t}
-        />
-      }
-      action={
-        hasMatches ? (
-          <MaintenanceActionBar
-            summary={t('maintenance.projection.count', { count: report.count })}
-            label={t('maintenance.projection.clean')}
-            busy={busy}
-            danger
-            onClick={() => {
-              section.openPreview()
-            }}
-          />
-        ) : undefined
-      }
-      confirm={
-        confirm && report !== null ? (
-          <ConfirmDialog
-            title={t('maintenance.projection.confirm', { count: report.count })}
-            closeLabel={t('common.close')}
-            cancelLabel={t('common.cancel')}
-            confirmLabel={t('maintenance.projection.clean')}
-            busy={busy}
-            busyLabel={t('progress.working')}
-            onCancel={() => section.cancel()}
-            onConfirm={() => void section.clean()}
-          >
-            <p>{t('maintenance.projection.body')}</p>
-          </ConfirmDialog>
-        ) : undefined
-      }
-    >
-      {failure === null ? null : (
-        <MaintenanceFailure
-          slot="projection-failure"
-          message={failure}
-          busy={busy}
-          t={t}
-          onRetry={() => {
-            void section.scan()
-          }}
-        />
-      )}
-
-      <Notice message={notice} tone="success" />
-
-      <ScanEmpty section={section} status={status} t={t} />
-
-      {hasMatches ? (
-        <MaintenanceBanner slot="projection-banner">
-          <div className="sd-maint-lead" style={TABULAR_NUMS}>
-            {t('maintenance.projection.found', { count: report.count })}
-          </div>
-          <div className="sd-maint-meta">{t('maintenance.projection.body')}</div>
-        </MaintenanceBanner>
-      ) : null}
-
-      {warm.supported === false ? null : <ProjectionWarmSection warm={warm} t={t} />}
     </MaintenancePane>
   )
 }

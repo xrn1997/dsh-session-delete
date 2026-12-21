@@ -296,7 +296,7 @@ describe('集成 · 附件只随永久删除清独占副本（真盘）', () => 
     expect(await pathExists(attachmentPathOf(w.home, 'image', SECOND))).toBe(true)
   })
 
-  it('清理本次列举对象期间出现读不出的引用源，整批跳过并说明复核失败', async () => {
+  it('清理时引用源在列举对象后才读不出，整批跳过零删并说明原因', async () => {
     const fs = createFsPort()
     const w: IntegrationWorld = await world({
       fs: {
@@ -311,7 +311,7 @@ describe('集成 · 附件只随永久删除清独占副本（真盘）', () => 
 
     const cleaned = okValue(await w.request(ROUTES.attachmentClean.path, { method: 'POST', body: {} }))
     expect(cleaned).toMatchObject({ removed: 0, freedBytes: 0, failed: 0 })
-    expect(cleaned).toHaveProperty('skipped', expect.stringMatching(/无法复核独占/))
+    expect(cleaned).toHaveProperty('skipped', expect.stringMatching(/无法判定孤儿/))
     expect(await pathExists(orphan)).toBe(true)
   })
 

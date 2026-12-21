@@ -434,6 +434,104 @@ describe('captureAgentHandles', () => {
     expect(Reflect.get(agents, HANDLES)).toBeUndefined()
   })
 
+  it('重叠期先卸者退出后，新句柄仍由活实例的 store 捕获与 dispose', async () => {
+    const disposed: string[] = []
+    const agents = {
+      resume: async () => ({
+        agent: { id: 's1' },
+        dispose: async () => {
+          disposed.push('s1')
+        },
+      }),
+      create: async () => ({ agent: { id: 's2' }, dispose: async () => {} }),
+    }
+    const env1 = ctxWithEffect(agents)
+    const env2 = ctxWithEffect(agents)
+    captureAgentHandles(env1.ctx)
+    const store2 = captureAgentHandles(env2.ctx)
+
+    // 实例 1 先卸载（实例 2 仍在）：wrapper 保留，之后新 resume 的句柄必须还能被活实例捕获。
+    await env1.disposeAll()
+    await agents.resume()
+    await store2.dispose('s1')
+    expect(disposed).toEqual(['s1'])
+
+    await env2.disposeAll()
+  })
+
+  it('重叠实例下服务换代：旧服务之后的新句柄仍进活实例共用的旧句柄表', async () => {
+    const disposed: string[] = []
+    const handle = (id: string) => ({
+      agent: { id },
+      dispose: async () => {
+        disposed.push(id)
+      },
+    })
+    const makeAgents = () => ({
+      resume: async () => handle('shared'),
+      create: async () => handle('other'),
+    })
+    const first = makeAgents()
+    const second = makeAgents()
+    let deliver: ((child: { get(name: string): unknown }) => void) | undefined
+    const cleanups: (() => unknown)[] = []
+    const storeA = captureAgentHandles({
+      get: () => undefined,
+      inject: (_names, callback) => {
+        deliver = callback
+      },
+      effect: (execute) => {
+        cleanups.push(execute())
+      },
+    })
+    deliver?.({ get: (name) => (name === 'agents' ? first : undefined) })
+    // B 直接共享同一份已装好的服务（同一份 symbol 表）。
+    const storeB = captureAgentHandles({ get: (name) => (name === 'agents' ? first : undefined) })
+    // A 重绑到新服务：旧服务还有 B 的活主，包装保留。
+    deliver?.({ get: (name) => (name === 'agents' ? second : undefined) })
+    await first.resume()
+    await second.resume()
+    await storeB.dispose('shared')
+    expect(disposed).toEqual(['shared'])
+    await storeA.dispose('shared')
+    expect(disposed).toEqual(['shared', 'shared'])
+    for (const cleanup of cleanups.reverse()) await cleanup()
+  })
+
+  it('agents 服务被宿主整体换代时重新包装新实例', async () => {
+    const disposed: string[] = []
+    let deliver: ((child: { get(name: string): unknown }) => void) | undefined
+    const cleanups: (() => unknown)[] = []
+    const store = captureAgentHandles({
+      get: () => undefined,
+      inject: (_names, callback) => {
+        deliver = callback
+      },
+      effect: (execute) => {
+        cleanups.push(execute())
+      },
+    })
+    const first = {
+      resume: async () => ({ agent: { id: 's1' }, dispose: async () => {} }),
+    }
+    deliver?.({ get: (name) => (name === 'agents' ? first : undefined) })
+    const originalSecond = async () => ({
+      agent: { id: 's2' },
+      dispose: async () => {
+        disposed.push('s2')
+      },
+    })
+    const second: Record<PropertyKey, unknown> = { resume: originalSecond }
+    deliver?.({ get: (name) => (name === 'agents' ? second : undefined) })
+    expect(Object.getOwnPropertyDescriptor(second, 'resume')?.value).not.toBe(originalSecond)
+    await (second.resume as () => Promise<unknown>)()
+    await store.dispose('s2')
+    expect(disposed).toEqual(['s2'])
+
+    for (const cleanup of cleanups.reverse()) await cleanup()
+    expect(Object.getOwnPropertyDescriptor(second, 'resume')?.value).toBe(originalSecond)
+  })
+
   it('反例 C3：宿主自身调用 handle.dispose() 后自动从句柄表摘除，不重复 dispose', async () => {
     let calls = 0
     const handle = {

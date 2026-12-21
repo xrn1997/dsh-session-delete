@@ -16,10 +16,12 @@ import type { SessionRecord } from '../log/session-log.js'
 import type { CorpusEvent, CorpusLogRead } from '../../adapters/ports/host-port.js'
 import { bareSessionId } from '../domain/closure.js'
 import { createDetailFold, type DetailLimits } from './detail.js'
+import { mapLimit } from '../domain/map-limit.js'
 import {
   activityOf,
   cachedRowToFact,
   projectRowFacts,
+  ROW_READ_CONCURRENCY,
   readRowSurfaces,
   sizeTotalsForIds,
   type SessionRowFact,
@@ -77,7 +79,8 @@ export function readArchiveDetail(deps: CoreDeps, limits?: DetailLimits) {
     // 子会话段是**只读投影**：它读不出只让它自己不画，正文照旧（孩子的元信息不许能坏正文）。
     // 仅凭根放行的读（主体自己未归档、只进得来孩子视图）不装配这一段：客户端对这种主体
     // 整段不画，不为此重跑一次闭包 BFS + 逐孩子行读数（ADR-0061 边界）。
-    if (selfArchived) {
+    // 翻页（`before !== undefined`）只取正文块与游标：客户端合并时丢弃其余字段，不重复装配子会话摘要。
+    if (selfArchived && before === undefined) {
       let subagents: ArchiveSubagents | undefined
       try {
         subagents = await readArchiveSubagents(deps, sessionId, limits)
@@ -200,7 +203,7 @@ async function readArchiveSubagents(
   }
   // 孩子自己的归档态：**不**拿「在不在归档清单里」推（清单是交集投影、会缺席）——认宿主归档集这条权威判据（`isArchived`，id 原样）。
   // 这一格读不出就整段不画（与闭包同一条「读不出不画」策略），不拿 false 冒充「未归档」。
-  const archived = await Promise.all(displayed.map((kid) => deps.host.isArchived(kid.sessionId)))
+  const archived = await mapLimit(displayed, ROW_READ_CONCURRENCY, (kid) => deps.host.isArchived(kid.sessionId))
   const summary = summarizeSubagents({
     count: kids.length,
     limit: limits?.subagents,

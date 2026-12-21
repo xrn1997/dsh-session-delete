@@ -5,11 +5,11 @@
  * 丢详情账本；back() 先收孩子视图、再收下钻，不碰焦点；失败原文不翻译。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useClientScene } from '../../scene.js'
 import { assertNever } from '../../../shared/assert-never.js'
 import { purgeFromPanel, restoreFromPanel, type BusyGate, type WriteOutcome } from '../write/index.js'
 import { type SessionDeleteRemote, type TrashDetailLike, type TrashEntryLike } from '../../api/remote.js'
 import type { TrashEntryWire } from '../../../shared/wire.js'
-import { rowGone, writeSucceeded, readTrashSnapshot, noteSelection } from '../../state/trash-snapshot.js'
 import { useTrashDetailReader } from '../detail/index.js'
 import { useTrashRevision } from '../../state/trash-store.js'
 import { useGatedRefresh } from '../../state/use-gated-refresh.js'
@@ -75,12 +75,13 @@ export interface TrashPanelController extends PanelTabController<TrashEntryLike,
 
 export function useTrashPanelController(input: TrashPanelControllerInput): TrashPanelController {
   const { deps, gate, query, ordered, canAutoSelect, active } = input
+  const scene = useClientScene()
   const readOnPick = input.readOnPick ?? true
   const { list, reload, emptyTrash, noteAttachmentCleanup } = query
   const entries = rowsOf(list)
 
   /** 首帧快照只在挂载时读一次：选中从它起步，之后由成功读数写回。 */
-  const [initialSnapshot] = useState(readTrashSnapshot)
+  const [initialSnapshot] = useState(() => scene.snapshot.read())
 
   /**
    * 选中面（`use-panel-selection.ts` 的回收站那一台）：选中行、清单换版清场、宽档自动选中、失败落点。
@@ -98,7 +99,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
     },
     // 那一行被清单收走：丢掉详情账本、作废在飞读数，孩子视图与下钻跟着让位（父让位就没有第二道门）。
     onGone: (entryId) => {
-      rowGone(entryId)
+      scene.snapshot.rowGone(entryId)
       setChildView(null)
       resetReader(entryId)
       setDrilled(false)
@@ -158,8 +159,8 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
   useEffect(() => {
     if (snapshotPaused) return
     if (selectedId !== null && entries !== null && !entries.some((entry) => entry.id === selectedId)) return
-    noteSelection(selectedId)
-  }, [selectedId, entries, snapshotPaused])
+    scene.snapshot.noteSelection(selectedId)
+  }, [selectedId, entries, scene, snapshotPaused])
 
   // 清单未知时确认框不许留着：看不见的行不许继续被确认；写入在飞时不收。`pending` 也进依赖：
   // 打开那一刻清单已未知时同样要收。
@@ -259,15 +260,18 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
         single: true,
         entries,
         gate,
+        scene,
         refreshAfterWrite: () => reload(),
-        writeSucceeded,
+        writeSucceeded: (ids) => {
+          scene.snapshot.writeSucceeded(ids)
+        },
         // 行失败落点：清旧原文 / 铺这一趟的失败都归座位；这里只保留「被挡回那一趟不动界面」这一支。
         failureSink: { clear: clearRowFailures, set: setRowFailures },
       })
       // 被闸挡回的那一趟什么都没跑：这一行的成败由在飞那一趟说（旧原文已清）。
       if (run.kind === 'blocked') return
     },
-    [clearRowFailures, deps, entries, gate, reload, setRowFailures],
+    [clearRowFailures, deps, entries, gate, reload, scene, setRowFailures],
   )
 
   /**
@@ -292,15 +296,18 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
             ? { selectionCode: pending.selectionCode }
             : undefined,
         gate,
+        scene,
         refreshAfterWrite: settle,
-        writeSucceeded,
+        writeSucceeded: (ids: readonly string[]) => {
+          scene.snapshot.writeSucceeded(ids)
+        },
         failureSink: { clear: clearRowFailures, set: setRowFailures },
       }
       const run = action === 'purge' ? await purgeFromPanel(seat) : await restoreFromPanel({ ...seat, entries })
       // 被闸挡回（这一趟没跑）：框、清单、逐行原文的后续都由在飞那一趟收尾（旧原文已清过）。
       if (run.kind === 'blocked') return
     },
-    [clearRowFailures, deps, entries, gate, pending, reload, noteAttachmentCleanup, setRowFailures],
+    [clearRowFailures, deps, entries, gate, pending, reload, noteAttachmentCleanup, scene, setRowFailures],
   )
 
   /**

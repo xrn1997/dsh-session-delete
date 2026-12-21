@@ -6,6 +6,7 @@
  */
 import { useCallback, useMemo, type RefObject } from 'react'
 import type { TrashDetailBlockWire, TrashDetailPromptWire } from '../../../shared/wire.js'
+import { createStore } from '../../state/value-store.js'
 import type { DetailState } from './use-detail-reader.js'
 import { useQuestionOutline, type OutlineHandle } from './use-question-outline.js'
 
@@ -14,9 +15,9 @@ const NO_BLOCKS: readonly TrashDetailBlockWire[] = []
 
 /** 目录要的三格：`SessionDetailWire` 与它的两档投影都够（两半的详情线上都带这三样）。 */
 export interface OutlineDetailLike {
-  readonly prompts?: readonly TrashDetailPromptWire[]
-  readonly blocks?: readonly TrashDetailBlockWire[]
-  readonly olderCursor?: number | null
+  readonly prompts?: readonly TrashDetailPromptWire[] | undefined
+  readonly blocks?: readonly TrashDetailBlockWire[] | undefined
+  readonly olderCursor?: number | null | undefined
 }
 
 export interface DetailOutlineInput<S, D extends OutlineDetailLike> {
@@ -49,7 +50,7 @@ export const NO_DETAIL_OUTLINE: DetailOutline = {
   loadedIds: new Set<string>(),
   hasOutline: false,
   disabled: true,
-  handle: { activeId: null, busyId: null, notice: null, jump: () => undefined },
+  handle: { activeId: createStore<string | null>(null), busyId: null, notice: null, jump: () => undefined },
 }
 
 export function useDetailOutline<S, D extends OutlineDetailLike>({

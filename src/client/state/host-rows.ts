@@ -132,13 +132,15 @@ export function createHostRowsScene(): HostRowsScene {
       )
     },
     useRegistration(sessionId: string, info: HostRowInfo): void {
+      const { title, live } = info
       useEffect(() => {
-        registerRow(sessionId)
+        // 首挂直接带当前信息登记：不再先落空信息（live 行短暂可勾）再 update 一次造成双 invalidate。
+        registerRow(sessionId, { title, live })
         return () => {
           unregisterRow(sessionId)
         }
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- 标题 / 运行态变化走下一颗 effect 的 update，不在这里重登（重登会挪到登记序末尾）。
       }, [sessionId])
-      const { title, live } = info
       useEffect(() => {
         updateRow(sessionId, { title, live })
       }, [sessionId, title, live])

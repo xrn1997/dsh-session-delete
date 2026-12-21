@@ -27,6 +27,8 @@ interface Selection {
 
 interface DepartureWatcher {
   readonly entryIds: Set<string>
+  /** 监视期间发生过的全部离场条目 id：目标集晚到（异步展开后 `addTargets`）时据此补判窗口内离场。 */
+  readonly seen: Set<string>
   departed: boolean
 }
 
@@ -100,6 +102,7 @@ export function createPurgeSelections(now: () => number) {
       }
     }
     for (const watcher of watchers) {
+      for (const id of ids) watcher.seen.add(id)
       if (watcher.departed) continue
       for (const id of watcher.entryIds) {
         if (departed.has(id)) {
@@ -110,12 +113,15 @@ export function createPurgeSelections(now: () => number) {
     }
   }
   function watch(initialIds: readonly string[]): EntryWatcher {
-    const watcher: DepartureWatcher = { entryIds: new Set(initialIds), departed: false }
+    const watcher: DepartureWatcher = { entryIds: new Set(initialIds), seen: new Set(), departed: false }
     watchers.add(watcher)
     return {
       addTargets(targets) {
         for (const { id, members } of targets) {
-          for (const entryId of entryIdsOf(id, members)) watcher.entryIds.add(entryId)
+          for (const entryId of entryIdsOf(id, members)) {
+            watcher.entryIds.add(entryId)
+            if (watcher.seen.has(entryId)) watcher.departed = true
+          }
         }
       },
       departed: () => watcher.departed,

@@ -1,4 +1,4 @@
-/** 详情壳与对话块共用的版面常量。工作步骤的对齐、响应式布局与交互样式见 layout.css。 */
+/** 详情壳与对话块共用的版面常量。工作步骤的对齐、响应式布局与交互样式见 layout-*.css。 */
 import type { CSSProperties } from 'react'
 import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
 import { JUMP_SCROLL_MARGIN_PX } from './use-question-outline.js'

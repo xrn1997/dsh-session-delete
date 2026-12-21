@@ -2,7 +2,7 @@ import { createManifestBatch, type ManifestPort } from '../../src/server/service
 import type { TrashEntry } from '../../src/server/services/trash/entry.js'
 
 /** 测试用的 raw 清册端口：内存实现，让 ledger、对账与详情读面都不必挂宿主 storage 域。
- *  产品侧的绑定只有 `src/server/services/trash/manifest.ts` 的 `createHostStorageManifest` 那一条。
+ *  产品侧的绑定只有 `src/server/services/trash/host-manifest.ts` 的 `createHostStorageManifest` 那一条。
  *  批内落的两次写走**端口上的** `removeMany` / `addMany`（与生产同一道面）：测试可以在端口上注入失败。 */
 export function createMemoryManifest(seed: TrashEntry[] = []): ManifestPort {
   const rows = new Map<string, TrashEntry>(seed.map((e) => [e.id, e]))

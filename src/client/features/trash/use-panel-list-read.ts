@@ -24,8 +24,8 @@ export type PanelListState<R, M> =
 export interface PanelListReadSpec<R, M> {
   /** 首帧初值（回收站首帧快照）：挂载只调一次；null = 从 loading 起画。 */
   readonly initial?: () => { readonly rows: readonly R[]; readonly meta: M } | null
-  /** 发一趟读并折成三支。`read` 经 `useLatest` 读取，逐渲染换新引用不会让回调换身份。 */
-  readonly read: () => Promise<PanelReadOutcome<R, M>>
+  /** 发一趟读并折成三支。`read` 经 `useLatest` 读取，逐渲染换新引用不会让回调换身份；`signal` 在换读 / 卸挂时中止。 */
+  readonly read: (signal: AbortSignal) => Promise<PanelReadOutcome<R, M>>
   /** 成功落点（回收站写回首帧快照；归档无）。 */
   readonly onSuccess?: (rows: readonly R[], meta: M) => void
   /** 失败落点（回收站整份丢快照；归档无）。 */
@@ -57,10 +57,14 @@ export function usePanelListRead<R, M>(spec: PanelListReadSpec<R, M>): PanelList
 
   /** 这一份挂载还在不在：卸载后晚到的响应不许再写状态（快照挂在场景实例里，见两个 adapter）。 */
   const alive = useRef(true)
+  /** 在飞读的中止器：新读 / 卸载 / fail 时中止旧请求，省掉网络与服务端扫描。 */
+  const abortRef = useRef<AbortController | null>(null)
   useEffect(() => {
     alive.current = true
     return () => {
       alive.current = false
+      abortRef.current?.abort()
+      abortRef.current = null
     }
   }, [])
 
@@ -72,7 +76,15 @@ export function usePanelListRead<R, M>(spec: PanelListReadSpec<R, M>): PanelList
   const doRead = useCallback(async (): Promise<void> => {
     const readTicket = ticket.issue()
     setRefreshing(true)
-    const outcome = await latest.current.read()
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    let outcome: PanelReadOutcome<R, M>
+    try {
+      outcome = await latest.current.read(controller.signal)
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null
+    }
     if (!alive.current || !readTicket.current) return
     setRefreshing(false)
     if (outcome.kind === 'failure') {
@@ -107,6 +119,8 @@ export function usePanelListRead<R, M>(spec: PanelListReadSpec<R, M>): PanelList
   const fail = useCallback(
     (message: string): void => {
       ticket.invalidate()
+      abortRef.current?.abort()
+      abortRef.current = null
       setRefreshing(false)
       latest.current.onFailure?.(message)
       setState({ status: 'failure', message })

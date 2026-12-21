@@ -204,9 +204,20 @@ export function AttachmentStrip({
 }) {
   const [preview, setPreview] = useState<TrashDetailAttachmentWire | null>(null)
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
+  /** 重试代次：换 key 重挂 `<img>` 让浏览器重新发请求。 */
+  const [attempts, setAttempts] = useState<ReadonlyMap<string, number>>(new Map())
   const { saving, saveError, save, resetSave } = useAttachmentSave(t)
   if (attachments.length === 0) return null
   const markFailed = (id: string) => setFailed((prev) => new Set(prev).add(id))
+  const retry = (id: string): void => {
+    setFailed((prev) => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
+    setAttempts((prev) => new Map(prev).set(id, (prev.get(id) ?? 0) + 1))
+  }
   const openPreview = (attachment: TrashDetailAttachmentWire): void => {
     setPreview(attachment)
     // 旧的保存请求（可能还挂在上一张图的放大框上）到此为止；新预览不继承它的结果。
@@ -234,8 +245,11 @@ export function AttachmentStrip({
           if (a.kind === 'file') return <FileDownload key={key} attachment={a} t={t} />
           if (failed.has(a.attachmentId)) {
             return (
-              <span key={key}>
+              <span key={key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Unavailable attachment={a} t={t} />
+                <Button variant="outline" size="sm" onClick={() => retry(a.attachmentId)}>
+                  {t('common.retry')}
+                </Button>
               </span>
             )
           }
@@ -250,8 +264,12 @@ export function AttachmentStrip({
             >
               {/* 缩略图懒加载：一段会话可能带几十张图，屏外的先不取；放大框那张不带 lazy（点开就要图）。 */}
               <img
+                key={String(attempts.get(a.attachmentId) ?? 0)}
                 src={attachmentUrl(a)}
                 alt={alt}
+                width={a.width}
+                height={a.height}
+                decoding="async"
                 loading="lazy"
                 style={THUMB}
                 onError={() => markFailed(a.attachmentId)}
@@ -269,6 +287,7 @@ export function AttachmentStrip({
           preview === null ? undefined : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
               <span
+                role="alert"
                 style={{
                   flex: '1 1 auto',
                   minWidth: 0,

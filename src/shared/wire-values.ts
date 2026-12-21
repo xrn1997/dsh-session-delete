@@ -103,3 +103,243 @@ export const ARCHIVE_CHILD_VALUE = z.object({
   updatedAtSource: z.union([z.literal('prompt'), z.literal('created')]).optional(),
   sizeBytes: FINITE.optional(),
 })
+
+/* ── 详情 / 检索 / 维护卡：其余线上形状的 zod 声明（类型由 z.infer 派生，判形走 isValueOf） ── */
+
+/** 详情块里的附件读数（图片/普通文件共用）。 */
+export const TRASH_DETAIL_ATTACHMENT_SCHEMA = z.object({
+  attachmentId: z.string(),
+  kind: z.union([z.literal('image'), z.literal('file')]),
+  name: z.string().optional(),
+  mediaType: z.string().optional(),
+  bytes: FINITE,
+  width: FINITE.optional(),
+  height: FINITE.optional(),
+})
+
+const ATTACHMENTS_SCHEMA = z.array(TRASH_DETAIL_ATTACHMENT_SCHEMA)
+
+/** 单块正文：`truncated` 是单块载荷闸，与分页游标 `olderCursor` 是两件事；空块不建也不出线。 */
+export const TRASH_DETAIL_TEXT_BLOCK_SCHEMA = z.object({
+  kind: z.enum(['user', 'assistant', 'reasoning', 'system', 'compaction']),
+  id: z.string(),
+  time: FINITE,
+  text: z.string(),
+  truncated: z.boolean(),
+  attachments: ATTACHMENTS_SCHEMA,
+})
+
+/** 宿主注入的上下文（`user/message` 里 `source.kind !== 'user'` 的那些）。 */
+export const TRASH_DETAIL_INJECTION_BLOCK_SCHEMA = z.object({
+  kind: z.literal('injection'),
+  id: z.string(),
+  time: FINITE,
+  sourceKind: z.string(),
+  text: z.string(),
+  truncated: z.boolean(),
+  attachments: ATTACHMENTS_SCHEMA,
+})
+
+/** 一次工具调用：`tool/call` 建块、`tool/result` 按 `callId` 回填；`unfinished` 不是失败。 */
+export const TRASH_DETAIL_TOOL_BLOCK_SCHEMA = z.object({
+  kind: z.literal('tool'),
+  id: z.string(),
+  time: FINITE,
+  callId: z.string(),
+  name: z.string(),
+  status: z.union([z.literal('ok'), z.literal('error'), z.literal('unfinished')]),
+  args: z.string(),
+  argsTruncated: z.boolean(),
+  result: z.string(),
+  resultTruncated: z.boolean(),
+  attachments: ATTACHMENTS_SCHEMA,
+})
+
+export const TRASH_DETAIL_BLOCK_SCHEMA = z.union([
+  TRASH_DETAIL_TEXT_BLOCK_SCHEMA,
+  TRASH_DETAIL_INJECTION_BLOCK_SCHEMA,
+  TRASH_DETAIL_TOOL_BLOCK_SCHEMA,
+])
+
+/** 提问目录的一行：`id` 与 `blocks[].id` 同一套；`preview` 有界，不是正文抄本。 */
+export const TRASH_DETAIL_PROMPT_SCHEMA = z.object({
+  id: z.string(),
+  at: FINITE,
+  preview: z.string(),
+})
+
+/** 会话详情公共基座（回收站 / 归档两档共用）：块按页给，计数按整条日志。 */
+export const SESSION_DETAIL_BASE_SCHEMA = z.object({
+  /** 日志 header 里的原串（无损）。 */
+  cwd: z.string(),
+  createdAt: FINITE,
+  lastActivity: FINITE,
+  /** 日志内 `session/title` 那条记录；清单标题为空串时客户端拿它兜底。 */
+  logTitle: z.string(),
+  /** 这条会话自己的显示名；缺席 = 主会话或没有可用名字，界面回落清单标题。 */
+  label: z.string().optional(),
+  models: z.array(z.string()),
+  turnCount: FINITE,
+  userMessageCount: FINITE,
+  assistantMessageCount: FINITE,
+  toolCallCount: FINITE,
+  injectedCount: FINITE,
+  blocks: z.array(TRASH_DETAIL_BLOCK_SCHEMA),
+  /** 更早一页的块序号；`null` = 已到顶。把它原样回传给详情段的 `before`。 */
+  olderCursor: FINITE.nullable(),
+  /** 整条会话的提问索引；只在首次读（不带 `before`）时出线，翻页不重搬。 */
+  prompts: z.array(TRASH_DETAIL_PROMPT_SCHEMA).optional(),
+})
+
+export const TRASH_DETAIL_SCHEMA = SESSION_DETAIL_BASE_SCHEMA.extend({
+  entryId: z.string(),
+  /** 折进这一行的孩子（按清册原序）；缺席 = 没有孩子，最多过线 `SUBAGENT_SUMMARY_LIMIT` 条。 */
+  subagents: z.array(TRASH_ENTRY_SCHEMA).optional(),
+  /** 子会话总数；只在 `subagents` 被条数闸截断时出线（缺席 = 上面就是全部）。 */
+  subagentsTotal: FINITE.optional(),
+  /** 全部折进来孩子的清册 `sizeBytes` 合计；不要拿已列行求和。 */
+  subagentsSizeBytes: FINITE.optional(),
+})
+
+export const ARCHIVE_DETAIL_SCHEMA = SESSION_DETAIL_BASE_SCHEMA.extend({
+  sessionId: z.string(),
+  /** 主体自己的归档态（这一读的权威判据）。 */
+  archived: z.boolean(),
+  /** 自己已归档且有孩子时出线；缺席 = 没有孩子或仅凭根放行的孩子读。 */
+  subagents: z.array(ARCHIVE_CHILD_VALUE).optional(),
+  /** 子会话总数；只在 `subagents` 被条数闸截断时出线。 */
+  subagentsTotal: FINITE.optional(),
+  /** 全部孩子里已知 `sizeBytes` 的合计；没有任何已知读数时缺席（不拿 0 冒充）。 */
+  subagentsSizeBytes: FINITE.optional(),
+})
+
+export const CAPABILITIES_SCHEMA = z.object({
+  warm: z.boolean(),
+  purgeSelection: z.boolean().optional(),
+})
+
+/** 摘录内的高亮区间：坐标是 UTF-16 码元下标（客户端可直接 slice），start 非负且 end 大于 start。 */
+export const SEARCH_RANGE_SCHEMA = z.tuple([FINITE.nonnegative(), FINITE]).refine(([start, end]) => end > start)
+
+const SEARCH_RANGES_SCHEMA = z.array(SEARCH_RANGE_SCHEMA)
+
+const SEARCH_HIT_BASE_FIELDS = {
+  rowId: z.string(),
+  groupId: z.string(),
+  snippet: z.string(),
+  ranges: SEARCH_RANGES_SCHEMA,
+  isChild: z.boolean(),
+} as const
+
+/** 标题命中没有 `role/time/messageIndex`（用哨兵值冒充会误导读取方——类型层就不给）。 */
+export const SEARCH_TITLE_HIT_SCHEMA = z.object({
+  ...SEARCH_HIT_BASE_FIELDS,
+  kind: z.literal('title'),
+})
+
+export const SEARCH_BODY_HIT_SCHEMA = z.object({
+  ...SEARCH_HIT_BASE_FIELDS,
+  kind: z.literal('body'),
+  role: z.union([z.literal('user'), z.literal('assistant')]),
+  time: FINITE,
+  messageIndex: z.int().nonnegative(),
+})
+
+/** 被跳过的会话：单位是**会话**（与 `scanned/total` 同单位），读不出或超上限——不算命中、也不算失败。 */
+export const SEARCH_SKIPPED_SCHEMA = z.object({
+  rowId: z.string(),
+  groupId: z.string(),
+  reason: z.union([z.literal('unreadable'), z.literal('too-large')]),
+})
+
+/** 检索的一页：标题命中只出首页；正文命中按游标续扫——游标为空即扫完。 */
+export const SEARCH_PAGE_SCHEMA = z.object({
+  titleHits: z.array(SEARCH_TITLE_HIT_SCHEMA),
+  bodyHits: z.array(SEARCH_BODY_HIT_SCHEMA),
+  cursor: z.string().nullable(),
+  scanned: FINITE,
+  total: FINITE,
+  skipped: z.array(SEARCH_SKIPPED_SCHEMA),
+  /** 游标锚点行在分页期间消失（被恢复 / 删除）：只证明这一场扫描被迫收尾，不是「搜完了」。 */
+  incomplete: z.literal(true).optional(),
+})
+
+export const SEARCH_PREVIEW_MESSAGE_SCHEMA = z.object({
+  messageIndex: z.int().nonnegative(),
+  role: z.union([z.literal('user'), z.literal('assistant')]),
+  time: FINITE,
+  text: z.string(),
+  truncated: z.boolean(),
+  isHit: z.boolean(),
+  ranges: SEARCH_RANGES_SCHEMA,
+})
+
+const HIT_INDEX_SCHEMA = z.int().nonnegative().nullable()
+
+/** 命中预览的值：至多三条（前邻 / 命中 / 后邻）。`hitIndex/hitCount` 是整条会话内的命中序；
+ *  没有上一处 / 下一处时该格是 `null`（不是缺席：缺席与没有是两件事）。 */
+export const SEARCH_PREVIEW_SCHEMA = z.object({
+  groupId: z.string(),
+  rowId: z.string(),
+  hitIndex: z.int().nonnegative(),
+  hitCount: z.int().nonnegative(),
+  previousHitMessageIndex: HIT_INDEX_SCHEMA,
+  nextHitMessageIndex: HIT_INDEX_SCHEMA,
+  messages: z.array(SEARCH_PREVIEW_MESSAGE_SCHEMA),
+})
+
+export const ATTACHMENT_ORPHAN_ITEM_SCHEMA = z.object({
+  attachmentId: z.string(),
+  bytes: FINITE,
+})
+
+/** 孤儿附件报告：任何一处引用源读不出时不返回这一形状，而是 `io` 失败——不拿 0 冒充「没有孤儿」。 */
+export const ATTACHMENT_ORPHAN_REPORT_SCHEMA = z.object({
+  count: FINITE,
+  totalBytes: FINITE,
+  items: z.array(ATTACHMENT_ORPHAN_ITEM_SCHEMA),
+})
+
+export const PROJECTION_CACHE_ORPHAN_REPORT_SCHEMA = z.object({ count: FINITE })
+
+export const PROJECTION_CACHE_CLEANUP_SCHEMA = z.object({ removed: FINITE, failed: FINITE })
+
+export const ORPHAN_PROJECT_GROUP_SCHEMA = z.object({
+  projectDir: z.string(),
+  sessions: FINITE,
+  bytes: FINITE,
+})
+
+/** 一次孤儿扫描的报告；`missingParents` 按去前缀后的形状去重，同一个失踪父只算一个。 */
+export const ORPHAN_REPORT_SCHEMA = z.object({
+  roots: z.array(z.string()),
+  totalSessions: FINITE,
+  totalBytes: FINITE,
+  missingParents: FINITE,
+  groups: z.array(ORPHAN_PROJECT_GROUP_SCHEMA),
+})
+
+export const ROW_TITLE_SCHEMA = z.object({
+  sessionId: z.string(),
+  title: z.string(),
+  label: z.string().optional(),
+})
+
+export const FILTER_PREVIEW_GROUP_SCHEMA = z.object({
+  projectDir: z.string(),
+  count: FINITE,
+  bytes: FINITE,
+})
+
+export const FILTER_PREVIEW_ITEM_SCHEMA = z.object({
+  sessionId: z.string(),
+  projectDir: z.string(),
+  title: z.string(),
+  label: z.string().optional(),
+  updatedAt: FINITE.optional(),
+  updatedAtSource: z.union([z.literal('prompt'), z.literal('created')]).optional(),
+  sizeBytes: FINITE.optional(),
+  archived: z.boolean(),
+  owned: z.boolean(),
+  subagent: z.boolean(),
+})

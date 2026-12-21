@@ -191,6 +191,161 @@ describe('通用详情读路 · 机制（内存账本 + 假 fetch）', () => {
     expect(m.result.current.detail.kind).toBe('idle')
   })
 
+  it('reset 后在飞未落地时再 ensure：不撤作废，旧读不写账本，落地后由 orphaned 兜底重读', async () => {
+    const first = deferred<RemoteOutcome<D>>()
+    const second = deferred<RemoteOutcome<D>>()
+    let calls = 0
+    const fetch = vi.fn(() => {
+      calls += 1
+      return calls === 1 ? first.promise : second.promise
+    })
+    const ledger = memoryLedger()
+    const m = mount({ fetch, ledger, subject: row('a') })
+    act(() => {
+      void m.result.current.ensure('a')
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    act(() => {
+      m.result.current.reset('a')
+    })
+    // 旧读还在飞时又 ensure：同一条在飞仍在，不得把作废标记撤掉。
+    act(() => {
+      void m.result.current.ensure('a')
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      first.resolve(ok(detailOf('a', { logTitle: '旧' })))
+      await first.promise
+    })
+    expect(ledger.read('a')).toBeUndefined()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      second.resolve(ok(detailOf('a', { logTitle: '新' })))
+      await second.promise
+    })
+    expect(ledger.read('a')?.logTitle).toBe('新')
+  })
+
+  it('翻页切到别的条目再翻页：被中止的旧翻页不占在飞标记，切回后仍可加载更早', async () => {
+    const olderA = deferred<RemoteOutcome<D>>()
+    const olderAgain = deferred<RemoteOutcome<D>>()
+    const olderB = deferred<RemoteOutcome<D>>()
+    const calls: string[] = []
+    const signals: (AbortSignal | undefined)[] = []
+    let aOlderCalls = 0
+    const fetch = vi.fn(async (id: string, before?: number, signal?: AbortSignal) => {
+      if (before === undefined) return ok(detailOf(id, { blocks: [block('2', '尾')], olderCursor: 1 }))
+      calls.push(`${id}:${before}`)
+      signals.push(signal)
+      if (id === 'a') {
+        aOlderCalls += 1
+        return aOlderCalls === 1 ? olderA.promise : olderAgain.promise
+      }
+      return olderB.promise
+    })
+    const ledger = memoryLedger()
+    const m = mount({ fetch, ledger, subject: row('a') })
+    await act(async () => {
+      await m.result.current.ensure('a')
+    })
+    act(() => {
+      void m.result.current.loadOlder()
+    })
+    expect(calls).toEqual(['a:1'])
+
+    // 切到 b 并开始翻页：b 的翻页中止 a 的在飞请求，a 此后不得卡在「已在翻页」。
+    m.rerender({ ...m.props, subject: row('b') })
+    await act(async () => {
+      await m.result.current.ensure('b')
+    })
+    act(() => {
+      void m.result.current.loadOlder()
+    })
+    expect(calls).toEqual(['a:1', 'b:1'])
+    expect(signals[0]?.aborted).toBe(true)
+
+    // a 的旧翻页这时才落地（已被中止）：不合并。
+    await act(async () => {
+      olderA.resolve(ok(detailOf('a', { blocks: [block('0', '旧页')], olderCursor: null })))
+      await olderA.promise
+    })
+    expect(ledger.read('a')?.blocks.map((b) => b.id)).toEqual(['2'])
+    await act(async () => {
+      olderB.resolve(ok(detailOf('b', { blocks: [block('1', '新页')], olderCursor: null })))
+      await olderB.promise
+    })
+
+    // 切回 a：它的「加载更早」仍应能发出新请求并合并。
+    m.rerender({ ...m.props, subject: row('a') })
+    await act(async () => {
+      await m.result.current.ensure('a')
+    })
+    act(() => {
+      void m.result.current.loadOlder()
+    })
+    expect(calls).toEqual(['a:1', 'b:1', 'a:1'])
+    expect(m.result.current.loadingOlder).toBe(true)
+    await act(async () => {
+      olderAgain.resolve(ok(detailOf('a', { blocks: [block('1', '更早')], olderCursor: null })))
+      await olderAgain.promise
+    })
+    expect(ledger.read('a')?.blocks.map((b) => b.id)).toEqual(['1', '2'])
+  })
+
+  it('loadOlder 跨 clearAll：旧翻页落地不落账本，也不清掉新一轮的在飞标记', async () => {
+    const olderA = deferred<RemoteOutcome<D>>()
+    const olderB = deferred<RemoteOutcome<D>>()
+    let beforeCalls = 0
+    const fetch = vi.fn(async (id: string, before?: number) => {
+      if (before === undefined) return ok(detailOf(id, { blocks: [block('2', '尾')], olderCursor: 1 }))
+      beforeCalls += 1
+      return beforeCalls === 1 ? olderA.promise : olderB.promise
+    })
+    const ledger = memoryLedger()
+    const m = mount({ fetch, ledger, subject: row('a') })
+    await act(async () => {
+      await m.result.current.ensure('a')
+    })
+    act(() => {
+      void m.result.current.loadOlder()
+    })
+    expect(m.result.current.loadingOlder).toBe(true)
+
+    act(() => {
+      m.result.current.clearAll()
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await act(async () => {
+      await m.result.current.ensure('a')
+    })
+    expect(m.result.current.detail.kind).toBe('ready')
+    act(() => {
+      void m.result.current.loadOlder()
+    })
+    expect(beforeCalls).toBe(2)
+    expect(m.result.current.loadingOlder).toBe(true)
+
+    // 旧一轮翻页最后才落地：代次对不上 ⇒ 不合并、也不清新一轮的在飞标记。
+    await act(async () => {
+      olderA.resolve(ok(detailOf('a', { blocks: [block('0', '旧页')], olderCursor: null })))
+      await olderA.promise
+    })
+    expect(m.result.current.loadingOlder).toBe(true)
+    expect(ledger.read('a')?.blocks.map((b) => b.id)).toEqual(['2'])
+
+    await act(async () => {
+      olderB.resolve(ok(detailOf('a', { blocks: [block('1', '新页')], olderCursor: null })))
+      await olderB.promise
+    })
+    expect(m.result.current.loadingOlder).toBe(false)
+    expect(ledger.read('a')?.blocks.map((b) => b.id)).toEqual(['1', '2'])
+  })
+
   it('clearAll 作废在飞读数：作废前发出、作废后才回来的一拍不写回账本（代次闸）', async () => {
     const first = deferred<RemoteOutcome<D>>()
     const second = deferred<RemoteOutcome<D>>()

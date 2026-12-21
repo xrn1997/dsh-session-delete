@@ -218,7 +218,7 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
     fireEvent.click(older)
 
     await waitFor(() => {
-      expect(detail).toHaveBeenCalledWith('a', 2)
+      expect(detail).toHaveBeenCalledWith('a', 2, expect.anything())
     })
     const target = view.container.querySelector('[data-sd-msg][data-block-time="3000"]')
     expect(target).not.toBeNull()

@@ -264,7 +264,7 @@ describe('回收站面板 · 详情分页与折叠状态', () => {
     // 分页只由读者点按钮发起：滚动不再代劳，jsdom 里也不必伪造 scrollTop。
     fireEvent.click(await screen.findByRole('button', { name: '加载更早' }))
     expect(await screen.findByText('更早正文')).toBeInTheDocument()
-    expect(deps.detail).toHaveBeenLastCalledWith('a', 10)
+    expect(deps.detail).toHaveBeenLastCalledWith('a', 10, expect.anything())
 
     const messages = [...container.querySelectorAll('[data-dsh-session-delete="trash-detail"] [data-sd-msg]')].map(
       (node) => node.textContent,
@@ -309,7 +309,7 @@ describe('回收站面板 · 键盘', () => {
 
     fireEvent.keyDown(screen.getByRole('row', { name: /第二条/ }), { key: 'Enter' })
     await waitFor(() => {
-      expect(deps.detail).toHaveBeenCalledWith('b')
+      expect(deps.detail).toHaveBeenCalledWith('b', undefined, expect.anything())
     })
     expect(await screen.findByRole('button', { name: '← 返回清单' })).toBeInTheDocument()
   })
@@ -463,7 +463,7 @@ describe('回收站面板 · 折叠 / 收起 / 拖栏（2026-10-15 视图三件�
     expect(heads(container)).toHaveLength(2)
   })
 
-  // 开合指示学宿主工作区行：默认官方文件夹图标（开/闭随状态），悬停换成实心三角并旋转（条件住 layout.css）。
+  // 开合指示学宿主工作区行：默认官方文件夹图标（开/闭随状态），悬停换成实心三角并旋转（条件住 layout-*.css）。
 
   // 排序菜单（检索框下方）：按项目 / 时间倒序 / 时间正序。平铺时没有组头、折叠钮退场；
   // 行序必须真的跨项目按时间走，不能只是把组头藏掉。
@@ -1034,14 +1034,14 @@ describe('归档档（平级分段）', () => {
       expect(rowCount(container, 'archive-row')).toBe(2)
     })
     await waitFor(() => {
-      expect(deps.archiveDetail).toHaveBeenCalledWith('session-x', undefined, undefined)
+      expect(deps.archiveDetail).toHaveBeenCalledWith('session-x', undefined, undefined, expect.anything())
     })
 
     fireEvent.click(await screen.findByRole('button', { name: /^子会话\s*1$/ }))
     const sheet = within(screen.getByRole('dialog', { name: '子会话' }))
     fireEvent.click(sheet.getByRole('button', { name: /孩子一/ }))
     await waitFor(() => {
-      expect(deps.archiveDetail).toHaveBeenCalledWith('kid-1', undefined, 'session-x')
+      expect(deps.archiveDetail).toHaveBeenCalledWith('kid-1', undefined, 'session-x', expect.anything())
     })
     // 归档态是「会话信息」里的一行读数：默认收在弹层里，正文首屏不再铺信息表。
     fireEvent.click(await screen.findByRole('button', { name: '会话信息' }))

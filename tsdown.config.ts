@@ -53,9 +53,52 @@ const isPlatformModule = (spec: string): boolean => PLATFORM_MODULES.includes(sp
  */
 const CSS_TEXT_SUFFIX = '?dsh-css-text'
 
-/** CSS 原文 → 产物里那句模块体。归一换行是这一步契约的一部分，不是顺手的美化。 */
+/** CSS 原文 → 产物里那句模块体。归一换行与去注释 / 压空白是这一步契约的一部分，不是顺手的美化：
+ *  产物是单文件 CJS，四份 CSS 原样内联时注释与缩进占了几十 KB；只做对 CSS 语义零影响的文本压缩
+ *  （字符串里原样保留，状态机跳过注释与字符串），源码仍是可读可 review 的 .css。 */
 export function cssTextModule(content: string): string {
-  return `export default ${JSON.stringify(content.replace(/\r\n/g, '\n'))}`
+  return `export default ${JSON.stringify(minifyCssText(content.replace(/\r\n/g, '\n')))}`
+}
+
+/** 去注释 + 空白折叠（CSS 字符串与 url 引号内容原样保留；折叠后的空白在 CSS 语法里等价）。 */
+export function minifyCssText(css: string): string {
+  let out = ''
+  let i = 0
+  const n = css.length
+  while (i < n) {
+    const ch = css[i] as string
+    if (ch === '/' && css[i + 1] === '*') {
+      i += 2
+      while (i < n && !(css[i] === '*' && css[i + 1] === '/')) i += 1
+      i += 2
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch
+      out += ch
+      i += 1
+      while (i < n) {
+        const c = css[i] as string
+        out += c
+        i += 1
+        if (c === '\\' && i < n) {
+          out += css[i] as string
+          i += 1
+          continue
+        }
+        if (c === quote) break
+      }
+      continue
+    }
+    if (/\s/u.test(ch)) {
+      while (i < n && /\s/u.test(css[i] as string)) i += 1
+      out += ' '
+      continue
+    }
+    out += ch
+    i += 1
+  }
+  return out.trim()
 }
 
 const cssTextPlugin = {

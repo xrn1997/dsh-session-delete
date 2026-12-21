@@ -6,12 +6,15 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactElement,
   type ReactNode,
 } from 'react'
+import { createPortal } from 'react-dom'
+import { clampInline, fitBlock } from './anchor-fit.js'
 import { IconCheckOutlineRegular } from './icons.js'
 
 export interface PopupMenuOption {
@@ -59,7 +62,11 @@ export function PopupMenu({
       menu.current?.querySelector<HTMLElement>('[role="menuitemradio"]')
     item?.focus()
     const onPointerDown = (event: PointerEvent): void => {
-      if (event.target instanceof Node && anchor.current?.contains(event.target) === true) return
+      if (
+        event.target instanceof Node &&
+        (anchor.current?.contains(event.target) === true || menu.current?.contains(event.target) === true)
+      )
+        return
       close(false)
     }
     document.addEventListener('pointerdown', onPointerDown)
@@ -68,8 +75,46 @@ export function PopupMenu({
     }
   }, [open, close])
 
-  const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>): void => {
+  // Portal 到 body 后按锚点定位并夹进视口（下方放不下就翻到上方）；量完再显形，避免先闪一帧错位。
+  // 菜单打开期间滚动 / 缩放页面也要跟着锚点重算，别把它留在旧位置。
+  useLayoutEffect(() => {
     if (!open) return
+    const menuEl = menu.current
+    const anchorEl = anchor.current
+    if (menuEl === null || anchorEl === null) return
+    const EDGE = 8
+    const place = (): void => {
+      const rect = anchorEl.getBoundingClientRect()
+      const box = menuEl.getBoundingClientRect()
+      const width = box.width
+      const height = box.height
+      const fit = fitBlock({
+        anchorTop: rect.top,
+        anchorBottom: rect.bottom,
+        blockSize: height,
+        preferred: 'bottom',
+        gap: 4,
+        edgeMargin: EDGE,
+        viewportBlockSize: window.innerHeight,
+      })
+      const centerX = align === 'end' ? rect.right - width / 2 : rect.left + width / 2
+      menuEl.style.left = `${clampInline(centerX, width, EDGE, window.innerWidth)}px`
+      // `fit.boundary` 在翻到上方时是菜单底缘（与 Tooltip 同口径），换成 top 要减去自身高度。
+      menuEl.style.top = `${fit.placement === 'top' ? fit.boundary - height : fit.boundary}px`
+      menuEl.style.visibility = 'visible'
+    }
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  }, [open, align])
+
+  const onKeyDown = (event: KeyboardEvent<HTMLSpanElement | HTMLDivElement>): void => {
+    if (!open) return
+    if ((event.nativeEvent as { isComposing?: boolean }).isComposing === true) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
@@ -80,6 +125,8 @@ export function PopupMenu({
     const items = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])]
     if (items.length === 0) return
     event.preventDefault()
+    // Portal 的事件仍沿 React 树冒泡到锚点 span：收住已处理的键，否则方向键会被两处各移动一格。
+    event.stopPropagation()
     const current = items.findIndex((item) => item === document.activeElement)
     const next =
       event.key === 'Home'
@@ -103,7 +150,9 @@ export function PopupMenu({
       onKeyDown={onKeyDown}
       onBlur={(event) => {
         const next = event.relatedTarget
-        if (next instanceof Node && anchor.current?.contains(next) === true) return
+        if (next === null) return
+        if (next instanceof Node && (anchor.current?.contains(next) === true || menu.current?.contains(next) === true))
+          return
         setOpen(false)
       }}
     >
@@ -123,32 +172,37 @@ export function PopupMenu({
       >
         {children}
       </button>
-      {open ? (
-        <div
-          ref={menu}
-          id={menuId}
-          className={`sd-menu${align === 'end' ? ' sd-menu-end' : ''}`}
-          role="menu"
-          aria-label={menuLabel}
-        >
-          {options.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              role="menuitemradio"
-              aria-checked={option.selected}
-              className="sd-menu-item"
-              onClick={() => {
-                option.onSelect()
-                close(true)
-              }}
+      {open
+        ? createPortal(
+            <div
+              ref={menu}
+              id={menuId}
+              className={`sd-menu${align === 'end' ? ' sd-menu-end' : ''}`}
+              role="menu"
+              aria-label={menuLabel}
+              onKeyDown={onKeyDown}
+              style={{ position: 'fixed', top: 0, left: 0, right: 'auto', visibility: 'hidden' }}
             >
-              <span className="sd-menu-item-label">{option.label}</span>
-              {option.selected ? <IconCheckOutlineRegular size={15} /> : null}
-            </button>
-          ))}
-        </div>
-      ) : null}
+              {options.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={option.selected}
+                  className="sd-menu-item"
+                  onClick={() => {
+                    option.onSelect()
+                    close(true)
+                  }}
+                >
+                  <span className="sd-menu-item-label">{option.label}</span>
+                  {option.selected ? <IconCheckOutlineRegular size={15} /> : null}
+                </button>
+              ))}
+            </div>,
+            document.body,
+          )
+        : null}
     </span>
   )
 }

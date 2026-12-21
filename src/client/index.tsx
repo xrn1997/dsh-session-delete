@@ -280,8 +280,12 @@ async function activate(client: ClientContextLike): Promise<void> {
   }
   // 文案：宿主 locale 服务在就注册字典并绑命名空间，不在就降级到内置 zh（见 `copy.ts` 头注）。
   const t = createTranslate(client)
-  // 失败文案与界面文案用同一个 `t`：错误句也要跟着宿主语言走（见 `lib/failure.ts` 头注）。
-  installFailureTranslator(t)
+  // 失败文案与界面文案用同一个 `t`：错误句也要跟着宿主语言走（见 `lib/failure.ts` 头注）；归激活 effect，卸载还原。
+  if (typeof client.effect === 'function') {
+    client.effect(() => installFailureTranslator(t), 'session-delete: failure translator')
+  } else {
+    installFailureTranslator(t)
+  }
 
   installSessionMenus(client, t)
   // 归档旁路观察：可选服务 `workspaces`（窄镜像、缺席安静降级）——归档档实时反映宿主侧变化，不轮询。

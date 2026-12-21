@@ -136,8 +136,8 @@ export function rowGone(entryId: string): void {
   getDefaultClientScene().snapshot.rowGone(entryId)
 }
 
-export function writeSucceeded(entryIds: readonly string[]): void {
-  getDefaultClientScene().snapshot.writeSucceeded(entryIds)
+export function writeSucceeded(entryIds: readonly string[], scene?: { readonly snapshot: TrashSnapshotScene }): void {
+  ;(scene ?? getDefaultClientScene()).snapshot.writeSucceeded(entryIds)
 }
 
 export function reloadFailed(): void {

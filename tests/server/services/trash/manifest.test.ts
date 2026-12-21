@@ -201,6 +201,31 @@ describe('清单 · 批内缓冲（beginBatch）', () => {
     expect((await m.list())[0]).toMatchObject({ id: 'a', title: '改过的标题' })
   })
 
+  it('水位落盘失败：其余缓冲摘除放回待重试，触发失败的那条不进缓冲', async () => {
+    const seed = Array.from({ length: MANIFEST_BATCH_FLUSH_SIZE }, (_, i) => entry(`r${i}`))
+    const world = memoryDomain([{ key: 'chunk-seed', value: { entries: seed } }])
+    const original = world.domain.deleteMany.bind(world.domain)
+    let attempts = 0
+    world.domain.deleteMany = async (keys) => {
+      attempts += 1
+      if (attempts === 1) throw new Error('boom')
+      await original(keys)
+    }
+    const m = createStorageManifest(world.domain)
+    const batch = m.beginBatch()
+    for (let i = 0; i < MANIFEST_BATCH_FLUSH_SIZE; i++) {
+      if (i === MANIFEST_BATCH_FLUSH_SIZE - 1) await expect(batch.remove(`r${i}`)).rejects.toThrow('boom')
+      else await batch.remove(`r${i}`)
+    }
+    const failedId = `r${MANIFEST_BATCH_FLUSH_SIZE - 1}`
+    // 触发失败的那条按未摘除交回调用方（不可再被批尾误摘）；同段其余摘除仍在缓冲里，可取消、可重试。
+    expect(batch.cancelRemove(failedId)).toBe(false)
+    expect(batch.cancelRemove('r0')).toBe(true)
+    await batch.flush()
+    // 重试落盘后只剩被取消的那条与触发失败的那条：其余缓冲摘除都确实摘掉了。
+    expect((await m.list()).map((e) => e.id).sort()).toEqual(['r0', failedId].sort())
+  })
+
   it('discard 撤销批内摘除：行本来就没动过，一次都不写', async () => {
     const world = memoryDomain([{ key: 'a', value: entry('a') }])
     const m = createStorageManifest(world.domain)

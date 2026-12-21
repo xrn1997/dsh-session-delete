@@ -215,8 +215,16 @@ export async function applyRestore(deps: CoreDeps, ids: readonly string[]): Prom
   // 整批一次清册读（"最初的样子"）+ 一份会收缩的同批已带走集；通告攒到批尾，一次发整组 id。
   const carried = createEntryCarried(await deps.ledger.list())
   const table = carried.claimAll(wanted)
-  const run = restoreSession(deps)
+  // 批内清册缓冲（同 applyDelete）：多条恢复把逐条一次原子写收成一段一次写，避免反复重写同一 chunk。
+  const manifestBatch = wanted.length > 1 ? deps.ledger.beginBatch() : undefined
+  const run = restoreSession(deps, manifestBatch)
   const slots = new Map<number, EntrySlot>()
+  const flushBatch = async (): Promise<void> => {
+    if (manifestBatch === undefined) return
+    await manifestBatch.flush()
+    // 删行通知已在 flush 的落盘收口发出；这里取走回报名单清空积压。
+    manifestBatch.takeCommittedRemoves()
+  }
   const settle = async (index: number, id: string, claim: GroupClaim) => {
     try {
       // 一条的裁决形：carried ⇒ 幂等 null；fresh ⇒ 拿这一组补跑；`absent`（幽灵 id）没有组：递空组，
@@ -247,23 +255,30 @@ export async function applyRestore(deps: CoreDeps, ids: readonly string[]): Prom
     const claim = table[index]
     return claim?.verdict === 'fresh' ? [{ id, index, claim }] : []
   })
-  await runWave(
-    chainsOf(wave1, ({ claim }) => {
-      try {
-        return claim.group.map((row) => parseEntryId(row.id).sessionDirName)
-      } catch {
-        // 坏 id 的组仍进逐条收口，由动词在自己的信封里报错；调度器不能替整批提前抛。
-        return [SERIAL_CHAIN_KEY]
-      }
-    }),
-    (item) => settle(item.index, item.id, item.claim),
-  )
-  // 第二波（实况为准）：预判 carried 的 id 输入序串行——按**当前视图**重裁：载体真的 take 了 ⇒ 幂等 null；
-  // 没带走（载体失败/没搬它）⇒ 拿组补跑。
-  for (const [index, id] of wanted.entries()) {
-    const claim = table[index]
-    if (claim?.verdict === 'carried') await settle(index, id, carried.claim(id))
+  try {
+    await runWave(
+      chainsOf(wave1, ({ claim }) => {
+        try {
+          return claim.group.map((row) => parseEntryId(row.id).sessionDirName)
+        } catch {
+          // 坏 id 的组仍进逐条收口，由动词在自己的信封里报错；调度器不能替整批提前抛。
+          return [SERIAL_CHAIN_KEY]
+        }
+      }),
+      (item) => settle(item.index, item.id, item.claim),
+    )
+    // 第二波（实况为准）：预判 carried 的 id 输入序串行——按**当前视图**重裁：载体真的 take 了 ⇒ 幂等 null；
+    // 没带走（载体失败/没搬它）⇒ 拿组补跑。
+    for (const [index, id] of wanted.entries()) {
+      const claim = table[index]
+      if (claim?.verdict === 'carried') await settle(index, id, carried.claim(id))
+    }
+  } catch (error) {
+    await flushBatch().catch(() => undefined)
+    throw error
   }
+  // 批内摘行在通告前落盘：落盘失败按顶层失败抛出，清册行留给下一次对账按「目录不在」收。
+  await flushBatch()
   // 通告名单按输入序合成（乱序完成不许让通告跟着乱）；恢复动作的收尾步（步骤级 tick）在批尾通告前报 finishing。
   const restored: string[] = []
   for (const [index] of wanted.entries()) {

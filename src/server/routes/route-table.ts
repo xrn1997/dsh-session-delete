@@ -2,15 +2,10 @@
  *  该纯的判成写会堵住读段，该写的判成纯会让写动作绕开到达序链；误判由这张表与 `tests/integration/server/contract/routes.test.ts` 兜。
  *  段名、方法与字段组住 `shared/routes.ts`；这张表只回答「怎么处理」。 */
 import { APPLY_ACTION_INDEX } from '../../shared/apply-actions.js'
-import { BODY_SCHEMAS, PARAMS, ROUTES, type ApplyAction, type RouteBody, type RouteName } from '../../shared/routes.js'
+import { PARAMS, ROUTES, type ApplyAction, type RouteName } from '../../shared/routes.js'
 import { isAgentActionEnabled } from '../../shared/wire.js'
-import type { z } from 'zod'
-import type { CoreDeps, DeleteDeps, RemovalDeps } from '../deps.js'
-import type { AttachmentsPort } from '../adapters/ports/attachments-port.js'
-import type { TrashEntry } from '../services/trash/entry.js'
-import { applyActions } from '../services/verbs/batch.js'
-import type { VerifiedDeleteScope } from '../services/verbs/delete-groups.js'
 import { routeError } from '../errors.js'
+import { applyActions } from '../services/verbs/batch.js'
 import { runEmptyBatch } from '../services/verbs/permanent-removal.js'
 import { reportOrphans, loadOrphanGroups } from '../services/verbs/orphan-subagents.js'
 import { readWriteProgress } from '../services/verbs/write-progress.js'
@@ -28,190 +23,17 @@ import { reportAttachmentOrphans } from './attachment.js'
 import { assembleTrashRows } from './read-models.js'
 import { assembleArchiveRows } from './read-models.js'
 import { loadReleasePreview } from './read-models.js'
-import { guardSelection, readPurgeSelection, type PurgeSelections } from './purge-selections.js'
+import { guardSelection, readPurgeSelection } from './purge-selections.js'
+import {
+  defineRoute,
+  type AnyRouteSpec,
+  type JsonBody,
+  type RouteEntry,
+  type RouteKey,
+  type RouteSpec,
+} from './route-spec.js'
 
-/** 请求体：`json` 才读下来（GET 一律不读；读两遍会把流消费掉）。 */
-export type BodyKind = 'none' | 'json'
-
-/** 读的是 wire 那一格（`ROUTES.x.body`）：无字段与查询串段不读，带 JSON 字段的段读一次。 */
-export function bodyOf(route: { readonly body: RouteBody }): BodyKind {
-  return route.body === 'none' || route.body === 'query' ? 'none' : 'json'
-}
-
-/** 到达序：`pure` 不进链；`chained` 进链；函数形式给 `/apply` 用（`count` 是纯读）。 */
-export type Purity = 'pure' | 'chained' | ((body: JsonBody) => 'pure' | 'chained')
-/** 清册读面：`none` 不读、`list` 先对账、`raw` 索引快照；与纯度是两条独立的轴。 */
-export type ReadKind = 'none' | 'list' | 'raw'
-export type JsonBody = Record<string, unknown> | null
-
-/** 附件段的二进制落地：处理函数交回字节与安全头，分发器按它写 200（失败仍是 JSON 信封）。 */
-export interface BinaryResponse {
-  readonly body: Buffer
-  readonly contentType: string
-  readonly disposition: 'inline' | 'attachment'
-  readonly filename?: string
-}
-
-/** 进程内工具在写队列内复核后的交接形：对回收站动作固定清册/成员，对移入动作直接交出已核对的成员、目录与标题。 */
-export interface PreparedApply {
-  readonly deps: DeleteDeps
-  readonly deleteScope?: VerifiedDeleteScope
-}
-
-/** 不带清册读面的段也可读取请求的取消信号。 */
-export interface RouteContext {
-  readonly signal: AbortSignal
-  readonly selections: Pick<PurgeSelections, 'find' | 'invalidate'>
-  /** 仅装配层传入：真实 `dsd_purge` 工具注册状态（含宿主 `tools` 服务在场）。 */
-  readonly purgeSelectionAvailable?: () => boolean
-  /** 仅进程内的工具适配器提供。在写队列内复核授权，交出本批固定的成员与清册读面。 */
-  readonly prepareApply?: (deps: DeleteDeps) => Promise<PreparedApply>
-}
-
-/** 路由交给处理函数的读能力：读段与 `/empty` 只能从这一面取行，不能自己挑 `list()` / `raw()`（`/apply` 的写动词读面归动词自己）。 */
-export interface RouteRead extends RouteContext {
-  rows(): Promise<readonly TrashEntry[]>
-}
-
-/** deps 切片（ADR-0032）：每段只声明自己要的那一面；段的 run 里长出超面调用是编译错。
- *  dispatch 也只按这一格注入（运行期收窄住 `src/server/routes/dispatch.ts` 的 `slicesOf`）。 */
-export type RouteSlice = 'core' | 'removal' | 'full' | 'attachment'
-/** 切片名 → 依赖面：{@link RouteSpec.run} 的 deps 参数类型与 `depsFor` 的返回类型都从这一格取。 */
-export type SliceDeps = {
-  core: CoreDeps
-  removal: RemovalDeps
-  full: DeleteDeps
-  attachment: CoreDeps & { readonly attachments: AttachmentsPort }
-}
-
-interface BaseRouteSpec<S extends RouteSlice> {
-  /** 这一行吃哪一格 deps：dispatch 按它注入，`run` 的 deps 参数类型也跟着它走。 */
-  readonly slice: S
-  readonly method: 'GET' | 'POST'
-  readonly body: BodyKind
-  readonly purity: Purity
-  /** 同源取数闸（ADR-0033）：只有能被别的页面渲染消费的段需要，判据住 `connection-route.ts`。 */
-  readonly fetchGate?: 'same-origin'
-  /** 请求体字段闸（ADR-0090）：**由分发器在边界调一次**，返回这一段的 typed 字段。
-   *  只有 none / query 无 JSON 字段。 */
-  readonly parse?: (body: JsonBody) => JsonBody
-}
-
-/** `read:'none'` 的 JSON 段：处理函数拿请求体与取消信号，签名里不摆 `rows()`。 */
-export interface NoReadJsonRouteSpec<S extends RouteSlice = RouteSlice> extends BaseRouteSpec<S> {
-  readonly read: 'none'
-  readonly response: 'json'
-  /** 声明成函数属性而不是方法：方法签名是双变的，显式标注更宽的 deps 能绕过切片闸；属性按逆变校验。 */
-  readonly run: (deps: SliceDeps[S], body: JsonBody, context: RouteContext) => Promise<unknown>
-}
-
-/** `read: 'list' | 'raw'` 的 JSON 段：处理函数拿请求体与读面；`query` 不在这里（段名表里只有二进制段需要查询串）。 */
-export interface ReadJsonRouteSpec<S extends RouteSlice = RouteSlice> extends BaseRouteSpec<S> {
-  readonly read: 'list' | 'raw'
-  readonly response: 'json'
-  readonly run: (deps: SliceDeps[S], body: JsonBody, read: RouteRead) => Promise<unknown>
-}
-
-/** JSON 段（两种读面的并集）：`response` 是 `json` 的行都归它；按 `read` 再分成拿不拿读面两形。 */
-export type JsonRouteSpec<S extends RouteSlice = RouteSlice> = NoReadJsonRouteSpec<S> | ReadJsonRouteSpec<S>
-
-/** 二进制段：只有 `/attachment`；处理函数直接拿查询串，交回字节与安全头。 */
-export interface BinaryRouteSpec<S extends RouteSlice = RouteSlice> extends BaseRouteSpec<S> {
-  readonly read: 'none'
-  readonly response: 'binary'
-  readonly run: (deps: SliceDeps[S], query: URLSearchParams) => Promise<BinaryResponse>
-}
-
-export type RouteSpec<S extends RouteSlice = RouteSlice> = JsonRouteSpec<S> | BinaryRouteSpec<S>
-
-/** 各行的并集（表的值类型）：每行由自己的 `slice` 与 `response` 字面量定型，`run` 的 deps 面随之收窄。 */
-export type AnyRouteSpec = { [S in RouteSlice]: RouteSpec<S> }[RouteSlice]
-
-/** 行的决定半：只写 `slice` / 纯度 / 读面 / 处理；`method` 与 `body` 由 `defineRoute` 从段名表取。
- *  none 行的 `run` 可少写形参（探测段没有可读的入参）。 */
-interface NoneJsonDecision<S extends RouteSlice> {
-  readonly slice: S
-  readonly purity: Purity
-  readonly read: 'none'
-  readonly response?: 'json'
-  readonly fetchGate?: 'same-origin'
-  readonly run: (deps: SliceDeps[S], body: JsonBody, context: RouteContext) => Promise<unknown>
-}
-
-/** 读行：`run` 恰好三参——少接一个就是「带读面声明却拿不到读面」的死接线，多一个或少一个都判成 `never`。 */
-type ReadJsonDecision<
-  S extends RouteSlice,
-  R extends (deps: SliceDeps[S], body: JsonBody, read: RouteRead) => Promise<unknown>,
-> = {
-  readonly slice: S
-  readonly purity: Purity
-  readonly read: 'list' | 'raw'
-  readonly response?: 'json'
-  readonly fetchGate?: 'same-origin'
-  readonly run: R
-} & (Parameters<R>['length'] extends 3 ? unknown : { readonly run: never })
-
-/** 二进制行：`run` 恰好两参——`query` 是寻址入参，少接一个就只剩不会寻址的处理器。 */
-type BinaryDecision<
-  S extends RouteSlice,
-  R extends (deps: SliceDeps[S], query: URLSearchParams) => Promise<BinaryResponse>,
-> = {
-  readonly slice: S
-  readonly purity: Purity
-  readonly read: 'none'
-  readonly response: 'binary'
-  readonly fetchGate?: 'same-origin'
-  readonly run: R
-} & (Parameters<R>['length'] extends 2 ? unknown : { readonly run: never })
-
-/** 段名表的键：与 `RouteName`（每项的 `path`）是两个域，`defineRoute` 拿键去段名表取那一格。 */
-type RouteKey = keyof typeof ROUTES
-
-/** 段名键 → 行的条目：`name` 是这条目自己的段名键，组装器按它派生键——键与段名同一个字面量，错不开。 */
-type RouteEntry<N extends RouteKey> = {
-  readonly name: N
-  readonly spec: AnyRouteSpec
-}
-
-/** 一行路由 = 段名 + 决定半：`method` / `body` 从 `ROUTES[name]` 派生，纯度 / 读面 / 切片 / 处理由调用方给。
- *  三个重载按 `read` 与 `response` 分派 `run` 的形；交回条目而不是裸行，行文里没有第二个可写错的段名。 */
-export function defineRoute<N extends RouteKey, S extends RouteSlice>(
-  name: N,
-  decision: NoneJsonDecision<S>,
-): RouteEntry<N>
-export function defineRoute<
-  N extends RouteKey,
-  S extends RouteSlice,
-  R extends (deps: SliceDeps[S], body: JsonBody, read: RouteRead) => Promise<unknown>,
->(name: N, decision: ReadJsonDecision<S, R>): RouteEntry<N>
-export function defineRoute<
-  N extends RouteKey,
-  S extends RouteSlice,
-  R extends (deps: SliceDeps[S], query: URLSearchParams) => Promise<BinaryResponse>,
->(name: N, decision: BinaryDecision<S, R>): RouteEntry<N>
-export function defineRoute(
-  name: RouteKey,
-  decision:
-    | NoneJsonDecision<RouteSlice>
-    | ReadJsonDecision<RouteSlice, (deps: SliceDeps[RouteSlice], body: JsonBody, read: RouteRead) => Promise<unknown>>
-    | BinaryDecision<RouteSlice, (deps: SliceDeps[RouteSlice], query: URLSearchParams) => Promise<BinaryResponse>>,
-): RouteEntry<RouteKey> {
-  const seg = ROUTES[name]
-  // 字段闸跟着段名表走，不跟着调用方走：加一段忘在 run 里解析是不可能的——边界已经解析过。
-  // 无 JSON 字段的 none / query 不设字段闸。
-  const schema = BODY_SCHEMAS[seg.body]
-  const parse = schema === null ? undefined : (body: JsonBody): JsonBody => parseBody(body, schema)
-  return {
-    name,
-    spec: {
-      ...decision,
-      response: decision.response ?? 'json',
-      method: seg.method,
-      body: bodyOf(seg),
-      ...(parse === undefined ? {} : { parse }),
-    } as NoReadJsonRouteSpec | ReadJsonRouteSpec | BinaryRouteSpec,
-  }
-}
+export * from './route-spec.js'
 
 /** 组装整张表：键从条目的段名派生，缺键 / 多键 / 名不对号都编译不过。 */
 function createRouteTable(rows: { readonly [K in RouteKey]: RouteEntry<K> }): Record<RouteName, AnyRouteSpec> {
@@ -246,22 +68,6 @@ function actionOf(body: JsonBody): ApplyAction | undefined {
   return actionValueOf(body?.[PARAMS.action])
 }
 
-/** 请求体 schema 的边界解析手：zod `safeParse` → typed 字段或 400。
- *  非对象体按空对象处理，与旧字段组“逐格读缺省”的语义一致（不给可选组平白加一道对象闸）。 */
-function parseBody(body: JsonBody, schema: z.ZodType): JsonBody {
-  const result = schema.safeParse(typeof body === 'object' && body !== null ? body : {})
-  if (!result.success) {
-    throw routeError('bad-request', 400, result.error.issues[0]?.message ?? '请求体不合法')
-  }
-  return result.data as JsonBody
-}
-
-/** `run` 拿到的请求体**已经过边界解析**（`ROUTES[].body` 那一格）：这里只做类型落地——
- *  字段形状仍由同一份 {@link BODY_SCHEMAS} 声明，不另写校验。忘了取 typed 视就会在字段访问处编译错。 */
-export function fieldsOf<S extends z.ZodType>(body: JsonBody, _schema: S): z.infer<S> {
-  return body as z.infer<S>
-}
-
 /** 段名表逐行：键由 `createRouteTable` 派生；`Record<段名, AnyRouteSpec>` 是闸，漏段编译不过。 */
 export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
   purgeSelection: defineRoute('purgeSelection', {
@@ -269,7 +75,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'chained',
     read: 'list',
     run: async (deps, body, read) => {
-      const { selectionCode } = fieldsOf(body, BODY_SCHEMAS.purgeSelection)
+      const { selectionCode } = body
       const selection = read.selections.find(selectionCode)
       if (selection) {
         const result = await readPurgeSelection(deps, selection, await read.rows(), read.signal)
@@ -370,7 +176,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // `count` 不碰清册也不动文件，和详情一样走豁免；其余五个是写动作，必须排在链上。
     // 写动词的读面归动词自己（谁写谁读），路由只在读动作上选面。
     run: async (deps, body, context) => {
-      const fields = fieldsOf(body, BODY_SCHEMAS.apply)
+      const fields = body
       const prepared = context.prepareApply ? await context.prepareApply(deps) : { deps }
       let scoped = prepared.deps
       if (fields.selectionCode !== undefined) {
@@ -391,8 +197,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'raw',
     response: 'json',
-    run: async (deps, body, read) =>
-      await loadReleasePreview(deps, await read.rows(), fieldsOf(body, BODY_SCHEMAS.releasePreview).ids, read.signal),
+    run: async (deps, body, read) => await loadReleasePreview(deps, await read.rows(), body.ids, read.signal),
   }),
   empty: defineRoute('empty', {
     slice: 'removal',
@@ -417,8 +222,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'raw',
     response: 'json',
-    run: async (deps, body, read) =>
-      runSearch(deps, searchBodyOf(fieldsOf(body, BODY_SCHEMAS.search)), await read.rows(), read.signal),
+    run: async (deps, body, read) => runSearch(deps, searchBodyOf(body), await read.rows(), read.signal),
   }),
   archiveSearch: defineRoute('archiveSearch', {
     slice: 'core',
@@ -426,8 +230,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'none',
     response: 'json',
-    run: async (deps, body, ctx) =>
-      runArchiveSearch(deps, searchBodyOf(fieldsOf(body, BODY_SCHEMAS.search)), ctx.signal),
+    run: async (deps, body, ctx) => runArchiveSearch(deps, searchBodyOf(body), ctx.signal),
   }),
   searchPreview: defineRoute('searchPreview', {
     slice: 'core',
@@ -435,13 +238,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'raw',
     response: 'json',
-    run: async (deps, body, read) =>
-      runSearchPreview(
-        deps,
-        searchPreviewBodyOf(fieldsOf(body, BODY_SCHEMAS.searchPreview)),
-        await read.rows(),
-        read.signal,
-      ),
+    run: async (deps, body, read) => runSearchPreview(deps, searchPreviewBodyOf(body), await read.rows(), read.signal),
   }),
   archiveSearchPreview: defineRoute('archiveSearchPreview', {
     slice: 'core',
@@ -449,8 +246,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'none',
     response: 'json',
-    run: async (deps, body, ctx) =>
-      runArchivePreview(deps, searchPreviewBodyOf(fieldsOf(body, BODY_SCHEMAS.searchPreview)), ctx.signal),
+    run: async (deps, body, ctx) => runArchivePreview(deps, searchPreviewBodyOf(body), ctx.signal),
   }),
   progress: defineRoute('progress', {
     slice: 'core',
@@ -470,7 +266,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // 读单条详情走 POST：字段栅栏、请求栅栏与错误映射都挂同一张路由表。
     // 读清册 raw 索引、不对账：pure 不进链，行在 raw 里而目录不在时详情自己判 io。
     run: async (deps, body, read) => {
-      const fields = fieldsOf(body, BODY_SCHEMAS.entry)
+      const fields = body
       return readTrashDetail({ fs: deps.fs, rows: () => read.rows(), home: deps.home })(fields.entryId, fields.before)
     },
   }),
@@ -490,7 +286,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // 寻址只认 `sessionId`；目标自己已归档，或是 `rootSessionId` 那条已归档会话的闭包成员。
     // 栅栏与 `/detail` 同一套，字段组多一格可选 `rootSessionId`。
     run: async (deps, body) => {
-      const fields = fieldsOf(body, BODY_SCHEMAS.sessionId)
+      const fields = body
       return readArchiveDetail(deps)(fields.sessionId, fields.before, fields.rootSessionId)
     },
   }),
@@ -500,7 +296,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     read: 'none',
     response: 'json',
     // 写动作：补暖会刷新宿主的派生缓存记录，且是长跑扫；进到达序链，单请求自带工作预算压住链占用。
-    run: async (deps, body) => runProjectionWarm(deps, fieldsOf(body, BODY_SCHEMAS.projectionWarm).cursor, Date.now),
+    run: async (deps, body) => runProjectionWarm(deps, body.cursor, Date.now),
   }),
   rowTitles: defineRoute('rowTitles', {
     slice: 'core',
@@ -508,7 +304,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     read: 'none',
     response: 'json',
     // 纯读：只为窗口里点名的那几行开日志补暖；写回是宿主 fail-soft、进不了到达序链。不扫语料、不改清册。
-    run: async (deps, body) => readRowTitles(deps, rowTitlesBodyOf(fieldsOf(body, BODY_SCHEMAS.rowTitles))),
+    run: async (deps, body) => readRowTitles(deps, rowTitlesBodyOf(body)),
   }),
   filterPreview: defineRoute('filterPreview', {
     slice: 'core',
@@ -517,7 +313,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     response: 'json',
     // 纯读：按前缀 / 标题 / 来源范围筛选待移入回收站的会话，不写清册与插件状态，只消费单趟缓存或候选集；
     // 标题筛选会经宿主 `coldSnapshot` 尽力回填派生缓存（ADR-0086），那是宿主的 fail-soft、不进到达序链。
-    run: async (deps, body) => runFilterPreview(deps, filterBodyOf(fieldsOf(body, BODY_SCHEMAS.filterPreview))),
+    run: async (deps, body) => runFilterPreview(deps, filterBodyOf(body)),
   }),
 })
 

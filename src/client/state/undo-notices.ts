@@ -144,21 +144,23 @@ export function createUndoNoticeScene(): UndoNoticeScene {
 
 /* ── 兼容自由函数（旧调用点与测试）：委托默认场景的实例 ────────────────────────── */
 
-export function publishUndoNotice(input: UndoInput<'one'>): void {
-  getDefaultClientScene().undo.publishOne(input)
+type UndoSceneLike = { readonly undo: UndoNoticeScene }
+
+export function publishUndoNotice(input: UndoInput<'one'>, scene?: UndoSceneLike): void {
+  ;(scene ?? getDefaultClientScene()).undo.publishOne(input)
 }
 
-export function publishUndoBatchNotice(input: UndoInput<'batch'>): void {
-  getDefaultClientScene().undo.publishBatch(input)
+export function publishUndoBatchNotice(input: UndoInput<'batch'>, scene?: UndoSceneLike): void {
+  ;(scene ?? getDefaultClientScene()).undo.publishBatch(input)
 }
 
 /** 整条横幅不再留（默认场景）。清空回收站不走这里：它按发起时名单调 `dismissUndoNotice`。 */
-export function clearUndoNotice(): void {
-  getDefaultClientScene().undo.clear()
+export function clearUndoNotice(scene?: UndoSceneLike): void {
+  ;(scene ?? getDefaultClientScene()).undo.clear()
 }
 
-export function dismissUndoNotice(entryIds: readonly string[]): void {
-  getDefaultClientScene().undo.dismiss(entryIds)
+export function dismissUndoNotice(entryIds: readonly string[], scene?: UndoSceneLike): void {
+  ;(scene ?? getDefaultClientScene()).undo.dismiss(entryIds)
 }
 
 /** 供组件订阅当前横幅（生产走 Provider 的那一份；测试无 Provider 回退默认场景）。 */
@@ -170,24 +172,24 @@ export function useUndoFailure(): UndoFailureNotice | null {
   return useClientScene().undo.useFailure()
 }
 
-export function clearUndoFailure(): void {
-  getDefaultClientScene().undo.clearFailure()
+export function clearUndoFailure(scene?: UndoSceneLike): void {
+  ;(scene ?? getDefaultClientScene()).undo.clearFailure()
 }
 
 /** 提示停留时长。**6 秒** 定死在本行（比 Toast 默认的 3 秒长）——别处只引用本行，不抄这个数。 */
 export const UNDO_HOLD_MS = 6000
 
-export function ownsNotice(current: UndoNotice): boolean {
-  return getDefaultClientScene().undo.owns(current)
+export function ownsNotice(current: UndoNotice, scene?: UndoSceneLike): boolean {
+  return (scene ?? getDefaultClientScene()).undo.owns(current)
 }
 
-export function failNotice(current: UndoNotice, message: string): void {
-  getDefaultClientScene().undo.fail(current, message)
+export function failNotice(current: UndoNotice, message: string, scene?: UndoSceneLike): void {
+  ;(scene ?? getDefaultClientScene()).undo.fail(current, message)
 }
 
 /** 裸失败提示（无落点横幅的失败）：拖放被拒、单条移入失败、批量全失败直接上屏。 */
-export function publishFailureNotice(message: string): void {
-  getDefaultClientScene().undo.publishFailure(message)
+export function publishFailureNotice(message: string, scene?: UndoSceneLike): void {
+  ;(scene ?? getDefaultClientScene()).undo.publishFailure(message)
 }
 
 /** 批量失败原文的唯一拼法（按出现序去重，用 ` · ` 拼接；无失败回 `undefined`）。 */

@@ -2,6 +2,7 @@ import { type TrashDetailAttachmentWire } from '../../shared/wire.js'
 import { isRemoteResult } from '../../shared/wire-envelope.js'
 import { PARAMS, ROUTES } from '../../shared/routes.js'
 import { apiPath } from './api-base.js'
+import { diagnosticFailure } from './transport.js'
 import type { Translate } from '../lib/copy.js'
 import { localizedFailure } from '../lib/failure.js'
 
@@ -36,7 +37,10 @@ export async function fetchAttachment(
   const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? ''
   const binary = attachment.kind === 'file' ? type === 'application/octet-stream' : type.startsWith('image/')
   if (!response.ok || !binary) {
-    let message = response.ok ? t('detail.attachment.unavailable') : `HTTP ${String(response.status)}`
+    // 非 JSON 的非成功响应（401/403 纯文本等）走与取数通道同一条诊断：鉴权 / 来源 / 非信封各有本地化原文。
+    let message = response.ok
+      ? t('detail.attachment.unavailable')
+      : localizedFailure(diagnosticFailure(response.status))
     if (type === 'application/json') {
       try {
         const body: unknown = await response.json()
@@ -49,6 +53,12 @@ export async function fetchAttachment(
     }
     throw new Error(message)
   }
-  const blob = await response.blob()
+  let blob: Blob
+  try {
+    blob = await response.blob()
+  } catch {
+    // 流式响应在首块之后出错无法再改状态码换信封：给本地化的不可用提示，不让 TypeError 原文上屏。
+    throw new Error(t('detail.attachment.unavailable'))
+  }
   return { blob, type, disposition: response.headers.get('content-disposition') ?? '' }
 }

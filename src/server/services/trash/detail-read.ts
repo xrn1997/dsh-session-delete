@@ -98,7 +98,9 @@ export function readTrashDetail(deps: DetailDeps, limits: DetailLimits = DEFAULT
 
     // 子会话摘要：只列**折进这一条**的孩子——折的判据复用 `visibleGroups`，不在这里另写一份「parentEntryId 指向谁」。
     // 父行不在、或自己也是孩子时，下一代接不住、自己占清单行；详情不重复给它们开入口。
-    const kids = visibleGroups(all).find((group) => group.root.id === record.id)?.kids ?? []
+    // 翻页（`before !== undefined`）只取正文块与游标：客户端合并时丢弃其余字段，不重复装配子会话摘要。
+    const kids =
+      before === undefined ? (visibleGroups(all).find((group) => group.root.id === record.id)?.kids ?? []) : []
     if (kids.length > 0) {
       // 条数闸、总数出线与合计出线归本文件的摘要判据：这里只交「孩子总数 + 全量合计 / 缺席计数」。
       // 清册每行都记着删除那一刻的目录字节（必填）⇒ 合计恒出线、缺席计数恒 0。

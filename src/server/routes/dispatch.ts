@@ -152,7 +152,15 @@ export function createDispatcher(
       }
       return spec.run(rowDeps, body, read)
     }
-    const result = await withProgress(() => (isPure(spec.purity, body) ? task() : throughChain(task)))
+    // 排到写链里等着的请求若在出队前已被客户端取消/断开，不再执行破坏性动作：出队即查 abort。
+    const result = await withProgress(() =>
+      isPure(spec.purity, body)
+        ? task()
+        : throughChain(() => {
+            signal.throwIfAborted()
+            return task()
+          }),
+    )
     if (spec.response === 'binary') return { kind: 'binary', body: result as BinaryResponse }
     return { kind: 'json', status: 200, body: { ok: true, value: result } }
   }

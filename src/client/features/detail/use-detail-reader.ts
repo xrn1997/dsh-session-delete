@@ -23,7 +23,7 @@ export type DetailState<S, D> =
   | { kind: 'ready'; subject: S; detail: D }
 
 export interface DetailReaderInput<S, D extends DetailBody> {
-  readonly fetch: (id: string, before?: number) => Promise<RemoteOutcome<D>>
+  readonly fetch: (id: string, before?: number, signal?: AbortSignal) => Promise<RemoteOutcome<D>>
   readonly ledger: DetailLedger<D>
   readonly subject: S | null
   /** 主体的身份（回收站 = 条目 id；归档 = 会话 id）。 */
@@ -114,10 +114,19 @@ export function useDetailReader<S, D extends DetailBody>(input: DetailReaderInpu
    * （卸载后晚到的读数不落账本）。
    */
   const alive = useRef(true)
+  /** 在飞请求的中止器：卸载 / 整本作废 / reset 时中止，省掉网络与服务端读盘。 */
+  const inFlightAborts = useRef(new Map<string, AbortController>())
+  /** 在飞的更早一页：带主体 id，供新翻页中止旧翻页时一并清掉旧主体的在飞标记。 */
+  const olderAbort = useRef<{ readonly id: string; readonly controller: AbortController } | null>(null)
   useEffect(() => {
     alive.current = true
+    const aborts = inFlightAborts.current
     return () => {
       alive.current = false
+      for (const controller of aborts.values()) controller.abort()
+      aborts.clear()
+      olderAbort.current?.controller.abort()
+      olderAbort.current = null
     }
   }, [])
 
@@ -138,7 +147,14 @@ export function useDetailReader<S, D extends DetailBody>(input: DetailReaderInpu
   const read = useCallback(
     async (id: string, options: { readonly quiet?: boolean } = {}): Promise<void> => {
       const token = clearToken.current
-      const outcome = await fetch(id)
+      const controller = new AbortController()
+      inFlightAborts.current.set(id, controller)
+      let outcome: RemoteOutcome<D>
+      try {
+        outcome = await fetch(id, undefined, controller.signal)
+      } finally {
+        if (inFlightAborts.current.get(id) === controller) inFlightAborts.current.delete(id)
+      }
       // 整本作废（`clearAll`）之前发出的读数：不落地，也不许按掉作废后那一拍的在飞登记。
       if (token !== clearToken.current) return
       // 只收自己那一拍的 loading：期间已经切到别的条目时，别把新的那一拍按掉。
@@ -170,11 +186,12 @@ export function useDetailReader<S, D extends DetailBody>(input: DetailReaderInpu
         setFailure(null)
         return
       }
-      // loading 先摆到这一条再判在飞：在飞时早退也得让 loading 跟着选中走；再被要一次就撤销作废。
-      voided.current.delete(id)
+      // loading 先摆到这一条再判在飞：在飞时早退也得让 loading 跟着选中走。
       detailFlight.show(id)
       setFailure(null)
       if (!detailFlight.begin(id)) return
+      // 只有真的起读才撤销作废标记：在飞的那条若是被 reset 作废的旧读，不许在这里复活它的落地权。
+      voided.current.delete(id)
       await read(id)
     },
     [ledger, detailFlight, read],
@@ -201,7 +218,25 @@ export function useDetailReader<S, D extends DetailBody>(input: DetailReaderInpu
     if (!olderFlight.begin(id)) return
 
     const cursor = cached.olderCursor
-    const outcome = await fetch(id, cursor)
+    const token = clearToken.current
+    const previous = olderAbort.current
+    if (previous !== null) {
+      // 同一条已被 `olderFlight.begin` 挡住，所以上一笔必属别的条目：中止并收掉它的在飞标记，
+      // 否则被中止的那一拍会静默早退，旧条目此后永远「已在翻页」。
+      previous.controller.abort()
+      olderFlight.end(previous.id)
+    }
+    const controller = new AbortController()
+    const request = { id, controller }
+    olderAbort.current = request
+    let outcome: RemoteOutcome<D>
+    try {
+      outcome = await fetch(id, cursor, controller.signal)
+    } finally {
+      if (olderAbort.current === request) olderAbort.current = null
+    }
+    // 已被 reset / 新一轮翻页 / clearAll / 卸载取代的旧翻页：静默丢弃——不合并、不动在飞标记、不留失败。
+    if (controller.signal.aborted || token !== clearToken.current) return
     olderFlight.end(id)
     // 卸载后晚到的页不写账本（同 `read`）。
     if (!alive.current) return
@@ -238,7 +273,13 @@ export function useDetailReader<S, D extends DetailBody>(input: DetailReaderInpu
   const reset = useCallback(
     (id: string): void => {
       // 只有**真的在飞**的那条才需要作废标记：不在飞时没有晚到的读数。
-      if (detailFlight.has(id)) voided.current.add(id)
+      if (detailFlight.has(id)) {
+        voided.current.add(id)
+        inFlightAborts.current.get(id)?.abort()
+        inFlightAborts.current.delete(id)
+      }
+      olderAbort.current?.controller.abort()
+      olderAbort.current = null
       olderFlight.clear()
       setOlderFailure(null)
     },
@@ -257,6 +298,10 @@ export function useDetailReader<S, D extends DetailBody>(input: DetailReaderInpu
   const clearAll = useCallback((): void => {
     // 代次先走：作废前发出的读数（含当前主体那一拍）落地时 token 对不上，一律丢。
     clearToken.current += 1
+    for (const controller of inFlightAborts.current.values()) controller.abort()
+    inFlightAborts.current.clear()
+    olderAbort.current?.controller.abort()
+    olderAbort.current = null
     ledger.clear()
     voided.current.clear()
     detailFlight.clear()

@@ -4,7 +4,7 @@
  * 只有真有行才挂 grid 与它的 aria（ADR-0028）：失败/加载/空是一块普通内容；`aria-busy` 在容器上（刷新不是第四态）。
  * 底色（详情正画这一条）与 `aria-selected`（勾选集）是两套判据，互不冒充；行 id 在这侧编码，原始身份留 `dom.idAttr`。
  */
-import { memo, useCallback, useMemo, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { memo, useCallback, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { CARD, ROW, type ProjectGroup } from '../../ui/trash-view.js'
 import type { ListSelection } from './use-list-selection.js'
 import type { TrashNav } from './trash-nav.js'
@@ -255,7 +255,7 @@ function SessionRowInner<R>({
         )}
       </div>
       {/* 动作浮在行右：桌面纵向（彻底删除在上、恢复/解除归档在下），悬停 / 聚焦 / 选中时露出；
-          触屏横排在行尾（layout.css）。多选态整排退场。 */}
+          触屏横排在行尾（layout-*.css）。多选态整排退场。 */}
       {selectMode ? null : (
         <div role="gridcell" className="sd-row-actions">
           {view.actions}
@@ -287,11 +287,29 @@ export function SessionList<R>({
    * 行读数按**行对象身份**缓存：`rowOf` 恒稳时选中 / 多选态变化不再逐行重算（字符串与翻译是这里的大头）。
    * 折叠或未展开页外的行直接跳过，不白算隐藏行的格式化与翻译。
    */
+  /** 逐行读数缓存按 `rowOf` 版本隔离：折叠 / 显示更多触发重算时命中缓存回同一对象，SessionRow 的 memo 不击穿。 */
+  const viewCacheRef = useRef<{
+    readonly rowOf: (row: R) => SessionRowView
+    readonly map: Map<R, SessionRowView>
+  } | null>(null)
   const views = useMemo(() => {
+    let entry = viewCacheRef.current
+    if (entry === null || entry.rowOf !== rowOf) {
+      entry = { rowOf, map: new Map<R, SessionRowView>() }
+      viewCacheRef.current = entry
+    }
+    const cache = entry.map
     const map = new Map<R, SessionRowView>()
     for (const group of groups) {
       if (isCollapsed(group.projectDir)) continue
-      for (const row of visibleRowsOf(group)) map.set(row, rowOf(row))
+      for (const row of visibleRowsOf(group)) {
+        let view = cache.get(row)
+        if (view === undefined) {
+          view = rowOf(row)
+          cache.set(row, view)
+        }
+        map.set(row, view)
+      }
     }
     return map
   }, [groups, rowOf, isCollapsed, visibleRowsOf])
@@ -411,7 +429,7 @@ export function SessionList<R>({
                         </span>
                       </Tooltip>
                     ) : null}
-                    {/* 折叠头抄宿主 `DisclosureRow`（文件夹图标 + 悬停三角，条件住 `layout.css`）：差异① 可点部分是 `<button>`，显式 `text-align:start`；
+                    {/* 折叠头抄宿主 `DisclosureRow`（文件夹图标 + 悬停三角，条件住 `layout-list.css`）：差异① 可点部分是 `<button>`，显式 `text-align:start`；
                       ② 多选勾选框住在按钮外（`<input>` 不能嵌进 `<button>`）。组头不跟着收掉，计数仍可见。 */}
                     <button
                       type="button"

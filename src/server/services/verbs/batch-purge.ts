@@ -357,11 +357,3 @@ export async function runOrphanBatch(
   }
   return finishStatsBatch('orphan-clean', deps, batch, wanted, slots)
 }
-
-/**
- * `POST /apply` 的落点：进度记录的 begin/finish 包在**最外层**——一趟写一个 running 记录，成败都收尾
- * （失败面另有信封，进度不是第二本账）。`count` 是纯读、不出进度，直通不 begin；其余五个写动作
- * `total` = 去重后的请求 ids 数（各写动词也按去重后的名单执行，重复 id 不会让 k/N 追不上总数），条目级 tick
- * 归各自的 per-id 收口（delete / restore / purge / orphan-clean 走波次驱动的收口槽，unarchive 走
- * {@link forEachId}——每完成一条、含失败条 `advance()` 一次）。
- */

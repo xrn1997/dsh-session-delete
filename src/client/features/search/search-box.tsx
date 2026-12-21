@@ -4,7 +4,7 @@
  *
  * `type="search"` 要留着：`role=searchbox` 是这档语义（用例按角色取框；面板拿 ref 聚焦）。WebKit / Blink 还会给
  * **有词**的框挂一颗原生清除钮，和我们自己那颗并排长成两个 ✕。判据：语义留、第二颗 ✕ 不要——原生那颗
- * 由 `layout.css` 的 `.sd-search-input` 规则收掉（那条只认这里交出的类名），清除只留这一个入口。
+ * 由 `layout-detail.css` 的 `.sd-search-input` 规则收掉（那条只认这里交出的类名），清除只留这一个入口。
  *
  * `Escape` 只做一件事：有词就清空（回到清单），没词就还焦点给面板。浮层开着时由顶层浮层名单先收，
  * 不归这里（`src/client/ui/top-layer.ts` 的判据）。

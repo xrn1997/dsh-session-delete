@@ -76,13 +76,19 @@ export async function measureMembers(
   deps: CoreDeps,
   members: readonly { readonly sessionId: string; readonly projectDir: string }[],
   race: DirRacePolicy,
+  signal?: AbortSignal,
 ): Promise<MeasuredMember[]> {
-  const results = await mapLimit(members, 16, async (member): Promise<MeasuredMember | undefined> => {
-    const measured = await measureMemberDir(deps, member, race)
-    return measured === undefined
-      ? undefined
-      : { sessionId: member.sessionId, projectDir: member.projectDir, ...measured }
-  })
+  const results = await mapLimit(
+    members,
+    16,
+    async (member): Promise<MeasuredMember | undefined> => {
+      const measured = await measureMemberDir(deps, member, race)
+      return measured === undefined
+        ? undefined
+        : { sessionId: member.sessionId, projectDir: member.projectDir, ...measured }
+    },
+    { ...(signal === undefined ? {} : { signal }) },
+  )
   return results.filter((item): item is MeasuredMember => item !== undefined)
 }
 
@@ -248,31 +254,51 @@ export interface VisibleTrashGroup extends TrashGroupView {
 
 /** 释放量预览的盘上测量预算：一次可能选中几百组、每组几百孩子，无界 `Promise.all`
  *  会把上千个 `exists` / `sizeOfDir` 挂起抢同一个盘；它与逐行读数的旋钮分家（那边是宿主投影读，同一个数没有同一条理由）。
- *  组与组内孩子排同一条队列，成员组随后另起一条（各 ≤8），不再叠出「8 组 × 8 孩子」。 */
+ *  回收站行与组内孩子排同一条队列（≤8）；成员候选拍平成一张任务表另走一条（≤16），不叠出乘积并发。 */
 const VISIBLE_MEASURE_CONCURRENCY = 8
 
 /**
  * `/release-preview` 按选中的组实测回收站目录与成员目录，和 purge 共用测量逻辑（ADR-0094）。
- * 盘上后代经 `selectStrandedMembers` 选出；目录不在的成员不进 `members`。成员只吃 `measureMembers`：**零账本读**。
- * 两级都有界（`VISIBLE_MEASURE_CONCURRENCY`）；输出按 `groups` 原序（`mapLimit` 按 index 落位），首个失败原样抛。
+ * 盘上后代经 `selectStrandedMembers` 选出；目录不在的成员不进 `members`。成员测量**零账本读**。
+ * 回收站行/组内孩子有界 8、成员候选拍平有界 16；输出按 `groups` 原序（`mapLimit` 按 index 落位），首个失败原样抛。
  */
 export async function measureGroups(
   deps: CoreDeps,
   rows: readonly TrashEntry[],
   groups: readonly TrashGroupView[],
   ids?: readonly string[],
+  signal?: AbortSignal,
 ): Promise<VisibleTrashGroup[]> {
+  signal?.throwIfAborted()
   const manifestIds = manifestSessionIds(rows)
   const selected = ids === undefined ? groups : selectGroupsByIds(groups, ids)
   const candidates = await selectStrandedMembers(deps.host, manifestIds, selected.map(groupParentIds))
+  signal?.throwIfAborted()
   const measured = await mapLimit(
     selected.flatMap(({ root, kids }) => [root, ...kids]),
     VISIBLE_MEASURE_CONCURRENCY,
     (entry) => measureTrashRow(deps, entry, 'absent'),
+    { ...(signal === undefined ? {} : { signal }) },
   )
-  const memberGroups = await mapLimit(candidates, VISIBLE_MEASURE_CONCURRENCY, (group) =>
-    measureMembers(deps, group, 'absent'),
+  // 拍平测：成员候选合成一张任务表走同一道上限（16），不叠成 8×16×sizeOfDir(16) 的乘积并发。
+  const flatMembers = candidates.flatMap((group, groupIndex) => group.map((member) => ({ groupIndex, member })))
+  const measuredMembers = await mapLimit(
+    flatMembers,
+    16,
+    async ({ member }): Promise<MeasuredMember | undefined> => {
+      const measured = await measureMemberDir(deps, member, 'absent')
+      return measured === undefined
+        ? undefined
+        : { sessionId: member.sessionId, projectDir: member.projectDir, ...measured }
+    },
+    { ...(signal === undefined ? {} : { signal }) },
   )
+  const memberGroups: MeasuredMember[][] = candidates.map(() => [])
+  flatMembers.forEach(({ groupIndex }, index) => {
+    const item = measuredMembers[index]
+    const bucket = memberGroups[groupIndex]
+    if (item !== undefined && bucket !== undefined) bucket.push(item)
+  })
   let offset = 0
   return selected.map(({ root, kids }, index) => {
     const trash = measured.slice(offset, offset + 1 + kids.length)

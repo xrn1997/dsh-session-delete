@@ -119,11 +119,14 @@ export function createMainViewScene(): MainViewScene {
     bind(ctx: ClientContextLike): void {
       client = ctx
       // 插件卸载时把在等的重开与记忆一起收掉；测试的窄 ctx 没有 effect 时安静跳过。
+      // 只清自己绑的那一份：HMR 换代时新实例已先 bind，旧实例的清理不许碰新现场。
       if (typeof ctx.effect === 'function') {
         ctx.effect(
           () => () => {
+            if (client !== ctx) return
             pendingOpen.cancel()
             closedByUs = new Set()
+            client = undefined
           },
           'session-delete: main-view',
         )
@@ -180,16 +183,16 @@ export function resetMainView(): void {
 }
 
 /** 删除成功后调用（默认场景）：当前主视图若在这批里，把它关掉并记下。 */
-export function afterDelete(sessionIds: readonly string[]): void {
-  getDefaultClientScene().mainView.afterDelete(sessionIds)
+export function afterDelete(sessionIds: readonly string[], scene?: { readonly mainView: MainViewScene }): void {
+  ;(scene ?? getDefaultClientScene()).mainView.afterDelete(sessionIds)
 }
 
 /** 撤销恢复成功后调用（默认场景）：重开我们自己关掉的会话。 */
-export function afterRestore(sessionIds: readonly string[]): void {
-  getDefaultClientScene().mainView.afterRestore(sessionIds)
+export function afterRestore(sessionIds: readonly string[], scene?: { readonly mainView: MainViewScene }): void {
+  ;(scene ?? getDefaultClientScene()).mainView.afterRestore(sessionIds)
 }
 
 /** 面板恢复后遗忘（默认场景）：只忘、不重开。 */
-export function forgetMainView(sessionIds: readonly string[]): void {
-  getDefaultClientScene().mainView.forget(sessionIds)
+export function forgetMainView(sessionIds: readonly string[], scene?: { readonly mainView: MainViewScene }): void {
+  ;(scene ?? getDefaultClientScene()).mainView.forget(sessionIds)
 }

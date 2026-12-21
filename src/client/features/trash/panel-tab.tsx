@@ -4,7 +4,7 @@
  * 两栏成立时清单可拖定宽、详情吃余下，否则铺满。工具行**不是常驻格**：清单没有行时整条不画
  * （{@link toolbarVisible}），视图交 `null`，本组件连容器一起不渲染。
  */
-import { useEffect, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
 import type { Translate } from '../../lib/copy.js'
 import { Checkbox } from '../../ui/Checkbox.js'
 import { Tooltip } from '../../ui/Tooltip.js'
@@ -182,10 +182,15 @@ interface PanelSelectionShortcutsInput<R> {
  */
 export function usePanelSelectionShortcuts<R>(input: PanelSelectionShortcutsInput<R>): void {
   const { selection, scope, busy, searchQuery, onSearchQuery, onRun, onAlt } = input
+  // 最新选择面经 ref 读：勾选变化不换 effect 依赖，keydown 监听不在渲染 / 勾选时反复重绑。
+  const selectionRef = useRef(selection)
+  selectionRef.current = selection
+  const selectMode = selection.selectMode
   useEffect(() => {
     // 只有当前档的视图挂载。
-    if (!selection.selectMode) return
+    if (!selectMode) return
     const onKeyDown = (event: KeyboardEvent): void => {
+      const current = selectionRef.current
       if (event.defaultPrevented || !isPanelKeyTarget(event, scope) || isEditableTarget(event.target)) return
       const intent = selectionKeyIntent(event)
       if (intent === null || hasTopLayer(document)) return
@@ -194,15 +199,15 @@ export function usePanelSelectionShortcuts<R>(input: PanelSelectionShortcutsInpu
       if (event.repeat) return
       if (intent === 'exit') {
         if (searchQuery.trim() !== '') onSearchQuery('')
-        else selection.exitSelect()
+        else current.exitSelect()
         return
       }
       if (busy) return
       if (intent === 'all') {
-        selection.toggleVisible(selection.ordered)
+        current.toggleVisible(current.ordered)
         return
       }
-      if (selection.checkedIds.length === 0) return
+      if (current.checkedIds.length === 0) return
       if (intent === 'run') onRun()
       else onAlt()
     }
@@ -210,7 +215,7 @@ export function usePanelSelectionShortcuts<R>(input: PanelSelectionShortcutsInpu
     return () => {
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [selection, scope, busy, searchQuery, onSearchQuery, onRun, onAlt])
+  }, [selectMode, scope, busy, searchQuery, onSearchQuery, onRun, onAlt])
 }
 
 /** 详情格的槽位：外壳由帧统一画，调用方只交外壳要的四格（档位、滚动容器、目录接线、正文）。 */

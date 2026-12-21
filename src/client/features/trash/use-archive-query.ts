@@ -57,8 +57,9 @@ export interface ArchiveQuery {
 /** 归档清单的读：把四态信封折成共用落地面；`{available:false}` 是显式缺席，不是失败。 */
 async function readArchiveList(
   deps: Pick<SessionDeleteRemote, 'archiveList'>,
+  signal: AbortSignal,
 ): Promise<PanelReadOutcome<ArchiveRowWire, ArchiveListMeta>> {
-  const outcome = await deps.archiveList()
+  const outcome = await deps.archiveList(signal)
   if (!outcome.ok) return { kind: 'failure', message: outcome.failure.message }
   if (!outcome.value.available) return { kind: 'absent' }
   return {
@@ -99,7 +100,7 @@ export function useArchiveQuery({
   }, [])
 
   const read = usePanelListRead<ArchiveRowWire, ArchiveListMeta>({
-    read: () => readArchiveList(deps),
+    read: (signal) => readArchiveList(deps, signal),
     onSuccess: (rows) => {
       setCount(rows.length)
     },

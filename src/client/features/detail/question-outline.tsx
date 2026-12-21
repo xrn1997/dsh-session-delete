@@ -24,6 +24,7 @@ import {
 import { formatDateTime } from '../../lib/format.js'
 import { absoluteText, type Translate } from '../../lib/copy.js'
 import { IconCloseOutlineRegular, IconListOutlineRegular } from '../../ui/icons.js'
+import { cssEscape } from '../../ui/css-escape.js'
 import type { OutlineNotice } from './use-question-outline.js'
 import type { TrashDetailPromptWire } from '../../../shared/wire.js'
 
@@ -219,7 +220,7 @@ export function QuestionOutline({
     }
     const list = listRef.current
     if (list === null) return
-    const target = list.querySelector<HTMLElement>(`[data-prompt-id="${prompts[tabIndex]?.id ?? ''}"]`)
+    const target = list.querySelector<HTMLElement>(`[data-prompt-id="${cssEscape(prompts[tabIndex]?.id ?? '')}"]`)
     target?.focus()
     // 只在开合这一拍交焦点：之后正文滚动导致当前句变化时不该抢焦点。
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tabIndex / disabled 是这一拍的快照，列进依赖会每次滚动抢焦点
@@ -229,7 +230,7 @@ export function QuestionOutline({
   useEffect(() => {
     if (!shown || activeId === null) return
     const list = listRef.current
-    const item = list?.querySelector<HTMLElement>(`[data-prompt-id="${activeId}"]`)
+    const item = list?.querySelector<HTMLElement>(`[data-prompt-id="${cssEscape(activeId)}"]`)
     if (list === null || item === null || item === undefined) return
     const box = list.getBoundingClientRect()
     const rect = item.getBoundingClientRect()
@@ -249,7 +250,7 @@ export function QuestionOutline({
     else if (event.key === 'End') next = prompts.length - 1
     if (next === null) return
     event.preventDefault()
-    const mark = listRef.current?.querySelector<HTMLElement>(`[data-prompt-id="${prompts[next]?.id ?? ''}"]`)
+    const mark = listRef.current?.querySelector<HTMLElement>(`[data-prompt-id="${cssEscape(prompts[next]?.id ?? '')}"]`)
     mark?.focus()
   }
 

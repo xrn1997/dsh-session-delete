@@ -188,6 +188,6 @@ export async function loadReleasePreview(
 ): Promise<ReleasePreviewWire> {
   if (signal?.aborted) return { groups: [] }
   const groups = visibleGroups(rows)
-  const measured = await measureGroups(deps, rows, groups, ids)
+  const measured = await measureGroups(deps, rows, groups, ids, signal)
   return { groups: measured.map((group) => ({ id: group.root.id, bytes: group.releaseBytes })) }
 }

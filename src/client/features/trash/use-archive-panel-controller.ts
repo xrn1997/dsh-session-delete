@@ -17,6 +17,7 @@ import type { Translate } from '../../lib/copy.js'
 import type { ArchiveDetailLike, SessionDeleteRemote } from '../../api/remote.js'
 import { invalidateArchive } from '../../state/archive-store.js'
 import { displayNameOf } from '../../ui/trash-view.js'
+import { useClientScene } from '../../scene.js'
 import { childSubjectOf, useArchiveDetailReader, type ArchiveDetailSubject } from '../detail/index.js'
 import type { ArchiveQuery } from './use-archive-query.js'
 import { usePanelSelection } from './use-panel-selection.js'
@@ -60,6 +61,7 @@ export function useArchivePanelController(input: {
   t: Translate
 }): ArchivePanelController {
   const { deps, gate, query, ordered, active, split, t } = input
+  const scene = useClientScene()
   const { reload } = query
   const canAutoSelect = active && split
   // 走 query 的那一份派生（已合并窗口补读补丁）：另算一份 `archiveRowsOf(list)` 会让选中行 / 父标题绕过补丁。
@@ -196,9 +198,10 @@ export function useArchivePanelController(input: {
         deps,
         ids,
         gate,
+        scene,
         // 自救动作只戳失效台（不直呼 reload）：旁路观察的同轮变化合并进同一次读。
         refresh: () => {
-          invalidateArchive()
+          invalidateArchive(scene)
           return Promise.resolve()
         },
         // 行失败是面板的本地状态：座位在 apply 前清这一批的旧原文（被挡回也清过）、跑完按 id 铺回。
@@ -207,7 +210,7 @@ export function useArchivePanelController(input: {
       // 被闸挡回的那一趟什么都没跑：成败由在飞那一趟说（旧原文已经清过）。
       if (run.kind === 'blocked') return
     },
-    [deps, gate, clearRowFailures, setRowFailures],
+    [deps, gate, clearRowFailures, setRowFailures, scene],
   )
 
   const deleteOne = useCallback(
@@ -222,20 +225,26 @@ export function useArchivePanelController(input: {
           refresh: () => reload(),
         },
         gate,
+        scene,
       )
     },
-    [deps, gate, t, clearRowFailures, setRowFailures, reload],
+    [deps, gate, t, clearRowFailures, setRowFailures, reload, scene],
   )
 
   const deleteMany = useCallback(
     async (ids: readonly string[]): Promise<void> => {
-      const run = await deleteSessionsFromBatch(deps, ids, gate, { clear: clearRowFailures, set: setRowFailures }, () =>
-        reload(),
+      const run = await deleteSessionsFromBatch(
+        deps,
+        ids,
+        gate,
+        { clear: clearRowFailures, set: setRowFailures },
+        () => reload(),
+        scene,
       )
       // 被闸挡回的那一趟什么都没跑：成败由在飞那一趟说（行内旧原文已在 apply 前清过）。
       if (run.kind === 'blocked') return
     },
-    [deps, gate, clearRowFailures, setRowFailures, reload],
+    [deps, gate, clearRowFailures, setRowFailures, reload, scene],
   )
 
   return {

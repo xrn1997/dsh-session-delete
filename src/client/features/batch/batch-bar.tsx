@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
 import { fetchCounts } from './batch-select.js'
 import { useBusyGate, deleteSessionsFromBatch } from '../write/index.js'
+import { useClientScene } from '../../scene.js'
 import { zhTranslate, type Translate } from '../../lib/copy.js'
 import {
   areAllVisibleRowsSelected,
@@ -52,6 +53,7 @@ function sameIds(left: readonly string[], right: readonly string[]): boolean {
 export function BatchBar({ deps, t = zhTranslate }: { deps: OneShotDeps; t?: Translate }): ReactElement | null {
   const { selecting, picks } = useSelection()
   const gate = useBusyGate()
+  const scene = useClientScene()
   useSelectionRowClickGuard()
   // 浮条常驻，但行快照只在多选态订阅：模式外每次行登记都不该把它叫醒（可见行登记住 `host-rows.ts`）。
   const visibleRows = useVisibleSelectableRows(selecting)
@@ -62,15 +64,25 @@ export function BatchBar({ deps, t = zhTranslate }: { deps: OneShotDeps; t?: Tra
   const [latest] = useState(createLatestWins)
 
   useEffect(() => {
+    if (!selecting) {
+      latest.invalidate()
+      return
+    }
     const ids = picks.map((item) => item.sessionId)
     const ticket = latest.issue()
+    const controller = new AbortController()
     const timer = setTimeout(() => {
-      void fetchCounts(deps, ids).then((result) => {
+      void fetchCounts(deps, ids, controller.signal).then((result) => {
         if (ticket.current) setSnapshot(result === null ? null : { ids, counts: result })
       })
     }, COUNT_DEBOUNCE_MS)
-    return () => clearTimeout(timer)
-  }, [deps, latest, picks])
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+      // 卸载 / 换名单时在飞响应一并作废：迟到的 count 不许落地。
+      latest.invalidate()
+    }
+  }, [deps, latest, picks, selecting])
 
   // 退出模式或名单清空后清单回到收起态；下次进来不沿用上一批的展开记忆。
   useEffect(() => {
@@ -96,10 +108,10 @@ export function BatchBar({ deps, t = zhTranslate }: { deps: OneShotDeps; t?: Tra
   const moveToTrash = useCallback(async (): Promise<void> => {
     const submittedIds = getPicks().map((item) => item.sessionId)
     if (submittedIds.length === 0) return
-    const run = await deleteSessionsFromBatch(deps, submittedIds, gate)
+    const run = await deleteSessionsFromBatch(deps, submittedIds, gate, undefined, undefined, scene)
     if (run.kind === 'blocked') return
     shrinkPicksToFailures([...run.value.keys()], submittedIds)
-  }, [deps, gate])
+  }, [deps, gate, scene])
 
   // 只接侧栏会话、浮条和无焦点时的按键。冒泡到 window 时，面板和浮层已经有机会先处理。
   useEffect(() => {

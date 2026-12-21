@@ -4,18 +4,24 @@
  */
 import type { ApplyAction, ROUTES } from './routes.js'
 import { isValueOf } from './schema.js'
+import { APPLY_VALUE_SCHEMAS, ATTACHMENT_CLEANUP_SCHEMA, PURGE_STATS_SCHEMA } from './apply-values.js'
 import {
-  APPLY_VALUE_SCHEMAS,
-  ATTACHMENT_CLEANUP_SCHEMA,
-  PURGE_STATS_SCHEMA,
-  TRASH_ENTRY_SCHEMA,
-} from './apply-values.js'
-import {
-  ARCHIVE_CHILD_VALUE,
+  ARCHIVE_DETAIL_SCHEMA,
   ARCHIVE_LIST_VALUE,
+  ATTACHMENT_ORPHAN_REPORT_SCHEMA,
+  CAPABILITIES_SCHEMA,
   FILTER_MOVE_SCOPE,
+  FILTER_PREVIEW_GROUP_SCHEMA,
+  FILTER_PREVIEW_ITEM_SCHEMA,
+  ORPHAN_REPORT_SCHEMA,
+  PROJECTION_CACHE_CLEANUP_SCHEMA,
+  PROJECTION_CACHE_ORPHAN_REPORT_SCHEMA,
   PURGE_SELECTION_VALUE,
   RELEASE_PREVIEW_VALUE,
+  ROW_TITLE_SCHEMA,
+  SEARCH_PAGE_SCHEMA,
+  SEARCH_PREVIEW_SCHEMA,
+  TRASH_DETAIL_SCHEMA,
   TRASH_ROWS_VALUE,
 } from './wire-values.js'
 import { isRemoteFailure, WRITE_PROGRESS_STEPS } from './wire-envelope.js'
@@ -67,206 +73,8 @@ function isBooleanValue(value: unknown): value is boolean {
   return typeof value === 'boolean'
 }
 
-/** 可选字符串字段：缺席（`undefined`）放行，在场必须是字符串。 */
-function isOptionalStringValue(value: unknown): boolean {
-  return value === undefined || typeof value === 'string'
-}
-
-/** 可选数字字段：缺席放行，在场必须是有限数字（`NaN` / `Infinity` 不算读数）。 */
-function isOptionalNumberValue(value: unknown): boolean {
-  return value === undefined || isFiniteNumberValue(value)
-}
-
 function isStringArrayValue(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(isStringValue)
-}
-
-/** 检索的一处高亮：`[start, end)` 的二元组，两个非负数且 start < end。 */
-function isSearchRangeValue(value: unknown): boolean {
-  return (
-    Array.isArray(value) &&
-    value.length === 2 &&
-    isFiniteNumberValue(value[0]) &&
-    isFiniteNumberValue(value[1]) &&
-    value[0] >= 0 &&
-    value[1] > value[0]
-  )
-}
-
-function isSearchRangesValue(value: unknown): boolean {
-  return Array.isArray(value) && value.every(isSearchRangeValue)
-}
-
-/** 命中两区的形状判据分开：标题区 / 正文区各自校自己那一支（不是「任意命中」都收）。 */
-function isSearchTitleHitValue(value: unknown): boolean {
-  if (!isRecordValue(value)) return false
-  return (
-    value.kind === 'title' &&
-    isStringValue(value.rowId) &&
-    isStringValue(value.groupId) &&
-    isStringValue(value.snippet) &&
-    isSearchRangesValue(value.ranges) &&
-    isBooleanValue(value.isChild)
-  )
-}
-
-function isSearchBodyHitValue(value: unknown): boolean {
-  if (!isRecordValue(value)) return false
-  return (
-    value.kind === 'body' &&
-    isStringValue(value.rowId) &&
-    isStringValue(value.groupId) &&
-    (value.role === 'user' || value.role === 'assistant') &&
-    isFiniteNumberValue(value.time) &&
-    isFiniteNumberValue(value.messageIndex) &&
-    isStringValue(value.snippet) &&
-    isSearchRangesValue(value.ranges) &&
-    isBooleanValue(value.isChild)
-  )
-}
-
-function isSearchSkippedValue(value: unknown): boolean {
-  if (!isRecordValue(value)) return false
-  return (
-    isStringValue(value.rowId) &&
-    isStringValue(value.groupId) &&
-    (value.reason === 'unreadable' || value.reason === 'too-large')
-  )
-}
-
-function isSearchPageValue(value: unknown): value is SearchPageWire {
-  if (!isRecordValue(value)) return false
-  return (
-    Array.isArray(value.titleHits) &&
-    value.titleHits.every(isSearchTitleHitValue) &&
-    Array.isArray(value.bodyHits) &&
-    value.bodyHits.every(isSearchBodyHitValue) &&
-    (value.cursor === null || isStringValue(value.cursor)) &&
-    isFiniteNumberValue(value.scanned) &&
-    isFiniteNumberValue(value.total) &&
-    Array.isArray(value.skipped) &&
-    value.skipped.every(isSearchSkippedValue) &&
-    (value.incomplete === undefined || value.incomplete === true)
-  )
-}
-
-function isSearchPreviewMessageValue(value: unknown): boolean {
-  if (!isRecordValue(value)) return false
-  return (
-    isFiniteNumberValue(value.messageIndex) &&
-    (value.role === 'user' || value.role === 'assistant') &&
-    isFiniteNumberValue(value.time) &&
-    isStringValue(value.text) &&
-    isBooleanValue(value.truncated) &&
-    isBooleanValue(value.isHit) &&
-    isSearchRangesValue(value.ranges)
-  )
-}
-
-function isSearchPreviewValue(value: unknown): value is SearchPreviewWire {
-  if (!isRecordValue(value)) return false
-  return (
-    isStringValue(value.groupId) &&
-    isStringValue(value.rowId) &&
-    isFiniteNumberValue(value.hitIndex) &&
-    isFiniteNumberValue(value.hitCount) &&
-    (value.previousHitMessageIndex === null || isFiniteNumberValue(value.previousHitMessageIndex)) &&
-    (value.nextHitMessageIndex === null || isFiniteNumberValue(value.nextHitMessageIndex)) &&
-    Array.isArray(value.messages) &&
-    value.messages.every(isSearchPreviewMessageValue)
-  )
-}
-
-/** 详情的一块附件（`TrashDetailAttachmentWire` 的必填三格 + 可选读数）。 */
-function isAttachmentValue(value: unknown): boolean {
-  if (!isRecordValue(value)) return false
-  return (
-    isStringValue(value.attachmentId) &&
-    (value.kind === 'image' || value.kind === 'file') &&
-    isFiniteNumberValue(value.bytes) &&
-    isOptionalStringValue(value.name) &&
-    isOptionalStringValue(value.mediaType) &&
-    isOptionalNumberValue(value.width) &&
-    isOptionalNumberValue(value.height)
-  )
-}
-
-/** 详情的一块正文：`kind` 是判别键，判别键那几支的渲染必读字段逐支校。 */
-function isDetailBlockValue(value: unknown): boolean {
-  if (!isRecordValue(value)) return false
-  if (!isStringValue(value.id) || !isFiniteNumberValue(value.time)) return false
-  if (!Array.isArray(value.attachments) || !value.attachments.every(isAttachmentValue)) return false
-  switch (value.kind) {
-    case 'user':
-    case 'assistant':
-    case 'reasoning':
-    case 'system':
-    case 'compaction':
-      return isStringValue(value.text) && isBooleanValue(value.truncated)
-    case 'injection':
-      return isStringValue(value.sourceKind) && isStringValue(value.text) && isBooleanValue(value.truncated)
-    case 'tool':
-      return (
-        isStringValue(value.callId) &&
-        isStringValue(value.name) &&
-        (value.status === 'ok' || value.status === 'error' || value.status === 'unfinished') &&
-        isStringValue(value.args) &&
-        isStringValue(value.result) &&
-        isBooleanValue(value.argsTruncated) &&
-        isBooleanValue(value.resultTruncated)
-      )
-    default:
-      return false
-  }
-}
-
-/** 提问目录的一格（`TrashDetailPromptWire`）。 */
-function isPromptValue(value: unknown): boolean {
-  if (!isRecordValue(value)) return false
-  return isStringValue(value.id) && isFiniteNumberValue(value.at) && isStringValue(value.preview)
-}
-
-/** 会话详情公共基座（`SessionDetailWire`）：两档详情共用的必填读数。 */
-function isDetailBaseFields(value: Record<string, unknown>): boolean {
-  return (
-    isStringValue(value.cwd) &&
-    isFiniteNumberValue(value.createdAt) &&
-    isFiniteNumberValue(value.lastActivity) &&
-    isStringValue(value.logTitle) &&
-    isOptionalStringValue(value.label) &&
-    isStringArrayValue(value.models) &&
-    isFiniteNumberValue(value.turnCount) &&
-    isFiniteNumberValue(value.userMessageCount) &&
-    isFiniteNumberValue(value.assistantMessageCount) &&
-    isFiniteNumberValue(value.toolCallCount) &&
-    isFiniteNumberValue(value.injectedCount) &&
-    Array.isArray(value.blocks) &&
-    value.blocks.every(isDetailBlockValue) &&
-    (value.olderCursor === null || isFiniteNumberValue(value.olderCursor)) &&
-    (value.prompts === undefined || (Array.isArray(value.prompts) && value.prompts.every(isPromptValue)))
-  )
-}
-
-/** 清册行：判形读 `TRASH_ENTRY_SCHEMA`，字段清单不在这里抄第二遍。 */
-function isTrashEntryValue(value: unknown): boolean {
-  return isValueOf(TRASH_ENTRY_SCHEMA, value)
-}
-
-function isFilterPreviewItemFields(value: Record<string, unknown>): boolean {
-  return (
-    isStringValue(value.sessionId) &&
-    isStringValue(value.projectDir) &&
-    isStringValue(value.title) &&
-    isOptionalStringValue(value.label) &&
-    isOptionalNumberValue(value.updatedAt) &&
-    (value.updatedAtSource === undefined ||
-      value.updatedAtSource === 'prompt' ||
-      value.updatedAtSource === 'created') &&
-    isOptionalNumberValue(value.sizeBytes) &&
-    isBooleanValue(value.archived) &&
-    isBooleanValue(value.owned) &&
-    isBooleanValue(value.subagent)
-  )
 }
 
 function isFilterPreviewValue(value: unknown): value is FilterPreviewWire {
@@ -284,20 +92,14 @@ function isFilterPreviewValue(value: unknown): value is FilterPreviewWire {
     isValueOf(FILTER_MOVE_SCOPE, value.moveScope) &&
     isFiniteNumberValue(value.subagentCount) &&
     Array.isArray(value.groups) &&
-    value.groups.every(
-      (group) =>
-        isRecordValue(group) &&
-        isStringValue(group.projectDir) &&
-        isFiniteNumberValue(group.count) &&
-        isFiniteNumberValue(group.bytes),
-    ) &&
+    value.groups.every((group) => isValueOf(FILTER_PREVIEW_GROUP_SCHEMA, group)) &&
     Array.isArray(value.preview) &&
     (value.moveScope.kind === 'all'
       ? value.preview.length < value.totalSessions &&
         value.moveScope.owned <= value.moveScope.total &&
         value.moveScope.chunks.reduce((count, chunk) => count + chunk.ids.length, 0) <= value.totalSessions
       : value.preview.length === value.totalSessions) &&
-    value.preview.every((item) => isRecordValue(item) && isFilterPreviewItemFields(item))
+    value.preview.every((item) => isValueOf(FILTER_PREVIEW_ITEM_SCHEMA, item))
   )
 }
 
@@ -309,36 +111,6 @@ function isAttachmentCleanupValue(value: unknown): value is AttachmentCleanupWir
 /** 永久删除 / 清空的聚合回执（`PurgeStatsWire`）：字段清单住 `PURGE_STATS_SCHEMA`。 */
 function isPurgeStatsValue(value: unknown): value is PurgeStatsWire {
   return isValueOf(PURGE_STATS_SCHEMA, value)
-}
-
-function isOrphanReportValue(value: unknown): value is OrphanReportWire {
-  if (!isRecordValue(value)) return false
-  return (
-    isStringArrayValue(value.roots) &&
-    isFiniteNumberValue(value.totalSessions) &&
-    isFiniteNumberValue(value.totalBytes) &&
-    isFiniteNumberValue(value.missingParents) &&
-    Array.isArray(value.groups) &&
-    value.groups.every(
-      (group) =>
-        isRecordValue(group) &&
-        isStringValue(group.projectDir) &&
-        isFiniteNumberValue(group.sessions) &&
-        isFiniteNumberValue(group.bytes),
-    )
-  )
-}
-
-function isAttachmentOrphanReportValue(value: unknown): value is AttachmentOrphanReportWire {
-  if (!isRecordValue(value)) return false
-  return (
-    isFiniteNumberValue(value.count) &&
-    isFiniteNumberValue(value.totalBytes) &&
-    Array.isArray(value.items) &&
-    value.items.every(
-      (item) => isRecordValue(item) && isStringValue(item.attachmentId) && isFiniteNumberValue(item.bytes),
-    )
-  )
 }
 
 /** 动作是否在册：判形与成功值查表共用这一句，不在调用点各写一份名单。 */
@@ -407,25 +179,12 @@ export function isRowTitlesValue(value: unknown): value is RowTitlesWire {
   if (!isRecordValue(value)) return false
   if (value.available === false) return value.rows === undefined
   if (value.available !== true) return false
-  return (
-    Array.isArray(value.rows) &&
-    value.rows.every(
-      (row) =>
-        isRecordValue(row) &&
-        isStringValue(row.sessionId) &&
-        isStringValue(row.title) &&
-        isOptionalStringValue(row.label),
-    )
-  )
+  return Array.isArray(value.rows) && value.rows.every((row) => isValueOf(ROW_TITLE_SCHEMA, row))
 }
 
 /** `/capabilities` 回包判形：`warm` 必填布尔，`purgeSelection` 可选布尔（旧服务端缺席）。 */
 export function isCapabilitiesValue(value: unknown): value is CapabilitiesWire {
-  return (
-    isRecordValue(value) &&
-    isBooleanValue(value.warm) &&
-    (value.purgeSelection === undefined || isBooleanValue(value.purgeSelection))
-  )
+  return isValueOf(CAPABILITIES_SCHEMA, value)
 }
 
 /** `/projection-warm` 回包判形：两个计数都是安全非负整数；游标可缺席；缺席面必带在册原因、不许带计数。 */
@@ -452,39 +211,24 @@ export const WIRE_VALUE_GUARDS = {
   list: (value): value is TrashRowWire[] => isValueOf(TRASH_ROWS_VALUE, value),
   ping: isStringValue,
   capabilities: isCapabilitiesValue,
-  detail: (value): value is TrashDetailWire =>
-    isRecordValue(value) &&
-    isDetailBaseFields(value) &&
-    isStringValue(value.entryId) &&
-    (value.subagents === undefined || (Array.isArray(value.subagents) && value.subagents.every(isTrashEntryValue))) &&
-    isOptionalNumberValue(value.subagentsTotal) &&
-    isOptionalNumberValue(value.subagentsSizeBytes),
+  detail: (value): value is TrashDetailWire => isValueOf(TRASH_DETAIL_SCHEMA, value),
   apply: (value): value is ApplyOutcome[] => Array.isArray(value) && value.every(isApplyOutcomeValue),
   releasePreview: (value): value is ReleasePreviewWire => isValueOf(RELEASE_PREVIEW_VALUE, value),
   purgeSelection: (value): value is PurgeSelectionWire => isValueOf(PURGE_SELECTION_VALUE, value),
   empty: isPurgeStatsValue,
-  orphans: isOrphanReportValue,
-  attachmentOrphans: isAttachmentOrphanReportValue,
+  orphans: (value): value is OrphanReportWire => isValueOf(ORPHAN_REPORT_SCHEMA, value),
+  attachmentOrphans: (value): value is AttachmentOrphanReportWire => isValueOf(ATTACHMENT_ORPHAN_REPORT_SCHEMA, value),
   attachmentClean: isAttachmentCleanupValue,
   projectionOrphans: (value): value is ProjectionCacheOrphanReportWire =>
-    isRecordValue(value) && isFiniteNumberValue(value.count),
-  projectionClean: (value): value is ProjectionCacheCleanupWire =>
-    isRecordValue(value) && isFiniteNumberValue(value.removed) && isFiniteNumberValue(value.failed),
+    isValueOf(PROJECTION_CACHE_ORPHAN_REPORT_SCHEMA, value),
+  projectionClean: (value): value is ProjectionCacheCleanupWire => isValueOf(PROJECTION_CACHE_CLEANUP_SCHEMA, value),
   archiveList: (value): value is ArchiveListWire => isValueOf(ARCHIVE_LIST_VALUE, value),
-  archiveDetail: (value): value is ArchiveDetailWire =>
-    isRecordValue(value) &&
-    isDetailBaseFields(value) &&
-    isStringValue(value.sessionId) &&
-    isBooleanValue(value.archived) &&
-    (value.subagents === undefined ||
-      (Array.isArray(value.subagents) && value.subagents.every((child) => isValueOf(ARCHIVE_CHILD_VALUE, child)))) &&
-    isOptionalNumberValue(value.subagentsTotal) &&
-    isOptionalNumberValue(value.subagentsSizeBytes),
+  archiveDetail: (value): value is ArchiveDetailWire => isValueOf(ARCHIVE_DETAIL_SCHEMA, value),
   progress: isWriteProgressWire,
-  search: isSearchPageValue,
-  archiveSearch: isSearchPageValue,
-  searchPreview: isSearchPreviewValue,
-  archiveSearchPreview: isSearchPreviewValue,
+  search: (value): value is SearchPageWire => isValueOf(SEARCH_PAGE_SCHEMA, value),
+  archiveSearch: (value): value is SearchPageWire => isValueOf(SEARCH_PAGE_SCHEMA, value),
+  searchPreview: (value): value is SearchPreviewWire => isValueOf(SEARCH_PREVIEW_SCHEMA, value),
+  archiveSearchPreview: (value): value is SearchPreviewWire => isValueOf(SEARCH_PREVIEW_SCHEMA, value),
   filterPreview: isFilterPreviewValue,
   rowTitles: isRowTitlesValue,
   projectionWarm: isProjectionWarmValue,

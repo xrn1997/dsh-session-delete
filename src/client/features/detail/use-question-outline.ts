@@ -6,6 +6,8 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { TrashDetailBlockWire, TrashDetailPromptWire } from '../../../shared/wire.js'
+import { createStore, type ClientStore } from '../../state/value-store.js'
+import { cssEscape } from '../../ui/css-escape.js'
 
 /** 一次跳转最多连续补多少页（每页 30 块）：防「点最老那句」把一次点击变成几十个串行请求。 */
 export const JUMP_PAGE_LIMIT = 20
@@ -20,7 +22,8 @@ export const ACTIVE_EDGE_PX = 68
 export type OutlineNotice = 'tooFar'
 
 export interface OutlineHandle {
-  readonly activeId: string | null
+  /** 当前那句的可订阅单元：正文滚动只通知订阅它的目录组件，不把详情帧 / 面板根拖进重渲染。 */
+  readonly activeId: ClientStore<string | null>
   readonly busyId: string | null
   readonly notice: OutlineNotice | null
   /** 点一条：已加载直接滚过去，没加载就补页到它进窗。 */
@@ -63,7 +66,7 @@ export function useQuestionOutline({
   paneMounted,
   disabled = false,
 }: QuestionOutlineInput): OutlineHandle {
-  const [activeId, setActiveId] = useState<string | null>(null)
+  const [activeIdStore] = useState(() => createStore<string | null>(null))
   const [busyId, setBusyId] = useState<string | null>(null)
   const [notice, setNotice] = useState<OutlineNotice | null>(null)
   const jumpState = useRef<JumpState | null>(null)
@@ -76,16 +79,14 @@ export function useQuestionOutline({
     (id: string): void => {
       const container = scrollRef.current
       if (container === null) return
-      const escaped =
-        typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id.replace(/["\\]/gu, '\\$&')
-      const node = container.querySelector<HTMLElement>(`[data-block-id="${escaped}"]`)
+      const node = container.querySelector<HTMLElement>(`[data-block-id="${cssEscape(id)}"]`)
       if (node === null) return
       // jsdom 没有 scrollIntoView；浏览器里 `scroll-margin-top` 给正文顶留白（标题区已在滚动容器外）。
       if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start' })
       pinnedId.current = id
-      setActiveId(id)
+      activeIdStore.set(id)
     },
-    [scrollRef],
+    [scrollRef, activeIdStore],
   )
 
   const jump = useCallback(
@@ -155,7 +156,7 @@ export function useQuestionOutline({
   useEffect(() => {
     const element = scrollRef.current
     if (!paneMounted || element === null || prompts === null || prompts.length === 0) {
-      setActiveId(null)
+      activeIdStore.set(null)
       return
     }
     const ids = new Set(prompts.map((prompt) => prompt.id))
@@ -170,7 +171,7 @@ export function useQuestionOutline({
       frame = 0
       // 跳转刚落地：目标句就是当前句，直到读者自己滚动（wheel / 触摸 / 拖滚动条 / 翻页键）。
       if (pinnedId.current !== null) {
-        setActiveId((prev) => (prev === pinnedId.current ? prev : pinnedId.current))
+        activeIdStore.update((prev) => (prev === pinnedId.current ? prev : pinnedId.current))
         return
       }
       const box = element.getBoundingClientRect()
@@ -196,7 +197,7 @@ export function useQuestionOutline({
       // 还没滚过让位线（短会话 / 刚打开的第一屏）：把**最早加载的那句**认成当前句——
       // 读者正看着它，目录不该在点第一句之前一条也不亮（cc-switch 的目录同样默认亮第一轮）。
       if (current === null && trackedNodes.length > 0) current = trackedNodes[0]?.id ?? null
-      setActiveId((prev) => (prev === current ? prev : current))
+      activeIdStore.update((prev) => (prev === current ? prev : current))
     }
     const onScroll = (): void => {
       if (frame !== 0) return
@@ -224,7 +225,7 @@ export function useQuestionOutline({
       window.removeEventListener('keydown', releasePin)
       if (frame !== 0 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
     }
-  }, [scrollRef, prompts, blocks, paneMounted])
+  }, [scrollRef, prompts, blocks, paneMounted, activeIdStore])
 
   // 换主体（孩子视图 / 换选中）：这一条的分页现场整份作废。**layout 阶段**清：下一条命中账本时
   // 目录不卸载，passive 再清会让新主体首帧带上一条的当前句 / 补页现场 / 「太远」提示。
@@ -233,8 +234,8 @@ export function useQuestionOutline({
     pinnedId.current = null
     setBusyId(null)
     setNotice(null)
-    setActiveId(null)
-  }, [prompts])
+    activeIdStore.set(null)
+  }, [prompts, activeIdStore])
 
   // 详情保持期整条目录禁用：在飞的补页不再续页（请求本身撤不回，但不继续多补）。
   useLayoutEffect(() => {
@@ -244,5 +245,8 @@ export function useQuestionOutline({
     setNotice(null)
   }, [disabled])
 
-  return useMemo<OutlineHandle>(() => ({ activeId, busyId, notice, jump }), [activeId, busyId, notice, jump])
+  return useMemo<OutlineHandle>(
+    () => ({ activeId: activeIdStore, busyId, notice, jump }),
+    [activeIdStore, busyId, notice, jump],
+  )
 }

@@ -280,6 +280,9 @@ export function createTrashLedger(
             captureCommitted()
           }
         },
+        cancelRemove(id) {
+          return batch.cancelRemove(id)
+        },
         async discard(id, mode) {
           await batch.discard(id, mode)
           if (mode !== 'pending-only') {

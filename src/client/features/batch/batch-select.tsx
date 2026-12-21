@@ -23,9 +23,10 @@ import { Tooltip } from '../../ui/Tooltip.js'
 export async function fetchCounts(
   deps: Pick<SessionDeleteRemote, 'applyOutcomes'>,
   ids: readonly string[],
+  signal?: AbortSignal,
 ): Promise<Map<string, number> | null> {
   if (ids.length === 0) return new Map()
-  const outcome = await deps.applyOutcomes('count', ids)
+  const outcome = await deps.applyOutcomes('count', ids, undefined, signal)
   if (!outcome.ok) return null
   const receipt = readReceipt('count', ids, outcome.value)
   if (receipt.verdicts.some((verdict) => verdict.kind !== 'ok')) return null

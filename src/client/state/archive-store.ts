@@ -12,8 +12,8 @@ export function createArchiveRevisionScene(): ArchiveRevisionScene {
   return createRevisionScene()
 }
 
-export function invalidateArchive(): void {
-  getDefaultClientScene().archiveRevisions.invalidate()
+export function invalidateArchive(scene?: { readonly archiveRevisions: ArchiveRevisionScene }): void {
+  ;(scene ?? getDefaultClientScene()).archiveRevisions.invalidate()
 }
 
 /** 供归档查询订阅（生产走 Provider 的那一份；测试无 Provider 回退默认场景）。 */

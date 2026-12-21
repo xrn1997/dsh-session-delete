@@ -221,26 +221,35 @@ export function useListSelection<R>({
     return checkedIds.filter((id) => !visible.has(id))
   }, [checkedIds, ordered, keyOf])
 
-  const groupFullyChecked = (group: { rows: readonly R[] }): boolean =>
-    group.rows.length > 0 && group.rows.every((row) => checked.has(keyOf(row)))
-  const groupPartiallyChecked = (group: { rows: readonly R[] }): boolean =>
-    !groupFullyChecked(group) && group.rows.some((row) => checked.has(keyOf(row)))
+  const groupFullyChecked = useCallback(
+    (group: { rows: readonly R[] }): boolean =>
+      group.rows.length > 0 && group.rows.every((row) => checked.has(keyOf(row))),
+    [checked, keyOf],
+  )
+  const groupPartiallyChecked = useCallback(
+    (group: { rows: readonly R[] }): boolean =>
+      !groupFullyChecked(group) && group.rows.some((row) => checked.has(keyOf(row))),
+    [groupFullyChecked, checked, keyOf],
+  )
   /** 组头和底栏只差行的范围。批量切换改掉锚点的勾选态时清锚。 */
-  const toggleRows = (rows: readonly R[]): void => {
-    if (rows.length === 0) return
-    const ids = rows.map(keyOf)
-    const clear = ids.every((id) => checked.has(id))
-    const anchor = anchorRef.current
-    if (anchor !== null && ids.includes(anchor) && checked.has(anchor) === clear) anchorRef.current = null
-    setSelectionState((current) => {
-      const next = new Set(current.checked)
-      for (const id of ids) {
-        if (clear) next.delete(id)
-        else next.add(id)
-      }
-      return withChecked(current, next)
-    })
-  }
+  const toggleRows = useCallback(
+    (rows: readonly R[]): void => {
+      if (rows.length === 0) return
+      const ids = rows.map(keyOf)
+      const clear = ids.every((id) => checked.has(id))
+      const anchor = anchorRef.current
+      if (anchor !== null && ids.includes(anchor) && checked.has(anchor) === clear) anchorRef.current = null
+      setSelectionState((current) => {
+        const next = new Set(current.checked)
+        for (const id of ids) {
+          if (clear) next.delete(id)
+          else next.add(id)
+        }
+        return withChecked(current, next)
+      })
+    },
+    [checked, keyOf],
+  )
 
   /** 单条翻转（`toggleCheck` 与 `rangeCheck` 的退化支共用）：翻哪条，锚点就落在哪条。 */
   const flipCheck = useCallback((id: string): void => {
@@ -311,22 +320,8 @@ export function useListSelection<R>({
     )
   }, [])
 
-  return {
-    selectMode,
-    checked,
-    checkedRows,
-    checkedIds,
-    hiddenCheckedIds,
-    ordered,
-    allCollapsed,
-    selectedOnly,
-    isCollapsed,
-    visibleRowsOf,
-    showMoreInGroup,
-    revealRow,
-    enterSelect,
-    selectionCode: imported?.code,
-    replaceChecked: (ids, code) => {
+  const replaceChecked = useCallback(
+    (ids: readonly string[], code: string): void => {
       if (!ids.length) return
       anchorRef.current = null
       setSelectMode(true)
@@ -342,49 +337,109 @@ export function useListSelection<R>({
         return expanded
       })
     },
-    toggleSelectedOnly: () => {
-      if (selectedOnly) {
-        setSelectedOnly(false)
-        return
-      }
-      if (checked.size === 0) return
-      setCollapsedGroups((current) => {
-        const expanded = new Set(current)
-        for (const group of groups) {
-          if (expanded.has(group.projectDir) && group.rows.some((row) => checked.has(keyOf(row))))
-            expanded.delete(group.projectDir)
-        }
-        return expanded
-      })
-      setSelectedOnly(true)
-    },
-    /** 退出模式并清空名单：多选态和选中集是同一次交互的两半，退出后不该留下看不见的名单。 */
-    exitSelect: () => {
-      anchorRef.current = null
-      setSelectMode(false)
+    [groups, keyOf],
+  )
+  const toggleSelectedOnly = useCallback((): void => {
+    if (selectedOnly) {
       setSelectedOnly(false)
-      setSelectionState(EMPTY_SELECTION)
+      return
+    }
+    if (checked.size === 0) return
+    setCollapsedGroups((current) => {
+      const expanded = new Set(current)
+      for (const group of groups) {
+        if (expanded.has(group.projectDir) && group.rows.some((row) => checked.has(keyOf(row))))
+          expanded.delete(group.projectDir)
+      }
+      return expanded
+    })
+    setSelectedOnly(true)
+  }, [selectedOnly, checked, groups, keyOf])
+  /** 退出模式并清空名单：多选态和选中集是同一次交互的两半，退出后不该留下看不见的名单。 */
+  const exitSelect = useCallback((): void => {
+    anchorRef.current = null
+    setSelectMode(false)
+    setSelectedOnly(false)
+    setSelectionState(EMPTY_SELECTION)
+  }, [])
+  const toggleGroup = useCallback((projectDir: string): void => {
+    setCollapsedGroups((current) => {
+      const next = new Set(current)
+      if (next.delete(projectDir)) return next
+      next.add(projectDir)
+      return next
+    })
+  }, [])
+  const toggleAllGroups = useCallback((): void => {
+    setCollapsedGroups(
+      allCollapsed ? new Set() : new Set(groups.filter(collapsibleGroup).map((group) => group.projectDir)),
+    )
+  }, [allCollapsed, groups])
+  const toggleGroupCheck = useCallback(
+    (group: { rows: readonly R[] }): void => {
+      toggleRows(group.rows)
     },
-    toggleGroup: (projectDir) => {
-      setCollapsedGroups((current) => {
-        const next = new Set(current)
-        if (next.delete(projectDir)) return next
-        next.add(projectDir)
-        return next
-      })
-    },
-    toggleAllGroups: () => {
-      setCollapsedGroups(
-        allCollapsed ? new Set() : new Set(groups.filter(collapsibleGroup).map((group) => group.projectDir)),
-      )
-    },
-    toggleCheck: flipCheck,
-    rangeCheck,
-    uncheckIds,
-    toggleGroupCheck: (group) => toggleRows(group.rows),
-    toggleVisible: toggleRows,
-    setScopeGroups,
-    groupFullyChecked,
-    groupPartiallyChecked,
-  }
+    [toggleRows],
+  )
+
+  return useMemo<ListSelection<R>>(
+    () => ({
+      selectMode,
+      checked,
+      checkedRows,
+      checkedIds,
+      hiddenCheckedIds,
+      ordered,
+      allCollapsed,
+      selectedOnly,
+      isCollapsed,
+      visibleRowsOf,
+      showMoreInGroup,
+      revealRow,
+      enterSelect,
+      selectionCode: imported?.code,
+      replaceChecked,
+      toggleSelectedOnly,
+      exitSelect,
+      toggleGroup,
+      toggleAllGroups,
+      toggleCheck: flipCheck,
+      rangeCheck,
+      uncheckIds,
+      toggleGroupCheck,
+      toggleVisible: toggleRows,
+      setScopeGroups,
+      groupFullyChecked,
+      groupPartiallyChecked,
+    }),
+    [
+      selectMode,
+      checked,
+      checkedRows,
+      checkedIds,
+      hiddenCheckedIds,
+      ordered,
+      allCollapsed,
+      selectedOnly,
+      isCollapsed,
+      visibleRowsOf,
+      showMoreInGroup,
+      revealRow,
+      enterSelect,
+      imported,
+      replaceChecked,
+      toggleSelectedOnly,
+      exitSelect,
+      toggleGroup,
+      toggleAllGroups,
+      flipCheck,
+      rangeCheck,
+      uncheckIds,
+      toggleGroupCheck,
+      toggleRows,
+      setScopeGroups,
+      groupFullyChecked,
+      groupPartiallyChecked,
+    ],
+  )
 }

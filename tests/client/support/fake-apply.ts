@@ -1,7 +1,7 @@
 /** 客户端用例共用的**批量口替身**：把一个"单条动作"的函数包成 `applyOutcomes(action, ids)` 的形状。
  *
  * 为什么需要它：注入面收成一个 `apply` 之后，组件里所有单条动作都走
- * `applyOne(deps, action, id)`——用例因此再也不能用 `{ delete: fn }` 这种"每个动作一个方法"的假 deps，
+ * `applyOutcomes(action, [id])`——用例因此再也不能用 `{ delete: fn }` 这种"每个动作一个方法"的假 deps，
  * 而要把自己的单条假实现包成那一批的形状。包一次比在 20 个调用点各写一遍 outcomes 数组清楚。
  *
  * 折法分两层：`run` 在**单条 id 上**抛的异常按那一条的 `error` 交回（码缺省 `sessiondelete/io`——

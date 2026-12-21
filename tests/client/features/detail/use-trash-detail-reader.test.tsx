@@ -99,7 +99,7 @@ describe('详情读路 · 账本与在飞', () => {
     await act(async () => {
       await m2.result.current.ensure('b')
     })
-    expect(m2.detail).toHaveBeenCalledWith('b')
+    expect(m2.detail).toHaveBeenCalledWith('b', undefined, expect.anything())
     expect(readCachedTrashDetail('b')?.entryId).toBe('b')
     expect(m2.result.current.detail.kind).toBe('ready')
   })
@@ -319,7 +319,7 @@ describe('详情读路 · 更早一页', () => {
     await act(async () => {
       await m.result.current.loadOlder()
     })
-    expect(detail).toHaveBeenCalledWith('a', 10)
+    expect(detail).toHaveBeenCalledWith('a', 10, expect.anything())
     expect(m.result.current.detail).toEqual({
       kind: 'ready',
       subject: A,

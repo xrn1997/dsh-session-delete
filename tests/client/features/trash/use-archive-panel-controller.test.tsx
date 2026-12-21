@@ -143,7 +143,7 @@ describe('归档档控制器', () => {
     await waitFor(() => {
       expect(m.result.current.selected?.sessionId).toBe('session-a')
     })
-    expect(m.archiveDetail).toHaveBeenCalledWith('session-a', undefined, undefined)
+    expect(m.archiveDetail).toHaveBeenCalledWith('session-a', undefined, undefined, expect.anything())
   })
 
   it('unarchive：逐 id 走 /apply，成功后 invalidateArchive（不发布撤销横幅）', async () => {
@@ -207,7 +207,7 @@ describe('归档档控制器', () => {
     await waitFor(() => {
       expect(m.result.current.detail).toMatchObject({ kind: 'ready', subject: { sessionId: 'kid-1' } })
     })
-    expect(m.archiveDetail).toHaveBeenLastCalledWith('kid-1', undefined, 'session-a')
+    expect(m.archiveDetail).toHaveBeenLastCalledWith('kid-1', undefined, 'session-a', expect.anything())
 
     // 第一程返回父详情：选中不动；第二程才交还清单。
     act(() => {

@@ -185,20 +185,30 @@ export function createFsPort(): FsPort {
       return readFile(p)
     },
     /** 有界头读：开一次句柄、只读开头 `maxBytes` 字节（文件更短时 `read` 自己少给）。`maxBytes` 非正数按 0 处理——
-     *  "读 0 字节"是合法请求，不是参数错误；路径不在时 `open` 照 ENOENT 抛（缺席与读错误的判据仍归调用方 / `exists`）。 */
+     *  "读 0 字节"是合法请求，不是参数错误；路径不在时 `open` 照 ENOENT 抛（缺席与读错误的判据仍归调用方 / `exists`）。
+     *  分配按 `handle.stat()` 的实际大小起步（文件变长时倍增续读、上限仍是 `maxBytes`），返回值是紧致 Buffer——
+     *  不预分配上限、也不把整块大 ArrayBuffer 钉在 subarray 上（大上限小文件不再付百倍内存）。 */
     async readFileHead(p, maxBytes) {
       const handle = await open(p, 'r')
       try {
         const cap = Math.max(0, Math.floor(maxBytes))
-        const buffer = Buffer.alloc(cap)
+        if (cap === 0) return Buffer.alloc(0)
+        const { size } = await handle.stat()
+        let buffer = Buffer.allocUnsafe(Math.min(cap, Math.max(1, size)))
         let offset = 0
-        // `read` 不保证一次给满（部分文件系统/网络盘会短读）：循环到满、文件结束或出错。
-        while (offset < cap) {
-          const { bytesRead } = await handle.read(buffer, offset, cap - offset, offset)
+        for (;;) {
+          if (offset === buffer.length) {
+            if (offset >= cap) break
+            const next = Buffer.allocUnsafe(Math.min(cap, Math.max(buffer.length * 2, offset + 1)))
+            buffer.copy(next, 0, 0, offset)
+            buffer = next
+          }
+          const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset)
           if (bytesRead === 0) break
           offset += bytesRead
         }
-        return buffer.subarray(0, offset)
+        // 读满自己那块：直接交回（已是精确长度）；短读（stat 偏大或文件变短）才拷一份紧致的。
+        return offset === buffer.length ? buffer : Buffer.from(buffer.subarray(0, offset))
       } finally {
         await handle.close()
       }

@@ -14,6 +14,7 @@
  */
 import { Worker } from 'node:worker_threads'
 import {
+  WorkerPoolDisposedError,
   WorkerTaskFailureError,
   type SearchScanOutcome,
   type SearchScanPort,
@@ -27,7 +28,7 @@ export interface WorkerLike {
   on(event: 'message', listener: (message: unknown) => void): unknown
   on(event: 'error', listener: (error: Error) => void): unknown
   on(event: 'exit', listener: (code: number) => void): unknown
-  postMessage(value: unknown): void
+  postMessage(value: unknown, transferList?: readonly ArrayBuffer[]): void
   terminate(): unknown
   /** 不阻止进程退出；宿主服务在跑时线程仍活着，宿主关停不必等池。 */
   unref?(): void
@@ -41,6 +42,8 @@ export interface SearchWorkerPoolOptions {
   readonly terminateGraceMs?: number
   /** 单任务硬上限：超时 terminate（防单帧炸弹把池拖死）。 */
   readonly taskTimeoutMs?: number
+  /** 池空闲多久后回收线程（回收后退回 lazy 启动）；缺省 60s。 */
+  readonly idleTimeoutMs?: number
 }
 
 interface Job {
@@ -73,12 +76,51 @@ function isDataCloneError(error: unknown): boolean {
 export function createSearchWorkerPool(options: SearchWorkerPoolOptions): SearchScanPort {
   const graceMs = options.terminateGraceMs ?? 150
   const timeoutMs = options.taskTimeoutMs ?? 5_000
+  const idleMs = options.idleTimeoutMs ?? 60_000
   const makeWorker = options.workerFactory ?? ((url: URL) => new Worker(url))
 
   let state: PoolState = { kind: 'idle' }
   let bootFailures = 0
   let current: Job | undefined
   const queue: Job[] = []
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
+
+  const clearIdle = (): void => {
+    if (idleTimer === undefined) return
+    clearTimeout(idleTimer)
+    idleTimer = undefined
+  }
+
+  /** 没有在跑与排队的任务时启动闲置回收：到点把线程 terminate 并退回 idle（下次 scan 重新懒启动）。 */
+  const scheduleIdle = (): void => {
+    clearIdle()
+    if (idleMs <= 0 || state.kind !== 'ready' || current !== undefined || queue.length > 0) return
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined
+      if (state.kind !== 'ready' || current !== undefined || queue.length > 0) return
+      const dead = state.worker
+      state = { kind: 'idle' }
+      bootFailures = 0
+      safeTerminate(dead)
+    }, idleMs)
+    idleTimer.unref()
+  }
+
+  /** 只转交独占整块的大 Buffer 底层 ArrayBuffer（小 buffer 多来自共享 pool，transfer 会抛或误伤）。 */
+  const transferablesOf = (job: Job): ArrayBuffer[] => {
+    const raw = (job.task as { readonly raw?: unknown }).raw
+    if (!Buffer.isBuffer(raw)) return []
+    const buffer = raw.buffer
+    if (
+      buffer instanceof ArrayBuffer &&
+      raw.byteOffset === 0 &&
+      raw.byteLength === buffer.byteLength &&
+      raw.byteLength >= 64 * 1024
+    ) {
+      return [buffer]
+    }
+    return []
+  }
 
   const safeTerminate = (target: WorkerLike | undefined): void => {
     if (target === undefined) return
@@ -92,6 +134,7 @@ export function createSearchWorkerPool(options: SearchWorkerPoolOptions): Search
   /** 池不可用只解释一次：之后基础设施不可用由调用方退回主线程。 */
   const breakPool = (reason: unknown): void => {
     if (state.kind === 'broken' || state.kind === 'disposed') return
+    clearIdle()
     const target = workerOf(state)
     if (state.kind === 'booting') clearTimeout(state.readyTimer)
     // 先切 state 再 terminate：防止同步触发的 `exit` 事件重入 `abandonWorker` 覆盖 `broken`。
@@ -122,6 +165,7 @@ export function createSearchWorkerPool(options: SearchWorkerPoolOptions): Search
     s.kind === 'booting' || s.kind === 'ready' ? s.worker : undefined
 
   const abandonWorker = (error: unknown, countsAsBootFailure: boolean): void => {
+    clearIdle()
     const dead = workerOf(state)
     if (state.kind === 'booting') clearTimeout(state.readyTimer)
     if (state.kind !== 'disposed' && state.kind !== 'broken') state = { kind: 'idle' }
@@ -150,6 +194,7 @@ export function createSearchWorkerPool(options: SearchWorkerPoolOptions): Search
       bootFailures = 0
       state = { kind: 'ready', worker: source, cancel: state.cancel }
       pump()
+      scheduleIdle()
       return
     }
     const job = current
@@ -158,6 +203,7 @@ export function createSearchWorkerPool(options: SearchWorkerPoolOptions): Search
     bootFailures = 0
     settle(job, parsed.outcome)
     pump()
+    scheduleIdle()
   }
 
   const spawn = (): boolean => {
@@ -220,10 +266,12 @@ export function createSearchWorkerPool(options: SearchWorkerPoolOptions): Search
     job.graceTimer = setTimeout(() => {
       hardStop(job, new Error('检索 worker 取消超时'))
     }, graceMs)
+    job.graceTimer.unref()
   }
 
   const start = (job: Job): void => {
     if (state.kind !== 'ready') return
+    clearIdle()
     const activeWorker = state.worker
     const cancel = state.cancel
     job.cancel = cancel
@@ -232,9 +280,12 @@ export function createSearchWorkerPool(options: SearchWorkerPoolOptions): Search
     job.timeoutTimer = setTimeout(() => {
       hardStop(job, new WorkerTaskFailureError('timeout', '检索 worker 任务超时'))
     }, timeoutMs)
+    job.timeoutTimer.unref()
     const message: ScanMessage = { kind: 'scan', task: job.task, cancel }
     try {
-      activeWorker.postMessage(message)
+      const transfer = transferablesOf(job)
+      if (transfer.length > 0) activeWorker.postMessage(message, transfer)
+      else activeWorker.postMessage(message)
     } catch (error) {
       if (isDataCloneError(error)) {
         current = undefined
@@ -255,7 +306,10 @@ export function createSearchWorkerPool(options: SearchWorkerPoolOptions): Search
   function pump(): void {
     if (state.kind === 'disposed' || state.kind === 'broken' || current !== undefined) return
     const job = queue[0]
-    if (job === undefined) return
+    if (job === undefined) {
+      scheduleIdle()
+      return
+    }
     if (job.signal?.aborted === true) {
       queue.shift()
       settle(job, { kind: 'cancelled' })
@@ -279,7 +333,8 @@ export function createSearchWorkerPool(options: SearchWorkerPoolOptions): Search
 
   return {
     scan(task: SearchScanTask, signal?: AbortSignal): Promise<SearchScanOutcome> {
-      if (state.kind === 'disposed' || state.kind === 'broken') return Promise.reject(new Error('检索 worker 池不可用'))
+      if (state.kind === 'disposed') return Promise.reject(new WorkerPoolDisposedError())
+      if (state.kind === 'broken') return Promise.reject(new Error('检索 worker 池不可用'))
       if (signal?.aborted === true) return Promise.resolve({ kind: 'cancelled' })
       return new Promise<SearchScanOutcome>((resolve, reject) => {
         const job: Job = {
@@ -298,12 +353,13 @@ export function createSearchWorkerPool(options: SearchWorkerPoolOptions): Search
     },
     dispose(): void {
       if (state.kind === 'disposed') return
+      clearIdle()
       const dead = workerOf(state)
       if (state.kind === 'booting') clearTimeout(state.readyTimer)
       state = { kind: 'disposed' }
       const running = current
       current = undefined
-      if (running !== undefined) fail(running, new Error('检索 worker 池已关闭'))
+      if (running !== undefined) fail(running, new WorkerPoolDisposedError())
       // 排队中的任务从没占线程：按取消结算（没人会再收它），不制造无人接的 rejection。
       for (const queued of queue.splice(0)) settle(queued, { kind: 'cancelled' })
       safeTerminate(dead)

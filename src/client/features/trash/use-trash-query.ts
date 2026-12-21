@@ -6,9 +6,9 @@
  * 无主子会话检查不在这一面（面板「孤儿会话」档的手动动作，ADR-0099）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useClientScene } from '../../scene.js'
 import { type BusyGate, type GateRun } from '../write/index.js'
 import { type SessionDeleteRemote, type TrashEntryLike } from '../../api/remote.js'
-import { emptiedTrash, reloadFailed, readTrashSnapshot, reloadSucceeded } from '../../state/trash-snapshot.js'
 import { dismissUndoNotice } from '../../state/undo-notices.js'
 import { useLatest } from '../../state/value-store.js'
 import type { Translate } from '../../lib/copy.js'
@@ -47,8 +47,11 @@ export interface TrashQuery {
 }
 
 /** 回收站清单的读：形状折成共用落地面；首帧快照与失败丢快照落在这里。 */
-async function readTrashList(deps: TrashQueryDeps): Promise<PanelReadOutcome<TrashEntryLike, null>> {
-  const outcome = await deps.list()
+async function readTrashList(
+  deps: TrashQueryDeps,
+  signal: AbortSignal,
+): Promise<PanelReadOutcome<TrashEntryLike, null>> {
+  const outcome = await deps.list(signal)
   if (!outcome.ok) return { kind: 'failure', message: outcome.failure.message }
   return { kind: 'rows', rows: outcome.value, meta: null }
 }
@@ -63,18 +66,19 @@ export function useTrashQuery({
   /** 面板的一枚全局闸：清空这条写动作把整趟包在里面（面板的 `busy`）。 */
   gate: BusyGate
 }): TrashQuery {
+  const scene = useClientScene()
   const read = usePanelListRead<TrashEntryLike, null>({
     // 首帧快照只在挂载读一次；之后由成功读数写回、失败支整份丢掉。
     initial: () => {
-      const snapshot = readTrashSnapshot()
+      const snapshot = scene.snapshot.read()
       return snapshot === null ? null : { rows: snapshot.rows, meta: null }
     },
-    read: () => readTrashList(deps),
+    read: (signal) => readTrashList(deps, signal),
     onSuccess: (rows) => {
-      reloadSucceeded(rows)
+      scene.snapshot.reloadSucceeded(rows)
     },
     onFailure: () => {
-      reloadFailed()
+      scene.snapshot.reloadFailed()
     },
   })
 
@@ -94,7 +98,7 @@ export function useTrashQuery({
 
   /** 输入引用归一（`useLatest`）：`list` 也放进来——清空起飞前要按发起时在场名单记名单，塞进依赖会让
    *  回调每次读数换新身份。 */
-  const latest = useLatest({ deps, t, gate, list })
+  const latest = useLatest({ deps, t, gate, list, scene })
 
   /** 清空这条写自己的挂载归属：不受共用读 hook 的 alive 管（它管的是清单读）。 */
   const alive = useRef(true)
@@ -144,12 +148,12 @@ export function useTrashQuery({
         }
         // 按发起时名单熄灭横幅：命中才收；只碰名单内条目，卸载后的晚到结论也不会误熄新挂载的横幅。
         // 失败不熄——回收站还在，撤销仍可做。
-        dismissUndoNotice(emptiedIds)
+        dismissUndoNotice(emptiedIds, latest.current.scene)
         // 挂载已经不在：重读、快照与账本都归后来那次挂载；这里只交付「清空成功」这一个结论。
         if (!alive.current) return true
         await reload()
         // 清空让整份详情账本作废：孩子详情不随清单修剪，靠这里丢；空清单快照原样留着（重读刚写下的）。
-        emptiedTrash()
+        latest.current.scene.snapshot.emptiedTrash()
         // 附件那半句只住这一趟的聚合回执里，重读读不出来 ⇒ 重读之后再摆。
         noteAttachmentCleanup(outcome.value.attachments)
         return true

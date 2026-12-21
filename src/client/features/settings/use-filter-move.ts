@@ -14,6 +14,7 @@ import { createLatestWins } from '../../state/value-store.js'
 import { invalidateArchive } from '../../state/archive-store.js'
 import { invalidateTrash } from '../../state/trash-store.js'
 import { moveSessionsFromMaintenance } from '../write/index.js'
+import { useClientScene } from '../../scene.js'
 
 export type FilterPreviewReady = Extract<FilterPreviewWire, { readonly available: true }>
 
@@ -185,9 +186,12 @@ function reduceFilterMove(state: FilterMoveState, action: FilterMoveAction): Fil
 }
 
 export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate }): FilterMoveView {
+  const scene = useClientScene()
   const [state, dispatch] = useReducer(reduceFilterMove, INITIAL_FILTER_MOVE_STATE)
   const [scanEpoch] = useState(createLatestWins)
-  const busyRef = useRef(false)
+  /** 扫描锁与移动锁分开：扫描锁归票据（`invalidatePreview` / 到期清理），不依赖渲染闭包里的 `preview.kind`。 */
+  const scanningRef = useRef(false)
+  const movingRef = useRef(false)
   const mountedRef = useRef(true)
   const scanAbortRef = useRef<AbortController | null>(null)
 
@@ -224,7 +228,8 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
     scanEpoch.invalidate()
     scanAbortRef.current?.abort()
     scanAbortRef.current = null
-    if (preview.kind === 'scanning') busyRef.current = false
+    // 票据已经作废，这一刻起旧扫描不再拥有锁；旧扫描的 finally 见 ticket.current=false 不会再碰它。
+    scanningRef.current = false
   }
 
   const setIdPrefix = (next: string): void => {
@@ -252,8 +257,8 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
   }
 
   const runScan = async (): Promise<void> => {
-    if (!hasCondition || busy || busyRef.current) return
-    busyRef.current = true
+    if (!hasCondition || busy || scanningRef.current || movingRef.current) return
+    scanningRef.current = true
     const ticket = scanEpoch.issue()
     scanAbortRef.current?.abort()
     const controller = new AbortController()
@@ -291,7 +296,7 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
         }),
       })
     } finally {
-      if (ticket.current) busyRef.current = false
+      if (ticket.current) scanningRef.current = false
     }
   }
 
@@ -346,11 +351,11 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
   }, [report, selectableIds])
 
   const runMove = async (): Promise<void> => {
-    if (report === null || moving !== null || busyRef.current) return
+    if (report === null || moving !== null || scanningRef.current || movingRef.current) return
     const targetIds = chunks.flatMap((chunk) => chunk.ids)
     if (targetIds.length === 0) return
 
-    busyRef.current = true
+    movingRef.current = true
     dispatch({ type: 'move-start', ids: targetIds, total: targetIds.length })
 
     let totalMoved = 0
@@ -367,10 +372,16 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
         if (mountedRef.current) {
           dispatch({ type: 'move-progress', done: offset, total: targetIds.length, ids: chunk })
         }
-        const outcome = await moveSessionsFromMaintenance(deps, chunk, undefined, {
-          deferInvalidate: true,
-          filterGuard: guard,
-        })
+        const outcome = await moveSessionsFromMaintenance(
+          deps,
+          chunk,
+          undefined,
+          {
+            deferInvalidate: true,
+            filterGuard: guard,
+          },
+          scene,
+        )
         if (!outcome.ok) {
           aborted = true
           nextResult = {
@@ -401,8 +412,8 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
       }
 
       if (settledAny) {
-        invalidateTrash()
-        invalidateArchive()
+        invalidateTrash(scene)
+        invalidateArchive(scene)
       }
 
       if (!aborted) {
@@ -421,7 +432,7 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
       }
       if (mountedRef.current) dispatch({ type: 'move-finish', result: nextResult })
     } finally {
-      busyRef.current = false
+      movingRef.current = false
     }
   }
 

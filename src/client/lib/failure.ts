@@ -19,9 +19,13 @@ import { zhTranslate, type CopyKey, type Translate } from './copy.js'
 
 let translator: Translate = zhTranslate
 
-/** 激活时调用一次：此后所有失败文案按这个 `t` 出话。 */
-export function installFailureTranslator(t: Translate): void {
+/** 激活时调用一次：此后所有失败文案按这个 `t` 出话。交回清理函数，卸载时只还原自己装的那一任。 */
+export function installFailureTranslator(t: Translate): () => void {
+  const previous = translator
   translator = t
+  return () => {
+    if (translator === t) translator = previous
+  }
 }
 
 /** 码 → 字典键的**唯一映射**。`Record<FailureTextCode, CopyKey>` 是闸：加了码不补文案就编译不过。 */

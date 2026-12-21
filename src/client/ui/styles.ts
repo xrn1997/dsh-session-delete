@@ -1,5 +1,5 @@
 /**
- * 本插件控件的样式装载：把 `ui.css` / `markdown.css` / `forms.css` / `layout.css` 的文本挂成一个 `<style>`。
+ * 本插件控件的样式装载：把 `ui.css` / `markdown.css` / `forms.css` 与 `layout-*.css` 四段的文本按序挂成一个 `<style>`。
  *
  * **装载点归 `apply` 的 effect，不归模块作用域**：宿主从 `dsh-v0.1.0-rc.7` 的 `dsh-client-modules`
  * 重构起就不再认领「工厂物化期间注入的 `<style>`」；0.2.2-rc.2 起官方样式通道是客户端注册对象上的
@@ -17,7 +17,16 @@
  */
 import css from './ui.css'
 import formsCss from './forms.css'
-import layoutCss from './layout.css'
+import layoutListCss from './layout-list.css'
+import layoutDetailCss from './layout-detail.css'
+import layoutOverlayCss from './layout-overlay.css'
+import layoutMaintenanceCss from './layout-maintenance.css'
+
+/** layout 四段按原序拼回：清单 → 详情 / 检索 → 浮层控件 → 维护面板（顺序即级联顺序，拆文件不改先后）。 */
+const layoutCss = `${layoutListCss}
+${layoutDetailCss}
+${layoutOverlayCss}
+${layoutMaintenanceCss}`
 import markdownCss from './markdown.css'
 
 /** 本插件样式表的识别标记：同标记的旧表在新一次激活时被替换，清理只负责自己那一枚。 */
@@ -36,7 +45,7 @@ export function installStyles(): () => void {
   const element = document.createElement('style')
   element.setAttribute('data-dsh-session-delete', STYLE_MARKER)
   // `markdown.css` 与控件那几份**分开写、一起装**：`markdown.css` 是我们给会话正文排的字阶（吃宿主
-  // markdown token），`forms.css` 是设置表单控件、`layout.css` 是清单行 / 行内动作 / 工作步骤开关与
+  // markdown token），`forms.css` 是设置表单控件、`layout-*.css` 是清单行 / 行内动作 / 工作步骤开关与
   // 组头图标的伪类（inline style 表达不了 `:hover` / `:focus-within`），三份都不属于抄本对照表；
   // `ui.css` 是照官方明文逐字抄的那份表（核对口径见 `ui.css` 文件头：按那张来源表逐属性零差异，
   // 条数不钉在这里）——四份的来源与核对方式不同，装运可以同一趟。
@@ -76,6 +85,8 @@ export function installPointerModality(): () => void {
   return () => {
     window.removeEventListener('pointerdown', onPointerDown, true)
     window.removeEventListener('keydown', onKeyDown, true)
+    // 卸载把全局标志还原：不给下一次激活 / 其他读者留下上一任的输入模态。
+    pointerModality = false
   }
 }
 

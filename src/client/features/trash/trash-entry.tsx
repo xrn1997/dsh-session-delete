@@ -6,7 +6,7 @@
  * 拖放（宿主行命中规则见 `ADR-0071`）：
  * 4 态 × `sourceOk` 两档、拒收是动效不是状态、全链红色。高亮与命中都认**整块面板行**——行本体是
  * 宿主 DOM，收口在 document 捕获监听（只读宿主节点与拖拽载荷，不改
- * 宿主节点）；状态投影成 span 上的 `data-dst-*` attr，`layout.css` 的 `:has` 规则
+ * 宿主节点）；状态投影成 span 上的 `data-dst-*` attr，`layout-overlay.css` 的 `:has` 规则
  * 把红色画在宿主行上。可删性靠三件事说话：图标开合（可删 = 开盖「张嘴等吞」）、胶囊文案、
  * drop 动效（吞入回弹 vs 抖动拒收）。胶囊 portal 到 body、fixed 锚在行下缘并按视口边界收口。
  *
@@ -26,6 +26,7 @@ import { useLatest } from '../../state/value-store.js'
 import { shrinkPicksToFailures } from '../../state/batch-selection-store.js'
 import { resolveDropPlan, type DropPlan } from './trash-drop.js'
 import { formatBatchFailureReasons, publishFailureNotice } from '../../state/undo-notices.js'
+import { useClientScene, type ClientScene } from '../../scene.js'
 import { clampInline, fitBlock } from '../../ui/anchor-fit.js'
 import { IconTrashOpen, IconTrashOutlineRegular } from '../../ui/icons.js'
 
@@ -51,15 +52,16 @@ function runDrop(
   gate: BusyGate,
   plan: Extract<DropPlan, { kind: 'single' | 'batch' }>,
   settle: (event: DropTargetEvent, text?: string) => void,
+  scene: ClientScene,
 ): void {
   const rejectUnhandled = (error: unknown): void => {
     const message = error instanceof Error && error.message !== '' ? error.message : String(error)
-    publishFailureNotice(message)
+    publishFailureNotice(message, scene)
     settle('writeRejected', message)
   }
   if (plan.kind === 'batch') {
     const submittedIds = plan.items.map((item) => item.sessionId)
-    void deleteSessionsFromBatch(deps, submittedIds, gate).then((run) => {
+    void deleteSessionsFromBatch(deps, submittedIds, gate, undefined, undefined, scene).then((run) => {
       if (run.kind === 'blocked') {
         settle('settled')
         return
@@ -74,24 +76,29 @@ function runDrop(
     }, rejectUnhandled)
     return
   }
-  void deleteSessionFromMenu(deps, { sessionId: plan.item.sessionId, title: plan.item.title }, gate).then((run) => {
-    if (run.kind === 'blocked') {
-      settle('settled')
-      return
-    }
-    if (run.value === null) {
-      settle('settled')
-      return
-    }
-    publishFailureNotice(run.value)
-    settle('writeRejected', run.value)
-  }, rejectUnhandled)
+  void deleteSessionFromMenu(deps, { sessionId: plan.item.sessionId, title: plan.item.title }, gate, scene).then(
+    (run) => {
+      if (run.kind === 'blocked') {
+        settle('settled')
+        return
+      }
+      if (run.value === null) {
+        settle('settled')
+        return
+      }
+      publishFailureNotice(run.value, scene)
+      settle('writeRejected', run.value)
+    },
+    rejectUnhandled,
+  )
 }
 
 export function TrashPanelIcon({ size = 16, deps, t = zhTranslate }: TrashPanelIconProps) {
+  const scene = useClientScene()
   const gate = useBusyGate()
   const depsRef = useLatest(deps)
   const gateRef = useLatest(gate)
+  const sceneRef = useLatest(scene)
   const tRef = useLatest(t)
   const wrapRef = useRef<HTMLSpanElement | null>(null)
   const pillRef = useRef<HTMLDivElement | null>(null)
@@ -193,14 +200,14 @@ export function TrashPanelIcon({ size = 16, deps, t = zhTranslate }: TrashPanelI
       if (plan.kind === 'ignore') return
       if (plan.kind === 'refuse-live') {
         const reason = tRef.current('drop.refuseLive')
-        publishFailureNotice(reason)
+        publishFailureNotice(reason, sceneRef.current)
         settle('dropBlocked', reason)
         armShakeEnd()
         return
       }
       // dropOk 是唯一入口态转移；闸挡回（已在飞）时 send 返回 false，第二趟 drop 不再发座位。
       if (!dispatch('dropOk')) return
-      runDrop(depsRef.current, gateRef.current, plan, settle)
+      runDrop(depsRef.current, gateRef.current, plan, settle, sceneRef.current)
     }
     // 捕获阶段收口五类拖放事件，不碰点击；另挂冒泡 dragstart 接住宿主取消拖动。deps/gate/t 走 useLatest，
     // 避免 gate 忙闲切换重渲染取消 1.6s 拒收定时器。
@@ -224,7 +231,7 @@ export function TrashPanelIcon({ size = 16, deps, t = zhTranslate }: TrashPanelI
       window.removeEventListener('resize', invalidateRect)
       clearShakeTimer()
     }
-  }, [depsRef, gateRef, tRef])
+  }, [depsRef, gateRef, tRef, sceneRef])
 
   const openInvite = view.sourceOk && (view.state === 'over' || view.state === 'committing')
   const pillText = view.shake

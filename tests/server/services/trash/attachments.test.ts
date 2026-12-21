@@ -836,6 +836,39 @@ describe('孤儿附件扫描与清理', () => {
     expect(removed).toEqual([])
     expect(made.fs.removeFile).not.toHaveBeenCalled()
   })
+
+  it('clean：被引用对象的 stat 失败不阻断孤儿清理；孤儿候选 stat 失败仍整趟跳过', async () => {
+    const removed: string[] = []
+    const referencedStatFailed = orphanWorld({
+      statFile: (p) => {
+        if (p === imagePath(ID)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+        return { size: worldSizes()[p] ?? 0 }
+      },
+      removeFile: (p) => {
+        removed.push(p)
+      },
+    })
+    await expect(cleanOrphanImageAttachments(referencedStatFailed.deps)).resolves.toEqual({
+      removed: 1,
+      freedBytes: 30,
+      failed: 0,
+    })
+    expect(removed).toEqual([imagePath(ID3)])
+
+    const orphanStatFailed = orphanWorld({
+      statFile: (p) => {
+        if (p === imagePath(ID3)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+        return { size: worldSizes()[p] ?? 0 }
+      },
+      removeFile: (p) => {
+        removed.push(p)
+      },
+    })
+    const stats = await cleanOrphanImageAttachments(orphanStatFailed.deps)
+    expect(stats).toMatchObject({ removed: 0, freedBytes: 0, failed: 0 })
+    expect(stats.skipped).toMatch(/无法判定孤儿/)
+    expect(removed).toEqual([imagePath(ID3)])
+  })
 })
 
 // 批级计划（「一次批一扫」）：一批多组共享**一次**剩余引用扫描——这是批量永久删除的性能主菜。

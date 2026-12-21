@@ -32,14 +32,14 @@ function encodeFilenameStar(filename: string): string {
   return encodeURIComponent(filename).replace(/['()*]/gu, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)
 }
 
-/** 二进制响应的四道头：类型与长度同源、禁止缓存、禁改猜、下载名走 `filename*`。 */
+/** 二进制响应的四道头：类型与长度同源、禁止缓存、禁改猜、下载名走 `filename*`。流式体不带 content-length（chunked）。 */
 function binaryHeaders(body: BinaryResponse): Record<string, string> {
   const headers: Record<string, string> = {
     'content-type': body.contentType,
-    'content-length': String(body.body.length),
     'cache-control': 'private, no-store',
     'x-content-type-options': 'nosniff',
   }
+  if (Buffer.isBuffer(body.body)) headers['content-length'] = String(body.body.length)
   if (body.filename !== undefined) {
     headers['content-disposition'] = `${body.disposition}; filename*=UTF-8''${encodeFilenameStar(body.filename)}`
   } else if (body.disposition === 'attachment') {
@@ -153,7 +153,8 @@ async function readRequestJson(request: Request): Promise<JsonBody> {
   return parseJsonBody(Buffer.concat(chunks).toString('utf8'))
 }
 
-function toBodyInit(buf: Buffer): Uint8Array<ArrayBuffer> {
+function toBodyInit(buf: Buffer | ReadableStream<Uint8Array>): BodyInit {
+  if (!Buffer.isBuffer(buf)) return buf
   // 绝大多数 Node Buffer 底层是普通 ArrayBuffer，可直接切片零拷贝包装成 BodyInit；只有 SharedArrayBuffer 才退回复制。
   if (buf.buffer instanceof ArrayBuffer) {
     return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)

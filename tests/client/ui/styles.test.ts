@@ -61,7 +61,9 @@ describe('installStyles', () => {
 // 这里直接读样式表文本（与 skeleton 的读法同源）；数值不在文档里抄，断言的只是相对次序。
 describe('浮层层级', () => {
   const uiCss = readFileSync(join(process.cwd(), 'src/client/ui/ui.css'), 'utf8')
-  const layoutCss = readFileSync(join(process.cwd(), 'src/client/ui/layout.css'), 'utf8')
+  const layoutCss = ['layout-list.css', 'layout-detail.css', 'layout-overlay.css', 'layout-maintenance.css']
+    .map((name) => readFileSync(join(process.cwd(), 'src/client/ui', name), 'utf8'))
+    .join('\n')
 
   const zIndexOf = (css: string, selector: string): number => {
     const start = css.indexOf(`${selector} {`)

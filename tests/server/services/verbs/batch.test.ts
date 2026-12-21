@@ -74,6 +74,7 @@ function counting(manifest: ManifestPort): TrashLedger & {
           return batch.add(entry, onFailure)
         },
         remove: (id) => batch.remove(id),
+        cancelRemove: (id) => batch.cancelRemove(id),
         discard: (id, mode) => batch.discard(id, mode),
         flush: () => {
           flushes += 1
@@ -372,10 +373,10 @@ describe('批量层 · carried 预裁决 + 第二波补跑 + 批内有界并发'
   })
 
   it('② restore：载体（父）摘清册行失败 ⇒ 子第二波补跑回自己的成功信封，通告名单只带补跑回来的子', async () => {
-    const { deps, host, fs, manifest } = world([parent, kid])
-    // 恢复仍走逐行清册写（journal 的每一步都要能单独失败）：失败点按那一行注入。
-    manifest.remove = vi.fn(async (id: string) => {
-      if (id === parent.id) throw new Error('boom')
+    const { deps, host, fs } = world([parent, kid])
+    // 多条恢复走批内清册缓冲；成员级失败仍按成员发生在更早的 journal 步上（目录搬回失败）。
+    fs.rename.mockImplementation(async (from: string) => {
+      if (from.includes(parent.id)) throw new Error('boom')
     })
     const outcomes = await applyActions(deps, 'restore', [parent.id, kid.id])
     expect(outcomes[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/io' } })
@@ -1005,8 +1006,9 @@ describe('回归 · 同批异形同根与先子后父不误抹未删子', () => 
 
   it('restore 先子后父且子失败：父只摘自己，不把未恢复的子误标成 carried', async () => {
     const made = world([parent, kid])
-    made.manifest.remove = vi.fn(async (id: string) => {
-      if (id === kid.id) throw new Error('boom')
+    // 多条恢复走批内清册缓冲：成员级失败按成员注入在目录搬回（journal 首步）上。
+    made.fs.rename.mockImplementation(async (from: string) => {
+      if (from.includes(kid.id)) throw new Error('boom')
     })
     const outcomes = await applyActions(made.deps, 'restore', [kid.id, parent.id])
     expect(outcomes[0]).toMatchObject({ ok: false })

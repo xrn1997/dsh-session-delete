@@ -1,12 +1,12 @@
 /**
- * 浮层挂锚点的两份纯数学：**竖直翻转**与**横向夹边**。Tooltip 与拖放胶囊（`trash-entry.tsx`）
- * 各抄过一份同样的分支，这里收成唯一实现——两处再各自演进，视口边界行为就会开始分叉。
+ * 浮层挂锚点的两份纯数学：**竖直翻转**与**横向夹边**。Tooltip、PopupMenu 与拖放胶囊（`trash-entry.tsx`）
+ * 各抄过一份同样的分支，这里收成唯一实现——几处再各自演进，视口边界行为就会开始分叉。
  *
  * 为什么是 JS 而不是 CSS：`position-area` + `position-try-fallbacks: flip-block, flip-inline`
  * 正是这件事的现代写法，但锚点定位目前是 **Limited availability**（Chrome 157 / Safari 27，
  * Firefox 不支持），现在换过去等于让 Firefox 拿到一个没有锚定的框。这份实现就是指南
  * `viewport-aware-dropdowns` 认可的那份 fallback；等锚点定位进 Baseline，把这两个函数删掉、
- * 换成一屏 CSS 即可（调用点只有两处）。
+ * 换成一屏 CSS 即可（调用点住 `Tooltip.tsx`、`PopupMenu.tsx` 与 `trash-entry.tsx`）。
  *
  * 只做两件事，不认识 DOM、不读全局：入参给视口与锚点盒，出参给落点。
  */

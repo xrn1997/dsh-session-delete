@@ -10,10 +10,10 @@
  * 标题与元信息放在正文滚动区外。若用 sticky 覆盖正文，标题换行后跳转就得重新计算遮挡高度。
  * 用户提问按整本索引编号，补入更早的消息时，读者正在看的问题不会重新编号。
  */
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { assertNever } from '../../../shared/assert-never.js'
-import { localeProbe, stepsText, type Translate } from '../../lib/copy.js'
+import type { Translate } from '../../lib/copy.js'
 import {
   HEAD,
   HEAD_META,
@@ -22,38 +22,31 @@ import {
   HOLD_NOTICE,
   HOLD_NOTICE_DELAY_MS,
   JUMP_MISSING,
-  META_CODE,
-  META_LABEL,
-  META_LINE,
-  META_VALUE,
-  METRIC_LABEL,
-  METRIC_VALUE,
   SHELL,
   STATUS_BLOCK,
-  THREAD,
   TITLE_LINE,
-  TOOLBAR,
 } from './detail-style.js'
-import { renderBlock, VIEW_MODES, type ViewMode } from './block-render.js'
-import { spanText } from './detail-text.js'
-import { hasDialogue, isDisclosureBlock, threadItems } from './detail-blocks.js'
+import { VIEW_MODES, type ViewMode } from './block-render.js'
+import { isDisclosureBlock } from './detail-blocks.js'
 import { QUIET_DANGER } from '../../ui/recipe.js'
 import { inertProps } from '../../ui/inert.js'
 import {
   IconChevronDownOutlineRegular,
-  IconChevronRightOutlineRegular,
   IconFolderOutlineRegular,
   IconListOutlineRegular,
   IconMultiSelectStack,
   IconWarningOutlineRegular,
 } from '../../ui/icons.js'
 import { Button } from '../../ui/Button.js'
-import { Modal } from '../../ui/Modal.js'
 import { PopupMenu } from '../../ui/PopupMenu.js'
-import { useDetailFramePager, type DetailFrame, type DetailFrameView } from './use-detail-frame.js'
+import type { DetailFrame } from './use-detail-frame.js'
+import { ReadyBody } from './ready-body.js'
+import { initialReading, type ReadingState } from './reading-state.js'
+import { SessionInfoModal, type DetailInfoRow } from './session-info-modal.js'
+export type { DetailInfoRow } from './session-info-modal.js'
 import { SubagentSection, type SubagentList } from './subagent-section.js'
 import { useDetailChrome } from './detail-chrome.js'
-import { type SessionDetailWire, type TrashDetailPromptWire } from '../../../shared/wire.js'
+import type { SessionDetailWire } from '../../../shared/wire.js'
 
 /** 详情的导航面（孩子视图的开与回）：类型定义在这里（控制器 `import type` 避免环）；孩子一律按 id 交接。 */
 export interface DetailNav {
@@ -63,14 +56,6 @@ export interface DetailNav {
   readonly onPrefetchChild?: (childId: string) => void
   /** 孩子视图的返回目标；title 是原文（未命名兜底由视图按 t 处理）。 */
   readonly parentContext?: { readonly title: string; readonly onBack: () => void }
-}
-
-/** 信息表的一行：标签 + 值（`title` 只在原文值得展开时给，不给就没有悬停提示；`code` 走等宽样式）。 */
-export interface DetailInfoRow {
-  readonly label: string
-  readonly value: string
-  readonly title?: string
-  readonly code?: boolean
 }
 
 /**
@@ -110,18 +95,6 @@ export interface SessionDetailProps<S, D extends SessionDetailWire> {
   /** 多选态下的阅读页：标题旁挂一颗「多选预览」pill。 */
   previewing?: boolean | undefined
   t: Translate
-}
-
-/** 工作步骤的档位和展开项决定正文高度，返回父会话时须先还原它们，再恢复滚动位置。 */
-interface ReadingState {
-  readonly subjectId: string
-  readonly mode: ViewMode
-  readonly openGroups: ReadonlySet<string>
-  readonly open: ReadonlySet<string>
-}
-
-function initialReading(subjectId: string): ReadingState {
-  return { subjectId, mode: 'standard', openGroups: new Set(), open: new Set() }
 }
 
 export function SessionDetail<S, D extends SessionDetailWire>({
@@ -540,220 +513,3 @@ function LoadingBody({ t }: { t: Translate }) {
     </>
   )
 }
-
-function Meta({
-  label,
-  title,
-  code,
-  children,
-}: {
-  label: string
-  title?: string | undefined
-  code?: boolean
-  children: string
-}) {
-  return (
-    <>
-      <dt style={META_LABEL}>{label}</dt>
-      <dd style={META_VALUE} title={title}>
-        {code === true ? <code style={META_CODE}>{children}</code> : children}
-      </dd>
-    </>
-  )
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <>
-      <span style={METRIC_LABEL}>{label}</span>
-      <span style={METRIC_VALUE}>{value}</span>
-    </>
-  )
-}
-
-interface ReadyBodyProps<S, D extends SessionDetailWire> {
-  /** 详情帧：这里只消费 `pager` 那一格（翻页入口与分页失败面挂在它上面）；正文由上层拆成 `detail`。 */
-  frame: DetailFrameView<S, D>
-  detail: D
-  reading: ReadingState
-  setReading: (next: ReadingState) => void
-  /** 整条会话的提问索引：用户块编号按它定（补入更早页后仍指同一句）。 */
-  prompts?: readonly TrashDetailPromptWire[] | undefined
-  t: Translate
-}
-
-/** 有内容：正文与工作步骤。两本账分开读：会话信息的计数是整条日志的，正文是分页取回的块
- *  （更早页由读者点「加载更早」，跳转走提问目录）；切条目靠 `key={subjectId}` 重挂载分页状态。 */
-function ReadyBodyInner<S, D extends SessionDetailWire>({
-  frame,
-  detail,
-  reading,
-  setReading,
-  prompts,
-  t,
-}: ReadyBodyProps<S, D>) {
-  const { loadingOlder, olderFailure } = frame.pager
-  const { mode, openGroups, open } = reading
-  /** 手动「加载更早」、简洁档自动连翻与 prepend 后的滚动锚点整块住在 hook 里。 */
-  const { loadOlder } = useDetailFramePager(frame, detail, mode === 'compact')
-
-  // memo 的语言探针：渲染时算好交给 MarkdownBody，切语言这一拍它跟着变（借哪句住 copy.ts 的 localeProbe）。
-  const probe = localeProbe(t)
-  const items = useMemo(() => threadItems(detail.blocks), [detail.blocks])
-  /** 用户块 → 提问序号（01 / 02 …）：有整本提问索引时按索引定号（索引外的附件-only 块不编号，
-   *  不拿补计数撞已索引的号）；索引缺席时退回按已加载用户块顺序编号。 */
-  const turnOf = useMemo(() => {
-    const map = new Map<string, number>()
-    const list = prompts ?? []
-    if (list.length === 0) {
-      let next = 0
-      for (const block of detail.blocks) {
-        if (block.kind !== 'user') continue
-        next += 1
-        map.set(block.id, next)
-      }
-      return map
-    }
-    const byId = new Map(list.map((prompt, index) => [prompt.id, index + 1]))
-    for (const block of detail.blocks) {
-      if (block.kind !== 'user') continue
-      const turn = byId.get(block.id)
-      if (turn !== undefined) map.set(block.id, turn)
-    }
-    return map
-  }, [prompts, detail.blocks])
-
-  const toggleItem = (key: 'open' | 'openGroups', id: string): void => {
-    const next = new Set(reading[key])
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    setReading({ ...reading, [key]: next })
-  }
-  const toggle = (id: string) => toggleItem('open', id)
-
-  /** 切进简洁档且当前页全是过程块时先自动前翻，不留白。 */
-  const previousMode = useRef<ViewMode>(mode)
-  useEffect(() => {
-    const previous = previousMode.current
-    if (previous === mode) return
-    previousMode.current = mode
-    if (mode === 'compact' && detail.blocks.length > 0 && !hasDialogue(detail.blocks) && detail.olderCursor !== null)
-      loadOlder()
-  }, [mode, detail, loadOlder])
-
-  return (
-    <>
-      {detail.olderCursor !== null || olderFailure !== null ? (
-        <div style={TOOLBAR}>
-          {/* 分页只由读者点这里发起：滚到顶不替人取数；在飞禁用，失败原文落同一行状态格。 */}
-          {detail.olderCursor === null ? null : (
-            <Button variant="outline" size="sm" disabled={loadingOlder} onClick={loadOlder}>
-              {loadingOlder ? t('detail.loadOlder.loading') : t('detail.loadOlder')}
-            </Button>
-          )}
-          {olderFailure === null ? null : (
-            <span role="status" style={{ ...META_LINE, minWidth: 0, wordBreak: 'break-word' }}>
-              {olderFailure}
-            </span>
-          )}
-        </div>
-      ) : null}
-
-      {detail.blocks.length === 0 ? (
-        <div style={META_LINE}>{t('detail.noBody')}</div>
-      ) : (
-        <div className="sd-detail-thread" style={THREAD}>
-          {mode === 'standard'
-            ? items.map((item) =>
-                item.kind === 'block' ? (
-                  renderBlock(item.block, { open, toggle, probe, t, turn: turnOf.get(item.block.id) })
-                ) : (
-                  <div key={item.id} className="sd-process-group">
-                    <button
-                      type="button"
-                      className="sd-process-toggle"
-                      data-dsh-session-delete="session-process-head"
-                      aria-expanded={openGroups.has(item.id)}
-                      onClick={() => toggleItem('openGroups', item.id)}
-                    >
-                      <span className="sd-process-icon" aria-hidden="true">
-                        <IconListOutlineRegular size={16} />
-                      </span>
-                      <span>{t('detail.process.header')}</span>
-                      <span className="sd-process-count">{stepsText(item.blocks.length, t)}</span>
-                      {openGroups.has(item.id) ? (
-                        <IconChevronDownOutlineRegular size={14} />
-                      ) : (
-                        <IconChevronRightOutlineRegular size={14} />
-                      )}
-                    </button>
-                    {openGroups.has(item.id)
-                      ? item.blocks.map((block) => renderBlock(block, { open, toggle, probe, t }))
-                      : null}
-                  </div>
-                ),
-              )
-            : detail.blocks
-                .filter((block) => mode !== 'compact' || !isDisclosureBlock(block))
-                .map((block) => renderBlock(block, { open, toggle, probe, t, turn: turnOf.get(block.id) }))}
-          {/* 简洁档只画对话；当前页全是过程内容时按有无更早页改口，自动连翻在飞时不挂（按钮正停在「正在加载更早…」）。 */}
-          {mode === 'compact' && detail.blocks.length > 0 && !hasDialogue(detail.blocks) && !loadingOlder ? (
-            <div style={META_LINE}>
-              {t(detail.olderCursor === null ? 'detail.compact.empty' : 'detail.compact.pageOnly')}
-            </div>
-          ) : null}
-        </div>
-      )}
-    </>
-  )
-}
-
-/** 「会话信息」弹层：把七行属性与计量从正文首屏收进来；右缘 sheet（标题 + 属性 + 计量）。 */
-function SessionInfoModal({
-  open,
-  onClose,
-  head,
-  infoRows,
-  detail,
-  t,
-}: {
-  readonly open: boolean
-  readonly onClose: () => void
-  readonly head: { readonly displayName: string; readonly sizeText: string | null }
-  readonly infoRows: readonly DetailInfoRow[]
-  readonly detail: SessionDetailWire
-  readonly t: Translate
-}): ReactElement {
-  const span = spanText(detail.createdAt, detail.lastActivity, t) ?? '—'
-  const stats: readonly { readonly label: string; readonly value: string }[] = [
-    ...(head.sizeText === null ? [] : [{ label: t('detail.field.size'), value: head.sizeText }]),
-    { label: t('detail.field.span'), value: span },
-    { label: t('detail.field.turns'), value: String(detail.turnCount) },
-    { label: t('detail.field.userMessages'), value: String(detail.userMessageCount) },
-    { label: t('detail.field.assistantMessages'), value: String(detail.assistantMessageCount) },
-    { label: t('detail.field.toolCalls'), value: String(detail.toolCallCount) },
-    { label: t('detail.field.injections'), value: String(detail.injectedCount) },
-  ]
-  return (
-    <Modal open={open} onClose={onClose} title={t('detail.info')} closeLabel={t('common.close')}>
-      <div className="sd-session-info-sheet">
-        {head.displayName === '' ? null : <h2 className="sd-sheet-title">{head.displayName}</h2>}
-        <dl className="sd-sheet-dl">
-          {infoRows.map((row) => (
-            <Meta key={row.label} label={row.label} title={row.title} code={row.code === true}>
-              {row.value}
-            </Meta>
-          ))}
-        </dl>
-        <div className="sd-sheet-hr" />
-        <div className="sd-sheet-stats">
-          {stats.map((row) => (
-            <Metric key={row.label} label={row.label} value={row.value} />
-          ))}
-        </div>
-      </div>
-    </Modal>
-  )
-}
-
-const ReadyBody = memo(ReadyBodyInner) as typeof ReadyBodyInner

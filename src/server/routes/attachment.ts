@@ -83,8 +83,8 @@ function shortId(id: string): string {
   return id.slice('sha256:'.length, 'sha256:'.length + 12)
 }
 
-/** 普通文件的下载响应；图片认不出类型时也走这一支。 */
-function downloadResponse(body: Buffer, filename: string): BinaryResponse {
+/** 普通文件的下载响应；图片认不出类型时也走这一支（Buffer 或流式体都可）。 */
+function downloadResponse(body: Buffer | ReadableStream<Uint8Array>, filename: string): BinaryResponse {
   return { body, contentType: 'application/octet-stream', disposition: 'attachment', filename }
 }
 
@@ -110,12 +110,16 @@ function assertWithinLimit(id: string, observed: number, maxBytes: number): void
 }
 
 /** 流式读超过上限：没有"实际总字节"，原文用 `>上限`。 */
-function streamOverflow(id: string, maxBytes: number): never {
-  throw verbErrorText(
+function streamOverflowError(id: string, maxBytes: number) {
+  return verbErrorText(
     'io',
     failureText('attachment-too-large', { id, max: maxBytes }),
     `附件超过 ${maxBytes} 字节上限：${id}（>${maxBytes} 字节）`,
   )
+}
+
+function streamOverflow(id: string, maxBytes: number): never {
+  throw streamOverflowError(id, maxBytes)
 }
 
 /** 服务路径要的引用元数据；任一字段不够就回 `undefined`（调用方退回直接 fs，不拿半截 ref 去猜）。 */
@@ -216,33 +220,70 @@ async function readImageViaAttachments(
   return { body, contentType: stored.ref.mediaType, disposition: 'inline' }
 }
 
-/** 普通文件走宿主服务的分块读；超限在累计处停下，不把整份字节读进内存。 */
+/** 普通文件走宿主服务的分块读，并**流式转发**（不整份缓冲）：首块读完才决定走流（之前服务消失仍可退回 fs 路径），
+ *  后续分块按需求拉取、累计超 `maxBytes` 即中断流；峰值内存降为 O(chunk)。 */
 async function readFileViaAttachments(
   deps: AttachmentReadPorts,
   ref: FileAttachmentRefLike,
   maxBytes: number,
 ): Promise<BinaryResponse | undefined> {
   assertWithinLimit(ref.attachmentId, ref.bytes, maxBytes)
-  const chunks: Uint8Array[] = []
-  let total = 0
-  let tooLarge = false
-  try {
-    for await (const chunk of deps.attachments.readFileStream(ref)) {
-      total += chunk.byteLength
-      if (total > maxBytes) {
-        tooLarge = true
-        break
-      }
-      chunks.push(chunk)
+  const iterator = deps.attachments.readFileStream(ref)[Symbol.asyncIterator]()
+  const closeIterator = (): void => {
+    try {
+      void Promise.resolve(iterator.return?.()).catch(() => undefined)
+    } catch {
+      // 关闭失败不影响已经落地的结论。
     }
+  }
+  let head: Uint8Array | undefined
+  try {
+    const first = await iterator.next()
+    if (first.done !== true) head = first.value
   } catch (error) {
     if (error instanceof AttachmentsUnavailableError) return undefined
     attachmentsIoError(ref.attachmentId, error)
   }
-  if (tooLarge) streamOverflow(ref.attachmentId, maxBytes)
-  const [single] = chunks
-  const body = chunks.length === 1 && single !== undefined ? toBufferView(single) : Buffer.concat(chunks, total)
-  return downloadResponse(body, safeFilename(ref.name, shortId(ref.attachmentId)))
+  const filename = safeFilename(ref.name, shortId(ref.attachmentId))
+  if (head === undefined) return downloadResponse(Buffer.alloc(0), filename)
+  let total = head.byteLength
+  if (total > maxBytes) {
+    closeIterator()
+    streamOverflow(ref.attachmentId, maxBytes)
+  }
+  // 后续分块超限时只能中断流（响应头已发）：错误对象先备好，`pull` 里直接交给 `controller.error`。
+  const overflowError = streamOverflowError(ref.attachmentId, maxBytes)
+  let headPending: Uint8Array | undefined = head
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (headPending !== undefined) {
+        const chunk = headPending
+        headPending = undefined
+        controller.enqueue(chunk)
+        return
+      }
+      try {
+        const next = await iterator.next()
+        if (next.done === true) {
+          controller.close()
+          return
+        }
+        total += next.value.byteLength
+        if (total > maxBytes) {
+          closeIterator()
+          controller.error(overflowError)
+          return
+        }
+        controller.enqueue(next.value)
+      } catch (error) {
+        controller.error(error)
+      }
+    },
+    cancel() {
+      closeIterator()
+    },
+  })
+  return downloadResponse(stream, filename)
 }
 
 /** 服务优先的唯一入口；`undefined` = 服务缺席 / 元数据不够 / 服务中途消失，调用方退回直接 fs。 */

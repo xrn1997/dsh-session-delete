@@ -4,11 +4,11 @@
 import { removeUnreferencedImages, type AttachmentRemovalDeps, type BatchAttachmentPlan } from '../trash/attachments.js'
 import type { RemovalDeps } from '../../deps.js'
 import { isSessionDeleteCodeError, type AttachmentCleanupWire } from '../../../shared/wire.js'
-import { dropDeletedSessionCache, dropDeletedSessionsCache } from '../trash/projection-cache.js'
+import { dropDeletedSessionsCache } from '../trash/projection-cache.js'
 import { attachFailureText, failureText, verbErrorText, rollbackReason, withRollbackFailures } from '../../errors.js'
 import { assertNoLive } from './live-admission.js'
 import { writeProgress } from './write-progress.js'
-import type { PlannedTrashRow, RemovalPlan } from './removal-plan.js'
+import type { PlannedMemberRemoval, PlannedTrashRow, RemovalPlan } from './removal-plan.js'
 
 /** 一次永久删除的成功回执：条数与计划合计字节（purge 与 orphan-clean 共用这一形状）。
  *  附件读数不在这里——那是批级尾的读数，由批驱动合成进逐条回执。 */
@@ -117,8 +117,49 @@ export async function executeRemoval(
     ...plan.trash.filter((row) => row.present).map((row) => row.entry.sessionId),
     ...plan.members.map((member) => member.sessionId),
   ])
-  /** 目录已经真删掉的 id：没有归档态可放回去，跳过——否则会在 registry 里留下幽灵 id。 */
+  /** 目录已经真删掉的 id：没有归档态可放回去，跳过——否则会在 registry 里留下幽灵 id。
+   *  `deleted` 是 sessionId 集（置顶/在场/缓存收尾用）；条目与成员各记一份，归档回滚按「盘上是否还有剩余目录」判。 */
   const deleted = new Set<string>()
+  const deletedEntryIds = new Set<string>()
+  const deletedMembers = new Set<PlannedMemberRemoval>()
+  /** 已经补过离场通告 / 投影缓存收尾的 id（失败出口据此只补没补过的）。 */
+  const evicted = new Set<string>()
+  const cacheDropped = new Set<string>()
+  /** 这条会话盘上是否还留着至少一个目录（同 sessionId 在回收站存多条目录时只删成一条也要能回滚归档）。 */
+  const hasRemainingDir = (sessionId: string): boolean => {
+    for (const row of plan.trash) {
+      if (row.entry.sessionId === sessionId && row.present && !deletedEntryIds.has(row.entry.id)) return true
+    }
+    for (const member of plan.members) {
+      if (member.sessionId === sessionId && !deletedMembers.has(member)) return true
+    }
+    return false
+  }
+  const evictOnce = async (sessionId: string): Promise<void> => {
+    if (evicted.has(sessionId)) return
+    await evictGone(sessionId)
+    evicted.add(sessionId)
+  }
+  const dropCacheOnce = async (sessionIds: readonly string[]): Promise<void> => {
+    const pending = sessionIds.filter((sessionId) => !cacheDropped.has(sessionId))
+    if (pending.length === 0) return
+    for (const sessionId of pending) cacheDropped.add(sessionId)
+    await dropDeletedSessionsCache(deps, pending)
+  }
+  /** 失败出口的收尾：目录已删的会话补离场通告与投影缓存清理（只补没补过的；自身失败只留 warning）。 */
+  const finalizeFailedDeletes = async (sessionIds: readonly string[]): Promise<void> => {
+    for (const sessionId of sessionIds) {
+      if (evicted.has(sessionId)) continue
+      try {
+        await evictGone(sessionId)
+        evicted.add(sessionId)
+      } catch (evictError) {
+        console.warn(`[dsh-session-delete] 清理会话在场失败（${sessionId} 已删除）`, evictError)
+      }
+    }
+    const pendingCache = sessionIds.filter((sessionId) => !cacheDropped.has(sessionId))
+    if (pendingCache.length > 0) await dropCacheOnce(pendingCache)
+  }
   /** 已经尝试过清置顶的 id：避免正常收尾后再因后续行失败在 catch 里重复调宿主 unpin。 */
   const unpinned = new Set<string>()
   const unpinOnce = async (sessionId: string): Promise<void> => {
@@ -146,13 +187,13 @@ export async function executeRemoval(
       if (row === undefined) continue
       settledRows.delete(id)
       removed += 1
-      await evictGone(row.entry.sessionId)
+      await evictOnce(row.entry.sessionId)
       await unpinOnce(row.entry.sessionId)
       writeProgress.step('finishing')
       committedIds.push(row.entry.sessionId)
     }
     if (committedIds.length > 0) {
-      await dropDeletedSessionsCache(deps, committedIds)
+      await dropCacheOnce(committedIds)
     }
   }
   /** 批尾的提交点：落盘 + 补这一段的通告（失败面是整份计划，措辞沿用逐行那一句）。 */
@@ -213,6 +254,7 @@ export async function executeRemoval(
             fail('删除回收站目录失败', error, row.entry.sessionId)
           }
           deleted.add(row.entry.sessionId)
+          deletedEntryIds.add(row.entry.id)
           freedSoFar += row.bytes
         }
         writeProgress.step('ledger')
@@ -223,12 +265,12 @@ export async function executeRemoval(
             fail('摘除回收站条目失败', error, row.entry.sessionId)
           }
           removed += 1
-          await evictGone(row.entry.sessionId)
+          await evictOnce(row.entry.sessionId)
           await unpinOnce(row.entry.sessionId)
           // 只有这一行的目录/清册行确实处理完，才删**这一条会话**的投影缓存：删到一半失败时已删的照清、
           // 没删成的不动；缓存删除失败只留 warning，不翻删除。
           writeProgress.step('finishing')
-          await dropDeletedSessionCache(deps, row.entry.sessionId)
+          await dropCacheOnce([row.entry.sessionId])
         } else {
           // 只进缓冲：水位或批尾落盘。落盘成功的那一段立刻补通告，失败面是整份计划（与逐行路径同义）。
           try {
@@ -262,19 +304,20 @@ export async function executeRemoval(
         fail(memberLabel, error, member.sessionId)
       }
       deleted.add(member.sessionId)
+      deletedMembers.add(member)
       removed += 1
       freedSoFar += member.bytes
-      await evictGone(member.sessionId)
+      await evictOnce(member.sessionId)
       await unpinOnce(member.sessionId)
       // 同回收站行：这一条成员目录真的删掉了，才删这一条会话的缓存。
       writeProgress.step('finishing')
-      await dropDeletedSessionCache(deps, member.sessionId)
+      await dropCacheOnce([member.sessionId])
     }
 
     // 附件对象归批级尾（`executeAttachmentTail`）：全部组执行完之后统一复核 + 删除，尾只带走真删掉的目录的独占副本。
     return { removed, freedBytes: plan.bytes }
   } catch (error) {
-    // 目录已经真删掉但还没走到正常收尾的（例如批内清册落盘失败）：置顶记录同样没有复活的可能。
+    // 目录已经真删掉但还没走到正常收尾的（例如批内清册落盘失败）：置顶记录、离场通告与投影缓存同样补齐。
     for (const sessionId of deleted) await unpinOnce(sessionId)
     // 失败出口把**还没落盘**的批内摘除尽力落盘；已落盘的那一段在循环里已经补过通告。
     // 落盘 / 收尾失败都不覆盖原始错误——留下的行由下一次对账按「目录不在」收掉。
@@ -290,6 +333,7 @@ export async function executeRemoval(
         /* 通告 / 缓存收尾失败不覆盖原始错误。 */
       }
     }
+    await finalizeFailedDeletes([...deleted])
     // 目录不回滚（删了就是删了）；归档态不是——条目还在回收站、目录也还在的那些，用户随后恢复时
     // 恢复路径不会替他补归档（它只按 `wasArchived` 迁移旧条目），所以这里必须放回去（ADR-0040）。
     const rollbackFailures: string[] = []
@@ -306,7 +350,8 @@ export async function executeRemoval(
       }
     }
     for (const sessionId of [...unarchived].reverse()) {
-      if (!archivedBefore.has(sessionId) || deleted.has(sessionId) || !onDisk.has(sessionId)) continue
+      // 盘上还留着目录（同 sessionId 多条目录时首条删成、次条失败也算）才需要把归档位放回去。
+      if (!archivedBefore.has(sessionId) || !onDisk.has(sessionId) || !hasRemainingDir(sessionId)) continue
       try {
         await deps.host.archive(sessionId)
       } catch (rollbackError) {

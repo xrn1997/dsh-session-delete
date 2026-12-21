@@ -5,7 +5,7 @@
  * 正文与目录同在下方 article 里各自滚动。几何只有一个来源：正文列宽住 `DETAIL_TEXT_MAX_WIDTH`，
  * 目录列宽由 `QuestionOutline` 按详情栏宽度算（`OUTLINE_WIDTH` 为上限）。
  */
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
 import type { Translate } from '../../lib/copy.js'
 import {
   DetailChromeContext,
@@ -64,6 +64,43 @@ const DETAIL_COLUMN: CSSProperties = {
   minWidth: 0,
   minHeight: 0,
   ...SCROLL_COLUMN,
+}
+
+/** 只让提问目录组件订阅「当前那句」：`activeId` 存在可订阅单元里、只有它自己重渲染，
+ *  详情外壳 / 面板根与正文不随滚动重画。 */
+function OutlineSlot({
+  outline,
+  paneWidth,
+  onShownChange,
+  controlRef,
+  focusFallbackRef,
+  t,
+}: {
+  readonly outline: DetailOutline
+  readonly paneWidth: number
+  readonly onShownChange: (shown: boolean) => void
+  readonly controlRef: RefObject<OutlineControlHandle | null>
+  readonly focusFallbackRef: RefObject<HTMLButtonElement | null>
+  readonly t: Translate
+}): ReactElement {
+  const activeId = outline.handle.activeId.use()
+  return (
+    <QuestionOutline
+      prompts={outline.prompts}
+      loadedIds={outline.loadedIds}
+      activeId={activeId}
+      busyId={outline.handle.busyId}
+      notice={outline.handle.notice}
+      onJump={outline.handle.jump}
+      paneWidth={paneWidth}
+      disabled={outline.disabled}
+      hideOwnToggle
+      onShownChange={onShownChange}
+      controlRef={controlRef}
+      focusFallbackRef={focusFallbackRef}
+      t={t}
+    />
+  )
 }
 
 export interface DetailPaneProps {
@@ -131,16 +168,9 @@ export function DetailPane({ panelWidth, kind, scrollRef, outline, children, t }
             </div>
           </div>
           {outline.hasOutline ? (
-            <QuestionOutline
-              prompts={outline.prompts}
-              loadedIds={outline.loadedIds}
-              activeId={outline.handle.activeId}
-              busyId={outline.handle.busyId}
-              notice={outline.handle.notice}
-              onJump={outline.handle.jump}
+            <OutlineSlot
+              outline={outline}
               paneWidth={paneWidth}
-              disabled={outline.disabled}
-              hideOwnToggle
               onShownChange={setOutlineOpen}
               controlRef={controlRef}
               focusFallbackRef={toggleRef}

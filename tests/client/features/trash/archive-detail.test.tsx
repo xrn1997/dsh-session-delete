@@ -14,6 +14,7 @@ import type { ArchiveRowWire } from '../../../../src/shared/wire.js'
 import type { DetailState } from '../../../../src/client/features/detail/use-detail-reader.js'
 import type { DetailFrame, DetailPager } from '../../../../src/client/features/detail/use-detail-frame.js'
 import type { DetailOutline } from '../../../../src/client/features/detail/use-detail-outline.js'
+import { createStore } from '../../../../src/client/state/value-store.js'
 
 const row = (over: Partial<ArchiveRowWire> = {}): ArchiveRowWire => ({
   sessionId: 'session-a',
@@ -57,7 +58,7 @@ const EMPTY_OUTLINE: DetailOutline = {
   loadedIds: new Set(),
   hasOutline: false,
   disabled: false,
-  handle: { activeId: null, busyId: null, notice: null, jump: () => {} },
+  handle: { activeId: createStore<string | null>(null), busyId: null, notice: null, jump: () => {} },
 }
 
 const pagerOf = (over: Partial<DetailPager> = {}): DetailPager => ({

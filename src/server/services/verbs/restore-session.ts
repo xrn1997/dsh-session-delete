@@ -2,19 +2,20 @@ import { restoreTargetDir, sessionDirOf, trashDirOf, type TrashEntry } from '../
 import { isWorkspaceMissingError, type HostIdentityPort } from '../../adapters/ports/host-port.js'
 import type { CoreDeps } from '../../deps.js'
 import { failureText, trashEmpty, verbErrorText } from '../../errors.js'
-import { createJournal, stepUndo, type Journal, type JournalStep } from './member-move.js'
+import { createJournal, stepUndo, type Journal, type JournalStep, type StepUndo } from './member-move.js'
 import { withPresenceTail } from './member-move.js'
 import type { PresenceCapability } from '../../adapters/ports/presence-port.js'
 import { moveDirectoryWithRetry } from './member-move.js'
 import { moveGroup } from './member-move.js'
 import { writeProgress } from './write-progress.js'
+import type { ManifestBatch } from '../trash/manifest.js'
 
 /**
  * 恢复：把移入回收站那次按原路退回，并按组走。预检整组（不写盘）：回收站目录与原项目目录必须在，账本缺席不算硬失败（归「未分组」）。
  * 逐个恢复：文件先回来 → 挂账本 →（旧条目）取消归档 → 摘清册行；中途失败由 journal 回滚当前成员，已恢复的兄弟按相反顺序退回。
  * 通告归批量层。
  */
-export function restoreSession(deps: CoreDeps) {
+export function restoreSession(deps: CoreDeps, manifestBatch?: ManifestBatch) {
   const presence = deps.presence
   return async function restoreSession(
     entryId: string,
@@ -54,7 +55,7 @@ export function restoreSession(deps: CoreDeps) {
       root,
       followers,
       move: async (entry) => {
-        const move = await memberRestore(deps, presence, entry)
+        const move = await memberRestore(deps, presence, entry, manifestBatch)
         // 恢复不产出结果：根与跟随者都交回 `undefined`，没有按位置约定的占位结果。
         return { journal: move.journal, result: undefined }
       },
@@ -122,6 +123,7 @@ async function memberRestore(
   deps: CoreDeps,
   presence: PresenceCapability,
   entry: TrashEntry,
+  manifestBatch?: ManifestBatch,
 ): Promise<{ journal: Journal }> {
   const trashDir = trashDirOf(entry.id, deps.home)
   const sessionDir = restoreTargetDir(entry, deps.home)
@@ -185,9 +187,15 @@ async function memberRestore(
       label: '摘回收站条目失败',
       run: async () => {
         writeProgress.step('ledger')
-        await deps.ledger.remove(entry.id)
+        // 批量恢复共用一份批缓冲：N 条摘要落盘一次，不再每条重写所在 chunk（O(N²)）。
+        if (manifestBatch === undefined) await deps.ledger.remove(entry.id)
+        else await manifestBatch.remove(entry.id)
       },
-      undo: () => stepUndo('清册行写回失败', () => deps.ledger.add(entry)),
+      undo: async (): Promise<StepUndo> => {
+        // 批内摘除还没落盘 ⇒ 撤回缓冲即可；已落盘（或单条路径）⇒ 把行写回域里。
+        if (manifestBatch !== undefined && manifestBatch.cancelRemove(entry.id)) return { restored: true, failures: [] }
+        return stepUndo('清册行写回失败', () => deps.ledger.add(entry))
+      },
     },
   ]
 

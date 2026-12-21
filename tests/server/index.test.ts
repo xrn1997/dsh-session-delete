@@ -7,7 +7,7 @@ import { Config } from '../../src/server/config.js'
 import type { AgentTool } from '../../src/server/routes/agent-tools.js'
 import { createHostPort } from '../../src/server/adapters/ports/host-port.js'
 import { createMemberPresence } from '../../src/server/services/verbs/member-move.js'
-import { createHostStorageManifest } from '../../src/server/services/trash/manifest.js'
+import { createHostStorageManifest } from '../../src/server/services/trash/host-manifest.js'
 import { OFFICIAL_SESSION_DELETE_API_PREFIX, ROUTES } from '../../src/shared/routes.js'
 import { deleteSession } from '../../src/server/services/verbs/delete-session.js'
 import type { DeleteDeps } from '../../src/server/deps.js'
@@ -22,7 +22,7 @@ import { trashEntry } from '../support/world.js'
  * 这两组用例钉的是**接线形状**：
  *  - 宿主成员被调到（哪个服务、哪个方法、什么入参、什么顺序），
  *  - 纯算法（projectKey / 兜底 / 排序 / key 映射）的行为。
- * 夹具只声明被接线代码真正声明的东西（`host-port.ts` 的 `HostCtxLike`、`trash/manifest.ts` 的 `StorageDomainCtxLike`），
+ * 夹具只声明被接线代码真正声明的东西（`host-port.ts` 的 `HostCtxLike`、`trash/host-manifest.ts` 的 `StorageDomainCtxLike`），
  * 所以它不会替实现兜住一个不存在的宿主成员——写错的成员名会让用例红而不是被夹具喂绿。
  */
 

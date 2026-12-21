@@ -1,0 +1,1237 @@
+/* 详情栏：headline 固定槽 + 下方正文/目录行；容器查询给标题字级的 clamp 留量。 */
+.sd-detail-pane {
+  --dsh-session-delete-reading-inset: clamp(16px, 3.7cqw, 32px);
+  container-type: inline-size;
+}
+
+.sd-detail-headline {
+  flex: none;
+  min-width: 0;
+}
+
+/* 标题区里的 sub 文字钮：会话信息 / 视图档位 / 提问目录开关共用同一副长相。 */
+.sd-sub-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sd-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sd-sub-btn:hover {
+  background: var(--sd-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-sub-btn:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.sd-sub-btn svg {
+  flex: none;
+}
+
+.sd-headline-back {
+  min-width: 0;
+  margin-bottom: 6px;
+}
+
+.sd-headline-back .sd-sub-btn {
+  text-align: start;
+  white-space: normal;
+}
+
+.sd-headline-back + .sd-headline-title-row {
+  grid-column: 1 / -1;
+}
+
+/* 让工具和元信息分别占据标题区的网格位置，避免长标题、模型名和徽标挤动目录开关。 */
+.sd-metadata {
+  display: contents;
+}
+
+.sd-view-tools {
+  grid-area: 1 / 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 12px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.sd-outline-opener[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--sd-link) 12%, transparent);
+  color: var(--sd-link);
+}
+
+.sd-outline-opener[aria-expanded="true"]:hover {
+  background: color-mix(in srgb, var(--sd-link) 16%, transparent);
+  color: var(--sd-link);
+}
+
+.sd-outline-opener-count {
+  min-width: 3ch;
+  text-align: center;
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+}
+
+@container (max-width: 440px) {
+  /* 抽屉入口保留图标、计数和读屏名称，给返回按钮留出宽度。 */
+  .sd-outline-opener-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* 按正文可用宽度决定是否留出编号列。宿主侧栏、会话列表和提问目录都可能改变这一宽度。 */
+.sd-detail-thread {
+  container-type: inline-size;
+}
+
+.sd-detail-thread > .sd-turn-ask:not(:first-child) {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  margin-top: 24px;
+  padding-top: 24px;
+}
+
+.sd-turn-reply {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 正文和检索上下文共用阅读字阶，工作步骤、代码和表格保留宿主字阶。 */
+.sd-turn-reply > .sd-md,
+.sd-search-body {
+  font-size: calc(var(--dsh-content-font-size, 14px) + 1px);
+  line-height: 1.74;
+}
+
+.sd-turn-reply > .sd-md > p {
+  margin-block: 8px;
+  text-wrap: pretty;
+}
+
+@container (min-width: 480px) {
+  /* 28px 编号列 + 12px 间距。星标后已有 8px 的信息行间距。 */
+  .sd-turn-assistant .sd-by-star {
+    flex: 0 0 28px;
+    margin-inline-end: 4px;
+  }
+
+  .sd-turn-reply,
+  .sd-turn-ask:not(:has(> .sd-turn-num)) {
+    padding-inline-start: 40px;
+  }
+
+  .sd-turn-reply {
+    position: relative;
+  }
+
+  .sd-turn-reply::before {
+    content: "";
+    position: absolute;
+    inset-block: 3px 5px;
+    inset-inline-start: 14px;
+    width: 1px;
+    background: color-mix(in srgb, var(--sd-link) 23%, var(--dsw-alias-border-l2));
+    pointer-events: none;
+  }
+}
+
+.sd-detail-thread .sd-by .sd-copy {
+  margin-left: auto;
+}
+
+/* 与提问、助手共用左侧图标列。详细档直接列出步骤，沿用标准档展开后的排版。 */
+.sd-process-group,
+.sd-detail-thread > .sd-step:not(.sd-step + .sd-step) {
+  margin-block-start: 8px;
+}
+
+.sd-process-toggle,
+.sd-step-toggle {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  gap: 8px;
+  padding: 6px 4px 6px 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sd-label-secondary);
+  text-align: start;
+  font: inherit;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  font-weight: 550;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.sd-process-toggle:hover,
+.sd-step-toggle:hover {
+  background: var(--sd-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-process-toggle:focus-visible,
+.sd-step-toggle:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.sd-process-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.sd-process-count,
+.sd-step-summary,
+.sd-step-status,
+.sd-step-toggle time {
+  color: var(--sd-label-tertiary);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-process-toggle > svg,
+.sd-step-toggle > svg {
+  flex: none;
+  color: var(--sd-label-tertiary);
+}
+
+.sd-process-toggle[aria-expanded="true"] .sd-process-icon,
+.sd-process-toggle:hover .sd-process-icon {
+  color: var(--sd-link);
+}
+
+.sd-step {
+  position: relative;
+  min-width: 0;
+}
+
+.sd-step-toggle {
+  padding-inline-start: 24px;
+  font-weight: 500;
+}
+
+.sd-step-toggle::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 5px;
+  top: 13px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--sd-label-tertiary) 55%, var(--dsw-alias-border-l2));
+}
+
+/* 线在圆点前后断开，展开时随内容延长，最后一项不多画尾巴。 */
+.sd-step::after {
+  position: absolute;
+  inset-inline-start: 8px;
+  inset-block: 22px 10px;
+  width: 1px;
+  background: var(--dsw-alias-border-l2);
+  pointer-events: none;
+}
+
+.sd-step:has(> .sd-step-body)::after {
+  content: "";
+}
+
+.sd-step:has(+ .sd-step)::after {
+  content: "";
+  inset-block-end: -10px;
+}
+
+.sd-step-toggle[aria-expanded="true"]::before,
+.sd-step-toggle:hover::before {
+  background: var(--sd-link);
+}
+
+.sd-step-title,
+.sd-step-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sd-step-title {
+  flex: 0 1 auto;
+  max-width: 52%;
+}
+
+.sd-step-summary {
+  flex: 1 1 0;
+}
+
+.sd-step-status,
+.sd-step-toggle time {
+  flex: none;
+  white-space: nowrap;
+}
+
+.sd-step[data-status="error"] .sd-step-status {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.sd-step-toggle[aria-expanded="true"] .sd-step-title {
+  max-width: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+
+.sd-step-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 6px;
+  padding: 2px 0 10px 24px;
+}
+
+@container (min-width: 480px) {
+  .sd-process-icon {
+    width: 28px;
+    margin-inline-end: 4px;
+  }
+
+  .sd-step-toggle,
+  .sd-step-body {
+    padding-inline-start: 40px;
+  }
+
+  .sd-step-toggle::before {
+    inset-inline-start: 11px;
+  }
+
+  .sd-step::after {
+    inset-inline-start: 14px;
+  }
+
+  .sd-step-title {
+    margin-inline-end: auto;
+  }
+}
+
+@container (width < 480px) {
+  .sd-step-toggle {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .sd-step-title {
+    flex: 1 1 0;
+    max-width: none;
+  }
+
+  .sd-step-summary {
+    flex-basis: 100%;
+    order: 1;
+  }
+}
+
+/* 禁用态要压过上一组的提亮（那一组是 0,3,0）：写入在飞时按钮不能看起来还能点。 */
+.sd-session-row .sd-icon-btn:disabled,
+.sd-narrow .sd-session-row .sd-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 为什么不能依赖宿主焦点环 token：住 `ui.css` 的清单行注释。图标按钮没有裁切，环画在外侧一档。 */
+.sd-icon-btn:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+/* 工具行的图标钮没有行级 hover 可依赖（基础 0.55 是给清单行「悬停提亮」的）：常亮。
+   多选按下态与 `.sd-seg button[aria-pressed='true']` 同一对 token；写在 `.sd-icon-btn:hover` 之后，
+   同等特异性按后写取胜——否则悬停时会被 hover 档抢回 label-primary。 */
+.sd-toolbar .sd-icon-btn {
+  opacity: 1;
+}
+
+.sd-toolbar .sd-icon-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--sd-link) 12%, transparent);
+  color: var(--sd-link);
+}
+
+.sd-toolbar .sd-icon-btn[aria-pressed="true"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--sd-link) 16%, transparent);
+  color: var(--sd-link);
+}
+
+/* 禁用态压过「常亮」：例外帧里清单没有行时（工具行因多选态或检索词仍在场），被禁用的那颗开关
+   得看起来点不动（与旧文字钮同档；多选态下「退出多选」仍必须可点）。原生 disabled 按钮不吃
+   hover/focus ⇒ 此时 tooltip 不出现；名字仍由 `aria-label` 交给读屏。 */
+.sd-toolbar .sd-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/*
+ * 工作步骤展示的分段开关（简洁 / 标准 / 详细 / 完全展开）。与工具栏按钮同族的几何；
+ * 选中态走宿主"紧按"那一档底色与品牌色。原生 `<select>` 与插件其余控件不是一套长相，
+ * 所以这里做成四段平铺。
+ */
+.sd-seg {
+  display: inline-flex;
+  flex: none;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--sd-radius-sm);
+  overflow: hidden;
+}
+
+.sd-seg button {
+  border: none;
+  background: transparent;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--sd-label-tertiary);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
+}
+
+.sd-seg button:hover {
+  background: var(--sd-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.sd-seg button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--sd-link) 12%, transparent);
+  color: var(--sd-link);
+  font-weight: 500;
+}
+
+/* `.sd-seg` 的 `overflow: hidden` 会裁掉外描边，环画在内侧一档；颜色与图标按钮同一枚品牌色。 */
+.sd-seg button:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: -1px;
+}
+
+/* 面板头两档（回收站 / 归档）用大号分段：与旧版 H1 同档（16px / 600 / 24px 行高），
+   两档同尺寸；计数退一档小号等宽数字，不跟着标题一起放大。 */
+.sd-seg-lg {
+  border-radius: var(--sd-radius-md);
+}
+
+.sd-seg-lg button {
+  padding: 4px 10px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.sd-seg-lg button[aria-pressed="true"] {
+  font-weight: 600;
+}
+
+.sd-seg-lg .sd-seg-count {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 面板头最右的「问题反馈」入口：图标 + 文字，常态低强调。 */
+.sd-panel-issue {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 7px;
+  border-radius: 7px;
+  color: var(--sd-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
+}
+
+.sd-panel-issue:hover {
+  background: var(--sd-interactive-bg-hover);
+  color: var(--sd-link);
+}
+
+.sd-panel-issue:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+/* 面板头（`trash-panel.tsx`）：页签——52px 高、图标 + 档名 + 计数、占满整行并贴顶。 */
+.sd-panel-head {
+  container-type: inline-size;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  padding: 0 18px 0 20px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-base);
+}
+
+/* 长译名或大计数仍能用触控和键盘访问末尾页签。 */
+.sd-tab-strip {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+
+.sd-seg.sd-panel-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 24px;
+  height: 52px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.sd-seg.sd-panel-tabs button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 2px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--sd-label-secondary);
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.sd-tab-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.sd-seg.sd-panel-tabs button:hover {
+  background: transparent;
+  color: var(--sd-link);
+}
+
+.sd-seg.sd-panel-tabs button[aria-pressed="true"] {
+  background: transparent;
+  color: var(--sd-link);
+  font-weight: 650;
+}
+
+.sd-seg.sd-panel-tabs button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2.5px;
+  border-radius: 2px 2px 0 0;
+  background: var(--sd-link);
+}
+
+.sd-seg.sd-panel-tabs button:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+
+.sd-seg.sd-panel-tabs .sd-seg-count {
+  min-width: 19px;
+  margin-left: 0;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--sd-interactive-bg-hover);
+  color: var(--sd-label-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+.sd-seg.sd-panel-tabs button[aria-pressed="true"] .sd-seg-count {
+  background: color-mix(in srgb, var(--sd-link) 14%, transparent);
+  color: var(--sd-link);
+}
+
+@container (max-width: 520px) {
+  .sd-panel-issue span {
+    display: none;
+  }
+
+  .sd-seg.sd-panel-tabs {
+    gap: 12px;
+  }
+
+  .sd-seg.sd-panel-tabs button {
+    gap: 4px;
+  }
+
+  .sd-seg.sd-panel-tabs .sd-seg-count {
+    box-sizing: border-box;
+    padding-inline: 4px;
+  }
+}
+
+@container (max-width: 340px) {
+  .sd-panel-tabs .sd-tab-icon {
+    display: none;
+  }
+}
+
+/* 子会话入口与会话信息并排，计数保留提示，正文只承载对话。 */
+.sd-meta-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  max-width: 100%;
+}
+
+.sd-subagents-trigger {
+  color: var(--sd-link);
+}
+
+.sd-subagents-count {
+  min-width: 18px;
+  padding-inline: 4px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--sd-link) 10%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* 组头：chevron + 文件夹 + 名字 + 纯数字计数；悬停整行浅底。组间距只住这里——清单容器不留 gap，
+   叠在容器 gap 上会把收起后的组头之间撑出近一倍的空白。 */
+.sd-session-group + .sd-session-group {
+  margin-top: 11px;
+}
+
+.sd-session-group-row .sd-group-head:hover {
+  background: var(--sd-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-icon-btn,
+  .sd-seg button,
+  .sd-panel-issue {
+    transition: none;
+  }
+}
+
+/*
+ * 清单和详情始终预留滚动条空间。若等内容溢出才留槽，长短会话切换时正文宽度就会变化，
+ * 换行也会跟着变。淡入淡出只能遮住切换，无法稳定排版。
+ */
+.sd-stable-scroll {
+  scrollbar-gutter: stable;
+}
+
+/*
+ * 首次读数的骨架条：颜色走 `--sd-bg-skeleton`（私有 token 带公开兜底，见 `ui.css` 别名单），
+ * 脉冲与宿主 `DetailDocument` 的 `dsh-plugin-detail-skeleton` 同档（2s，reduced-motion 关）。
+ * 换条目不再走到这里（详情保持），所以这条动画只服务"真的没有上一条"的首次。
+ */
+.sd-skeleton-bar {
+  background: var(--sd-bg-skeleton);
+  animation: sd-skeleton-pulse 2s cubic-bezier(0.36, 0, 0.64, 1) infinite;
+}
+
+@keyframes sd-skeleton-pulse {
+  0% {
+    opacity: 1;
+  }
+  40% {
+    opacity: 0.6;
+  }
+  80%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-skeleton-bar {
+    animation: none;
+  }
+}
+
+/*
+ * 提问目录（时间轴形态）：详情右缘的常驻列 / 窄档抽屉。
+ * 列宽由 `QuestionOutline` 按详情栏宽度流式给（[198, 236]），这里只画样子：圆点 + 竖线，
+ * 当前句只变品牌色、加粗与实心圆点光晕，不铺整行底色。
+ */
+.sd-outline {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 19px 0 12px 16px;
+  border-left: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-base);
+}
+
+.sd-outline:not(.sd-outline-drawer) {
+  margin-top: 0;
+}
+
+.sd-outline-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px 0 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--sd-label-tertiary);
+}
+
+.sd-outline-title {
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.sd-outline-count {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: inherit;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--sd-label-tertiary);
+}
+
+.sd-outline-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--sd-radius-sm);
+  background: transparent;
+  color: var(--sd-label-tertiary);
+  cursor: pointer;
+}
+
+.sd-outline-close:hover {
+  background: var(--sd-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-outline-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  padding: 12px 14px 10px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent) transparent;
+}
+
+.sd-outline-list:is(:hover, :focus-within) {
+  scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-primary) 35%, transparent) transparent;
+}
+
+/* 提问左对齐，按预览自然增高。窄列里固定行数容易截掉区分相似问题的末尾几个字。 */
+.sd-outline-item {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  height: auto;
+  padding: 0 0 15px 19px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--sd-label-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.55;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.sd-outline-item::before {
+  position: absolute;
+  top: 6px;
+  left: 1px;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--dsw-alias-border-l2);
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-base);
+  content: "";
+}
+
+.sd-outline-item::after {
+  position: absolute;
+  top: 15px;
+  bottom: -1px;
+  left: 4px;
+  width: 1px;
+  background: var(--dsw-alias-border-l2);
+  content: "";
+}
+
+.sd-outline-item:last-child::after {
+  display: none;
+}
+
+.sd-outline-item:enabled:hover {
+  background: transparent;
+  color: var(--sd-link);
+}
+
+.sd-outline[data-disabled="true"] {
+  opacity: 0.6;
+}
+
+.sd-outline-item:disabled {
+  cursor: default;
+}
+
+.sd-outline-item[aria-current="true"] {
+  background: transparent;
+  color: var(--sd-link);
+  font-weight: 600;
+}
+
+.sd-outline-item[aria-current="true"]::before {
+  border-color: var(--sd-link);
+  background: var(--sd-link);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sd-link) 20%, transparent);
+}
+
+.sd-outline-preview {
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.sd-outline-item[aria-current="true"] .sd-outline-preview {
+  font-weight: 600;
+}
+
+.sd-outline-meta {
+  font-size: 11px;
+  line-height: 1.5;
+  font-weight: 400;
+  color: var(--sd-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-outline-item[data-loaded="false"] {
+  color: var(--sd-label-tertiary);
+}
+
+.sd-outline-item[data-loaded="false"] .sd-outline-meta {
+  opacity: 0.62;
+}
+
+.sd-outline-item[data-loading="true"] .sd-outline-preview {
+  animation: sd-outline-busy 1s ease-in-out infinite;
+}
+
+.sd-outline-item:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+/* 太远：贴在列表下方，说清是「跳不过去」而不是分页失败。 */
+.sd-outline-notice {
+  flex: none;
+  margin: 0 10px 8px;
+  padding: 6px 8px;
+  border-radius: var(--sd-radius-sm);
+  background: var(--sd-button-ghost-active-fill);
+  color: var(--sd-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+/* 窄面板药丸（仅独立组件 / 无详情壳时使用）。 */
+.sd-outline-pill {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 32px;
+  padding: 7px 0;
+  border: 0.5px solid var(--sd-border-l3);
+  border-radius: var(--sd-radius-md);
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base));
+  color: var(--sd-label-tertiary);
+  cursor: pointer;
+}
+
+.sd-outline-pill[data-floating="true"] {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  z-index: 4;
+  box-shadow: var(--sd-elevation-prominent);
+  transform: translateY(-50%);
+}
+
+.sd-outline-toggle-wide {
+  position: absolute;
+  top: 8px;
+  right: 6px;
+  z-index: 5;
+}
+
+.sd-outline-pill:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-outline-close:focus-visible,
+.sd-outline-pill:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.sd-outline-pill-count {
+  font-size: 10px;
+  line-height: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-outline-stub {
+  flex: none;
+  width: 44px;
+  align-items: center;
+  padding-top: 12px;
+}
+
+.sd-outline-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  box-sizing: border-box;
+  width: min(360px, 94%);
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: var(--sd-elevation-prominent);
+}
+
+/* 手机宽度下抽屉铺满详情栏：400px 左右的屏幕再留 6% 的缝，只会露出被遮住的正文碎片。 */
+@media (max-width: 480px) {
+  .sd-outline-drawer {
+    width: 100%;
+  }
+}
+
+.sd-outline-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: color-mix(in srgb, var(--dsw-alias-bg-base) 40%, transparent);
+}
+
+@keyframes sd-outline-busy {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-outline-item[data-loading="true"] .sd-outline-preview {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+/*
+ * 会话信息和子会话列表共用右侧弹层。只改变布局，焦点、Esc 和蒙层由 Modal 管理。
+ */
+.sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) {
+  align-items: stretch;
+  justify-content: flex-end;
+  /* 宿主移动端顶栏 / 悬浮控件占住视口顶部：sheet 从插件面板的顶缘（`--dsh-session-delete-modal-top`）开始，
+     标题不再压到系统状态栏与宿主控件底下；桌面没有这两档时退回宿主标题栏内缩。 */
+  padding: max(var(--dsh-frame-chrome-top, 0px), var(--dsh-session-delete-modal-top, 0px)) 0 0;
+}
+
+.sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-mask {
+  inset: max(var(--dsh-frame-chrome-top, 0px), var(--dsh-session-delete-modal-top, 0px)) 0 0;
+}
+
+.sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-dialog {
+  width: min(360px, 94%);
+  height: 100%;
+  border-radius: 0;
+  padding-bottom: 22px;
+}
+
+.sd-modal-root:has(.sd-subagent-sheet) .sd-modal-dialog {
+  width: min(396px, 94%);
+  padding-bottom: 0;
+}
+
+/* 手机宽度下 sheet 铺满：360px / 396px 的固定上限在 400px 屏上留出的窄缝只露出被遮住的页签与正文。
+   放在子会话的 396px 规则之后：两条选择器特异性相同，先写会被后写的宽度盖回去。 */
+@media (max-width: 480px) {
+  .sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-dialog {
+    width: 100%;
+  }
+}
+
+.sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-content {
+  min-height: 0;
+}
+
+.sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-header {
+  flex: none;
+  padding: 16px 18px 8px;
+}
+
+.sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 20px 22px;
+}
+
+.sd-session-info-sheet {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sd-sheet-title {
+  margin: 0 0 16px;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.sd-modal-root:has(.sd-subagent-sheet) .sd-modal-body {
+  margin-top: 6px;
+}
+
+.sd-subagent-sheet .sd-sheet-title,
+.sd-subagent-name {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.sd-subagent-sheet .sd-sheet-title {
+  margin: 6px 0 4px;
+}
+
+.sd-subagent-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  color: var(--sd-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-subagent-meta > span + span::before {
+  content: "·";
+  margin-inline: 7px;
+  color: var(--sd-label-tertiary);
+}
+
+.sd-subagent-note {
+  margin-top: 6px;
+  color: var(--sd-label-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.sd-subagent-list {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.sd-subagent-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sd-label-tertiary);
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sd-subagent-row svg {
+  flex: none;
+}
+
+.sd-subagent-row:hover,
+.sd-subagent-row:focus-visible {
+  color: var(--sd-link);
+  background: var(--sd-interactive-bg-hover);
+}
+
+.sd-subagent-row:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.sd-subagent-content {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+}
+
+.sd-subagent-name {
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 21px;
+}
+
+.sd-sheet-dl {
+  display: grid;
+  grid-template-columns: minmax(75px, auto) 1fr;
+  gap: 11px 13px;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.sd-sheet-hr {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  margin: 18px 0;
+}
+
+.sd-sheet-stats {
+  display: grid;
+  grid-template-columns: minmax(75px, auto) 1fr;
+  gap: 11px 13px;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+/*
+ * 拖放移入回收站（`ADR-0072`）：
+ * 全链红色、4 态 × ok/blk 两档、拒收是动效不是状态。高亮圈**宿主行本体**——`:has` 认行内投放标记
+ * 上的 `data-dst-*` attr（不认宿主哈希类名，跟着宿主换代会漂）；outline 不占布局，-2px 内移防裁边。
+ * 时长：档位过渡 140ms、吞入回弹 240ms、抖动 220ms×2、胶囊 1600ms 自灭（计时在组件）；prefers-reduced-motion 全瞬切。
+ */
+button:has([data-dsh-session-delete="trash-drop"]) {
+  transition:
+    background-color 140ms ease-out,
+    outline-color 140ms ease-out;
+}
+
+button:has([data-dsh-session-delete="trash-drop"][data-dst-state="armed"]) {
+  outline: 2px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, transparent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 7%, transparent);
+}
+
+button:has([data-dsh-session-delete="trash-drop"][data-dst-state="over"]),
+button:has([data-dsh-session-delete="trash-drop"][data-dst-state="committing"]) {
+  outline: 2px solid var(--dsw-alias-state-error-primary);
+  outline-offset: -2px;
+  background: var(--sd-interactive-bg-hover-danger);
+}
+
+[data-dsh-session-delete="trash-drop"][data-dst-state="committing"] [data-dst-icon] {
+  animation: sd-drop-swallow 240ms ease-out 1;
+}
+
+@keyframes sd-drop-swallow {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+
+  40% {
+    transform: translateY(2px) scale(0.88);
+  }
+}
+
+button:has([data-dsh-session-delete="trash-drop"][data-dst-shake="true"]) {
+  animation: sd-drop-shake 220ms ease-in-out 2;
+}
+
+@keyframes sd-drop-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  25% {
+    transform: translateX(-3px);
+  }
+
+  75% {
+    transform: translateX(3px);
+  }
+}

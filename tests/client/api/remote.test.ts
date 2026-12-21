@@ -8,10 +8,9 @@
 // 这里验的是**浏览器半对它们的使用**：解析、原文兜底、落地面。标记位判别（`isDSHRemoteError`）本文件
 // 不再用到——浏览器半不抛失败、也不补标记，那条判别的用例住在 `tests/integration/server/contract/routes.test.ts`。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { type ApplyOutcome, type TrashEntryWire, type WriteProgressWire } from '../../../src/shared/wire.js'
+import { type TrashEntryWire } from '../../../src/shared/wire.js'
 import { PARAMS, ROUTES, OFFICIAL_SESSION_DELETE_API_PREFIX } from '../../../src/shared/routes.js'
 import {
-  applyOne,
   createHttpRemote,
   probeChannel,
   CHANNEL_SHAPE_MESSAGE,
@@ -383,7 +382,7 @@ describe('createHttpRemote · /apply 一段管所有动作', () => {
     vi.unstubAllGlobals()
   })
 
-  it('通道：applyOne 折成同一落地面；批量里单条的失败**不 throw**（它住在 outcome 里）', async () => {
+  it('通道：批量里单条的失败**不 throw**（它住在 outcome 里）', async () => {
     vi.stubGlobal(
       'fetch',
       async () =>
@@ -408,15 +407,14 @@ describe('createHttpRemote · /apply 一段管所有动作', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.value.map((o) => o.ok)).toEqual([true, false])
-    // N=1 的那一支把逐条失败折成落地面（组件按"这条没成"处理，与批量同一张表）
-    await expect(applyOne(remote, 'restore', 'b')).resolves.toEqual({
+    expect(result.value[1]).toMatchObject({
       ok: false,
-      failure: { code: 'sessiondelete/project-missing', message: '原项目目录已不存在' },
+      error: { code: 'sessiondelete/project-missing', message: '原项目目录已不存在' },
     })
     vi.unstubAllGlobals()
   })
 
-  it('整次调用没办成（顶层 ok:false）时 applyOne 与批量口都交回同一个失败', async () => {
+  it('整次调用没办成（顶层 ok:false）时批量口交回同一个失败', async () => {
     vi.stubGlobal(
       'fetch',
       async () =>
@@ -427,45 +425,7 @@ describe('createHttpRemote · /apply 一段管所有动作', () => {
     const remote = createHttpRemote()
     const failure = { ok: false, failure: { code: 'sessiondelete/io', message: '方法不允许' } }
     await expect(remote.applyOutcomes('purge', ['a'])).resolves.toEqual(failure)
-    await expect(applyOne(remote, 'count', 'x')).resolves.toEqual(failure)
     vi.unstubAllGlobals()
-  })
-})
-
-describe('注入面 · 一个动作只有一条路', () => {
-  /** `applyOne` 只读 `applyOutcomes`，deps 面却是写组件共用的 `OneShotDeps`（含认领轮询那一格）：
-   *  这几条用例手搭回执形状，`progress` 补一格安静的 idle，别把「凑依赖」扩写成第二套假件。 */
-  const idleProgress = async (): Promise<RemoteOutcome<WriteProgressWire>> => ({ ok: true, value: { status: 'idle' } })
-
-  it('`applyOne` 取的是**发出去的那个 id** 的结果，不是第一条', async () => {
-    const deps = {
-      applyOutcomes: async (action: 'restore', ids: readonly string[]) => ({
-        ok: true as const,
-        value: ids.map((id) => ({ id, action, ok: true as const, value: { id } as never })),
-      }),
-      progress: idleProgress,
-    }
-    const outcome = await applyOne(deps, 'restore', 'only-one')
-    expect(outcome.ok).toBe(true)
-    if (!outcome.ok) return
-    expect(outcome.value.id).toBe('only-one')
-  })
-
-  it('applyOne：请求的 id 没回 / 回了幂等空值 ⇒ 都当通道错，不冒充成功', async () => {
-    const empty = {
-      applyOutcomes: async () => ({ ok: true as const, value: [] as ApplyOutcome[] }),
-      progress: idleProgress,
-    }
-    expect(await failureMessage(applyOne(empty, 'restore', 'a'))).toMatch(/批量通道没回这一条的结果/)
-
-    const gone = {
-      applyOutcomes: async (action: 'restore', ids: readonly string[]) => ({
-        ok: true as const,
-        value: ids.map((id) => ({ id, action, ok: true as const, value: null })),
-      }),
-      progress: idleProgress,
-    }
-    expect(await failureMessage(applyOne(gone, 'restore', 'a'))).toMatch(/单条动作回了幂等空值/)
   })
 })
 

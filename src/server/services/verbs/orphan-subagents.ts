@@ -86,22 +86,29 @@ export async function loadOrphanGroups(
   const all = orphanGroupsOf(corpus, [...trash.map((entry) => entry.sessionId), ...trashDirSessionIds])
   const wanted = roots === undefined ? undefined : new Set(roots.map((root) => bareSessionId(root)))
   const groups = wanted === undefined ? all : all.filter((group) => wanted.has(bareSessionId(group.root.sessionId)))
-  const out: OrphanGroup[] = await mapLimit(groups, 8, async (group): Promise<OrphanGroup> => {
-    const measuredList = await mapLimit(group.members, 8, async (member): Promise<OrphanMember> => {
-      const measured = await measureMemberDir(deps, member, 'absent')
-      return {
-        sessionId: member.sessionId,
-        projectDir: member.projectDir,
-        bytes: measured?.bytes ?? 0,
-      }
-    })
-    const [root, ...rest] = measuredList
+  // 拍平测：组×成员合成一张任务表走同一道上限，不叠成 8×8×sizeOfDir(16) 的乘积并发。
+  const flatMembers = groups.flatMap((group, groupIndex) => group.members.map((member) => ({ groupIndex, member })))
+  const measured = await mapLimit(flatMembers, 16, async ({ member }): Promise<OrphanMember> => {
+    const dir = await measureMemberDir(deps, member, 'absent')
+    return {
+      sessionId: member.sessionId,
+      projectDir: member.projectDir,
+      bytes: dir?.bytes ?? 0,
+    }
+  })
+  const buckets: OrphanMember[][] = groups.map(() => [])
+  flatMembers.forEach(({ groupIndex }, index) => {
+    const item = measured[index]
+    const bucket = buckets[groupIndex]
+    if (item !== undefined && bucket !== undefined) bucket.push(item)
+  })
+  return groups.map((group, groupIndex) => {
+    const [root, ...rest] = buckets[groupIndex] ?? []
     if (root === undefined) {
       throw new Error(`orphan group unexpectedly empty for parent ${group.parentSessionId}`)
     }
     return { root, parentSessionId: group.parentSessionId, members: [root, ...rest] }
   })
-  return out
 }
 
 /** 收成报告：根清单 + 闭包总数/总字节 + 失踪父的**去重计数** + 按项目目录分摊（按字节从多到少排）。 */

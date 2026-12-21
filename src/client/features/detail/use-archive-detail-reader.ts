@@ -63,7 +63,10 @@ export function useArchiveDetailReader(input: {
   }
   const { deps, rootOf } = input
   // undefined 的键由通道 adapter 统一省略（`remote.ts`），这里不再按缺席分支。
-  const fetch = useCallback((id: string, before?: number) => deps.archiveDetail(id, before, rootOf(id)), [deps, rootOf])
+  const fetch = useCallback(
+    (id: string, before?: number, signal?: AbortSignal) => deps.archiveDetail(id, before, rootOf(id), signal),
+    [deps, rootOf],
+  )
   const reader = useDetailReader<ArchiveDetailSubject, ArchiveDetailLike>({
     fetch,
     ledger: ledgerRef.current,

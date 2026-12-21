@@ -173,7 +173,7 @@ describe('面板控制器 · 选中与详情账本', () => {
     act(() => {
       void m.result.current.select(A)
     })
-    expect(m.deps.detail).toHaveBeenCalledWith('a')
+    expect(m.deps.detail).toHaveBeenCalledWith('a', undefined, expect.anything())
     expect(m.result.current.selectedId).toBe('a')
     expect(m.result.current.selected).toEqual(A)
     expect(m.result.current.detail).toEqual({ kind: 'loading', subject: A })
@@ -296,7 +296,7 @@ describe('面板控制器 · 详情分页', () => {
       await m.result.current.loadOlder()
     })
 
-    expect(m.deps.detail).toHaveBeenLastCalledWith('a', 10)
+    expect(m.deps.detail).toHaveBeenLastCalledWith('a', 10, expect.anything())
     expect(m.result.current.detail).toEqual({
       kind: 'ready',
       subject: A,
@@ -344,7 +344,7 @@ describe('面板控制器 · 自动选中', () => {
   it('canAutoSelect 且还没有选中：读 ordered 的第一条', async () => {
     const m = mount({ entries: [A, B], ordered: [A, B], canAutoSelect: true })
     await waitFor(() => expect(m.result.current.detail.kind).toBe('ready'))
-    expect(m.deps.detail).toHaveBeenCalledWith('a')
+    expect(m.deps.detail).toHaveBeenCalledWith('a', undefined, expect.anything())
     expect(m.result.current.selectedId).toBe('a')
   })
 })
@@ -375,7 +375,7 @@ describe('面板控制器 · 窄档方向键不读详情', () => {
     })
     expect(m.result.current.drilled).toBe(true)
     expect(m.deps.detail).toHaveBeenCalledTimes(1)
-    expect(m.deps.detail).toHaveBeenCalledWith('b')
+    expect(m.deps.detail).toHaveBeenCalledWith('b', undefined, expect.anything())
   })
 })
 
@@ -392,7 +392,7 @@ describe('面板控制器 · 孩子视图', () => {
     expect(m.result.current.selectedId).toBe('a')
     expect(m.result.current.childView).toEqual(KID)
     expect(m.result.current.detail).toMatchObject({ kind: 'ready', subject: KID })
-    expect(m.deps.detail).toHaveBeenCalledWith('kid')
+    expect(m.deps.detail).toHaveBeenCalledWith('kid', undefined, expect.anything())
   })
 
   // 「看不见≠没有」落到孩子视图这一侧：清场只跟着**选中父行真的没了**这一条判据。

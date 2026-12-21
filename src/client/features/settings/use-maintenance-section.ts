@@ -233,15 +233,15 @@ export function useMaintenanceSection<R, C>(config: MaintenanceSectionConfig<R, 
       dispatch({ type: 'clean-close-confirm' })
       return
     }
-    const pending = config.clean(before)
-    if (pending === null) {
-      // 没活可干：不发请求、只收框；phase 一档都没进过，界面从头到尾是空闲。
-      dispatch({ type: 'clean-close-confirm' })
-      return
-    }
     cleaningRef.current = true
-    dispatch({ type: 'clean-start' })
     try {
+      const pending = config.clean(before)
+      if (pending === null) {
+        // 没活可干：不发请求、只收框；phase 一档都没进过，界面从头到尾是空闲。
+        dispatch({ type: 'clean-close-confirm' })
+        return
+      }
+      dispatch({ type: 'clean-start' })
       const outcome = await pending
       if (!mountedRef.current) return
       dispatch({ type: 'clean-close-confirm' })
@@ -255,6 +255,8 @@ export function useMaintenanceSection<R, C>(config: MaintenanceSectionConfig<R, 
       dispatch({ type: 'phase-end' })
     } catch (error) {
       if (mountedRef.current) {
+        // 异常路径也把确认框收掉，别让它滞留在屏幕上。
+        dispatch({ type: 'clean-close-confirm' })
         dispatch({
           type: 'clean-plan',
           plan: { failure: error instanceof Error ? error.message : String(error) },

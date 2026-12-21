@@ -20,6 +20,7 @@ import { IconWarningOutlineRegular } from '../../ui/icons.js'
 import { Toast } from '../../ui/Toast.js'
 import { useWriteProgress } from './use-write-progress.js'
 import { restoreFromUndo } from './write-seats.js'
+import { useClientScene } from '../../scene.js'
 import { WriteProgressLine } from './write-progress.js'
 
 /**
@@ -27,6 +28,7 @@ import { WriteProgressLine } from './write-progress.js'
  * 撤销失败（在飞期间横幅被覆盖/熄灭，失败原文不能跟着消失）。
  */
 export function UndoToast({ deps, t = zhTranslate }: { deps: OneShotDeps; t?: Translate }) {
+  const scene = useClientScene()
   const current = useUndoNotice()
   const pendingFailure = useUndoFailure()
   if (current === null) {
@@ -40,7 +42,9 @@ export function UndoToast({ deps, t = zhTranslate }: { deps: OneShotDeps; t?: Tr
         holdMs={UNDO_HOLD_MS}
         regionLabel={t('toast.region')}
         closeLabel={t('toast.close')}
-        onDone={clearUndoFailure}
+        onDone={() => {
+          clearUndoFailure(scene)
+        }}
       />
     )
   }
@@ -59,6 +63,7 @@ const PARTIAL_FAILURE_LINE: CSSProperties = {
 
 /** 一条通知的躯体：busy 生命周期归 `useBusyGate`（连点的同步判重也在闸里），这里只组合呈现。 */
 function NoticeToast({ deps, current, t }: { deps: OneShotDeps; current: UndoNotice; t: Translate }) {
+  const scene = useClientScene()
   const gate = useBusyGate()
   // 无框恢复也要看得见进度：restore 的认领名单就是撤销名单（回收站条目 id）。
   const face = useWriteProgress(
@@ -76,7 +81,9 @@ function NoticeToast({ deps, current, t }: { deps: OneShotDeps; current: UndoNot
         holdMs={UNDO_HOLD_MS}
         regionLabel={t('toast.region')}
         closeLabel={t('toast.close')}
-        onDone={clearUndoNotice}
+        onDone={() => {
+          clearUndoNotice(scene)
+        }}
       />
     )
   }
@@ -124,7 +131,7 @@ function NoticeToast({ deps, current, t }: { deps: OneShotDeps; current: UndoNot
                 disabled: gate.busy,
                 // 整趟包进这条横幅自己的闸；ids 组装、回执改写与收自己都归 `restoreFromUndo`。
                 onClick: () => {
-                  void gate.around(() => restoreFromUndo(deps, current, t))
+                  void gate.around(() => restoreFromUndo(deps, current, t, scene))
                 },
               },
             ]

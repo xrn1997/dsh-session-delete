@@ -22,7 +22,7 @@ import { localizedFailure, localizeFailure, renderFailureText } from '../lib/fai
 
 /**
  * 一条 `/apply` 结果对一个请求 id 的含义（各写入面不许再各自推导）：缺 id 是通道错误，`null` 是幂等成功，
- * orphan-clean 的 `not-found` 是中性提示，**N=1 的 `null` 是协议错**；`applyOne` 与 `runWrite` 只消费同一份 verdict。
+ * orphan-clean 的 `not-found` 是中性提示，**N=1 的 `null` 是协议错**；`runWrite` 只消费同一份 verdict。
  */
 export type ReceiptVerdict<A extends ApplyAction> =
   | { readonly kind: 'ok'; readonly id: string; readonly value: Exclude<ApplyValueByAction[A], null> }
@@ -61,13 +61,6 @@ const RECEIPT_SHAPE: Record<ApplyAction, ReceiptShape> = {
 
 export interface ReceiptOptions {
   readonly single?: boolean
-}
-
-export type SingleReceiptVerdict<A extends ApplyAction> = Exclude<ReceiptVerdict<A>, { kind: 'already-gone' }>
-
-export interface SingleReceipt<A extends ApplyAction> {
-  readonly verdicts: readonly SingleReceiptVerdict<A>[]
-  readonly byId: ReadonlyMap<string, SingleReceiptVerdict<A>>
 }
 
 export function missingOutcomeMessage(action: ApplyAction, id: string): string {
@@ -138,18 +131,6 @@ export function readReceipt<A extends ApplyAction>(
     (id): ReceiptVerdict<A> => byId.get(id) ?? { kind: 'missing', id, message: missingOutcomeMessage(action, id) },
   )
   return { action, verdicts, byId: new Map(verdicts.map((verdict) => [verdict.id, verdict])) }
-}
-
-/** N=1 读法：`null` 折成协议错，类型面因此不含 `already-gone`（运行期不会产出，过滤只服务类型收窄）。 */
-export function readSingleReceipt<A extends ApplyAction>(
-  action: A,
-  id: string,
-  outcomes: readonly ApplyOutcome[],
-): SingleReceipt<A> {
-  const verdicts = readReceipt(action, [id], outcomes, { single: true }).verdicts.filter(
-    (verdict): verdict is SingleReceiptVerdict<A> => verdict.kind !== 'already-gone',
-  )
-  return { verdicts, byId: new Map(verdicts.map((verdict) => [verdict.id, verdict])) }
 }
 
 /** 一次写入回执的唯一读法：成功 / 失败 / 中性 / 部分计数 / 落地 id 都从这里出，座位与收尾不再各自 walk `verdicts`。 */
