@@ -1,6 +1,11 @@
 /** 只用于类型面：`@deepseek-ai/cordis` 留在 devDependencies，不是 peer、也不在运行期加载。 */
 import type { Context } from '@deepseek-ai/cordis'
-import { registerAgentTools, type ToolRegistry, type ApprovalService } from './routes/agent-tools.js'
+import {
+  registerAgentTools,
+  type ToolRegistry,
+  type ApprovalService,
+  type UserQuestionsService,
+} from './routes/agent-tools.js'
 import { createDispatcher } from './routes/dispatch.js'
 import { registerConnectionRoutes, type ConnectionFetchServiceLike } from './routes/connection-route.js'
 import { Config, normalizeConfig } from './config.js'
@@ -12,6 +17,7 @@ import { resolveHome } from './adapters/ports/home.js'
 import { createTrashLedger } from './services/trash/ledger.js'
 import { createHostStorageManifest } from './services/trash/manifest.js'
 import { createMemberPresence } from './services/verbs/member-move.js'
+import { completeInterruptedRestore } from './services/verbs/restore-session.js'
 import { createSearchWorkerPool } from './services/search/pool.js'
 
 export const name = '@xrn1997/dsh-session-delete'
@@ -60,7 +66,11 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
   const deps: DeleteDeps = {
     fs,
     host,
-    ledger: createTrashLedger(rawManifest, fs, home),
+    ledger: createTrashLedger(rawManifest, fs, home, {
+      recover: (entry) => completeInterruptedRestore(host, entry),
+      // 补完摘行后再批量通告，与正常恢复同一落地面：让仍在线的宿主客户端重新拿到这些行。
+      announce: (sessionIds) => host.announceRestored(sessionIds),
+    }),
     home,
     presence: createMemberPresence(host),
     config,
@@ -103,6 +113,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
         () => child.get('approval') as ApprovalService | undefined,
         deps,
         dispatch,
+        () => child.get('userQuestions') as UserQuestionsService | undefined,
       )
       registration = installed
       return () => {

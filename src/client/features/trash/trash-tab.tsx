@@ -344,18 +344,22 @@ export function TrashTabView({
   const searchState = search.controller.state
   const searchReady = multiSearch && searchState.status === 'ready'
   const searchMatchIds = useMemo(() => new Set(search.rows.map((row) => row.groupId)), [search.rows])
+  const selectedGroups = useMemo(
+    () => (selection.selectedOnly ? filterGroups(tab.groups, entryIdOf, selection.checked) : tab.groups),
+    [selection.selectedOnly, tab.groups, selection.checked],
+  )
   const listGroups = useMemo(
-    () => (searchReady ? filterGroups(tab.groups, entryIdOf, searchMatchIds) : tab.groups),
-    [searchReady, tab.groups, searchMatchIds],
+    () => (searchReady ? filterGroups(selectedGroups, entryIdOf, searchMatchIds) : selectedGroups),
+    [searchReady, selectedGroups, searchMatchIds],
   )
   /** 多选态检索过滤后，键盘序与 Shift 范围也只走可见命中行；勾选集合与页脚仍读全量。 */
   const setScopeGroups = selection.setScopeGroups
   useLayoutEffect(() => {
-    setScopeGroups(multiSearch ? (searchReady ? listGroups : []) : null)
+    setScopeGroups(!multiSearch && !selection.selectedOnly ? null : multiSearch && !searchReady ? [] : listGroups)
     return () => {
       setScopeGroups(null)
     }
-  }, [setScopeGroups, multiSearch, searchReady, listGroups])
+  }, [setScopeGroups, multiSearch, searchReady, listGroups, selection.selectedOnly])
   const searchNotice: ReactNode = !multiSearch ? null : searchState.status === 'loading' ||
     searchState.status === 'idle' ? (
     <ListLoading label={t('search.loading')} />
@@ -379,7 +383,7 @@ export function TrashTabView({
       }}
       retryLabel={t('common.retry')}
     />
-  ) : search.rows.length === 0 && searchState.page.cursor === null && searchState.page.incomplete !== true ? (
+  ) : listGroups.length === 0 && searchState.page.cursor === null && searchState.page.incomplete !== true ? (
     <ListEmpty
       icon={<IconSearchOutlineRegular size={20} />}
       title={t('search.empty.title', { query: searchState.query })}
@@ -474,7 +478,24 @@ export function TrashTabView({
     <div style={selection.selectMode ? SELECTION_BAR_STYLE : PANEL_FOOTER_STYLE} title={footerNote}>
       {/* 清单页脚：非多选态是 drive 图标 + 移入时合计，多选态是三态全选 + 已选计数。 */}
       {selection.selectMode ? (
-        <SelectionFooterLead selection={selection} t={t} />
+        <SelectionFooterLead
+          selection={selection}
+          t={t}
+          reviewAction={
+            selection.checkedIds.length > 0 ? (
+              <button
+                type="button"
+                className="sd-selection-hidden-btn"
+                onClick={() => {
+                  onSearchQuery('')
+                  selection.toggleSelectedOnly()
+                }}
+              >
+                {selection.selectedOnly ? t('list.select.showAll') : t('list.select.onlySelected')}
+              </button>
+            ) : null
+          }
+        />
       ) : (
         <>
           <span style={{ display: 'inline-flex', flex: 'none', alignItems: 'center' }} aria-hidden="true">

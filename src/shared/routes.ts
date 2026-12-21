@@ -52,7 +52,7 @@ export const ROUTES = {
   /** 纯读：归档清单（registry 归档集 ∩ 语料，服务端一次算好行投影）。 */
   archiveList: { path: '/archive-list', method: 'GET', body: 'none' },
   /** 归档单条详情（POST 表达一个读，判据在 `src/server/routes/route-table.ts` 的 archiveDetail 行）：
-   *  目标自己仍在归档集，**或**目标是 `rootSessionId` 那条已归档会话的 subagent 闭包成员；
+   *  目标自己仍在归档集，**或**目标是 `rootSessionId` 那条已归档会话的依赖子会话（subagent / side）闭包成员；
    *  不是通用会话正文通道。 */
   archiveDetail: { path: '/archive-detail', method: 'POST', body: 'sessionId' },
   /** 纯读：在飞写入的进度快照（`idle` = 没写在飞）；写在飞时轮询也要立刻回，不进到达序链。 */

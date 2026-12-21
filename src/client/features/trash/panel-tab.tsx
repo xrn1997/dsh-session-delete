@@ -116,7 +116,16 @@ export function toolbarVisible({ hasRows, selectMode, searchQuery }: ToolbarVisi
 }
 
 /** 总勾选框只算可见行。若有隐藏勾选，另列取消入口，合计与写入名单保持一致。 */
-export function SelectionFooterLead<R>({ selection, t }: { selection: ListSelection<R>; t: Translate }): ReactElement {
+export function SelectionFooterLead<R>({
+  selection,
+  t,
+  reviewAction,
+}: {
+  selection: ListSelection<R>
+  t: Translate
+  /** 回收站档的“仅看已选”入口；归档档不传。 */
+  reviewAction?: ReactNode
+}): ReactElement {
   const { checkedIds, ordered, hiddenCheckedIds } = selection
   const checkedCount = checkedIds.length
   const visibleCount = ordered.length
@@ -137,10 +146,13 @@ export function SelectionFooterLead<R>({ selection, t }: { selection: ListSelect
         </span>
       </Tooltip>
       <span className="sd-selection-count">
-        {visibleCount > 0 && hiddenCount === 0
-          ? t('list.select.countOf', { count: checkedCount, visible: visibleCount })
-          : t('list.select.count', { count: checkedCount })}
+        {selection.selectedOnly || hiddenCount > 0
+          ? t('list.select.count', { count: checkedCount })
+          : visibleCount > 0
+            ? t('list.select.countOf', { count: checkedCount, visible: visibleCount })
+            : t('list.select.count', { count: checkedCount })}
       </span>
+      {reviewAction}
       {hiddenCount > 0 ? (
         <button
           type="button"

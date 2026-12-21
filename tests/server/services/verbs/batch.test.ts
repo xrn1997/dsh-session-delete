@@ -199,7 +199,7 @@ describe('批量层 · 已被同批前一条带走 = 幂等成功', () => {
   })
 
   it('delete：可见会话的批量离场通告攒到批尾一次发；单条仍立即通告', async () => {
-    // 只有「未归档 + 有工作区归属」的会话在宿主客户端侧栏里，才需要发 removed。
+    // 根条目可能出现在工作区、未分组或归档视图；批尾合并发 removed，单条立即发。
     const batchWorld = world([], { workspaceOf: () => 'ws-1' })
     const announceMany = vi.spyOn(batchWorld.deps.presence, 'announceRemovedMany')
     const ids = Array.from({ length: 5 }, (_, index) => `session-gone-${index}`)
@@ -213,6 +213,24 @@ describe('批量层 · 已被同批前一条带走 = 幂等成功', () => {
     await applyActions(singleWorld.deps, 'delete', ['session-one'])
     expect(singleAnnounceMany).not.toHaveBeenCalled()
     expect(singleWorld.host.announceRemoved).toHaveBeenCalledTimes(1)
+  })
+
+  it('delete：批量移入的根条目未归属或已归档也要发 removed；随父子会话不单独发', async () => {
+    const { deps, host } = world([], { workspaceOf: () => undefined })
+    host.isArchived.mockImplementation(async (id) => id === 'session-archived')
+    host.subagentMembersOf.mockImplementation(async (ids: readonly string[]) => ({
+      available: true as const,
+      value: Object.fromEntries(
+        ids.map((id) => [id, id === 'session-parent' ? [{ sessionId: 'session-kid', projectDir: '--p--' }] : []]),
+      ),
+    }))
+    const outcomes = await applyActions(deps, 'delete', ['session-unowned', 'session-archived', 'session-parent'])
+    expect(outcomes.every((outcome) => outcome.ok)).toBe(true)
+    expect(host.announceRemoved.mock.calls.map(([id]) => id).sort()).toEqual([
+      'session-archived',
+      'session-parent',
+      'session-unowned',
+    ])
   })
 
   it('delete：批尾写失败不回退先前成功的独立段，回执、清册和离场通告相符', async () => {

@@ -34,6 +34,7 @@ function makeCtx(
     readonly sessionController?: unknown
     readonly sessionPersistence?: unknown
     readonly archived?: readonly string[]
+    readonly unpinSession?: (sessionId: string) => Promise<void>
     readonly workspaces?: readonly {
       readonly id: string
       readonly path: string
@@ -64,6 +65,7 @@ function makeCtx(
       archivedSessionIds: options.archived ?? [],
       unarchiveSession: async () => {},
       archiveSession: async () => {},
+      ...(options.unpinSession === undefined ? {} : { unpinSession: options.unpinSession }),
     },
     waterfall: async (_name: string, _args: object, next: () => Promise<readonly unknown[]>) => next(),
     get: (name: string) => services[name],
@@ -141,6 +143,24 @@ describe('宿主端口的角色接口', () => {
       }),
     )
     await expect(port.workspaceSessionIds()).resolves.toEqual(['s1', 's2', 's3'])
+    expect(port.hasWorkspaceSession(new Set(['unknown', 's3']))).toBe(true)
+    expect(port.hasWorkspaceSession(new Set(['unknown']))).toBe(false)
+  })
+})
+
+describe('HostIdentityPort.unpin', () => {
+  it('有宿主 unpinSession 面就调用；旧宿主缺席时安静 no-op', async () => {
+    const asked: string[] = []
+    const port = createHostPort(
+      makeCtx({
+        unpinSession: async (sessionId) => {
+          asked.push(sessionId)
+        },
+      }),
+    )
+    await port.unpin('session-a')
+    expect(asked).toEqual(['session-a'])
+    await expect(createHostPort(makeCtx()).unpin('session-b')).resolves.toBeUndefined()
   })
 })
 
@@ -186,6 +206,39 @@ describe('HostCorpusPort.subagentMembersOf（缺席显式化）', () => {
 
     const bare = await port.subagentMembersOf(['x'])
     expect(bare).toEqual({ available: true, value: { x: members } })
+  })
+
+  it('依赖闭包收 origin side，也穿透它的 subagent 后代；普通 fork 与 rewind 不收', async () => {
+    const records: readonly { id: string; parentSession: string; cwd: string; origin?: string }[] = [
+      { id: 'session-side', parentSession: 'session-x', cwd: 'C:/p', origin: 'side' },
+      { id: 'session-side-kid', parentSession: 'session-side', cwd: 'C:/p', origin: 'subagent' },
+      { id: 'session-fork', parentSession: 'session-x', cwd: 'C:/p' },
+      { id: 'session-fork-kid', parentSession: 'session-fork', cwd: 'C:/p', origin: 'subagent' },
+      { id: 'session-rewind', parentSession: 'session-x', cwd: 'C:/p', origin: 'rewind' },
+    ]
+    const port = createHostPort(
+      makeCtx({
+        sessionQuery: {
+          filterSessions: async (filters: readonly { readonly kind: string; readonly values: readonly string[] }[]) => {
+            const values = new Set(filters[0]?.values ?? [])
+            return records
+              .filter((r) => values.has(r.parentSession))
+              .map((r) => ({
+                header: { ...r, ...(r.origin === undefined ? {} : { origin: r.origin }) },
+              }))
+          },
+        },
+      }),
+    )
+    await expect(port.subagentMembersOf(['session-x'])).resolves.toEqual({
+      available: true,
+      value: {
+        'session-x': [
+          { sessionId: 'session-side', projectDir: '--C-p--' },
+          { sessionId: 'session-side-kid', projectDir: '--C-p--' },
+        ],
+      },
+    })
   })
 
   // 这一格钉的是「重复入参不放大结果与宿主调用」，**不是**「`membersFor` 的入参去重被单独覆盖」：
@@ -338,6 +391,10 @@ describe('HostCorpusPort.batchSessionSnapshot（写路径的单趟语料快照�
       },
       sizeBytes: 2,
     },
+    {
+      header: { id: 'session-side', cwd: 'C:/p', createdAt: 6, origin: 'side', parentSession: 'session-a' },
+      sizeBytes: 1,
+    },
   ]
   const cache = {
     cachedSnapshot: (header: { id?: string }, keys?: readonly string[]) =>
@@ -360,6 +417,7 @@ describe('HostCorpusPort.batchSessionSnapshot（写路径的单趟语料快照�
     expect(read.membersOf?.(['session-a'])).toEqual({
       'session-a': [
         { sessionId: 'session-child', projectDir: '--C-p--' },
+        { sessionId: 'session-side', projectDir: '--C-p--' },
         { sessionId: 'session-grand', projectDir: '--C-p--' },
       ],
     })
@@ -401,10 +459,25 @@ describe('HostCorpusPort.batchSessionSnapshot（写路径的单趟语料快照�
         members: {
           'session-a': [
             { sessionId: 'session-child', projectDir: '--C-p--' },
+            { sessionId: 'session-side', projectDir: '--C-p--' },
             { sessionId: 'session-grand', projectDir: '--C-p--' },
           ],
           'session-cold': [],
         },
+        ownership: [
+          { sessionId: 'session-a', projectDir: '--C-p--', subagent: false },
+          { sessionId: 'session-child', projectDir: '--C-p--', subagent: true, parentSessionId: 'session-a' },
+          { sessionId: 'session-grand', projectDir: '--C-p--', subagent: true, parentSessionId: 'session-child' },
+          { sessionId: 'session-fork', projectDir: '--C-p--', subagent: false, parentSessionId: 'session-a' },
+          { sessionId: 'session-fork-child', projectDir: '--C-p--', subagent: true, parentSessionId: 'session-fork' },
+          {
+            sessionId: 'session-side',
+            projectDir: '--C-p--',
+            subagent: false,
+            side: true,
+            parentSessionId: 'session-a',
+          },
+        ],
       },
     })
     expect(persistenceList).toHaveBeenCalledTimes(1)
@@ -610,6 +683,7 @@ describe('投影读面的两代桥（ADR-0104）', () => {
     const byId = new Map(result.rows.map((row) => [row.sessionId, row]))
     expect(byId.get('session-a')?.title).toBe('标题 session-a')
     expect(byId.get('session-child')?.label).toBe('子任务名')
+    expect(byId.get('session-child')?.parentSessionId).toBe('session-a')
     expect(byId.get('session-a')?.cold).toBeUndefined()
   })
 
@@ -712,34 +786,5 @@ describe('投影读面的两代桥（ADR-0104）', () => {
     )
     await expect(port.coldFillProjectionRow('session-a')).resolves.toEqual({ status: 'unavailable' })
     expect(open).not.toHaveBeenCalled()
-  })
-
-  it('subagentParentOf 只认 origin === subagent 且 parentSession 非空的 header，live 优先于持久化', async () => {
-    const liveHeaders: Record<string, { origin?: string; parentSession?: string }> = {
-      'live-child': { origin: 'subagent', parentSession: 'root-a' },
-      'live-fork': { origin: 'fork', parentSession: 'root-a' },
-      'live-empty': { origin: 'subagent', parentSession: '' },
-    }
-    const persistedHeaders: Record<string, { origin?: string; parentSession?: string }> = {
-      'cold-child': { origin: 'subagent', parentSession: 'root-b' },
-      'cold-plain': { parentSession: 'root-b' },
-    }
-    const port = createHostPort(
-      makeCtx({
-        sessionStore: {
-          get: (id: string) => (liveHeaders[id] ? { header: liveHeaders[id] } : undefined),
-          liveEntryFor: () => undefined,
-        },
-        sessionPersistence: {
-          stat: async (id: string) => (persistedHeaders[id] ? { header: persistedHeaders[id] } : undefined),
-        },
-      }),
-    )
-    await expect(port.subagentParentOf('live-child')).resolves.toBe('root-a')
-    await expect(port.subagentParentOf('cold-child')).resolves.toBe('root-b')
-    await expect(port.subagentParentOf('live-fork')).resolves.toBeUndefined()
-    await expect(port.subagentParentOf('live-empty')).resolves.toBeUndefined()
-    await expect(port.subagentParentOf('cold-plain')).resolves.toBeUndefined()
-    await expect(port.subagentParentOf('missing')).resolves.toBeUndefined()
   })
 })

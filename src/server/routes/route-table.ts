@@ -3,11 +3,13 @@
  *  段名、方法与字段组住 `shared/routes.ts`；这张表只回答「怎么处理」。 */
 import { APPLY_ACTION_INDEX } from '../../shared/apply-actions.js'
 import { BODY_SCHEMAS, PARAMS, ROUTES, type ApplyAction, type RouteBody, type RouteName } from '../../shared/routes.js'
+import { isAgentActionEnabled } from '../../shared/wire.js'
 import type { z } from 'zod'
 import type { CoreDeps, DeleteDeps, RemovalDeps } from '../deps.js'
 import type { AttachmentsPort } from '../adapters/ports/attachments-port.js'
 import type { TrashEntry } from '../services/trash/entry.js'
 import { applyActions } from '../services/verbs/batch.js'
+import type { VerifiedDeleteScope } from '../services/verbs/delete-groups.js'
 import { routeError } from '../errors.js'
 import { runEmptyBatch } from '../services/verbs/permanent-removal.js'
 import { reportOrphans, loadOrphanGroups } from '../services/verbs/orphan-subagents.js'
@@ -50,6 +52,12 @@ export interface BinaryResponse {
   readonly filename?: string
 }
 
+/** 进程内工具在写队列内复核后的交接形：对回收站动作固定清册/成员，对移入动作直接交出已核对的成员、目录与标题。 */
+export interface PreparedApply {
+  readonly deps: DeleteDeps
+  readonly deleteScope?: VerifiedDeleteScope
+}
+
 /** 不带清册读面的段也可读取请求的取消信号。 */
 export interface RouteContext {
   readonly signal: AbortSignal
@@ -57,7 +65,7 @@ export interface RouteContext {
   /** 仅装配层传入：真实 `dsd_purge` 工具注册状态（含宿主 `tools` 服务在场）。 */
   readonly purgeSelectionAvailable?: () => boolean
   /** 仅进程内的工具适配器提供。在写队列内复核授权，交出本批固定的成员与清册读面。 */
-  readonly prepareApply?: (deps: DeleteDeps) => Promise<DeleteDeps>
+  readonly prepareApply?: (deps: DeleteDeps) => Promise<PreparedApply>
 }
 
 /** 路由交给处理函数的读能力：读段与 `/empty` 只能从这一面取行，不能自己挑 `list()` / `raw()`（`/apply` 的写动词读面归动词自己）。 */
@@ -295,11 +303,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // 能力探测：只问端口方法面与当前工具注册状态，不读盘；旧宿主没有这一面时客户端按「未知」处理。
     run: async (deps, _body, context) => ({
       warm: await deps.host.warmAvailable(),
-      purgeSelection:
-        context.purgeSelectionAvailable?.() ??
-        Boolean(
-          deps.config.agent?.enabled && (deps.config.agent.purge === 'manual' || deps.config.agent.purge === 'ask'),
-        ),
+      purgeSelection: context.purgeSelectionAvailable?.() ?? isAgentActionEnabled(deps.config.agent, 'purge'),
     }),
   }),
   attachment: defineRoute('attachment', {
@@ -367,14 +371,16 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // 写动词的读面归动词自己（谁写谁读），路由只在读动作上选面。
     run: async (deps, body, context) => {
       const fields = fieldsOf(body, BODY_SCHEMAS.apply)
-      let scoped = context.prepareApply ? await context.prepareApply(deps) : deps
+      const prepared = context.prepareApply ? await context.prepareApply(deps) : { deps }
+      let scoped = prepared.deps
       if (fields.selectionCode !== undefined) {
         if (fields.action !== 'purge' && fields.action !== 'restore')
           throw routeError('bad-request', 400, '该动作不接受清单码')
         scoped = await guardSelection(scoped, context.selections.find, fields.selectionCode, fields.ids, context.signal)
       }
-      const results = await applyActions(scoped, fields.action, fields.ids, fields.filterGuard)
-      if (fields.action === 'restore' || fields.action === 'purge')
+      const results = await applyActions(scoped, fields.action, fields.ids, fields.filterGuard, prepared.deleteScope)
+      // 清册实现默认在摘行落盘时自动广播离场；保留兜底以兼容未提供 onRemoved 的自定义替身。
+      if (deps.ledger.onRemoved === undefined && (fields.action === 'restore' || fields.action === 'purge'))
         context.selections.invalidate(results.filter((row) => row.ok).map((row) => row.id))
       return results
     },
@@ -399,7 +405,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     run: async (deps, _body, read) => {
       const rows = await read.rows()
       const result = await runEmptyBatch(deps, rows)
-      read.selections.invalidate(rows.map((row) => row.id))
+      if (deps.ledger.onRemoved === undefined) read.selections.invalidate(rows.map((row) => row.id))
       return result
     },
   }),

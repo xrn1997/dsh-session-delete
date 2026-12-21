@@ -138,7 +138,7 @@ describe('集成 · 归档与回收站两套状态隔离（真盘）', () => {
 })
 
 describe('集成 · 在场与恢复的归档语义（真盘）', () => {
-  it('移入回收站摘活体：可见会话补 removed 通告，归档会话不发（它不在客户端侧栏）', async () => {
+  it('移入回收站摘活体：归档与未归档的根条目都要补 removed 通告', async () => {
     const specs = [sessionA({ sessionId: 'session-s', archived: true }), sessionA({ sessionId: 'session-t' })]
     const w = await archiveWorld(factsOf(specs))
     for (const spec of specs) await seedSession(w.home, spec)
@@ -146,7 +146,7 @@ describe('集成 · 在场与恢复的归档语义（真盘）', () => {
     await w.apply('delete', ['session-s', 'session-t'])
     expect(w.host.evictLive).toHaveBeenCalledWith('session-s')
     expect(w.host.evictLive).toHaveBeenCalledWith('session-t')
-    expect(w.host.announceRemoved).not.toHaveBeenCalledWith('session-s')
+    expect(w.host.announceRemoved).toHaveBeenCalledWith('session-s')
     expect(w.host.announceRemoved).toHaveBeenCalledWith('session-t')
   })
 

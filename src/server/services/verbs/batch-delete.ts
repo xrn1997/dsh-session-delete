@@ -9,7 +9,13 @@ import { withRollbackFailures } from '../../errors.js'
 import { mapLimit } from '../domain/map-limit.js'
 import { attempt } from './member-move.js'
 import { restoreSession } from './restore-session.js'
-import { confirmedMove, prepareDeleteGroups, SERIAL_CHAIN_KEY } from './delete-groups.js'
+import {
+  confirmedMove,
+  filterChanged,
+  prepareDeleteGroups,
+  SERIAL_CHAIN_KEY,
+  type VerifiedDeleteScope,
+} from './delete-groups.js'
 import type { FilterMoveGuard } from '../../../shared/routes.js'
 import { bareSessionId } from '../domain/closure.js'
 import { parseEntryId, trashRootOf } from '../trash/entry.js'
@@ -67,11 +73,19 @@ export async function applyDelete(
   deps: DeleteSessionDeps,
   ids: readonly string[],
   filterGuard?: FilterMoveGuard,
+  verifiedScope?: VerifiedDeleteScope,
 ): Promise<ApplyOutcome[]> {
   const wanted = unique(ids)
-  const { scan, prefetchedRows } = await prepareDeleteGroups(deps, wanted)
+  const { scan, prefetchedRows, ownership } = await prepareDeleteGroups(
+    deps,
+    wanted,
+    filterGuard !== undefined,
+    verifiedScope,
+  )
   const confirm =
-    filterGuard === undefined ? undefined : confirmedMove(wanted, filterGuard, await deps.host.workspaceSessionIds())
+    filterGuard === undefined
+      ? undefined
+      : confirmedMove(wanted, filterGuard, await deps.host.workspaceSessionIds(), ownership, deps.host)
   // 批内清册缓冲（ADR-0087）：多条时把逐条一次原子写收成一段一次写；单条仍走整条 add（一次写，无需缓冲）。
   const manifestBatch = wanted.length > 1 ? deps.ledger.beginBatch() : undefined
   // 批内离场通告（ADR-0088）：多条时只摘活体、把 id 攒起来，批尾一次发 removed。
@@ -125,12 +139,24 @@ export async function applyDelete(
       // 批级语料读的 kids 是批内成员枚举的权威（ADR-0083）：单条也直接交预取，动词只在预取缺席时自己读；
       // 批读之后新出现的子会话不在本次搬迁范围，留给 `GET /orphans`。
       const kids = scan.kidsByParent?.get(id)
+      // 维护预览已把子会话折进父根。没有可信的成员表时，不能走普通移入的只搬父会话降级路径。
+      if (confirm !== undefined && kids === undefined) throw filterChanged(id)
       const cachedRow = prefetchedRows?.get(id)
+      const verifiedProject = verifiedScope?.projects.has(id) === true
+      const verifiedProjectDir = verifiedProject ? verifiedScope.projects.get(id) : undefined
       const prefetched: DeleteSessionPrefetch = {
         ensureTrashRoot,
         ...(confirm === undefined ? {} : { confirm }),
         ...(kids === undefined ? {} : { kids }),
-        ...(cachedRow === undefined ? {} : { projectDir: cachedRow.projectDir, title: cachedRow.title }),
+        ...(verifiedProject
+          ? {
+              projectDirVerified: true,
+              ...(verifiedProjectDir === undefined ? {} : { projectDir: verifiedProjectDir }),
+            }
+          : cachedRow === undefined
+            ? {}
+            : { projectDir: cachedRow.projectDir, title: cachedRow.title }),
+        ...(verifiedScope === undefined ? {} : { titles: verifiedScope.titles }),
         ...(manifestBatch === undefined
           ? {}
           : {

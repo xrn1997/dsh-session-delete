@@ -145,6 +145,82 @@ describe('选择面 · 折叠', () => {
   })
 })
 
+describe('选择面 · 仅看已选', () => {
+  it('导入进入仅看已选并绕过组内渲染窗口；清空勾选或退出多选后复位', () => {
+    const groups = groupByProject(rows, zhTranslate, trashKeys)
+    const groupA = groups.find((group) => group.projectDir === '--A--')
+    if (groupA === undefined) throw new Error('缺少甲组')
+    const { result } = renderHook(() => useListSelection({ rows, groups, idOf, pageSize: 1 }))
+    expect(result.current.selectedOnly).toBe(false)
+    expect(result.current.visibleRowsOf(groupA).map((entry) => entry.id)).toEqual(['a2'])
+    act(() => {
+      result.current.replaceChecked(['a1'], 'K7M9-X2PF')
+    })
+    expect(result.current.selectedOnly).toBe(true)
+    expect(result.current.visibleRowsOf(groupA).map((entry) => entry.id)).toEqual(['a2', 'a1'])
+    act(() => {
+      result.current.toggleCheck('a1')
+    })
+    expect(result.current.selectedOnly).toBe(false)
+    act(() => {
+      result.current.replaceChecked(['a1'], 'K7M9-X2PF')
+    })
+    act(() => {
+      result.current.exitSelect()
+    })
+    expect(result.current.selectedOnly).toBe(false)
+  })
+
+  it('没有勾选时 toggleSelectedOnly 不进入仅看已选', () => {
+    const { result } = mount()
+    act(() => {
+      result.current.toggleSelectedOnly()
+    })
+    expect(result.current.selectedOnly).toBe(false)
+  })
+
+  it('进入仅看已选会展开含已选行的折叠组', () => {
+    const { result } = mount()
+    act(() => {
+      result.current.toggleGroup('--A--')
+    })
+    act(() => {
+      result.current.toggleCheck('a1')
+    })
+    expect(result.current.isCollapsed('--A--')).toBe(true)
+    act(() => {
+      result.current.toggleSelectedOnly()
+    })
+    expect(result.current.selectedOnly).toBe(true)
+    expect(result.current.isCollapsed('--A--')).toBe(false)
+  })
+
+  it('外部刷新剔除全部已选行后立即退出仅看已选，刷新中 rows=null 期间保持开启', () => {
+    const initialProps: { list: readonly TrashEntryLike[] | null } = { list: rows }
+    const { result, rerender } = renderHook(
+      ({ list }: { list: readonly TrashEntryLike[] | null }) =>
+        useListSelection({
+          rows: list,
+          groups: list === null ? [] : groupByProject(list, zhTranslate, trashKeys),
+          idOf,
+        }),
+      { initialProps },
+    )
+    act(() => {
+      result.current.replaceChecked(['a1'], 'K7M9-X2PF')
+    })
+    expect(result.current.selectedOnly).toBe(true)
+    rerender({ list: null })
+    expect(result.current.selectedOnly).toBe(true)
+    rerender({ list: rows.filter((row) => row.id !== 'a1') })
+    expect(result.current.selectedOnly).toBe(false)
+    act(() => {
+      result.current.toggleCheck('b1')
+    })
+    expect(result.current.selectedOnly).toBe(false)
+  })
+})
+
 describe('选择面 · 平铺组不参与折叠', () => {
   /** 平铺（按时间倒序）：一条时间序 a2(3), b1(2), a1(1)，不分组。 */
   const flatGroups = (): ProjectGroup<TrashEntryLike>[] => groupRows(rows, zhTranslate, trashKeys, 'time-desc')

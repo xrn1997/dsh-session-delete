@@ -380,6 +380,23 @@ describe('两档共用检索框 · 归档档', () => {
     )
   })
 
+  it('仅看已选时检索只命中未选会话，结果区显示空态并保留原勾选', async () => {
+    const deps = makeDeps({
+      list: vi.fn(async () => remoteOk([trashRow('t1', '回收站里的会话'), trashRow('t2', '另一条回收站会话')])),
+      search: vi.fn(async () => remoteOk(page({ bodyHits: [hit('t2', 0)], total: 1 }))),
+    })
+    await renderWide(deps)
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /回收站里的会话/ }))
+    fireEvent.click(screen.getByRole('button', { name: '仅看已选' }))
+    const input = screen.getByRole('searchbox')
+    fireEvent.change(input, { target: { value: '另一条' } })
+    expect(await screen.findByText('没有找到「另一条」')).toBeVisible()
+    expect(screen.getByRole('button', { name: '恢复 1 条' })).toBeEnabled()
+    fireEvent.change(input, { target: { value: '' } })
+    expect(await screen.findByRole('checkbox', { name: /回收站里的会话/ })).toBeChecked()
+  })
+
   it('多选态检索过滤后 Shift 范围只勾命中行，不带上被藏起来的行', async () => {
     const makeArchiveRow = (sessionId: string, title: string, updatedAt: number) => ({
       sessionId,

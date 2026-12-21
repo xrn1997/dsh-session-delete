@@ -14,6 +14,7 @@ import { registerConnectionRoutes } from '../../../../src/server/routes/connecti
 import { createDispatcher, type AgentDispatcher } from '../../../../src/server/routes/dispatch.js'
 import { makeConnectionService } from '../../../support/connection.js'
 import { createTrashLedger, type TrashLedger } from '../../../../src/server/services/trash/ledger.js'
+import { completeInterruptedRestore } from '../../../../src/server/services/verbs/restore-session.js'
 import {
   createStorageManifest,
   type ManifestPort,
@@ -101,8 +102,11 @@ export async function createWorld(over: WorldOptions = {}): Promise<IntegrationW
   const fs = over.fs ?? createFsPort()
   const domain = createMemoryDomain()
   const manifest = createStorageManifest(domain)
-  const ledger = createTrashLedger(manifest, fs, home)
   const host = createFakeHost(over.host ?? {})
+  const ledger = createTrashLedger(manifest, fs, home, {
+    recover: (entry) => completeInterruptedRestore(host, entry),
+    announce: (sessionIds) => host.announceRestored(sessionIds),
+  })
   const clock = {
     value: over.now ?? FIXED_NOW,
     advance(ms: number): void {

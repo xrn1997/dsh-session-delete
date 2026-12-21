@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { applyActions } from '../../../../src/server/services/verbs/batch.js'
 import {
   attachableWorkspaceId,
+  completeInterruptedRestore,
   isWorkspaceMissing,
   restoreSession,
 } from '../../../../src/server/services/verbs/restore-session.js'
@@ -51,6 +52,18 @@ async function restore(d: FakeDeps, entryId: string): Promise<TrashEntry> {
 }
 
 describe('恢复动词', () => {
+  it('恢复中断补完：按 if-unassigned 挂回账本，保留当前归档；工作区已删时跳过账本', async () => {
+    const first = deps({ archived: true })
+    const backup = { ...entry, wasArchived: false }
+    await completeInterruptedRestore(first.d.host, backup)
+    expect(first.calls).toEqual(['attach'])
+    expect(first.host.attach).toHaveBeenCalledWith(backup.sessionId, backup.workspaceId, 'if-unassigned')
+
+    const missing = deps({ workspaceExists: false, archived: false })
+    await completeInterruptedRestore(missing.d.host, backup)
+    expect(missing.calls).toEqual([])
+  })
+
   // 旧清单（2026-10-21 之前的删除用归档藏会话）：`wasArchived:false` 但盘上仍归档 ⇒
   // 恢复时迁移式取消归档，把它放回树里；"原本已归档"的删前删后都在归档集里，恢复不该动它。
   // 新清单的删除不碰归档，见下面那条专门的用例。

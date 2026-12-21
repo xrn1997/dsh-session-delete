@@ -15,7 +15,7 @@ import { FILTER_DELETE_CHUNK_SIZE } from './apply-actions.js'
 
 const FINITE = z.number()
 
-/** 可勾选时按实际闭包给出带走每个后代的命中项。截断时只能全选，按提交块去重，避免展开每条父子关系。 */
+/** 可勾选时按实际闭包给出带走每个后代的命中项。截断时只能全选，先按已选祖先折叠重复后代再分块。 */
 export const FILTER_MOVE_SCOPE = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('selection'),
@@ -32,7 +32,12 @@ export const FILTER_MOVE_SCOPE = z.discriminatedUnion('kind', [
     total: z.number().int().nonnegative(),
     owned: z.number().int().nonnegative(),
     chunks: z
-      .array(z.object({ size: z.number().int().min(2).max(FILTER_DELETE_CHUNK_SIZE), guard: FILTER_MOVE_GUARD }))
+      .array(
+        z.object({
+          ids: z.array(z.string()).min(1).max(FILTER_DELETE_CHUNK_SIZE),
+          guard: FILTER_MOVE_GUARD,
+        }),
+      )
       .min(1),
   }),
 ])

@@ -74,8 +74,6 @@ function recorder({ log, logMethods, format }: CallLog): (method: string, args: 
 export interface FakeHostOptions extends CallLog {
   /** 删除时记下的工作区；`undefined` = 「未分组」。 */
   workspaceOf?: string | undefined | ((sessionId: string) => string | undefined)
-  /** 子会话的直接父会话 id；缺省 `undefined` = 不是 subagent 或无父。 */
-  subagentParentOf?: string | undefined | ((sessionId: string) => string | undefined)
   /** 会话落盘的项目目录名；`undefined` = 账本里没有这个会话。 */
   projectDirOf?: string | undefined | ((sessionId: string) => string | undefined)
   /** 宿主工作区显示顺序（项目目录名序列）；缺省空表 = 每一行都没有序位。 */
@@ -134,7 +132,7 @@ export interface FakeHostOptions extends CallLog {
 }
 
 /**
- * 内存里的 `HostPort`：29 个方法全部实现。
+ * 内存里的 `HostPort`：方法全部实现。
  *
  * **声明式的只读数**（`workspaceOf` / `projectDirOf` / `title` / `live` / `archived` / `members` …）
  * 是这一份 adapter 的 interface：用例说"这个世界长什么样"，而不是"第几行会被调到"。
@@ -145,8 +143,6 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
     typeof over.projectDirOf === 'function' ? over.projectDirOf(sessionId) : (over.projectDirOf ?? '--p--')
   const workspaceOf = (sessionId: string): string | undefined =>
     typeof over.workspaceOf === 'function' ? over.workspaceOf(sessionId) : (over.workspaceOf ?? 'ws-1')
-  const subagentParentOf = (sessionId: string): string | undefined =>
-    typeof over.subagentParentOf === 'function' ? over.subagentParentOf(sessionId) : over.subagentParentOf
   const isLive = (sessionId: string): boolean =>
     typeof over.live === 'function' ? over.live(sessionId) : (over.live ?? false)
   /** `subagentMembersOf` 的值：`counts` 是"只关心条数"的语法糖（造等长的占位成员，身份不会上盘）。
@@ -165,7 +161,6 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
 
   const host: FakeHost = {
     workspaceOf: vi.fn(async (sessionId: string) => workspaceOf(sessionId)),
-    subagentParentOf: vi.fn(async (sessionId: string) => subagentParentOf(sessionId)),
     workspaceExists: vi.fn(async () => over.workspaceExists ?? true),
     projectDirOf: vi.fn(async (sessionId: string) => projectDirOf(sessionId)),
     projectOrder: vi.fn(async () => over.projectOrder ?? []),
@@ -177,6 +172,9 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
     ),
     archivedSessionIds: vi.fn(async () => over.archivedIds ?? []),
     workspaceSessionIds: vi.fn(async () => over.ownedIds ?? []),
+    hasWorkspaceSession: vi.fn((ids: ReadonlySet<string>) =>
+      [...ids].some((id) => workspaceOf(id) !== undefined || over.ownedIds?.includes(id) === true),
+    ),
     evictLive: vi.fn(async (sessionId: string) => {
       record('evictLive', [sessionId])
       return over.evicted ?? 'not-live'
@@ -193,11 +191,14 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
     detach: vi.fn(async (sessionId: string, workspaceId: string) => {
       record('detach', [sessionId, workspaceId])
     }),
-    attach: vi.fn(async (sessionId: string, workspaceId: string) => {
+    attach: vi.fn(async (sessionId: string, workspaceId: string, _when?: 'if-unassigned') => {
       record('attach', [sessionId, workspaceId])
     }),
     archive: vi.fn(async (sessionId: string) => {
       record('archive', [sessionId])
+    }),
+    unpin: vi.fn(async (sessionId: string) => {
+      record('unpin', [sessionId])
     }),
     coldFillProjectionRow: vi.fn(
       async (sessionId: string): Promise<ColdFillResult> =>
@@ -218,7 +219,7 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
       if (read.status !== 'ready') return { status: read.status }
       const wanted = new Set(ids)
       const rows = new Map(read.rows.filter((row) => wanted.has(row.sessionId)).map((row) => [row.sessionId, row]))
-      return { status: 'ready', snapshot: { rows, members: membersOf(ids) } }
+      return { status: 'ready', snapshot: { rows, members: membersOf(ids), ownership: read.rows } }
     }),
     /** 缺席显式化版的 `members` 读：`membersAvailable:false` 表达"这一趟看不见语料"，
      *  其余情况按「看得见」作答（缺席的父回空表，与真实 adapter 同形）。 */
@@ -492,8 +493,8 @@ export type FakeDeps = Omit<DeleteDeps, 'fs' | 'host'> & {
 /**
  * 一次装配出 `{ deps, host, fs, ledger, manifest }`：**返回值就是 `DeleteDeps`，没有强转**。
  *
- * 这也是"端口窄到可以假"的量尺：这份文件比 `host-port.ts` 的 29 个方法短，说明那 29 个方法没有藏
- * 第二个概念。五个角色切面已就位（`HostIdentityPort` / `HostPresencePort` / `HostCorpusPort` /
+ * 这也是"端口窄到可以假"的量尺：这份文件比 `host-port.ts` 的端口方法少，说明那些方法里没有藏第二个概念。
+ * 五个角色切面已就位（`HostIdentityPort` / `HostPresencePort` / `HostCorpusPort` /
  * `HostProjectionPort` / `HostColdFillPort`，ADR-0019 / ADR-0062 / ADR-0086），
  * 这份假件仍实现复合面——因为它们共用一颗 adapter，用例也只交一个 `deps`。
  *

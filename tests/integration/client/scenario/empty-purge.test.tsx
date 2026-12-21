@@ -108,7 +108,7 @@ describe('彻底删除与清空 · 用户场景', () => {
     expect(deps.applyOutcomes).not.toHaveBeenCalled()
   })
 
-  it('清单码全部匹配时自动关窗并进入多选，直接勾选对应条目且不发写请求', async () => {
+  it('清单码全部匹配时自动关窗并进入仅看已选，可直接核对对应条目且不发写请求', async () => {
     getDefaultClientScene().capabilities.setPurgeSelection(true)
     const first = row('a', '原来的会话')
     const target = row('b', '待删除的会话')
@@ -122,8 +122,12 @@ describe('彻底删除与清空 · 用户场景', () => {
     fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'K7M9-X2PF' } })
     fireEvent.click(dialog.getByRole('button', { name: '导入并勾选' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(screen.getByRole('checkbox', { name: /原来的会话/ })).not.toBeChecked()
     expect(screen.getByRole('checkbox', { name: /待删除的会话/ })).toBeChecked()
+    expect(screen.queryByRole('checkbox', { name: /原来的会话/ })).toBeNull()
+    expect(screen.getByRole('button', { name: '显示全部' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '显示全部' }))
+    expect(screen.getByRole('checkbox', { name: /原来的会话/ })).not.toBeChecked()
+    expect(screen.getByRole('button', { name: '仅看已选' })).toBeVisible()
     expect(deps.applyOutcomes).not.toHaveBeenCalled()
   })
 
@@ -149,8 +153,8 @@ describe('彻底删除与清空 · 用户场景', () => {
     fireEvent.click(dialog.getByRole('button', { name: '导入并勾选' }))
     expect(await dialog.findByText(/跳过.*1/)).toBeVisible()
     fireEvent.click(dialog.getByRole('button', { name: '选中 1 组' }))
-    expect(screen.getByRole('checkbox', { name: /原来的勾选/ })).not.toBeChecked()
     expect(screen.getByRole('checkbox', { name: /助手移入的会话/ })).toBeChecked()
+    expect(screen.queryByRole('checkbox', { name: /原来的勾选/ })).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(deps.applyOutcomes).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '彻底删除 1 条' }))
@@ -161,6 +165,24 @@ describe('彻底删除与清空 · 用户场景', () => {
     fireEvent.click(confirm.getByRole('button', { name: '彻底删除' }))
     await waitFor(() => expect(deps.applyOutcomes).toHaveBeenCalledWith('purge', ['b'], { selectionCode: 'K7M9-X2PF' }))
     expect(deps.emptyTrash).not.toHaveBeenCalled()
+  })
+
+  it('导入长组时“仅看已选”不截断默认窗口，最后一条已选也能核对', async () => {
+    getDefaultClientScene().capabilities.setPurgeSelection(true)
+    const many = Array.from({ length: 105 }, (_, index) => row(`e${index}`, `会话 ${index}`))
+    const deps = createFakeRemote({
+      list: vi.fn().mockResolvedValue(remoteOk(many)),
+      purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: many.length, entries: many })),
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '导入清单' }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'K7M9-X2PF' } })
+    fireEvent.click(dialog.getByRole('button', { name: '导入并勾选' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('button', { name: '显示全部' })).toBeVisible()
+    expect(screen.getByRole('checkbox', { name: /会话 104/ })).toBeChecked()
+    expect(screen.queryByText(/显示更多/)).toBeNull()
   })
 
   it('彻底删除：先确认再发请求；在飞时出进度行，落定后行消失、框收起', async () => {

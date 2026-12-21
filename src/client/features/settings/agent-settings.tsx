@@ -32,6 +32,20 @@ const tools = [
   ['purge', IconWarningOutlineRegular],
 ] as const
 
+function modeLabel(
+  action: string,
+  mode: string,
+): 'agent.deny' | 'agent.ask' | 'agent.allow' | 'agent.manual' | 'agent.purge.ask' | 'agent.purge.confirm' {
+  if (action === 'purge') {
+    if (mode === 'ask') return 'agent.purge.ask'
+    if (mode === 'confirm') return 'agent.purge.confirm'
+    if (mode === 'manual') return 'agent.manual'
+  }
+  if (mode === 'ask') return 'agent.ask'
+  if (mode === 'allow') return 'agent.allow'
+  return 'agent.deny'
+}
+
 interface Props {
   readonly value: AgentPermissions
   readonly saving: boolean
@@ -145,7 +159,7 @@ export function AgentSettings({ value, saving, onChange, t, user, inherited, rev
               >
                 {(action === 'purge' ? PURGE_ACCESS : AGENT_ACCESS).map((mode) => (
                   <option key={mode} value={mode}>
-                    {t(action === 'purge' && mode === 'ask' ? 'agent.purge.ask' : `agent.${mode}`)}
+                    {t(modeLabel(action, mode))}
                   </option>
                 ))}
               </select>

@@ -18,7 +18,13 @@ import {
   type SessionProjectionsLike,
   type SessionQueryLike,
 } from './host-mirror.js'
-import { bareSessionId, closureOf, sessionIdShapes } from '../../services/domain/closure.js'
+import {
+  bareSessionId,
+  closureOf,
+  isDependentOrigin,
+  sessionIdShapes,
+  type OwnershipNode,
+} from '../../services/domain/closure.js'
 import { normalizeParentIds, projectDirOfCwd, type SubagentMember } from './host-identity-port.js'
 import type { CachedSessionRow, CachedSessionRowsPolicy, CorpusEvent } from './host-corpus-port.js'
 
@@ -26,7 +32,8 @@ import type { CachedSessionRow, CachedSessionRowsPolicy, CorpusEvent } from './h
  * 从若干根逐层向下问出后代，交回 `父（bare）→ 孩子` 的索引。用 `kind:'parent'` 而不是 traceSession：父进回收站后 traceSession
  * 认不出目标（`SESSION_QUERY_SESSION_NOT_FOUND`），而这里要的正是父不在宿主列表之后仍留在盘上的那批。官方那一支的判据逐字是
  * `values.includes(record.header.parentSession ?? null)`，只按原样匹配、不是子会话分类器（旧宿主的普通 fork 也写它）。一层一次宿主调用，问空即停；
- * `seen` 防环；没有 `header.id` 的记录整条跳过（无法作为身份继续下问）。
+ * `seen` 防环；没有 `header.id` 的记录整条跳过（无法作为身份继续下问）。`subagent` 与 `side` 都是依赖子会话；
+ * 普通 fork / rewind 不进闭包，也不穿透它们的依赖孩子。
  */
 async function descendantsByParent(
   sessionQuery: SessionQueryLike,
@@ -44,16 +51,17 @@ async function descendantsByParent(
     const values = [...valueSet]
     const next: string[] = []
     for (const record of await filterChildrenOf(sessionQuery, values)) {
-      const id = record.header?.id
-      const parent = record.header?.parentSession
+      const header = record.header
+      if (header === undefined) continue
+      const id = header.id
+      const parent = header.parentSession
       if (typeof id !== 'string' || id.length === 0) continue
       if (typeof parent !== 'string' || parent.length === 0) continue
-      // 只有 subagent 才是组员；普通 fork 的 parentSession 只是来源记录。非 subagent 不穿透：它的 subagent 孩子属于它，不属于正在删的父。
-      if (record.header?.origin !== 'subagent') continue
+      if (!isDependentOrigin(header.origin)) continue
       const bare = bareSessionId(id)
       if (seen.has(bare)) continue
       seen.add(bare)
-      const cwd = record.header.cwd
+      const cwd = header.cwd
       const descendant: SubagentMember = {
         sessionId: id,
         projectDir: projectDirOfCwd(cwd),
@@ -317,6 +325,7 @@ export function projectCollectedRows(
   for (const [sessionId, item] of collected) {
     const { header, live, sizeBytes } = item
     const subagent = header.origin === 'subagent'
+    const side = header.origin === 'side'
     const createdAt =
       typeof header.createdAt === 'number' && Number.isFinite(header.createdAt) && header.createdAt > 0
         ? header.createdAt
@@ -351,6 +360,10 @@ export function projectCollectedRows(
       sessionId,
       projectDir,
       subagent,
+      ...(side ? { side: true } : {}),
+      ...(typeof header.parentSession === 'string' && header.parentSession.length > 0
+        ? { parentSessionId: header.parentSession }
+        : {}),
       ...(createdAt === undefined ? {} : { createdAt }),
       title,
       ...(label === '' ? {} : { label }),
@@ -362,7 +375,7 @@ export function projectCollectedRows(
   return rows
 }
 
-/** 全量 header → 请求父的后代闭包：判据与 `subagentMembersOf` 的 BFS 同源（只有 `origin:'subagent'` 进组，
+/** 全量 header → 请求父的后代闭包：判据与 `subagentMembersOf` 的 BFS 同源（只有 `origin:'subagent' | 'side'` 进组，
  *  父键按 bare 归一，空 id / 空父跳过）；`closureOf` 负责传递闭包、防环与首见去重。 */
 export function membersFromCollected(
   collected: ReadonlyMap<string, CollectedSession>,
@@ -371,7 +384,7 @@ export function membersFromCollected(
   const children = new Map<string, SubagentMember[]>()
   for (const [sessionId, item] of collected) {
     const header = item.header
-    if (header.origin !== 'subagent') continue
+    if (!isDependentOrigin(header.origin)) continue
     const parent = header.parentSession
     if (typeof parent !== 'string' || parent.length === 0) continue
     const member: SubagentMember = { sessionId, projectDir: projectDirOfCwd(header.cwd) }
@@ -383,4 +396,21 @@ export function membersFromCollected(
   const out: Record<string, readonly SubagentMember[]> = {}
   for (const id of normalizeParentIds(parentIds)) out[id] = closureOf(children, id)
   return out
+}
+
+/** 全量 header → 有效归属判定所需的最小节点列表：与 `projectCollectedRows` / `membersFromCollected` 共用同一份采集结果。 */
+export function ownershipFromCollected(collected: ReadonlyMap<string, CollectedSession>): OwnershipNode[] {
+  const nodes: OwnershipNode[] = []
+  for (const [sessionId, item] of collected) {
+    const header = item.header
+    const parent = header.parentSession
+    nodes.push({
+      sessionId,
+      projectDir: projectDirOfCwd(header.cwd),
+      subagent: header.origin === 'subagent',
+      ...(header.origin === 'side' ? { side: true } : {}),
+      ...(typeof parent === 'string' && parent.length > 0 ? { parentSessionId: parent } : {}),
+    })
+  }
+  return nodes
 }

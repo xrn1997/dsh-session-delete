@@ -53,7 +53,7 @@ describe('集成 · 批量写从路由入口走完真盘闭环', () => {
     const w = await createWorld({
       host: {
         projectDirOf: PROJECT_DIR,
-        workspaceOf: (id) => (id === parent.sessionId ? undefined : WORKSPACE_ID),
+        workspaceOf: (id) => (id === kid.sessionId ? WORKSPACE_ID : undefined),
         ownedIds: [kid.sessionId],
         cachedRows: {
           status: 'ready',
@@ -94,21 +94,63 @@ describe('集成 · 批量写从路由入口走完真盘闭环', () => {
     expect(w.host.detach.mock.calls).toEqual([[kid.sessionId, WORKSPACE_ID]])
   })
 
+  it('维护预览折叠后只有归属语料可读，不能降级为单独移入父会话', async () => {
+    const parent = { sessionId: 'session-parent', projectDir: PROJECT_DIR, subagent: false, title: '父' }
+    const side = { ...parent, sessionId: 'session-side', parentSessionId: parent.sessionId, side: true, title: '旁路' }
+    const rows = [side, parent]
+    const w = await createWorld({
+      host: {
+        workspaceOf: () => undefined,
+        projectDirOf: PROJECT_DIR,
+        live: (id) => id === side.sessionId,
+        cachedRows: { status: 'ready', rows },
+        corpus: rows,
+        members: { [parent.sessionId]: [side] },
+      },
+    })
+    worlds.push(w)
+    const parentDir = await seedSession(w.home, parent)
+    const sideDir = await seedSession(w.home, side)
+    const preview = okValue(await w.request(ROUTES.filterPreview.path, { method: 'POST', body: { unownedOnly: true } }))
+    expect(preview).toMatchObject({
+      moveScope: { kind: 'selection', followers: [{ sessionId: side.sessionId, via: [parent.sessionId] }] },
+    })
+    w.host.batchSessionSnapshot.mockResolvedValue({ status: 'cache-missing' })
+    w.host.subagentMembersOf.mockResolvedValue({ available: false })
+    const result = okValue(
+      await w.request(ROUTES.apply.path, {
+        method: 'POST',
+        body: { action: 'delete', ids: [parent.sessionId], filterGuard: { extraIds: [side.sessionId], ownedIds: [] } },
+      }),
+    )
+    expect(result).toMatchObject([{ ok: false, error: { details: { text: { code: 'filter-changed' } } } }])
+    expect(await pathExists(parentDir)).toBe(true)
+    expect(await pathExists(sideDir)).toBe(true)
+    expect(await w.manifest.list()).toEqual([])
+    expect(w.host.evictLive).not.toHaveBeenCalled()
+  })
+
   it('预览确认后测量目录期间用户将会话归入工作区，执行前仍拒绝移入', async () => {
     const fs = createFsPort()
     let owner: string | undefined
+    let measured = false
+    const session = sessionOf('session-changed')
     const w = await createWorld({
       fs: {
         ...fs,
         sizeOfDir: async (path) => {
+          measured = true
           owner = WORKSPACE_ID
           return fs.sizeOfDir(path)
         },
       },
-      host: { projectDirOf: PROJECT_DIR, workspaceOf: () => owner },
+      host: {
+        projectDirOf: PROJECT_DIR,
+        workspaceOf: () => owner,
+        corpus: [{ sessionId: session.sessionId, projectDir: PROJECT_DIR, subagent: false }],
+      },
     })
     worlds.push(w)
-    const session = sessionOf('session-changed')
     const dir = await seedSession(w.home, session)
     const outcome = okValue(
       await w.request(ROUTES.apply.path, {
@@ -116,10 +158,245 @@ describe('集成 · 批量写从路由入口走完真盘闭环', () => {
         body: { action: 'delete', ids: [session.sessionId], filterGuard: { extraIds: [], ownedIds: [] } },
       }),
     )
+    expect(measured).toBe(true)
     expect(outcome).toMatchObject([{ ok: false, error: { details: { text: { code: 'filter-changed' } } } }])
     expect(await pathExists(dir)).toBe(true)
     expect(w.host.evictLive).not.toHaveBeenCalled()
     expect(w.host.detach).not.toHaveBeenCalled()
+  })
+
+  it('按条件移入：确认前父归入工作区后旧确认拒绝依赖子会话（含前缀混用），普通 fork 仍可移入', async () => {
+    let ownedIds: string[] = []
+    const parent = sessionOf('session-parent')
+    const side = sessionOf('session-side')
+    const sub = sessionOf('session-sub')
+    const fork = sessionOf('session-fork')
+    const rows = [
+      { sessionId: parent.sessionId, projectDir: PROJECT_DIR, title: '父', subagent: false },
+      {
+        sessionId: side.sessionId,
+        projectDir: PROJECT_DIR,
+        title: '旁路',
+        subagent: false,
+        side: true,
+        parentSessionId: 'parent',
+      },
+      {
+        sessionId: sub.sessionId,
+        projectDir: PROJECT_DIR,
+        title: '子代理',
+        subagent: true,
+        parentSessionId: parent.sessionId,
+      },
+      {
+        sessionId: fork.sessionId,
+        projectDir: PROJECT_DIR,
+        title: '普通分支',
+        subagent: false,
+        parentSessionId: parent.sessionId,
+      },
+    ]
+    const w = await createWorld({
+      host: {
+        projectDirOf: PROJECT_DIR,
+        workspaceOf: (id) => (ownedIds.includes(id) ? WORKSPACE_ID : undefined),
+        cachedRows: { status: 'ready', rows },
+      },
+    })
+    worlds.push(w)
+    w.host.workspaceSessionIds.mockImplementation(async () => ownedIds)
+    const dirs = new Map<string, string>()
+    for (const spec of [parent, side, sub, fork]) dirs.set(spec.sessionId, await seedSession(w.home, spec))
+
+    const initial = okValue(await w.request(ROUTES.filterPreview.path, { method: 'POST', body: { unownedOnly: true } }))
+    expect(initial).toMatchObject({
+      available: true,
+      sessionIds: [parent.sessionId, side.sessionId, sub.sessionId, fork.sessionId],
+    })
+
+    // 确认前父归入工作区（混用去前缀写法）
+    ownedIds = ['parent']
+    const repreview = okValue(
+      await w.request(ROUTES.filterPreview.path, { method: 'POST', body: { unownedOnly: true } }),
+    )
+    expect(repreview).toMatchObject({ available: true, sessionIds: [fork.sessionId] })
+
+    // 沿旧确认单条或批量提交依赖子会话均被拒绝，目录原位、清册无新增
+    for (const ids of [[side.sessionId], [sub.sessionId], [side.sessionId, sub.sessionId]]) {
+      const outcome = okValue(
+        await w.request(ROUTES.apply.path, {
+          method: 'POST',
+          body: { action: 'delete', ids, filterGuard: { extraIds: [], ownedIds: [] } },
+        }),
+      )
+      expect(outcome).toMatchObject(
+        ids.map(() => ({ ok: false, error: { details: { text: { code: 'filter-changed' } } } })),
+      )
+    }
+    expect(await w.manifest.list()).toEqual([])
+    expect(await pathExists(dirs.get(side.sessionId) as string)).toBe(true)
+    expect(await pathExists(dirs.get(sub.sessionId) as string)).toBe(true)
+
+    // 普通 fork 不继承父的工作区归属，仍可按旧确认移入
+    const forkOutcome = okValue(
+      await w.request(ROUTES.apply.path, {
+        method: 'POST',
+        body: { action: 'delete', ids: [fork.sessionId], filterGuard: { extraIds: [], ownedIds: [] } },
+      }),
+    )
+    expect(forkOutcome).toMatchObject([{ ok: true, id: fork.sessionId }])
+    expect(await pathExists(dirs.get(fork.sessionId) as string)).toBe(false)
+  })
+
+  it('按条件移入：独立根批量复核只汇总一次全量工作区账本', async () => {
+    const ids = ['session-a', 'session-b', 'session-c']
+    const rows = ids.map((sessionId) => ({ sessionId, projectDir: PROJECT_DIR, title: sessionId, subagent: false }))
+    const w = await createWorld({
+      host: { workspaceOf: () => undefined, cachedRows: { status: 'ready', rows }, ownedIds: ['session-other'] },
+    })
+    worlds.push(w)
+    for (const row of rows) await seedSession(w.home, row)
+    const outcome = okValue(
+      await w.request(ROUTES.apply.path, {
+        method: 'POST',
+        body: { action: 'delete', ids, filterGuard: { extraIds: [], ownedIds: [] } },
+      }),
+    )
+    expect(outcome).toMatchObject(ids.map((id) => ({ id, ok: true })))
+    expect(w.host.workspaceSessionIds).toHaveBeenCalledTimes(1)
+  })
+
+  it('按条件移入：测量依赖子会话期间父归入工作区，首笔写前复核仍拒绝移入', async () => {
+    const fs = createFsPort()
+    const ownedIds: string[] = []
+    let measured = false
+    const parent = sessionOf('session-parent')
+    const side = sessionOf('session-side')
+    const w = await createWorld({
+      fs: {
+        ...fs,
+        sizeOfDir: async (path) => {
+          measured = true
+          ownedIds.push('parent')
+          return fs.sizeOfDir(path)
+        },
+      },
+      host: {
+        projectDirOf: PROJECT_DIR,
+        workspaceOf: () => undefined,
+        ownedIds,
+        cachedRows: {
+          status: 'ready',
+          rows: [
+            { sessionId: parent.sessionId, projectDir: PROJECT_DIR, title: '父', subagent: false },
+            {
+              sessionId: side.sessionId,
+              projectDir: PROJECT_DIR,
+              title: '旁路',
+              subagent: false,
+              side: true,
+              parentSessionId: parent.sessionId,
+            },
+          ],
+        },
+      },
+    })
+    worlds.push(w)
+    const sideDir = await seedSession(w.home, side)
+    const outcome = okValue(
+      await w.request(ROUTES.apply.path, {
+        method: 'POST',
+        body: { action: 'delete', ids: [side.sessionId], filterGuard: { extraIds: [], ownedIds: [] } },
+      }),
+    )
+    expect(measured).toBe(true)
+    expect(outcome).toMatchObject([{ ok: false, error: { details: { text: { code: 'filter-changed' } } } }])
+    expect(await pathExists(sideDir)).toBe(true)
+    expect(await w.manifest.list()).toEqual([])
+  })
+
+  it('维护筛选折叠后：子在父前移入仍成单组，恢复父一并带回 side 子会话；父活跃时孩子留原位', async () => {
+    const parent = sessionOf('session-parent')
+    const side = sessionOf('session-side')
+    const fork = sessionOf('session-fork')
+    let parentLive = true
+    const w = await createWorld({
+      host: {
+        projectDirOf: PROJECT_DIR,
+        workspaceOf: () => undefined,
+        live: (id) => parentLive && id === parent.sessionId,
+        cachedRows: {
+          status: 'ready',
+          rows: [
+            {
+              sessionId: side.sessionId,
+              projectDir: PROJECT_DIR,
+              title: '旁路',
+              subagent: false,
+              side: true,
+              parentSessionId: parent.sessionId,
+            },
+            {
+              sessionId: fork.sessionId,
+              projectDir: PROJECT_DIR,
+              title: '分支',
+              subagent: false,
+              parentSessionId: parent.sessionId,
+            },
+            { sessionId: parent.sessionId, projectDir: PROJECT_DIR, title: '父', subagent: false },
+          ],
+        },
+        members: {
+          [parent.sessionId]: [{ sessionId: side.sessionId, projectDir: PROJECT_DIR }],
+        },
+      },
+    })
+    worlds.push(w)
+    const parentDir = await seedSession(w.home, parent)
+    const sideDir = await seedSession(w.home, side)
+    const forkDir = await seedSession(w.home, fork)
+
+    // 折叠后提交父与独立 fork，side 归入 extraIds
+    const blocked = okValue(
+      await w.request(ROUTES.apply.path, {
+        method: 'POST',
+        body: {
+          action: 'delete',
+          ids: [fork.sessionId, parent.sessionId],
+          filterGuard: { extraIds: [side.sessionId], ownedIds: [] },
+        },
+      }),
+    ) as ApplyOutcome[]
+    expect(blocked).toMatchObject([
+      { ok: true, id: fork.sessionId },
+      { ok: false, id: parent.sessionId, error: { code: 'sessiondelete/live' } },
+    ])
+    // 父活跃时 side 留在原位，fork 作为独立会话已移入
+    expect(await pathExists(parentDir)).toBe(true)
+    expect(await pathExists(sideDir)).toBe(true)
+    expect(await pathExists(forkDir)).toBe(false)
+
+    // 父停止后移入父：形成单一可见组根，恢复父把 side 一起带回
+    parentLive = false
+    const moved = okValue(
+      await w.request(ROUTES.apply.path, {
+        method: 'POST',
+        body: {
+          action: 'delete',
+          ids: [parent.sessionId],
+          filterGuard: { extraIds: [side.sessionId], ownedIds: [] },
+        },
+      }),
+    ) as ApplyOutcome[]
+    expect(moved).toMatchObject([{ ok: true, id: parent.sessionId, value: { movedCount: 2 } }])
+    const listed = await w.list()
+    expect(listed.map((row) => row.sessionId).sort()).toEqual([fork.sessionId, parent.sessionId])
+    const parentEntry = listed.find((row) => row.sessionId === parent.sessionId)
+    expect(parentEntry).toBeDefined()
+    await w.apply('restore', [parentEntry?.id ?? ''])
+    expect(await pathExists(parentDir)).toBe(true)
+    expect(await pathExists(sideDir)).toBe(true)
+    expect((await w.list()).map((row) => row.sessionId)).toEqual([fork.sessionId])
   })
 
   it.each([2, MANIFEST_BATCH_FLUSH_SIZE])(
@@ -151,7 +428,8 @@ describe('集成 · 批量写从路由入口走完真盘闭环', () => {
       const retried = await w.apply('delete', ['session-batch-0', 'session-batch-1'])
       const entries = retried.map(entryOutcomeOf)
       expect(entries[0]).toMatchObject({ workspaceId: WORKSPACE_ID, wasArchived: true })
-      expect(w.host.announceRemoved.mock.calls).toEqual([['session-batch-1']])
+      expect(w.host.announceRemoved).toHaveBeenCalledTimes(2)
+      expect(new Set(w.host.announceRemoved.mock.calls.flat())).toEqual(new Set(['session-batch-0', 'session-batch-1']))
       w.host.attach.mockClear()
       expect(
         (

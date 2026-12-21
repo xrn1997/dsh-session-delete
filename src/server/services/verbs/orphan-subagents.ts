@@ -21,7 +21,7 @@ export interface OrphanMember {
   readonly bytes: number
 }
 
-/** 一组无主子会话：根是那"父没了"的 subagent，`members` 是它的**传递闭包**（含根自己）。 */
+/** 一组无主子会话：根是那"父没了"的依赖子会话，`members` 是它的**传递闭包**（含根自己）。 */
 export interface OrphanGroup {
   readonly root: OrphanMember
   readonly parentSessionId: string
@@ -36,11 +36,11 @@ interface RawGroup {
 }
 
 /**
- * 无主子会话 = `origin:"subagent"`、父**既不在当前语料（live ∪ persisted）也不在回收站（清册行或 `session-trash/` 目录）里**的会话。
+ * 无主子会话 = `origin:"subagent"` 或 `origin:"side"`、父**既不在当前语料（live ∪ persisted）也不在回收站（清册行或 `session-trash/` 目录）里**的会话。
  * 回收站里的父不算孤儿（那是 **stranded**：孩子本该跟父一起恢复或一起永久删除，组语义见 `src/server/services/trash/groups.ts`）——
  * 把它的根当孤儿删掉就是替用户做了没人点过的决定；父被彻底删掉才是孤儿唯一的来路。
  *
- * 根按**传递闭包**收全部 subagent 后代（核心住 `orphanRootsOf`：孩子与孙代都算，普通 fork 不算也不穿过），
+ * 根按**传递闭包**收全部依赖子会话后代（核心住 `orphanRootsOf`：孩子与孙代都算，普通 fork 不算也不穿过），
  * 同一条记录只归一组（`claimed`）——数据里真出现环时结果是"少数一条"，不是把一个会话删两遍。
  * 归堆与去重**两边都去 `session-` 前缀**：同一个父在两代宿主里写法不同。
  */

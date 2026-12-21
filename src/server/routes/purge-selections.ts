@@ -13,12 +13,27 @@ const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
 type Targets = Awaited<ReturnType<typeof scopeFromRows>>['targets']
 
+interface WatchedGroup {
+  readonly fingerprint: string
+  readonly entryIds: ReadonlySet<string>
+}
+
 interface Selection {
   readonly caller: string
-  readonly workspace: string
   readonly lifetime: AbortSignal
   readonly expiresAt: number
-  readonly groups: Map<string, string>
+  readonly groups: Map<string, WatchedGroup>
+}
+
+interface DepartureWatcher {
+  readonly entryIds: Set<string>
+  departed: boolean
+}
+
+export interface EntryWatcher {
+  addTargets(targets: Targets): void
+  departed(): boolean
+  dispose(): void
 }
 
 // 固定大小的组快照覆盖清册成员、毫秒级移入时间与盘上后代。顺序变化也保守地要求重选。
@@ -26,8 +41,17 @@ function fingerprint(members: Targets[number]['members']): string {
   return createHash('sha256').update(JSON.stringify(members)).digest('hex')
 }
 
+function entryIdsOf(id: string, members: Targets[number]['members']): Set<string> {
+  const out = new Set<string>([id])
+  for (const member of members) {
+    if (member.entryId !== undefined) out.add(member.entryId)
+  }
+  return out
+}
+
 export function createPurgeSelections(now: () => number) {
   const active = new Map<string, Selection>()
+  const watchers = new Set<DepartureWatcher>()
   function find(code: string) {
     const time = now()
     for (const [key, item] of active) {
@@ -36,12 +60,12 @@ export function createPurgeSelections(now: () => number) {
     return active.get(code)
   }
   function issue(call: AgentCall, targets: Targets, lifetime: AbortSignal) {
-    const groups = new Map<string, string>()
+    const groups = new Map<string, WatchedGroup>()
     for (const { id, members } of targets) {
       const root = members[0]
       if (!root || root.entryId !== id || root.groupId !== id)
         throw new AgentScopeError('仅可为回收站中的现有组根生成清单码，请重新查询条目')
-      groups.set(id, fingerprint(members))
+      groups.set(id, { fingerprint: fingerprint(members), entryIds: entryIdsOf(id, members) })
     }
     let selectionCode: string
     do {
@@ -54,20 +78,53 @@ export function createPurgeSelections(now: () => number) {
     }
     active.set(selectionCode, {
       caller: call.caller,
-      workspace: call.workspace,
       lifetime,
       groups,
       expiresAt: now() + expiresIn * 1000,
     })
     return { status: 'manual-required', selectionCode, groupCount: groups.size, expiresIn, deleted: false }
   }
-  // 恢复后立即再移入，连毫秒时间都可能相同。旧清单不能重新命中新条目，仍保留原组数供界面报告。
+  // 恢复后立即再移入，连毫秒时间都可能相同。清单码与待批准操作共用同一离场判据，旧操作不能重新命中新条目。
   function invalidate(ids: readonly string[]) {
+    if (ids.length === 0) return
+    const departed = new Set(ids)
     for (const item of active.values()) {
-      for (const id of ids) if (item.groups.has(id)) item.groups.set(id, '')
+      for (const [groupId, group] of item.groups) {
+        if (group.fingerprint === '') continue
+        for (const id of group.entryIds) {
+          if (departed.has(id)) {
+            item.groups.set(groupId, { fingerprint: '', entryIds: group.entryIds })
+            break
+          }
+        }
+      }
+    }
+    for (const watcher of watchers) {
+      if (watcher.departed) continue
+      for (const id of watcher.entryIds) {
+        if (departed.has(id)) {
+          watcher.departed = true
+          break
+        }
+      }
     }
   }
-  return { issue, find, invalidate }
+  function watch(initialIds: readonly string[]): EntryWatcher {
+    const watcher: DepartureWatcher = { entryIds: new Set(initialIds), departed: false }
+    watchers.add(watcher)
+    return {
+      addTargets(targets) {
+        for (const { id, members } of targets) {
+          for (const entryId of entryIdsOf(id, members)) watcher.entryIds.add(entryId)
+        }
+      },
+      departed: () => watcher.departed,
+      dispose() {
+        watchers.delete(watcher)
+      },
+    }
+  }
+  return { issue, find, invalidate, watch }
 }
 
 export type PurgeSelections = ReturnType<typeof createPurgeSelections>
@@ -88,16 +145,22 @@ export async function readPurgeSelection(
   rows: readonly TrashEntry[],
   signal: AbortSignal,
 ): Promise<PurgeSelectionWire> {
-  const { caller, workspace, groups } = selection
+  const { caller, groups } = selection
   const ids = visibleGroups(rows)
-    .filter(({ root }) => groups.get(root.id) && root.workspaceId === workspace)
+    .filter(({ root }) => {
+      const group = groups.get(root.id)
+      return group !== undefined && group.fingerprint !== ''
+    })
     .map(({ root }) => root.id)
-  const { targets } = await scopeFromRows(deps, { action: 'purge', ids, workspace, caller, signal }, rows, [], {
+  const { targets } = await scopeFromRows(deps, { action: 'purge', ids, caller, signal }, rows, [], {
     skipInvalidGroups: true,
   }).catch(scopeFailure)
   const entries = targets.flatMap(({ id, members }) => {
     const deletedAt = members[0]?.deletedAt
-    return deletedAt !== undefined && groups.get(id) === fingerprint(members) ? [{ id, deletedAt }] : []
+    const expected = groups.get(id)?.fingerprint
+    return deletedAt !== undefined && expected !== undefined && expected !== '' && expected === fingerprint(members)
+      ? [{ id, deletedAt }]
+      : []
   })
   return { total: groups.size, entries }
 }
@@ -111,19 +174,22 @@ export async function guardSelection(
 ) {
   const selection = find(code)
   if (!selection) throw changed()
-  const { caller, workspace, groups } = selection
+  const { caller, groups } = selection
   const imported = ids.filter((id) => groups.has(id))
   if (!imported.length) throw changed()
   const rows = await deps.ledger.list()
   const { targets, scoped } = await scopeFromRows(
     deps,
-    { action: 'purge', ids: imported, workspace, caller, signal },
+    { action: 'purge', ids: imported, caller, signal },
     rows,
     ids.filter((id) => !groups.has(id)),
   ).catch(scopeFailure)
   if (find(code) !== selection) throw changed()
   for (const { id, members } of targets) {
-    if (!members.length || groups.get(id) !== fingerprint(members)) throw changed()
+    const expected = groups.get(id)?.fingerprint
+    if (!members.length || expected === undefined || expected === '' || expected !== fingerprint(members)) {
+      throw changed()
+    }
   }
   return scoped
 }

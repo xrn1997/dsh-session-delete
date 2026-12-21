@@ -860,6 +860,41 @@ describe('批级附件尾：只带走真删掉的目录的独占副本', () => {
 })
 
 describe('executeRemoval：执行器', () => {
+  it('永久删除成功后清掉组根与盘上成员的置顶记录；置顶写失败不把删除翻成失败', async () => {
+    const root = entry('session-p')
+    const x = member('session-x')
+    const made = world({ rows: [root], members: { 'session-p': [x] } })
+    const plan = await planTrashRemoval(made.deps, [root], [root])
+    await executeRemoval(made.deps, plan)
+    expect(made.host.unpin.mock.calls.map(([id]) => id).sort()).toEqual(['session-p', 'session-x'])
+
+    const batchedRows = [entry('session-b1'), entry('session-b2')]
+    const batched = world({ rows: batchedRows })
+    const batchedPlan = await planTrashRemoval(batched.deps, batchedRows, batchedRows)
+    await executeRemoval(batched.deps, batchedPlan)
+    expect(batched.host.unpin.mock.calls.map(([id]) => id).sort()).toEqual(['session-b1', 'session-b2'])
+
+    const failed = world({ rows: [entry('session-q')] })
+    failed.host.unpin.mockRejectedValueOnce(new Error('pin store unavailable'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const failedPlan = await planTrashRemoval(failed.deps, await failed.manifest.list(), await failed.manifest.list())
+    await expect(executeRemoval(failed.deps, failedPlan)).resolves.toMatchObject({ removed: 1 })
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+
+    const partialRoot = entry('session-r')
+    const partialKid = member('session-k')
+    const partial = world({ rows: [partialRoot], members: { 'session-r': [partialKid] } })
+    const removeDir = partial.fs.removeDir.getMockImplementation()
+    partial.fs.removeDir.mockImplementation(async (path: string) => {
+      if (path.endsWith('/session-k')) throw new Error('EPERM')
+      await removeDir?.(path)
+    })
+    const partialPlan = await planTrashRemoval(partial.deps, [partialRoot], [partialRoot])
+    await expect(executeRemoval(partial.deps, partialPlan)).rejects.toThrow('EPERM')
+    expect(partial.host.unpin.mock.calls).toEqual([['session-r']])
+  })
+
   it('按计划顺序执行：unarchive 全部 → detach 有账本的成员 → 回收站行 → 盘上成员', async () => {
     const root = entry('session-p')
     const kid = entry('session-k', { parentEntryId: root.id })

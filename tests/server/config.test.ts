@@ -72,7 +72,7 @@ describe('Config · 可调项（ADR-0110 / 0111）', () => {
       enabled: true,
       list: 'allow',
     })
-    for (const purge of ['deny', 'ask', 'manual']) {
+    for (const purge of ['deny', 'ask', 'manual', 'confirm']) {
       expect(normalizeConfig({ agent: { enabled: true, purge } }).agent).toEqual({ ...agent, enabled: true, purge })
     }
     expect(() => normalizeConfig({ agent: { purge: 'allow' } })).toThrow()

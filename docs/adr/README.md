@@ -11,13 +11,13 @@
 | 要动的地方 | 先读 |
 | --- | --- |
 | 通道 / 路由 / 鉴权 | [`0003`](./0003-wire-owns-the-online-shape.md)（清册与线上投影）、[`0033`](./0033-connection-fetch-route-and-host-auth.md)（exact Fetch 路由）、[`0053`](./0053-client-channel-single-outcome.md)（落地面只有一种）、[`0090`](./0090-body-gate-at-dispatch.md)（字段闸在分发边界）、[`0032`](./0032-route-deps-slices-are-runtime-facts.md)（读写能力隔离）、[`0004`](./0004-route-table-is-one-record.md)（路由记录） |
-| 回收站 / 清册 / 目录搬移 | [`0008`](./0008-trash-independent-of-archive.md)（与归档解耦）、[`0012`](./0012-trash-ledger-owns-reconcile.md)（账本拥有对账）、[`0042`](./0042-storage-record-schema-promises-parse-only.md)（schema 只承诺 parse）、[`0039`](./0039-path-absence-is-enoent-not-read-error.md)（缺席只认 ENOENT / ENOTDIR）、[`0001`](./0001-group-membership-has-one-home.md)（根行与删除范围）、[`0087`](./0087-trash-manifest-batched-chunk-records.md)（清册分块与崩溃恢复） |
+| 回收站 / 清册 / 目录搬移 | [`0008`](./0008-trash-independent-of-archive.md)（与归档解耦）、[`0012`](./0012-trash-ledger-owns-reconcile.md)（账本拥有对账）、[`0042`](./0042-storage-record-schema-promises-parse-only.md)（schema 只承诺 parse）、[`0039`](./0039-path-absence-is-enoent-not-read-error.md)（缺席只认 ENOENT / ENOTDIR）、[`0001`](./0001-group-membership-has-one-home.md)（根行与删除范围）、[`0087`](./0087-trash-manifest-batched-chunk-records.md)（清册分块与崩溃恢复）、[`0130`](./0130-dependent-child-includes-side.md)（side 也是组员） |
 | 永久删除 / 附件 | [`0027`](./0027-permanent-removal-live-recheck.md)（计划与首笔写前复查）、[`0020`](./0020-attachment-lifecycle.md)（只清独占副本）、[`0021`](./0021-maintenance-settings.md)（孤儿附件清理）、[`0041`](./0041-attachment-recheck-before-delete.md)（执行前复核引用）、[`0040`](./0040-failed-purge-restores-archive-state.md)（失败要把归档态放回）、[`0078`](./0078-dir-measure-race-split-read-vs-write.md)（目录消失时的复核）、[`0089`](./0089-trash-ledger-removal-batch.md)（清册批量摘除） |
 | 批量与写链 | [`0013`](./0013-write-settlement-by-action.md)（按 action 收尾）、[`0070`](./0070-batch-scan-and-bounded-concurrency.md)（批级扫描与并发）、[`0083`](./0083-batch-write-corpus-reads.md)（语料读收成批级一次）、[`0085`](./0085-filter-bulk-move-chunked-and-slow-tier.md)（分块与失败停跑）、[`0005`](./0005-member-presence-has-one-home.md)（回滚通告）、[`0088`](./0088-batch-removal-presence-announcements.md)（离场通告）、[`0002`](./0002-batch-and-journal-own-the-request.md)（批次与单次搬移）、[`0069`](./0069-write-progress-channel.md)（写入进度） |
 | 归档与检索 | [`0074`](./0074-search-scans-on-demand.md)（按需扫描）、[`0104`](./0104-dual-generation-projection-read.md)（宿主投影接口）、[`0081`](./0081-archive-list-single-pass-cached-rows.md)（归档单趟读取）、[`0091`](./0091-archive-search-resume-by-corpus-identity.md)（续页与语料变更）、[`0064`](./0064-row-reads-follow-output-plan.md)（有界行投影）、[`0058`](./0058-subagent-display-name-is-label.md)（子会话显示名） |
 | 浏览器半状态 / 面板 | [`0067`](./0067-scene-installed-instance-only.md)（场景只认安装的那一份）、[`0102`](./0102-feature-first-client-directories.md)（按功能切目录）、[`0099`](./0099-two-track-families-for-panel-tabs.md)（维护面收口主面板）、[`0065`](./0065-panel-tab-single-assembly-line.md)（两档装配）、[`0063`](./0063-read-path-liveness-is-shared.md)（失效与重读） |
 | 依赖 / 构建 / 门 | [`0103`](./0103-engineering-gates-and-boundaries.md)（门的分工）、[`0101`](./0101-value-shapes-use-zod.md)（值形状用 zod）、[`0080`](./0080-react-support-follows-two-generations.md)（React 两代）、[`0108`](./0108-support-floor-0-2-2-rc-2.md)（支持地板）、[`0111`](./0111-config-unknown-keys-strip-and-warn.md)（Config 用宿主 schema，未知键激活期宽容） |
-| 宿主端口 / 授权 / 热更新 | [`0007`](./0007-host-port-roles-and-corpus-absence.md)（语料缺席）、[`0019`](./0019-presence-capability-split.md)（在场能力）、[`0124`](./0124-agent-tool-permissions.md)（审批范围）、[`0125`](./0125-live-settings.md)（撤权与重注册）、[`0127`](./0127-shared-settings-form.md)（表单冲突） |
+| 宿主端口 / 授权 / 热更新 | [`0007`](./0007-host-port-roles-and-corpus-absence.md)（语料缺席）、[`0019`](./0019-presence-capability-split.md)（在场能力）、[`0124`](./0124-agent-tool-permissions.md)（审批与执行范围）、[`0125`](./0125-live-settings.md)（撤权与重注册）、[`0127`](./0127-shared-settings-form.md)（表单冲突）、[`0129`](./0129-agent-tools-drop-workspace-scope.md)（取消工作区范围校验） |
 | 宿主 / 配置 / 可见会话 | [`0045`](./0045-patch-row-id-carries-plugin-prefix.md)（配置行身份）、[`0034`](./0034-batch-visible-rows-from-slots.md)（可见行来源）、[`0019`](./0019-presence-capability-split.md)（按 id 恢复通告）、[`0008`](./0008-trash-independent-of-archive.md)（撤销后等摘要重开）、[`0105`](./0105-capability-driven-warm-entry.md)（补暖能力） |
 | 检索扫描 / 预览 | [`0096`](./0096-search-scan-port-is-required.md)（扫描端口和回退边界）、[`0128`](./0128-search-scan-and-preview-share-worker.md)（日志与归档事件共用扫描、预览通道） |
 | 清单 / 详情 / 多选 | [`0028`](./0028-trash-list-grid-aria.md)（行内操作与键盘）、[`0084`](./0084-archive-list-progressive-rendering.md)（渐进渲染）、[`0029`](./0029-subagent-detail-entry.md)（子会话导航）、[`0057`](./0057-load-older-button-returns.md)（详情补页）、[`0092`](./0092-panel-search-assembly-line.md)（检索还原）、[`0071`](./0071-drag-drop-delete-skips-confirm.md)（拖放与范围勾选）、[`0117`](./0117-search-and-multiselect-coexist.md)（多选范围） |
@@ -48,7 +48,7 @@
 | [`0033`](./0033-connection-fetch-route-and-host-auth.md) | 生效中 | 通道只走宿主 connection 的 exact Fetch 路由 |
 | [`0034`](./0034-batch-visible-rows-from-slots.md) | 生效中 | 宿主槽位登记决定哪些行可选。点击和拖动按 DOM 命中行，范围勾选按 DOM 视觉序取段，见 `0071` |
 | [`0035`](./0035-attachment-reads-through-host-attachments.md) | 生效中 | 附件读取走宿主 attachments 服务，直接 fs 只留 fallback |
-| [`0038`](./0038-subagent-membership-is-origin.md) | 生效中 | 组员判据是 origin:'subagent'，parentSession 只是谱系记录 |
+| [`0038`](./0038-subagent-membership-is-origin.md) | 生效中 | 组员判定看 origin 不看 parentSession（普通 fork 不跟随）；`side` 由 `0130` 纳入依赖子会话 |
 | [`0039`](./0039-path-absence-is-enoent-not-read-error.md) | 生效中 | 路径缺席只认 ENOENT / ENOTDIR：`FsPort.exists` 不再把读错误折成「没有」 |
 | [`0040`](./0040-failed-purge-restores-archive-state.md) | 生效中 | 永久删除失败时，目录仍在的会话恢复原归档态，已删除的目录不回滚。工作区归属见 `0077` |
 | [`0041`](./0041-attachment-recheck-before-delete.md) | 生效中 | 附件计划在执行期复核：删对象之前重扫剩余引用 |
@@ -101,9 +101,11 @@
 | [`0110`](./0110-config-through-native-schemastery.md) | 生效中 | 宿主通过 Schemastery 投影并校验配置，表单与激活校验共用 `CONFIG_LIMITS`。未知键见 `0111`，表单读写见 `0127` |
 | [`0111`](./0111-config-unknown-keys-strip-and-warn.md) | 生效中 | 激活时剥离未知键并告警，已知值仍严格校验。决定 5 的 `/config` 写口已移除，见 `0125` |
 | [`0117`](./0117-search-and-multiselect-coexist.md) | 生效中 | 检索与多选并存，按会话归属过滤清单。工具栏全选只影响可见行，已有勾选跨筛选保留 |
-| [`0124`](./0124-agent-tool-permissions.md) | 生效中 | Agent 逐工具授权，审批与执行共用范围判据。撤权和工具重注册见 `0125`，表单授权与继承见 `0127` |
+| [`0124`](./0124-agent-tool-permissions.md) | 生效中 | Agent 逐工具授权，审批与执行共用范围判据；工作区范围校验由 `0129` 移除。撤权和工具重注册见 `0125`，表单授权与继承见 `0127` |
 | [`0125`](./0125-live-settings.md) | 生效中 | 移除 `/config`，避免重复校验版本。仅配置叶子可热更新，撤权再开启不复用旧审批，已开始的文件操作不保证回滚。表单冲突见 `0127` |
 | [`0127`](./0127-shared-settings-form.md) | 生效中 | 维护页订阅宿主表单，过期数值草稿须明确覆盖，权限须重新选择。取代 `0125` 的整表冻结，保留执行前复核 |
 | [`0128`](./0128-search-scan-and-preview-share-worker.md) | 生效中 | 扫描和预览共用 worker 通道，`mode` 区分操作，`raw` 与 `events` 区分来源，两种来源共用命中和预览判据 |
+| [`0129`](./0129-agent-tools-drop-workspace-scope.md) | 生效中 | Agent 工具取消工作区范围校验，仍按逐工具授权与确认并保护调用会话；取代 `0124` 的工作区范围部分 |
+| [`0130`](./0130-dependent-child-includes-side.md) | 生效中 | 依赖子会话的组员含 `origin:'side'`，与 subagent 同生命周期；普通 fork / rewind 仍不跟随 |
 
 </details>

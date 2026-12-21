@@ -161,8 +161,10 @@ export function activityOf(
 /** 行身份那几格：回退路径与冷标题补读共用（项目目录与子会话标记不从行事实里推）。 */
 export interface RowIdentity {
   readonly sessionId: string
+  readonly parentSessionId?: string
   readonly projectDir: string
   readonly subagent: boolean
+  readonly side?: boolean
   readonly createdAt?: number
 }
 
@@ -173,6 +175,8 @@ export function cachedRowOf(identity: RowIdentity, fact: SessionRowFact): Cached
     sessionId: identity.sessionId,
     projectDir: identity.projectDir,
     subagent: identity.subagent,
+    ...(identity.side === true ? { side: true } : {}),
+    ...(identity.parentSessionId === undefined ? {} : { parentSessionId: identity.parentSessionId }),
     ...(identity.createdAt === undefined ? {} : { createdAt: identity.createdAt }),
     title: fact.title,
     ...(fact.label === undefined ? {} : { label: fact.label }),

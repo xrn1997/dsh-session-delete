@@ -99,7 +99,7 @@ export interface SessionDeleteRemote {
   detail(entryId: string, before?: number, signal?: AbortSignal): Promise<RemoteOutcome<TrashDetailLike>>
   /** 纯读：归档清单。`{ available: false }` 是成功信封里的显式「语料不可见」，不是失败。 */
   archiveList(signal?: AbortSignal): Promise<RemoteOutcome<ArchiveListLike>>
-  /** 纯读：归档单条详情（subagent 闭包成员也行；寻址红线：只传 id）。 */
+  /** 纯读：归档单条详情（依赖子会话闭包成员也行；寻址红线：只传 id）。 */
   archiveDetail(
     sessionId: string,
     before?: number,

@@ -168,8 +168,8 @@ describe('在场尾巴工厂', () => {
     expect(sink.has('s1')).toBe(false)
   })
 
-  it('leave-deferred · 可见性：无归属冷会话不进 sink；工作区内或活体一律进', async () => {
-    const run = async (evicted: 'evicted' | 'not-live', announceUnattached: boolean): Promise<Set<string>> => {
+  it('leave-deferred · 可见性：由 announceVisible 决定根条目是否进 sink；活体一律进', async () => {
+    const run = async (evicted: 'evicted' | 'not-live', announceVisible: boolean): Promise<Set<string>> => {
       const { host } = makeHost({ evicted })
       const sink = new Set<string>()
       const journal = createJournal([{ key: 'dir', label: '目录', run: async () => {} }])
@@ -177,14 +177,14 @@ describe('在场尾巴工厂', () => {
         sessionId: 's1',
         onDone: 'leave-deferred',
         goneSink: sink,
-        announceVisible: announceUnattached,
+        announceVisible,
         onUndone: () => ({ kind: 'leave', backInTrash: false }),
       }).run()
       return sink
     }
-    // 客户端没有这一行：不发（逐条发只换一次整表重建）
+    // 组内子会话在宿主侧栏恒隐藏：不发（逐条发只换一次整表重建）
     expect((await run('not-live', false)).size).toBe(0)
-    // 工作区内：发
+    // 根条目：未分组/归档视图也可能显示，发
     expect((await run('not-live', true)).has('s1')).toBe(true)
     // 活体：无论归属都发（客户端可能以「运行中」显示它）
     expect((await run('evicted', false)).has('s1')).toBe(true)

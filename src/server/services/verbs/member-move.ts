@@ -264,9 +264,9 @@ export interface PresenceTail {
   readonly goneSink?: Set<string>
   /** 归位也合并到批尾，避免逐条扫描宿主全表。 */
   readonly backSink?: Set<string>
-  /** 这个成员在不在宿主客户端的可见面里（未归档 + 有工作区归属）。缺省 true（单条/旧行为）。
-   *  无归属的冷会话与已归档会话从不上客户端侧栏（按工作区分组、归档即隐藏），给它们发 removed 只会让宿主
-   *  客户端逐条重建整表；刚摘掉的**活体**例外：它可能以「运行中」出现在客户端，必须通告。 */
+  /** 这个成员在不在宿主客户端的可见面里。缺省 true（单条/旧行为）。组内子会话在宿主侧栏恒被隐藏，
+   *  可传 false 省掉逐条整表重建；根会话无论是工作区内、未分组还是归档视图都可能被显示，应传 true。
+   *  刚摘掉的**活体**例外：它可能以「运行中」出现在客户端，必须通告。 */
   readonly announceVisible?: boolean
   /** `undo()` 完成后按逐步结果发通告。 */
   onUndone(undo: JournalUndo): PresenceAnnounce

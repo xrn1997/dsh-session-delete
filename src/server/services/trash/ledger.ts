@@ -24,6 +24,7 @@ import type { TrashEntry } from './entry.js'
 import {
   isSinglePathSegment,
   parseEntryId,
+  restoreTargetDir,
   sessionIdCandidatesOfTrashDirName,
   trashDirOf,
   trashRootOf,
@@ -36,10 +37,21 @@ import { decodeSessionSegment } from '../../../shared/session-path.js'
  *  不是"日志大小上限"。窗口切在帧中间时按前缀读的容忍口径丢掉最后那个不完整帧——header 在第一个完整帧里，照样读得到；不在窗口里才算"认不出"。 */
 const HEADER_READ_BYTES = 1024 * 1024
 
+export interface ReconcileRestoreHooks {
+  /** 中断恢复的目录已回 sessions/，先补挂缺失的工作区归属，成功后再摘清册行。 */
+  readonly recover: (entry: TrashEntry) => Promise<void>
+  /** 补完并摘行成功后的批量在场通告（摘行先于通告，一次批量发完避免逐条扫宿主全表）。 */
+  readonly announce?: (sessionIds: readonly string[]) => Promise<void>
+}
+
 export interface ReconcileDeps {
   fs: FsReconcilePort
   manifest: ManifestPort
   home: string
+  /** 恢复半途崩溃的补完与摘行后通告钩子。 */
+  restore?: ReconcileRestoreHooks
+  /** 对账摘行成功后的离场通知钩子（同进程内供清单码与待批准操作失效）。 */
+  onRemoved?: (ids: readonly string[]) => void
 }
 
 export interface TrashLedger extends Pick<ManifestPort, 'add' | 'addMany' | 'remove' | 'removeMany' | 'beginBatch'> {
@@ -47,6 +59,8 @@ export interface TrashLedger extends Pick<ManifestPort, 'add' | 'addMany' | 'rem
   list(): Promise<TrashEntry[]>
   /** raw 索引快照：**不对账、不写行**。只给声明为 pure 的读面；要知道"此刻真有的一切"用 `list()`。 */
   raw(): Promise<TrashEntry[]>
+  /** 订阅清册行离场事件（恢复、永久删除、清空、批摘与对账摘行在落盘后都会通知）；返回取消订阅函数。 */
+  onRemoved?(listener: (ids: readonly string[]) => void): () => void
 }
 
 /** 目录名是不是一条条目 id（形状契约在 `entry.ts`）：段是宿主 `encodeSegment` 的产物（存量条目也可能还是原始目录名），无论哪种都必须能安全拼回磁盘路径——
@@ -138,7 +152,22 @@ export async function reconcileTrash(deps: ReconcileDeps, retry?: Map<string, Tr
   }
   const rowIds = new Set(rows.map((row) => row.id))
 
-  const drops = rows.filter((row) => !dirIds.has(row.id))
+  const missingDirRows = rows.filter((row) => !dirIds.has(row.id))
+  // 先完成全部目录检查与待补行读取，再触发任何宿主补挂或清册写：第二行读盘出错时第一行不能已改写宿主。
+  const toRecover: TrashEntry[] = []
+  if (deps.restore !== undefined) {
+    for (const row of missingDirRows) {
+      let sessionDir: string | undefined
+      try {
+        sessionDir = restoreTargetDir(row, deps.home)
+      } catch {
+        // 不可解析的旧行按原来的幽灵行口径摘掉。
+      }
+      if (sessionDir !== undefined && (await deps.fs.exists(sessionDir))) {
+        toRecover.push(row)
+      }
+    }
+  }
   const missingIds = [...dirIds].filter((id) => !rowIds.has(id))
   // 只补仍在盘上、清册缺行的目录。保留原工作区、归档和组关系，目录本身无法推断这些字段。
   const rebuiltEntries = await mapLimit(missingIds, 8, async (id) => retry?.get(id) ?? (await buildEntry(deps, id)))
@@ -146,10 +175,27 @@ export async function reconcileTrash(deps: ReconcileDeps, retry?: Map<string, Tr
   for (const entry of rebuiltEntries) {
     if (entry !== undefined) rebuilds.push(entry)
   }
+  const recoveredSessionIds: string[] = []
+  if (deps.restore !== undefined) {
+    for (const row of toRecover) {
+      await deps.restore.recover(row)
+      recoveredSessionIds.push(row.sessionId)
+    }
+  }
+  const drops = missingDirRows
   const changed = drops.length > 0 || rebuilds.length > 0
   if (changed) {
     // 一次批删 + 一次批加：逐条写会把"手工动过回收站"的对账拖成 O(n) 次 fsync。
-    await deps.manifest.removeMany(drops.map((row) => row.id))
+    const dropIds = drops.map((row) => row.id)
+    await deps.manifest.removeMany(dropIds)
+    if (dropIds.length > 0) deps.onRemoved?.(dropIds)
+    if (recoveredSessionIds.length > 0 && deps.restore?.announce !== undefined) {
+      try {
+        await deps.restore.announce(recoveredSessionIds)
+      } catch {
+        // 恢复通告是收尾：失败不阻断清册重算，也不回滚已经摘除的行。
+      }
+    }
     await deps.manifest.addMany(rebuilds)
   }
   // 真相读和写动作同队列。根目录缺席或中途抛错不消费原行，下一次对账再试。
@@ -157,12 +203,33 @@ export async function reconcileTrash(deps: ReconcileDeps, retry?: Map<string, Tr
   return changed ? deps.manifest.list() : rows
 }
 
-export function createTrashLedger(raw: ManifestPort, fs: FsPort, home: string): TrashLedger {
+export function createTrashLedger(
+  raw: ManifestPort,
+  fs: FsPort,
+  home: string,
+  restore?: ReconcileRestoreHooks,
+): TrashLedger {
   // 每个清册实例独有，进程退出后仍按原有目录重建策略恢复。raw 始终只读已经落盘的行。
   const retry = new Map<string, TrashEntry>()
+  const removedListeners = new Set<(ids: readonly string[]) => void>()
+  const notifyRemoved = (ids: readonly string[]): void => {
+    if (ids.length === 0 || removedListeners.size === 0) return
+    for (const listener of removedListeners) listener(ids)
+  }
+  const reconcile = (): Promise<TrashEntry[]> =>
+    reconcileTrash(
+      { fs, manifest: raw, home, ...(restore === undefined ? {} : { restore }), onRemoved: notifyRemoved },
+      retry,
+    )
   return {
-    list: () => reconcileTrash({ fs, manifest: raw, home }, retry),
+    list: reconcile,
     raw: () => raw.list(),
+    onRemoved(listener) {
+      removedListeners.add(listener)
+      return () => {
+        removedListeners.delete(listener)
+      }
+    },
     async add(entry) {
       try {
         await raw.add(entry)
@@ -176,8 +243,65 @@ export function createTrashLedger(raw: ManifestPort, fs: FsPort, home: string): 
     async remove(id) {
       await raw.remove(id)
       retry.delete(id)
+      notifyRemoved([id])
     },
-    removeMany: (ids) => raw.removeMany(ids),
-    beginBatch: () => raw.beginBatch(),
+    async removeMany(ids) {
+      await raw.removeMany(ids)
+      for (const id of ids) retry.delete(id)
+      notifyRemoved(ids)
+    },
+    beginBatch() {
+      const batch = raw.beginBatch()
+      let bufferedCommitted: string[] = []
+      const drainRemoved = (): readonly string[] => {
+        const ids = batch.takeCommittedRemoves()
+        if (ids.length > 0) {
+          for (const id of ids) retry.delete(id)
+          notifyRemoved(ids)
+        }
+        return ids
+      }
+      const captureCommitted = (): void => {
+        const ids = drainRemoved()
+        if (ids.length > 0) bufferedCommitted.push(...ids)
+      }
+      return {
+        async add(entry, onFailure) {
+          try {
+            await batch.add(entry, onFailure)
+          } finally {
+            captureCommitted()
+          }
+        },
+        async remove(id) {
+          try {
+            await batch.remove(id)
+          } finally {
+            captureCommitted()
+          }
+        },
+        async discard(id, mode) {
+          await batch.discard(id, mode)
+          if (mode !== 'pending-only') {
+            retry.delete(id)
+            notifyRemoved([id])
+          }
+        },
+        async flush() {
+          try {
+            await batch.flush()
+          } finally {
+            captureCommitted()
+          }
+        },
+        takeCommittedRemoves() {
+          const tail = drainRemoved()
+          if (bufferedCommitted.length === 0) return tail
+          const out = [...bufferedCommitted, ...tail]
+          bufferedCommitted = []
+          return out
+        },
+      }
+    },
   }
 }

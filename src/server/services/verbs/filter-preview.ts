@@ -6,9 +6,10 @@
  * ADR-0086），本插件不写清册、不写会话本体；前缀 / 来源维度完全不碰这条路。
  */
 import type { CoreDeps } from '../../deps.js'
-import { bareSessionId, sessionIdShapes } from '../domain/closure.js'
+import { bareSessionId, ownedBaresOf, sessionIdShapes } from '../domain/closure.js'
 import { scanGroupsWith } from './delete-groups.js'
 import { FILTER_DELETE_CHUNK_SIZE } from '../../../shared/apply-actions.js'
+import { foldCoveredRoots } from '../../../shared/filter-roots.js'
 import type { FilterMoveScopeWire } from '../../../shared/wire.js'
 import { routeError } from '../../errors.js'
 import { preferredNameOf } from '../../../shared/display-name.js'
@@ -29,11 +30,11 @@ import { isColdRow } from '../../../shared/wire.js'
 /** 确认框内最多回传的预览样本条数；统计与 `sessionIds` 仍覆盖全量命中。 */
 export const FILTER_PREVIEW_LIMIT = 100
 
-/** 只传已展开的成员与带走它的命中项，客户端无需再遍历父子关系。 */
+/** 小清单交回已展开的成员和覆盖它的命中项供勾选，全选清单在分块前统一折叠。 */
 async function moveScopeOf(
   deps: CoreDeps,
   ids: readonly string[],
-  ownedSet: ReadonlySet<string>,
+  ownedBares: ReadonlySet<string>,
   cached: CachedSessionRowsRead,
 ): Promise<FilterMoveScopeWire | undefined> {
   if (ids.length === 0) return { kind: 'selection', followers: [] }
@@ -46,15 +47,16 @@ async function moveScopeOf(
   const scan = await scanGroupsWith(deps, ids, members)
   const matched = new Map(ids.map((id) => [bareSessionId(id), id]))
   if (ids.length > FILTER_PREVIEW_LIMIT) {
+    const allRoots = foldCoveredRoots(ids, scan.moved, bareSessionId)
     const chunks = []
-    for (let offset = 0; offset < ids.length; ) {
+    for (let offset = 0; offset < allRoots.length; ) {
       // 末块只剩一个 id 时借一条，保留跨块「随父移入」的幂等语义。
-      const remaining = ids.length - offset
+      const remaining = allRoots.length - offset
       const size =
-        remaining === FILTER_DELETE_CHUNK_SIZE + 1
+        allRoots.length > FILTER_DELETE_CHUNK_SIZE && remaining === FILTER_DELETE_CHUNK_SIZE + 1
           ? FILTER_DELETE_CHUNK_SIZE - 1
           : Math.min(remaining, FILTER_DELETE_CHUNK_SIZE)
-      const roots = ids.slice(offset, offset + size)
+      const roots = allRoots.slice(offset, offset + size)
       const block = new Map(roots.map((id) => [bareSessionId(id), id]))
       const extraIds: string[] = []
       for (const root of roots) {
@@ -67,11 +69,14 @@ async function moveScopeOf(
           extraIds.push(sessionId)
         }
       }
-      chunks.push({ size, guard: { extraIds, ownedIds: [...block.values()].filter((id) => ownedSet.has(id)) } })
+      chunks.push({
+        ids: roots,
+        guard: { extraIds, ownedIds: [...block.values()].filter((id) => ownedBares.has(bareSessionId(id))) },
+      })
       offset += size
     }
     let owned = 0
-    for (const id of matched.values()) if (ownedSet.has(id)) owned++
+    for (const id of matched.values()) if (ownedBares.has(bareSessionId(id))) owned++
     return { kind: 'all', total: matched.size, owned, chunks }
   }
   const followers = new Map<string, { sessionId: string; owned: boolean; via: string[] }>()
@@ -80,8 +85,12 @@ async function moveScopeOf(
       const bare = bareSessionId(id)
       if (bare === bareSessionId(parent)) continue
       const sessionId = matched.get(bare) ?? id
-      const child = followers.get(bare) ?? { sessionId, owned: ownedSet.has(sessionId), via: [] }
-      child.via.push(parent)
+      const child = followers.get(bare) ?? {
+        sessionId,
+        owned: ownedBares.has(bareSessionId(sessionId)),
+        via: [],
+      }
+      if (!child.via.includes(parent)) child.via.push(parent)
       followers.set(bare, child)
     }
   }
@@ -117,9 +126,9 @@ function matchesScopeAndPrefix(
   sessionId: string,
   request: FilterPreviewRequest,
   archivedSet: ReadonlySet<string>,
-  ownedSet: ReadonlySet<string>,
+  ownedBares: ReadonlySet<string>,
 ): boolean {
-  if (request.unownedOnly && ownedSet.has(sessionId)) return false
+  if (request.unownedOnly && ownedBares.has(bareSessionId(sessionId))) return false
   if (request.archivedOnly && !archivedSet.has(sessionId)) return false
   if (request.prefixes.length > 0) {
     // 两代宿主写法（`session-` 前后缀）按同一组形状匹配：只拿原样 startsWith 会把另一种写法整批漏掉。
@@ -210,11 +219,13 @@ export async function runFilterPreview(deps: CoreDeps, request: FilterPreviewReq
   if (cached.status === 'corpus-missing') return { available: false }
 
   const archivedSet = new Set(archivedIds)
-  const ownedSet = new Set(ownedIds)
+  const directOwned = new Set(ownedIds)
+  let ownedBares: Set<string>
 
   let sourceRows: readonly CachedSessionRow[]
   if (cached.status === 'ready') {
     sourceRows = cached.rows
+    ownedBares = ownedBaresOf(directOwned, sourceRows)
     // 冷判据只认服务端派生的 `cold` 格（`isColdRow`），不按「空标题」猜——暖而空标题的行会被每次重读；
     // 旧宿主整支走 `cache-missing` 回退。标题筛选不能把「没缓存标题」当成「没有这个标题」。
     // 暖行一次都不付钱；前缀 / 来源维度完全不走这里。
@@ -222,16 +233,17 @@ export async function runFilterPreview(deps: CoreDeps, request: FilterPreviewReq
       // 先按范围 / 前缀收窄再补暖：范围外冷行即使补出标题也不会进最终匹配，补暖就是白付宿主读。
       // 与旧宿主回退分支（先 `prefiltered` 再读标题）同一口径；匹配结果不变。
       const cold = sourceRows.filter(
-        (row) => isColdRow(row) && matchesScopeAndPrefix(row.sessionId, request, archivedSet, ownedSet),
+        (row) => isColdRow(row) && matchesScopeAndPrefix(row.sessionId, request, archivedSet, ownedBares),
       )
       if (cold.length > 0) sourceRows = await warmColdRows(deps, sourceRows, cold)
     }
   } else {
     const corpus = await deps.host.listSessions()
     if (!corpus.available) return { available: false }
+    ownedBares = ownedBaresOf(directOwned, corpus.value)
     // 旧宿主无缓存时先按范围与前缀收窄候选，避免为不需要的会话白跑标题与 label 读取。
     const prefiltered = corpus.value.filter((identity) =>
-      matchesScopeAndPrefix(identity.sessionId, request, archivedSet, ownedSet),
+      matchesScopeAndPrefix(identity.sessionId, request, archivedSet, ownedBares),
     )
     let sizes: CorpusRead<ReadonlyMap<string, number | undefined>>
     try {
@@ -275,7 +287,7 @@ export async function runFilterPreview(deps: CoreDeps, request: FilterPreviewReq
 
   const matched: CachedSessionRow[] = []
   for (const row of sourceRows) {
-    if (!matchesScopeAndPrefix(row.sessionId, request, archivedSet, ownedSet)) continue
+    if (!matchesScopeAndPrefix(row.sessionId, request, archivedSet, ownedBares)) continue
     if (request.titleQuery !== undefined) {
       const displayName = preferredNameOf(row)
       if (!displayName.toLowerCase().includes(request.titleQuery)) continue
@@ -294,7 +306,7 @@ export async function runFilterPreview(deps: CoreDeps, request: FilterPreviewReq
     if (row.sizeBytes === undefined) missingSizeCount += 1
     else totalBytes += row.sizeBytes
     if (archivedSet.has(row.sessionId)) archivedCount += 1
-    if (!ownedSet.has(row.sessionId)) unownedCount += 1
+    if (!ownedBares.has(bareSessionId(row.sessionId))) unownedCount += 1
     if (row.subagent) subagentCount += 1
 
     const bucket = groupBuckets.get(row.projectDir) ?? { count: 0, bytes: 0 }
@@ -324,13 +336,13 @@ export async function runFilterPreview(deps: CoreDeps, request: FilterPreviewReq
       ...(activity.updatedAtSource === undefined ? {} : { updatedAtSource: activity.updatedAtSource }),
       ...(row.sizeBytes === undefined ? {} : { sizeBytes: row.sizeBytes }),
       archived: archivedSet.has(row.sessionId),
-      owned: ownedSet.has(row.sessionId),
+      owned: ownedBares.has(bareSessionId(row.sessionId)),
       subagent: row.subagent,
     }
   })
 
   const sessionIds = matched.map((row) => row.sessionId)
-  const moveScope = await moveScopeOf(deps, sessionIds, ownedSet, cached)
+  const moveScope = await moveScopeOf(deps, sessionIds, ownedBares, cached)
   if (moveScope === undefined) return { available: false }
   return {
     available: true,

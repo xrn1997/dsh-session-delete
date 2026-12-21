@@ -150,6 +150,12 @@ export function sessionDirOf(projectDir: string, sessionDirName: string, home: s
   return `${home}/sessions/${projectDir}/${sessionDirName}`
 }
 
+/** 放回哪儿：用 entryId 里移入回收站时写下的**已编码目录段**原地回放，不从 sessionId 现编——宿主换编码算法也不影响旧条目回家
+ *  （编码唯一实现住 `src/shared/session-path.ts`；正常恢复与崩溃对账共用这一处）。 */
+export function restoreTargetDir(entry: Pick<TrashEntry, 'id' | 'projectDir'>, home: string): string {
+  return sessionDirOf(entry.projectDir, parseEntryId(entry.id).sessionDirName, home)
+}
+
 /** 原始 sessionId 的直接落点：先编成宿主目录段，再拼路径。需要同时拿路径与条目 id 的调用方先取段、再分别交给 `sessionDirOf` / `makeEntryId`。 */
 export function sessionDirForId(projectDir: string, sessionId: string, home: string): string {
   return sessionDirOf(projectDir, sessionDirSegmentOf(sessionId), home)

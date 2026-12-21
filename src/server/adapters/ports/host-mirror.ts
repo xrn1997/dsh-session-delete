@@ -25,6 +25,8 @@ export interface WorkspaceRegistryLike {
   readonly archivedSessionIds: readonly string[]
   unarchiveSession(sessionId: string): Promise<void>
   archiveSession(sessionId: string, options?: { readonly stopActivity?: boolean }): Promise<void>
+  /** 置顶写面（旧宿主可能没有；调用方按缺席 no-op 处理）。出处同 `archiveSession`。 */
+  unpinSession?(sessionId: string): Promise<void>
 }
 
 /** 会话 header 的窄镜像（保留原始对象传给缓存生命周期比对）。 */
@@ -298,7 +300,7 @@ export interface SessionQueryLike {
 }
 
 /** 官方的「这些父的孩子」那一支：`kind:'parent'` 只按 `parentSession` 原样匹配，**不是**子会话分类器——旧宿主（≤0.2.1-rc.5）
- *  的普通 fork 也写 `parentSession`，0.2.2-alpha.2 起才不写。子会话的判据是 `origin` 的 subagent 标记，所以调用方必须再筛一遍。 */
+ *  的普通 fork 也写 `parentSession`，0.2.2-alpha.2 起才不写。依赖子会话的判据是 `origin` 为 `subagent` 或 `side`，所以调用方必须再筛一遍。 */
 export async function filterChildrenOf(
   sessionQuery: SessionQueryLike,
   values: readonly string[],

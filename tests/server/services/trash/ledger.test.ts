@@ -1,6 +1,6 @@
 import zlib from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
-import { makeEntryId } from '../../../../src/server/services/trash/entry.js'
+import { makeEntryId, parseEntryId, sessionDirOf } from '../../../../src/server/services/trash/entry.js'
 import { createTrashLedger } from '../../../../src/server/services/trash/ledger.js'
 import { createMemoryManifest } from '../../../support/memory-manifest.js'
 import { createFakeFs } from '../../../support/fake-deps.js'
@@ -32,6 +32,119 @@ describe('TrashLedger', () => {
     const raw = createMemoryManifest([row])
     const ledger = createTrashLedger(raw, createFakeFs({ dirs: [] }), HOME)
     expect(await ledger.list()).toEqual([])
+    expect(await raw.list()).toEqual([])
+  })
+
+  it('回收站目录没了但会话目录已经回来：先补完恢复再摘行，摘行后批量通告；补完失败则行保留且不通告', async () => {
+    const backed = { ...row, workspaceId: 'ws-1' }
+    const secondId = makeEntryId(Date.UTC(2026, 8, 30, 12, 0, 1), 'session-b')
+    const second = { ...backed, id: secondId, sessionId: 'session-b' }
+    const firstDir = sessionDirOf(backed.projectDir, parseEntryId(backed.id).sessionDirName, HOME)
+    const secondDir = sessionDirOf(second.projectDir, parseEntryId(second.id).sessionDirName, HOME)
+    const trace: string[] = []
+    const raw = createMemoryManifest([backed, second])
+    const removeMany = raw.removeMany.bind(raw)
+    raw.removeMany = async (ids) => {
+      trace.push(`remove:${ids.join(',')}`)
+      await removeMany(ids)
+    }
+    const ledger = createTrashLedger(
+      raw,
+      createFakeFs({ dirs: [], exists: (p) => p === firstDir || p === secondDir || p === `${HOME}/session-trash` }),
+      HOME,
+      {
+        recover: async (entry) => {
+          trace.push(`recover:${entry.sessionId}`)
+        },
+        announce: async (sessionIds) => {
+          trace.push(`announce:${sessionIds.join(',')}`)
+        },
+      },
+    )
+    expect(await ledger.list()).toEqual([])
+    expect(trace).toEqual([
+      'recover:session-a',
+      'recover:session-b',
+      `remove:${backed.id},${second.id}`,
+      'announce:session-a,session-b',
+    ])
+    expect(await raw.list()).toEqual([])
+
+    const failing = createMemoryManifest([backed, second])
+    const announced = vi.fn(async () => {})
+    const failingLedger = createTrashLedger(
+      failing,
+      createFakeFs({ dirs: [], exists: (p) => p === firstDir || p === secondDir || p === `${HOME}/session-trash` }),
+      HOME,
+      {
+        recover: async (entry) => {
+          if (entry.id === second.id) throw new Error('attach failed')
+        },
+        announce: announced,
+      },
+    )
+    await expect(failingLedger.list()).rejects.toThrow('attach failed')
+    expect(announced).not.toHaveBeenCalled()
+    expect(await failing.list()).toEqual([backed, second])
+
+    const announceError = createMemoryManifest([backed])
+    const resilientLedger = createTrashLedger(
+      announceError,
+      createFakeFs({ dirs: [], exists: (p) => p === firstDir || p === `${HOME}/session-trash` }),
+      HOME,
+      {
+        recover: async () => {},
+        announce: async () => {
+          throw new Error('announce failed')
+        },
+      },
+    )
+    expect(await resilientLedger.list()).toEqual([])
+    expect(await announceError.list()).toEqual([])
+  })
+
+  it('对账先探测全部待补完目录：第二行读错时零补挂、零通告，重试成功后仅通告一次', async () => {
+    const first = { ...row, workspaceId: 'ws-1' }
+    const secondId = makeEntryId(Date.UTC(2026, 8, 30, 12, 0, 1), 'session-b')
+    const second = { ...first, id: secondId, sessionId: 'session-b' }
+    const firstDir = sessionDirOf(first.projectDir, parseEntryId(first.id).sessionDirName, HOME)
+    const secondDir = sessionDirOf(second.projectDir, parseEntryId(second.id).sessionDirName, HOME)
+    let failSecond = true
+    const raw = createMemoryManifest([first, second])
+    const recover = vi.fn(async () => {})
+    const announce = vi.fn(async () => {})
+    const fs = createFakeFs({ dirs: [] })
+    fs.exists.mockImplementation(async (p) => {
+      if (p === secondDir && failSecond) throw Object.assign(new Error('disk io'), { code: 'EIO' })
+      return p === firstDir || p === secondDir || p === `${HOME}/session-trash`
+    })
+    const ledger = createTrashLedger(raw, fs, HOME, { recover, announce })
+
+    await expect(ledger.list()).rejects.toThrow('disk io')
+    expect(recover).not.toHaveBeenCalled()
+    expect(announce).not.toHaveBeenCalled()
+    expect(await raw.list()).toEqual([first, second])
+
+    failSecond = false
+    expect(await ledger.list()).toEqual([])
+    expect(recover).toHaveBeenCalledTimes(2)
+    expect(announce).toHaveBeenCalledTimes(1)
+    expect(announce).toHaveBeenCalledWith(['session-a', 'session-b'])
+  })
+
+  it('没有恢复补完回调或会话目录不在：缺回收站目录的行照旧按幽灵行摘掉', async () => {
+    const raw = createMemoryManifest([row])
+    const recover = vi.fn(async () => {})
+    const announce = vi.fn(async () => {})
+    const ledger = createTrashLedger(
+      raw,
+      createFakeFs({ dirs: [], exists: (p) => p === `${HOME}/session-trash` }),
+      HOME,
+      { recover, announce },
+    )
+    expect(await ledger.list()).toEqual([])
+    expect(recover).not.toHaveBeenCalled()
+    expect(announce).not.toHaveBeenCalled()
     expect(await raw.list()).toEqual([])
   })
 

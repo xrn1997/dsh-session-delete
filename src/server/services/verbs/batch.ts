@@ -10,6 +10,7 @@ import type { ApplyOutcome } from '../../../shared/wire.js'
 import { forEachId, success, unique } from './batch-shared.js'
 import { applyDelete, applyRestore } from './batch-delete.js'
 import { applyOrphanClean, applyPurge } from './batch-purge.js'
+import type { VerifiedDeleteScope } from './delete-groups.js'
 
 export {
   createEntryCarried,
@@ -48,6 +49,7 @@ export async function applyActions(
   action: ApplyAction,
   ids: readonly string[],
   filterGuard?: FilterMoveGuard,
+  verifiedDelete?: VerifiedDeleteScope,
 ): Promise<ApplyOutcome[]> {
   const wanted = unique(ids)
   if (action === 'count') return await applyCount(deps, wanted)
@@ -55,7 +57,7 @@ export async function applyActions(
   try {
     switch (action) {
       case 'delete':
-        return await applyDelete(deps, wanted, filterGuard)
+        return await applyDelete(deps, wanted, filterGuard, verifiedDelete)
       case 'restore':
         return await applyRestore(deps, wanted)
       case 'purge':

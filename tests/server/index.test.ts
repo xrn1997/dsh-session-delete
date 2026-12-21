@@ -39,7 +39,7 @@ function makeEnv(
     projectionCache?: unknown
     /** `ctx.get('sessions')` 的替身（live store 的窄面：`get` + `liveEntryFor`）。 */
     sessions?: unknown
-    /** `ctx.get('agents')` 的替身（捕获 `resume`/`create` 返回的 AgentHandle）。 */
+    /** `ctx.get('agents')` 的替身（捕获创建与恢复时返回的 AgentHandle）。 */
     agents?: unknown
     /** `ctx.inject` 的替身：捕获延迟挂载的 agents 服务。 */
     inject?: (names: readonly string[], callback: (ctx: { get(name: string): unknown }) => void) => void
@@ -195,6 +195,7 @@ describe('宿主服务层端口的接线', () => {
           listSessions: async () => [
             { header: { id: 'session-root', cwd: 'C:/p', origin: 'subagent', parentSession: 'session-gone' } },
             { header: { id: 'session-kid', cwd: 'C:/p', parentSession: 'session-root' } },
+            { header: { id: 'session-side', cwd: 'C:/p', origin: 'side', parentSession: 'session-root' } },
             { header: { cwd: 'C:/p' } },
           ],
           filterSessions: async () => [],
@@ -205,6 +206,13 @@ describe('宿主服务层端口的接线', () => {
         value: [
           { sessionId: 'session-root', parentSessionId: 'session-gone', projectDir: '--C-p--', subagent: true },
           { sessionId: 'session-kid', parentSessionId: 'session-root', projectDir: '--C-p--', subagent: false },
+          {
+            sessionId: 'session-side',
+            parentSessionId: 'session-root',
+            projectDir: '--C-p--',
+            subagent: false,
+            side: true,
+          },
         ],
       })
     })
@@ -491,34 +499,38 @@ describe('宿主服务层端口的接线', () => {
   // `SessionController` 把 `agents.resume/create` 返回的 AgentHandle 丢掉；本端口在服务实例上包一层，
   // 按会话 id 留住 handle，删除时调用它的 dispose（宿主自己的外层 teardown：关写句柄、摘 agent/session）。
   // 没有这一步，恢复后旧 agent 会拦住 prompt（真机事故 2026-10-21）。
-  it('evictLive：捕获 agents.resume 返回的 AgentHandle，连 agent 一起 dispose', async () => {
-    const detached: string[] = []
-    const disposed: string[] = []
-    const handle = {
-      agent: { id: 's1' },
-      dispose: async () => {
-        disposed.push('s1')
-      },
-    }
-    const agents = { resume: async () => handle, create: async () => handle }
-    const session = { id: 's1' }
-    let live = true
-    const sessions = {
-      get: (id: string) => (id === 's1' && live ? session : undefined),
-      liveEntryFor: () => ({
-        detach: () => {
-          live = false
-          detached.push('s1')
+  it.each(['resume', 'create', 'createFromData'] as const)(
+    'evictLive：捕获 agents.%s 返回的 AgentHandle，连 agent 一起 dispose',
+    async (method) => {
+      const detached: string[] = []
+      const disposed: string[] = []
+      const handle = {
+        agent: { id: 's1' },
+        dispose: async () => {
+          disposed.push('s1')
         },
-      }),
-    }
-    const { ctx } = makeEnv({ agents, sessions })
-    const port = createHostPort(ctx)
-    await agents.resume()
-    expect(await port.evictLive('s1')).toBe('evicted')
-    expect(detached).toEqual(['s1'])
-    expect(disposed).toEqual(['s1'])
-  })
+      }
+      // 宿主新建 side 会话直接调 createFromData，不经过 create 或 resume。
+      const agents = { resume: async () => handle, create: async () => handle, createFromData: async () => handle }
+      const session = { id: 's1' }
+      let live = true
+      const sessions = {
+        get: (id: string) => (id === 's1' && live ? session : undefined),
+        liveEntryFor: () => ({
+          detach: () => {
+            live = false
+            detached.push('s1')
+          },
+        }),
+      }
+      const { ctx } = makeEnv({ agents, sessions })
+      const port = createHostPort(ctx)
+      await agents[method]()
+      expect(await port.evictLive('s1')).toBe('evicted')
+      expect(detached).toEqual(['s1'])
+      expect(disposed).toEqual(['s1'])
+    },
+  )
 
   // 真机事故（2026-10-21）：cordis 的 traceable 服务代理每次读函数都会新包一层（`createShadowMethod`），
   // 所以 `service[name] !== wrapped` 是**必然**的假警报。旧安装器在这里抛，循环还没走到 `create`

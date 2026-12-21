@@ -27,6 +27,8 @@ export interface ListSelection<R> {
   /** 键盘 ↑↓ 与下钻走这个顺序：**只含展开的组内当前已展开渲染窗口**（没挂进 DOM 的行，方向键与范围勾选别跨过去）。 */
   readonly ordered: readonly R[]
   readonly allCollapsed: boolean
+  /** 仅看已选：清单列只显示已勾选的行，导入清单后自动进入；批量动作仍按完整勾选集合执行。 */
+  readonly selectedOnly: boolean
   /** 方法一律写成**属性声明**：面板会把它们摘下来传给导航/行组件，实现体也都不读 `this`——方法简写会被
    *  `unbound-method` 误报。 */
   /** 这个组折没折（平铺组恒 false：折叠集里就算混进平铺键也不作数）。 */
@@ -39,6 +41,8 @@ export interface ListSelection<R> {
   enterSelect: (seedId?: string) => void
   /** 整批替换（包括隐藏勾选），不继承旧的范围锚点。 */
   replaceChecked: (ids: readonly string[], code: string) => void
+  /** 在“仅看已选”与完整清单之间切换；没有勾选时不允许进入。 */
+  toggleSelectedOnly: () => void
   readonly selectionCode: string | undefined
   exitSelect: () => void
   toggleGroup: (projectDir: string) => void
@@ -83,6 +87,7 @@ export function useListSelection<R>({
 }): ListSelection<R> {
   const pageSize = Math.max(1, Math.floor(rawPageSize ?? GROUP_PAGE_SIZE))
   const [selectMode, setSelectMode] = useState(false)
+  const [selectedOnlyState, setSelectedOnly] = useState(false)
   const [selectionState, setSelectionState] = useState<SelectionState>(EMPTY_SELECTION)
   const { checked, imported } = selectionState
   /** 视图过滤后的可见分组（多选态检索命中）；不在视图里时用完整分组。 */
@@ -120,6 +125,12 @@ export function useListSelection<R>({
   )
   const checkedIds = useMemo(() => checkedRows.map(keyOf), [checkedRows, keyOf])
 
+  // 勾选清空或当前清单中已无已选项时立即派生关闭，不闪一帧空清单；同时同步复位内部开关，避免后续新勾选自动跳回“仅看已选”。
+  const selectedOnly = selectedOnlyState && checked.size > 0 && (rows === null || checkedIds.length > 0)
+  useEffect(() => {
+    if (selectedOnlyState && (checked.size === 0 || (rows !== null && checkedIds.length === 0))) setSelectedOnly(false)
+  }, [selectedOnlyState, checked.size, rows, checkedIds.length])
+
   /** 「折没折」的唯一判据：渲染、键盘行集与「全部折叠」读同一份，别在调用侧再抄一遍 `flat` 判断。 */
   const collapsedOf = useCallback(
     (group: ProjectGroup<R>): boolean => collapsibleGroup(group) && collapsedGroups.has(group.projectDir),
@@ -141,10 +152,11 @@ export function useListSelection<R>({
 
   const visibleRowsOf = useCallback(
     (group: ProjectGroup<R>): readonly R[] => {
+      if (selectedOnly) return group.rows
       const limit = groupLimits.get(group.projectDir) ?? pageSize
       return group.rows.length <= limit ? group.rows : group.rows.slice(0, limit)
     },
-    [groupLimits, pageSize],
+    [selectedOnly, groupLimits, pageSize],
   )
 
   const showMoreInGroup = useCallback(
@@ -307,6 +319,7 @@ export function useListSelection<R>({
     hiddenCheckedIds,
     ordered,
     allCollapsed,
+    selectedOnly,
     isCollapsed,
     visibleRowsOf,
     showMoreInGroup,
@@ -319,6 +332,7 @@ export function useListSelection<R>({
       setSelectMode(true)
       const next = new Set(ids)
       setSelectionState({ checked: next, imported: { code, ids } })
+      setSelectedOnly(true)
       setCollapsedGroups((current) => {
         const expanded = new Set(current)
         for (const group of groups) {
@@ -328,10 +342,27 @@ export function useListSelection<R>({
         return expanded
       })
     },
+    toggleSelectedOnly: () => {
+      if (selectedOnly) {
+        setSelectedOnly(false)
+        return
+      }
+      if (checked.size === 0) return
+      setCollapsedGroups((current) => {
+        const expanded = new Set(current)
+        for (const group of groups) {
+          if (expanded.has(group.projectDir) && group.rows.some((row) => checked.has(keyOf(row))))
+            expanded.delete(group.projectDir)
+        }
+        return expanded
+      })
+      setSelectedOnly(true)
+    },
     /** 退出模式并清空名单：多选态和选中集是同一次交互的两半，退出后不该留下看不见的名单。 */
     exitSelect: () => {
       anchorRef.current = null
       setSelectMode(false)
+      setSelectedOnly(false)
       setSelectionState(EMPTY_SELECTION)
     },
     toggleGroup: (projectDir) => {

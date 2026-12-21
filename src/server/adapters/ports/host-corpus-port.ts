@@ -2,6 +2,7 @@
  * 宿主端口 · 会话语料切面：整表身份、缓存投影读与子会话闭包。
  * 缺席写成显式的 `CorpusRead`；缺席之后怎么办归调用方（ADR-0007）。
  */
+import type { OwnershipNode } from '../../services/domain/closure.js'
 import type { SessionIdentity, SubagentMember } from './host-identity-port.js'
 
 /**
@@ -13,8 +14,12 @@ export type CorpusRead<T> = { readonly available: true; readonly value: T } | { 
 /** 单趟缓存投影读出的会话行（只给列表/检索/子会话投影用，零逐条重放）。 */
 export interface CachedSessionRow {
   readonly sessionId: string
+  /** 依赖子会话 HEADER 上的直接父会话 id；归属回溯从 `subagent` 或 `side` 的行出发。 */
+  readonly parentSessionId?: string
   readonly projectDir: string
   readonly subagent: boolean
+  /** `origin === 'side'`：隐藏的 side conversation，随父进入组与孤儿扫描。 */
+  readonly side?: boolean
   readonly createdAt?: number
   readonly title: string
   readonly label?: string
@@ -41,11 +46,12 @@ export interface CachedSessionRowsPolicy {
   readonly sizeFailure: 'throw' | 'absent'
 }
 
-/** 批级会话快照（写路径专用）：一次全量语料读同时交出请求 id 的显示投影预取与请求父的后代闭包。
+/** 批级会话快照（写路径专用）：一次全量语料读同时交出请求 id 的显示投影预取、请求父的后代闭包与归属节点。
  *  `rows` 只含请求 id；`members` 的键按调用方写法回（与 `subagentMembersOf` 同口径）。 */
 export interface BatchSessionSnapshot {
   readonly rows: ReadonlyMap<string, CachedSessionRow>
   readonly members: Readonly<Record<string, readonly SubagentMember[]>>
+  readonly ownership?: readonly OwnershipNode[]
 }
 
 /** 批级快照的三种落面：缺席两态与 `cachedSessionRows` 同名同义，调用方回退既有路径。 */
@@ -65,7 +71,7 @@ export interface HostCorpusPort {
   cachedSessionRows(ids: readonly string[] | undefined, policy: CachedSessionRowsPolicy): Promise<CachedSessionRowsRead>
   /** 批级会话快照：同一次语料采集（`sessionPersistence.list()` + `sessions.list()`，缺持久化侧时回退 `listSessions`）
    *  同时给出请求 id 的行预取与请求父的后代闭包。写路径（批量 delete 的预裁决 + 预取）专用；列表读面仍走
-   *  {@link cachedSessionRows}。闭包判据与 {@link subagentMembersOf} 同源（`origin:'subagent'`、bare 归一、传递闭包）。 */
+   *  {@link cachedSessionRows}。闭包判据与 {@link subagentMembersOf} 同源（`origin:'subagent' | 'side'`、bare 归一、传递闭包）。 */
   batchSessionSnapshot(ids: readonly string[]): Promise<BatchSessionSnapshotRead>
   /** 一次 BFS 点出多个父的全部后代（传递闭包）。**缺席是显式的，且优先于空入参**：不拿空表冒充"盘上没有后代"。
    *  服务在场时，空入参 ⇒ `{ available: true, value: {} }`，一次宿主调用都不发；键按调用方传进来的写法回。 */

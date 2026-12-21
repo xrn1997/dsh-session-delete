@@ -7,6 +7,7 @@ import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { assertNever } from '../../../shared/assert-never.js'
 import type { FilterPreviewWire } from '../../../shared/wire.js'
 import { hasUsableIdPrefix } from '../../../shared/id-prefix.js'
+import { foldCoveredRoots } from '../../../shared/filter-roots.js'
 import type { Translate } from '../../lib/copy.js'
 import type { SessionDeleteRemote } from '../../api/remote.js'
 import { createLatestWins } from '../../state/value-store.js'
@@ -315,22 +316,38 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
     const ownedIds = report.preview
       .filter((row) => row.owned && selected.has(row.sessionId))
       .map((row) => row.sessionId)
+    const descendantsByParent = new Map<string, string[]>()
     for (const child of report.moveScope.followers) {
-      if (selected.has(child.sessionId) || !child.via.some((id) => selected.has(id))) continue
+      const activeParents = child.via.filter((id) => selected.has(id))
+      if (activeParents.length === 0) continue
+      if (selected.has(child.sessionId)) {
+        for (const parent of activeParents) {
+          const list = descendantsByParent.get(parent)
+          if (list === undefined) descendantsByParent.set(parent, [child.sessionId])
+          else list.push(child.sessionId)
+        }
+        continue
+      }
       followingIds.add(child.sessionId)
       if (child.owned) ownedIds.push(child.sessionId)
     }
+    const submitIds = foldCoveredRoots(selectableIds, descendantsByParent)
+    const submitSet = new Set(submitIds)
+    const coveredIds = selectableIds.filter((id) => !submitSet.has(id))
     return {
       affectedCount: selected.size + followingIds.size,
       ownedCount: ownedIds.length,
       followingIds,
-      chunks: [{ size: selected.size, guard: { extraIds: [...followingIds], ownedIds } }],
+      chunks:
+        submitIds.length === 0
+          ? []
+          : [{ ids: submitIds, guard: { extraIds: [...coveredIds, ...followingIds], ownedIds } }],
     }
   }, [report, selectableIds])
 
   const runMove = async (): Promise<void> => {
     if (report === null || moving !== null || busyRef.current) return
-    const targetIds = truncated ? report.sessionIds : selectableIds
+    const targetIds = chunks.flatMap((chunk) => chunk.ids)
     if (targetIds.length === 0) return
 
     busyRef.current = true
@@ -345,9 +362,8 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
 
     try {
       let offset = 0
-      for (const { size, guard } of chunks) {
+      for (const { ids: chunk, guard } of chunks) {
         const remaining = targetIds.length - offset
-        const chunk = targetIds.slice(offset, offset + size)
         if (mountedRef.current) {
           dispatch({ type: 'move-progress', done: offset, total: targetIds.length, ids: chunk })
         }

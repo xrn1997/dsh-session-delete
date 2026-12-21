@@ -18,6 +18,71 @@ export function sessionIdShapes(id: string): string[] {
   return [...new Set([id, bare, `session-${bare}`])]
 }
 
+/** 归属回溯只沿依赖子会话（`origin:'subagent'` 或 `'side'`）的父链：普通 fork 的 `parentSession` 只是来源，不继承父的工作区归属。 */
+export interface OwnershipNode extends ClosureNode {
+  readonly parentSessionId?: string
+  readonly subagent: boolean
+  readonly side?: boolean
+}
+
+/** 依赖子会话的 header `origin` 判据：只收 `subagent` 与 `side`；普通 fork / rewind / 缺席都不是依赖子会话。 */
+export function isDependentOrigin(origin: string | undefined): boolean {
+  return origin === 'subagent' || origin === 'side'
+}
+
+/** 依赖子会话：`subagent` 或 `side`；普通 fork / rewind 不继承也不进组。 */
+export function isDependentSession(node: { readonly subagent: boolean; readonly side?: boolean }): boolean {
+  return node.subagent || node.side === true
+}
+
+/** 依赖子会话的 `子(bare) → 父(bare)` 映射：只有 `subagent` / `side` 建边，普通 fork / rewind / 缺失 origin 自然截断。
+ *  同一 bare 重复出现时首见胜，与全局去重口径一致。 */
+export function dependentParentMap(nodes: readonly OwnershipNode[]): Map<string, string> {
+  const parents = new Map<string, string>()
+  for (const node of nodes) {
+    if (!isDependentSession(node)) continue
+    const parent = node.parentSessionId
+    if (parent === undefined || parent.length === 0) continue
+    const bare = bareSessionId(node.sessionId)
+    if (!parents.has(bare)) parents.set(bare, bareSessionId(parent))
+  }
+  return parents
+}
+
+/** 沿依赖子会话父链回溯自身与所有祖先（均按 bare 归一、防环）；非依赖会话只含自身。 */
+export function dependentChainOf(parents: ReadonlyMap<string, string>, id: string): string[] {
+  const chain: string[] = []
+  const seen = new Set<string>()
+  let cursor: string | undefined = bareSessionId(id)
+  while (cursor !== undefined && !seen.has(cursor)) {
+    seen.add(cursor)
+    chain.push(cursor)
+    cursor = parents.get(cursor)
+  }
+  return chain
+}
+
+/** 有效工作区归属的 bare id 集合：直接归账的会话，加上沿依赖子会话父链可回溯到归账祖先的后代。
+ *  子代理与 side 不是宿主工作区账本的一员；它的归属从祖先继承。 */
+export function ownedBaresOf(owned: Iterable<string>, nodes: readonly OwnershipNode[]): Set<string> {
+  const out = new Set<string>()
+  for (const id of owned) out.add(bareSessionId(id))
+  const children = new Map<string, OwnershipNode[]>()
+  for (const node of nodes) {
+    if (!isDependentSession(node)) continue
+    const parent = node.parentSessionId
+    if (parent === undefined || parent.length === 0) continue
+    const key = bareSessionId(parent)
+    const list = children.get(key)
+    if (list === undefined) children.set(key, [node])
+    else list.push(node)
+  }
+  for (const root of [...out]) {
+    for (const descendant of closureOf(children, root)) out.add(bareSessionId(descendant.sessionId))
+  }
+  return out
+}
+
 /** parent(bare) 的传递闭包：深度不限、防环、首见去重（都按 bare 比）；结果不含根自己。
  *  真出现环时代价是「少数一条」，不是把清单读挂死。 */
 export function closureOf<N extends ClosureNode>(children: ReadonlyMap<string, readonly N[]>, root: string): N[] {
@@ -53,12 +118,12 @@ export function firstByBare<N extends ClosureNode>(members: readonly N[]): N[] {
   return out
 }
 
-/** 整表语料 → 根闭包组：`parentSessionId` 不在 `known` 里的 subagent 各自成一组。
+/** 整表语料 → 根闭包组：`parentSessionId` 不在 `known` 里的依赖子会话（`subagent` / `side`）各自成一组。
  *  组内后代走 `closureOf`，`claimed` 让一条记录只归第一个认领它的根。
- *  后代也必须是 subagent 起源：普通 fork 的 `parentSession` 只是来源记录，不穿过它收孩子（否则会误删分支）。
+ *  后代也必须是依赖子会话（`subagent` / `side`）起源：普通 fork 的 `parentSession` 只是来源记录，不穿过它收孩子（否则会误删分支）。
  *  组序与成员序按语料原序；「已知父为什么排除」住 `verbs/orphan-subagents.ts`。 */
 export function orphanRootsOf<
-  N extends ClosureNode & { readonly parentSessionId?: string; readonly subagent: boolean },
+  N extends ClosureNode & { readonly parentSessionId?: string; readonly subagent: boolean; readonly side?: boolean },
 >(
   corpus: readonly N[],
   known: Iterable<string>,
@@ -70,7 +135,7 @@ export function orphanRootsOf<
   for (const session of corpus) {
     const parent = session.parentSessionId
     if (parent === undefined) continue
-    if (!session.subagent) continue
+    if (!isDependentSession(session)) continue
     const key = bareSessionId(parent)
     const list = children.get(key)
     if (list === undefined) children.set(key, [session])
@@ -81,7 +146,7 @@ export function orphanRootsOf<
   const groups: { root: N; parentSessionId: string; members: readonly [N, ...N[]] }[] = []
   for (const session of corpus) {
     const parent = session.parentSessionId
-    if (!session.subagent || parent === undefined) continue
+    if (!isDependentSession(session) || parent === undefined) continue
     if (knownBares.has(bareSessionId(parent))) continue
     const rootBare = bareSessionId(session.sessionId)
     if (claimed.has(rootBare)) continue

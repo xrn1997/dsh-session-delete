@@ -17,6 +17,15 @@ export interface RemovalStats {
   readonly freedBytes: number
 }
 
+/** 永久删除已落地的会话：清掉宿主置顶记录。失败只留 warning，不把已完成的删除翻成失败（同投影缓存收尾）。 */
+async function forgetDeletedPin(deps: Pick<RemovalDeps, 'host'>, sessionId: string): Promise<void> {
+  try {
+    await deps.host.unpin(sessionId)
+  } catch (error) {
+    console.warn(`[dsh-session-delete] 清理会话置顶失败（${sessionId} 已删除）`, error)
+  }
+}
+
 /**
  * 执行器的窄面：把一份计划动成盘、把 `RemovalStats` 交回来。删的能力（`RemovalDeps`）留在持有它的调用方手里、
  * 按调用点注入，作用域自己够不着。
@@ -110,6 +119,13 @@ export async function executeRemoval(
   ])
   /** 目录已经真删掉的 id：没有归档态可放回去，跳过——否则会在 registry 里留下幽灵 id。 */
   const deleted = new Set<string>()
+  /** 已经尝试过清置顶的 id：避免正常收尾后再因后续行失败在 catch 里重复调宿主 unpin。 */
+  const unpinned = new Set<string>()
+  const unpinOnce = async (sessionId: string): Promise<void> => {
+    if (unpinned.has(sessionId)) return
+    unpinned.add(sessionId)
+    await forgetDeletedPin(deps, sessionId)
+  }
   /**
    * 清册摘除按批：一份计划里的多行只读一次域、每个 chunk 只重写一次。单行走原路径——
    * 一条计划一条行时批没有收益，逐行写失败的当场语义也不变。批只在计划范围内存在（跨计划共享会让失败计划的行
@@ -131,6 +147,7 @@ export async function executeRemoval(
       settledRows.delete(id)
       removed += 1
       await evictGone(row.entry.sessionId)
+      await unpinOnce(row.entry.sessionId)
       writeProgress.step('finishing')
       committedIds.push(row.entry.sessionId)
     }
@@ -207,6 +224,7 @@ export async function executeRemoval(
           }
           removed += 1
           await evictGone(row.entry.sessionId)
+          await unpinOnce(row.entry.sessionId)
           // 只有这一行的目录/清册行确实处理完，才删**这一条会话**的投影缓存：删到一半失败时已删的照清、
           // 没删成的不动；缓存删除失败只留 warning，不翻删除。
           writeProgress.step('finishing')
@@ -247,6 +265,7 @@ export async function executeRemoval(
       removed += 1
       freedSoFar += member.bytes
       await evictGone(member.sessionId)
+      await unpinOnce(member.sessionId)
       // 同回收站行：这一条成员目录真的删掉了，才删这一条会话的缓存。
       writeProgress.step('finishing')
       await dropDeletedSessionCache(deps, member.sessionId)
@@ -255,6 +274,8 @@ export async function executeRemoval(
     // 附件对象归批级尾（`executeAttachmentTail`）：全部组执行完之后统一复核 + 删除，尾只带走真删掉的目录的独占副本。
     return { removed, freedBytes: plan.bytes }
   } catch (error) {
+    // 目录已经真删掉但还没走到正常收尾的（例如批内清册落盘失败）：置顶记录同样没有复活的可能。
+    for (const sessionId of deleted) await unpinOnce(sessionId)
     // 失败出口把**还没落盘**的批内摘除尽力落盘；已落盘的那一段在循环里已经补过通告。
     // 落盘 / 收尾失败都不覆盖原始错误——留下的行由下一次对账按「目录不在」收掉。
     if (ledgerBatch !== undefined) {

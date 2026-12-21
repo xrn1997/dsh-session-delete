@@ -8,8 +8,8 @@ import type { ApplyAction } from './routes.js'
 import { APPLY_VALUE_SCHEMAS } from './apply-values.js'
 
 export const AGENT_ACCESS = ['deny', 'ask', 'allow'] as const
-/** manual 只生成供用户勾选的清单码；ask 保持逐次审批语义。 */
-export const PURGE_ACCESS = ['deny', 'manual', 'ask'] as const
+/** manual 只生成供用户勾选的清单码；ask 走宿主审批；confirm 在会话问题卡中确认。 */
+export const PURGE_ACCESS = ['deny', 'manual', 'ask', 'confirm'] as const
 const access = z.enum(AGENT_ACCESS)
 export const AGENT_PERMISSIONS = z.object({
   enabled: z.boolean(),
@@ -37,6 +37,16 @@ export const AGENT_OFF: AgentPermissions = Object.freeze({
   restore: 'deny',
   purge: 'deny',
 })
+
+/** 某项 Agent 动作在当前授权配置下是否启用（非 `deny`）：工具注册与 `/capabilities` 共用这一判据。 */
+export function isAgentActionEnabled(agent: AgentPermissions | undefined, action: AgentAction): boolean {
+  if (!agent?.enabled) return false
+  const access = agent[action]
+  if (access === 'deny') return false
+  return action === 'purge'
+    ? (PURGE_ACCESS as readonly string[]).includes(access)
+    : (AGENT_ACCESS as readonly string[]).includes(access)
+}
 
 /** 配置的线上形状；`SessionDeleteConfig` 是它的别名，默认值与归一在 `src/server/config.ts`。 */
 export interface SessionDeleteConfigWire {

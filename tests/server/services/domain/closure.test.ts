@@ -10,6 +10,7 @@ import {
   closureOf,
   firstByBare,
   orphanRootsOf,
+  ownedBaresOf,
   sessionIdShapes,
   type ClosureNode,
 } from '../../../../src/server/services/domain/closure.js'
@@ -20,6 +21,7 @@ import { forAll } from '../../../support/prng.js'
 interface CorpusNode extends ClosureNode {
   readonly parentSessionId?: string
   readonly subagent: boolean
+  readonly side?: boolean
 }
 
 const n = (sessionId: string, over: Partial<CorpusNode> = {}): CorpusNode => ({
@@ -90,6 +92,46 @@ describe('firstByBare：两代写法只认第一次出现', () => {
   })
 })
 
+describe('ownedBaresOf：工作区归属沿 subagent 父链继承', () => {
+  it('直接归账根的后代按 subagent 链传递，写法不同也归一；普通 fork 与孤儿不继承', () => {
+    const corpus = [
+      n('session-root', { subagent: false }),
+      n('kid', { parentSessionId: 'session-root' }),
+      n('session-grand', { parentSessionId: 'session-kid' }),
+      n('session-fork', { subagent: false, parentSessionId: 'session-root' }),
+      n('session-fork-kid', { parentSessionId: 'session-fork' }),
+      n('session-orphan', { parentSessionId: 'gone' }),
+      n('session-loop-a', { parentSessionId: 'session-loop-b' }),
+      n('session-loop-b', { parentSessionId: 'session-loop-a' }),
+    ]
+    const owned = ownedBaresOf(['session-root'], corpus)
+    expect([...owned].sort()).toEqual(['grand', 'kid', 'root'])
+    expect(owned.has('fork')).toBe(false)
+    expect(owned.has('fork-kid')).toBe(false)
+    expect(owned.has('orphan')).toBe(false)
+  })
+
+  it('环上的子代理不挂死，也不因环外没有归账祖先而凭空归账', () => {
+    const corpus = [
+      n('session-loop-a', { parentSessionId: 'session-loop-b' }),
+      n('session-loop-b', { parentSessionId: 'session-loop-a' }),
+    ]
+    expect([...ownedBaresOf([], corpus)]).toEqual([])
+  })
+
+  it('side 依赖子会话与它的后代同样继承归属；普通 fork 仍不继承', () => {
+    const corpus = [
+      n('session-root', { subagent: false }),
+      n('session-side', { subagent: false, side: true, parentSessionId: 'session-root' }),
+      n('session-side-kid', { parentSessionId: 'session-side' }),
+      n('session-fork', { subagent: false, parentSessionId: 'session-root' }),
+    ]
+    const owned = ownedBaresOf(['session-root'], corpus)
+    expect([...owned].sort()).toEqual(['root', 'side', 'side-kid'])
+    expect(owned.has('fork')).toBe(false)
+  })
+})
+
 describe('orphanRootsOf：父既不在 known 也不在回收站的根闭包组', () => {
   it('已知父不成组（known 里带不带前缀都是同一件事）', () => {
     const corpus = [n('session-root', { parentSessionId: 'gone' })]
@@ -129,6 +171,17 @@ describe('orphanRootsOf：父既不在 known 也不在回收站的根闭包组',
     )
     expect(groups).toHaveLength(1)
     expect(pick(groups, 0).members.map((member) => member.sessionId)).toEqual(['session-root'])
+  })
+
+  it('side 会话的父缺失时也作为依赖子会话成组，并收它的后代', () => {
+    const corpus = [
+      n('session-side', { parentSessionId: 'session-gone', subagent: false, side: true }),
+      n('session-side-kid', { parentSessionId: 'session-side' }),
+    ]
+    const groups = orphanRootsOf(corpus, [])
+    expect(groups).toHaveLength(1)
+    expect(pick(groups, 0).root.sessionId).toBe('session-side')
+    expect(pick(groups, 0).members.map((member) => member.sessionId)).toEqual(['session-side', 'session-side-kid'])
   })
 
   it('claimed 防环：环上一条只归首见的那组，不挂死', () => {

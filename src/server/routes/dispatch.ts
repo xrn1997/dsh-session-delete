@@ -98,7 +98,10 @@ function depsFor<S extends RouteSlice>(spec: { readonly slice: S }, slices: Slic
 
 /** 分发函数：查段 → 方法闸 → 读面 → 处理。 */
 export type Dispatch = (input: ApiInput) => Promise<ApiResult>
-export type AgentDispatcher = Dispatch & { readonly issueSelection: PurgeSelections['issue'] }
+export type AgentDispatcher = Dispatch & {
+  readonly issueSelection: PurgeSelections['issue']
+  readonly watchEntries: PurgeSelections['watch']
+}
 
 /** 路由执行器：查段 → 方法闸 → 读面 → 处理；返回归一结果。组合根只建一次。 */
 export function createDispatcher(
@@ -106,7 +109,8 @@ export function createDispatcher(
   options?: { readonly purgeSelectionAvailable?: () => boolean },
 ): AgentDispatcher {
   const slices = slicesOf(deps)
-  const { issue, find, invalidate } = createPurgeSelections(() => deps.now())
+  const { issue, find, invalidate, watch } = createPurgeSelections(() => deps.now())
+  deps.ledger.onRemoved?.(invalidate)
   const selections = { find, invalidate }
   const withProgress = createProgressScope()
   /** 到达序串行链：`tail` 永不 reject（任务失败留在交回给请求的那个 promise 上），一次失败不卡死链。 */
@@ -152,5 +156,5 @@ export function createDispatcher(
     if (spec.response === 'binary') return { kind: 'binary', body: result as BinaryResponse }
     return { kind: 'json', status: 200, body: { ok: true, value: result } }
   }
-  return Object.assign(dispatch, { issueSelection: issue })
+  return Object.assign(dispatch, { issueSelection: issue, watchEntries: watch })
 }

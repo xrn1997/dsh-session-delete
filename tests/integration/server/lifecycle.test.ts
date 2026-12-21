@@ -5,7 +5,7 @@
  * 一次调用走完「路由声明 → 字段闸 → 动词 → 清册（真 storage manifest 实现）→ 真盘 rename / rm」。
  * 宿主是 `tests/support/fake-deps.ts` 的第二个 adapter（外部世界只能替身），其余全是生产实现。
  */
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { makeEntryId, sessionDirSegmentOf, trashDirOf } from '../../../src/server/services/trash/entry.js'
@@ -149,6 +149,23 @@ describe('集成 · 移入回收站 / 恢复 / 彻底删除的完整闭环（真
 })
 
 describe('集成 · /list 的真相读（对账）在真盘上的行为', () => {
+  it('恢复半途崩溃：回收站目录已回 sessions/ 而清册行还在 ⇒ 对账补挂工作区并摘行', async () => {
+    const w = await world({ host: hostOptions([sessionA()]) })
+    const sessionDir = await seedSession(w.home, sessionA())
+    const entry = entryOutcomeOf(pick(await w.apply('delete', ['session-a']), 0))
+    await rename(trashDirOf(entry.id, w.home), sessionDir)
+    // 恢复中断后宿主已能看见会话，用户在首次对账前重新归档。
+    expect(entry.wasArchived).toBe(false)
+    w.host.isArchived.mockResolvedValue(true)
+    expect((await w.manifest.list()).map((item) => item.id)).toEqual([entry.id])
+
+    expect(await w.list()).toEqual([])
+    expect(await w.manifest.list()).toEqual([])
+    expect(w.host.attach).toHaveBeenCalledWith('session-a', WORKSPACE_ID, 'if-unassigned')
+    expect(w.host.unarchive).not.toHaveBeenCalled()
+    expect(w.host.announceRestored).toHaveBeenCalledWith(['session-a'])
+  })
+
   it('手工放进回收站的目录长出清册行：身份从日志 header 重建、缺省格按文件侧事实降级', async () => {
     const w = await world()
     const { entryId, dir } = await seedTrashDir(w.home, { sessionId: 'session-ghost', cwd: null }, w.clock.value)

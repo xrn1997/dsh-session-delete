@@ -1,4 +1,4 @@
-import { parseEntryId, sessionDirOf, trashDirOf, type TrashEntry } from '../trash/entry.js'
+import { restoreTargetDir, sessionDirOf, trashDirOf, type TrashEntry } from '../trash/entry.js'
 import { isWorkspaceMissingError, type HostIdentityPort } from '../../adapters/ports/host-port.js'
 import type { CoreDeps } from '../../deps.js'
 import { failureText, trashEmpty, verbErrorText } from '../../errors.js'
@@ -63,12 +63,6 @@ export function restoreSession(deps: CoreDeps) {
   }
 }
 
-/** 放回哪儿：用 entryId 里移入回收站时写下的**已编码目录段**原地回放，不从 sessionId 现编——宿主换编码算法也不影响旧条目回家
- *  （编码唯一实现住 `src/shared/session-path.ts`；本插件认的就是宿主编出来的那一段）。 */
-function restoreTargetDir(deps: CoreDeps, entry: TrashEntry): string {
-  return sessionDirOf(entry.projectDir, parseEntryId(entry.id).sessionDirName, deps.home)
-}
-
 /**
  * 这一次恢复**到底挂不挂账本**：交出能挂的 `workspaceId`，挂不了就 `undefined`。两种缺席是同一件事：空串 = 移入回收站时就没有账目；
  * 非空但账本里已没它 = 宿主的「删除工作区」只删注册、保留目录与日志，那些会话本来就在「未分组」下。
@@ -91,6 +85,35 @@ export async function isWorkspaceMissing(
   return entry.workspaceId !== '' && (await attachableWorkspaceId(host, entry)) === undefined
 }
 
+/** 挂回工作区（失效工作区按未分组收，真实故障照抛）：正常恢复与崩溃对账共用同一失效判据；返回是否真挂上。 */
+async function attachWorkspaceIfAvailable(
+  host: Pick<HostIdentityPort, 'workspaceExists' | 'attach'>,
+  sessionId: string,
+  workspaceId: string,
+  when?: 'if-unassigned',
+): Promise<boolean> {
+  try {
+    if (when === undefined) await host.attach(sessionId, workspaceId)
+    else await host.attach(sessionId, workspaceId, when)
+    return true
+  } catch (error) {
+    // 账本在这次恢复的同时被删掉了：按未分组收，与正常恢复同口径。
+    if (!isWorkspaceMissingError(error) || (await host.workspaceExists(workspaceId))) throw error
+    return false
+  }
+}
+
+/** 中断恢复的目录已回 sessions/，用户可能已重新归档或分配工作区。对账只能补挂缺失的归属。 */
+export async function completeInterruptedRestore(
+  host: Pick<HostIdentityPort, 'workspaceExists' | 'attach'>,
+  entry: TrashEntry,
+): Promise<void> {
+  const workspaceId = await attachableWorkspaceId(host, entry)
+  if (workspaceId !== undefined) {
+    await attachWorkspaceIfAvailable(host, entry.sessionId, workspaceId, 'if-unassigned')
+  }
+}
+
 /**
  * 一个成员的恢复步骤：放回目录 → 挂账本 →（旧条目）取消归档 → 摘清册行。
  * 挂账本时若工作区刚被删除，按未分组收、不回滚；其他失败照抛，不能伪装成未分组。
@@ -101,10 +124,10 @@ async function memberRestore(
   entry: TrashEntry,
 ): Promise<{ journal: Journal }> {
   const trashDir = trashDirOf(entry.id, deps.home)
-  const sessionDir = restoreTargetDir(deps, entry)
+  const sessionDir = restoreTargetDir(entry, deps.home)
 
   const workspaceId = await attachableWorkspaceId(deps.host, entry)
-  /** 旧条目迁移：`wasArchived:false` 且当前仍归档 ⇒ 只可能是旧条目，恢复时取消归档；`wasArchived:true` 是用户删前自己归档的，保持归档态。 */
+  // 仅在目录还在回收站时判断旧版移入留下的归档位。
   const legacyArchived = !entry.wasArchived && (await deps.host.isArchived(entry.sessionId))
   /** 真挂上了账本才记下那个 id——回滚里"摘账本"那一步只对挂过的成员存在。 */
   let attached = false
@@ -131,13 +154,7 @@ async function memberRestore(
             run: async () => {
               // 挂账本 / 取消归档 / 摘清册行都是「元数据写」，同归 ledger（码不给既有事实造第二个名字）。
               writeProgress.step('ledger')
-              try {
-                await deps.host.attach(entry.sessionId, workspaceId)
-                attached = true
-              } catch (error) {
-                if (!isWorkspaceMissingError(error) || (await deps.host.workspaceExists(workspaceId))) throw error
-                // 账本在这次恢复的同时被删掉了：按未分组收，不回滚
-              }
+              attached = await attachWorkspaceIfAvailable(deps.host, entry.sessionId, workspaceId)
             },
             undo: async () => {
               if (!attached) return { restored: true, failures: [] }

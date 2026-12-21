@@ -23,6 +23,7 @@ import {
   isCorpusEvent,
   membersFor,
   membersFromCollected,
+  ownershipFromCollected,
   projectCollectedRows,
   projectionReadOf,
   WORKSPACE_MISSING_MESSAGE,
@@ -42,15 +43,6 @@ export function createHostPort(ctx: unknown): HostPort {
     // eslint-disable-next-line @typescript-eslint/require-await -- 账本读面按 Promise 声明（与在场其余成员同形），这一问是 `registry.list()` 的同步 getter。
     async workspaceOf(sessionId) {
       return ownerOf(sessionId)
-    },
-
-    /** 子会话的直接父会话 id：只有 `origin === 'subagent'` 且 `parentSession` 非空才返回；普通会话、fork 与缺席会话一律 `undefined`。 */
-    async subagentParentOf(sessionId) {
-      const header = await headerOf(host, sessionId)
-      if (header?.origin !== 'subagent') return undefined
-      return typeof header.parentSession === 'string' && header.parentSession.length > 0
-        ? header.parentSession
-        : undefined
     },
 
     /** 账本里还有这个工作区吗：`registry.get(id)` 是同步 Map 查找，未知 id 回 `undefined` ⇒ 只做一次判别，不抛。 */
@@ -126,6 +118,10 @@ export function createHostPort(ctx: unknown): HostPort {
     // eslint-disable-next-line @typescript-eslint/require-await -- 与 archivedSessionIds 同口径：同步内存读外包 Promise 保持端口形状统一。
     async workspaceSessionIds() {
       return registry.list().flatMap((workspace) => workspace.sessionIds)
+    },
+
+    hasWorkspaceSession(ids) {
+      return registry.list().some((workspace) => workspace.sessionIds.some((id) => ids.has(id)))
     },
 
     /**
@@ -246,6 +242,11 @@ export function createHostPort(ctx: unknown): HostPort {
       await registry.archiveSession(sessionId)
     },
 
+    /** 清掉永久删除会话的置顶记录；旧宿主没有 `unpinSession` 时安静跳过，不把删除翻成失败。 */
+    async unpin(sessionId) {
+      if (typeof registry.unpinSession === 'function') await registry.unpinSession(sessionId)
+    },
+
     async listSessions() {
       const sessionQuery = host.get('sessionQuery') as SessionQueryLike | undefined
       if (typeof sessionQuery?.listSessions !== 'function') return { available: false }
@@ -261,6 +262,7 @@ export function createHostPort(ctx: unknown): HostPort {
           ...(typeof parent === 'string' && parent !== '' ? { parentSessionId: parent } : {}),
           projectDir: projectDirOfCwd(cwd),
           subagent: record.header?.origin === 'subagent',
+          ...(record.header?.origin === 'side' ? { side: true } : {}),
           ...(typeof record.header?.createdAt === 'number' && record.header.createdAt > 0
             ? { createdAt: record.header.createdAt }
             : {}),
@@ -308,7 +310,14 @@ export function createHostPort(ctx: unknown): HostPort {
       for (const [id, item] of read.collected) if (wanted.has(id)) wantedCollected.set(id, item)
       const rows = new Map()
       for (const row of projectCollectedRows(wantedCollected, read.projection)) rows.set(row.sessionId, row)
-      return { status: 'ready', snapshot: { rows, members: membersFromCollected(read.collected, ids) } }
+      return {
+        status: 'ready',
+        snapshot: {
+          rows,
+          members: membersFromCollected(read.collected, ids),
+          ownership: ownershipFromCollected(read.collected),
+        },
+      }
     },
 
     /**

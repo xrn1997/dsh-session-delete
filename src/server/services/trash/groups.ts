@@ -46,7 +46,7 @@ export function indexGroups(rows: readonly TrashEntry[]): GroupIndex {
 }
 
 /**
- * 清单露面的一行 = 组根，按清册原序。孩子折进根那一行（宿主的客户端本来就把 `origin:"subagent"` 的行整排藏了 ⇒ 单列会冒出一堆点不到的行）。
+ * 清单露面的一行 = 组根，按清册原序。孩子折进根那一行（宿主的客户端本来就把 `origin:"subagent"` / `"side"` 的行藏了 ⇒ 单列会冒出一堆点不到的行）。
  * 折不进去的那两种孩子（父行不在 / 父行自己也是孩子）**自己站出来占一行**——`visibleGroups` 与 `groupOf` 共用这条判据。
  */
 export function visibleGroups(rows: readonly TrashEntry[]): TrashGroupView[] {

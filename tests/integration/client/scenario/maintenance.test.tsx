@@ -20,7 +20,7 @@ import { DEFAULT_CONFIG } from '../../../../src/server/config.js'
 import type { ConfigForm, ConfigSnapshot } from '../../../../src/client/scene.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
 import { createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
-import { outcomes, deleteOutcomes, trashRow, failed, ok } from '../../../client/support/outcomes.js'
+import { outcomes, deleteOutcomes, trashRow, ok } from '../../../client/support/outcomes.js'
 import type { RemoteOutcome } from '../../../../src/client/api/remote.js'
 
 /** 无主子会话报告：一组两个孩子，字节按组给。 */
@@ -150,12 +150,10 @@ describe('面板维护与设置 · 用户场景', () => {
     getDefaultClientScene().capabilities.reset()
   })
 
-  it('整批移入时末项已随首块的父会话移走，尾块仍按批量判幂等，实际数含未命中的孩子', async () => {
-    const sessionIds = [
-      'mnemon-1',
-      ...Array.from({ length: FILTER_DELETE_CHUNK_SIZE - 1 }, (_, i) => `mnemon-${i + 2}`),
-      'child',
-    ]
+  it('整批移入按祖先折叠后的分块逐块提交，实际数含折叠与未命中的孩子', async () => {
+    const firstChunkIds = Array.from({ length: FILTER_DELETE_CHUNK_SIZE - 1 }, (_, i) => `mnemon-${i + 1}`)
+    const secondChunkIds = [`mnemon-${FILTER_DELETE_CHUNK_SIZE}`, `mnemon-${FILTER_DELETE_CHUNK_SIZE + 1}`]
+    const sessionIds = ['child', ...firstChunkIds, ...secondChunkIds]
     const total = sessionIds.length + 1
     const report: FilterPreviewWire = {
       ...FILTER_MATCHES,
@@ -167,8 +165,8 @@ describe('面板维护与设置 · 用户场景', () => {
         total,
         owned: 1,
         chunks: [
-          { size: FILTER_DELETE_CHUNK_SIZE - 1, guard: { extraIds: ['child', 'external'], ownedIds: ['external'] } },
-          { size: 2, guard: { extraIds: [], ownedIds: [] } },
+          { ids: firstChunkIds, guard: { extraIds: ['child', 'external'], ownedIds: ['external'] } },
+          { ids: secondChunkIds, guard: { extraIds: [], ownedIds: [] } },
         ],
       },
     }
@@ -179,8 +177,6 @@ describe('面板维护与设置 · 用户场景', () => {
         requests.push([...ids])
         return remoteOk(
           ids.map((id) => {
-            if (id === 'child')
-              return ids.length === 1 ? failed('delete', id, '会话目录不存在') : ok('delete', id, null)
             const row = trashRow(`entry-${id}`, id)
             return ok('delete', id, id === 'mnemon-1' ? { ...row, movedCount: 3 } : row)
           }),
@@ -197,14 +193,77 @@ describe('面板维护与设置 · 用户场景', () => {
     expect(dialog.getByText(/其中 1 个会话仍/)).toBeInTheDocument()
     fireEvent.click(dialog.getByRole('button', { name }))
     await waitFor(() => expect(requests).toHaveLength(2))
-    expect(requests.flat()).toEqual(sessionIds)
-    expect(deps.applyOutcomes).toHaveBeenNthCalledWith(1, 'delete', requests[0], {
+    expect(requests.flat()).toEqual([...firstChunkIds, ...secondChunkIds])
+    expect(deps.applyOutcomes).toHaveBeenNthCalledWith(1, 'delete', firstChunkIds, {
       extraIds: ['child', 'external'],
       ownedIds: ['external'],
     })
-    expect(deps.applyOutcomes).toHaveBeenNthCalledWith(2, 'delete', requests[1], { extraIds: [], ownedIds: [] })
-    expect(requests.every((chunk) => chunk.length > 1 && chunk.length <= FILTER_DELETE_CHUNK_SIZE)).toBe(true)
+    expect(deps.applyOutcomes).toHaveBeenNthCalledWith(2, 'delete', secondChunkIds, { extraIds: [], ownedIds: [] })
     expect(await pane.findByText(zhTranslate('maintenance.filter.done', { count: total }))).toBeInTheDocument()
+  })
+
+  it('子会话排在父会话前且同时勾选时，仅提交父会话并把子会话放进 extraIds；取消父时仅提交子会话', async () => {
+    const report: FilterPreviewWire = {
+      ...FILTER_MATCHES,
+      sessionIds: ['child-newer', 'parent-older'],
+      totalSessions: 2,
+      unownedCount: 2,
+      preview: [
+        { sessionId: 'child-newer', projectDir: '--bg--', owned: false, archived: false, subagent: true, title: '子' },
+        {
+          sessionId: 'parent-older',
+          projectDir: '--bg--',
+          owned: false,
+          archived: false,
+          subagent: false,
+          title: '父',
+        },
+      ],
+      moveScope: { kind: 'selection', followers: [{ sessionId: 'child-newer', owned: false, via: ['parent-older'] }] },
+    }
+    const applyOutcomes = vi.fn(async (_action: ApplyAction, ids: readonly string[]) =>
+      remoteOk(
+        ids.map((id) =>
+          ok(
+            'delete',
+            id,
+            id === 'parent-older' ? { ...trashRow('entry-p', id), movedCount: 2 } : trashRow('entry-c', id),
+          ),
+        ),
+      ),
+    )
+    const deps = makeDeps({
+      filterPreview: vi.fn(async () => remoteOk(report)),
+      applyOutcomes,
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    const pane = within(slotElement('maintenance-filter'))
+    fireEvent.click(pane.getByRole('button', { name: '筛选预览' }))
+    await pane.findByRole('checkbox', { name: '父' })
+    fireEvent.click(within(slotElement('maintenance-actionbar')).getByRole('button', { name: '移入回收站（2 条）' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: '移入回收站（2 条）' }))
+    await waitFor(() =>
+      expect(applyOutcomes).toHaveBeenCalledWith('delete', ['parent-older'], {
+        extraIds: ['child-newer'],
+        ownedIds: [],
+      }),
+    )
+    expect(await pane.findByText(/已移入回收站 2 个会话/)).toBeInTheDocument()
+
+    // 重新预览并仅勾选子会话：单独移入子会话
+    fireEvent.click(pane.getByRole('button', { name: '筛选预览' }))
+    fireEvent.click(await pane.findByRole('checkbox', { name: '父' }))
+    fireEvent.click(within(slotElement('maintenance-actionbar')).getByRole('button', { name: '移入回收站（1 条）' }))
+    const dialog2 = within(await screen.findByRole('dialog'))
+    fireEvent.click(dialog2.getByRole('button', { name: '移入回收站（1 条）' }))
+    await waitFor(() =>
+      expect(applyOutcomes).toHaveBeenNthCalledWith(2, 'delete', ['child-newer'], {
+        extraIds: [],
+        ownedIds: [],
+      }),
+    )
   })
 
   it('取消勾选同组的孩子仍提示随父移入，另一个取消的工作区会话不计入确认', async () => {
@@ -522,6 +581,7 @@ describe('面板维护与设置 · 用户场景', () => {
     const purge = await screen.findByRole('combobox', { name: '彻底删除' })
     expect(purge).toHaveValue('ask')
     expect(within(purge).getByRole('option', { name: '请求宿主审批' })).toHaveValue('ask')
+    expect(within(purge).getByRole('option', { name: '在会话中确认' })).toHaveValue('confirm')
     expect(purge).toHaveAccessibleDescription(/ask.*never.*清单码.*拒绝/)
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled()
     expect(within(purge).getByRole('option', { name: '仅生成清单码' })).toHaveValue('manual')

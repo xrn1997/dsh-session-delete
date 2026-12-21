@@ -295,7 +295,7 @@ function isFilterPreviewValue(value: unknown): value is FilterPreviewWire {
     (value.moveScope.kind === 'all'
       ? value.preview.length < value.totalSessions &&
         value.moveScope.owned <= value.moveScope.total &&
-        value.moveScope.chunks.reduce((count, chunk) => count + chunk.size, 0) === value.totalSessions
+        value.moveScope.chunks.reduce((count, chunk) => count + chunk.ids.length, 0) <= value.totalSessions
       : value.preview.length === value.totalSessions) &&
     value.preview.every((item) => isRecordValue(item) && isFilterPreviewItemFields(item))
   )

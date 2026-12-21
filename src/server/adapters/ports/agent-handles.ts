@@ -1,5 +1,5 @@
 /**
- * `ctx.agents`（宿主 Agent 服务）的窄面：`resume` / `create` 返回的 **AgentHandle** 带一具 dispose，正是会关写句柄、摘 agent/session 的
+ * `ctx.agents`（宿主 Agent 服务）的窄面：创建和恢复返回的 **AgentHandle** 带一具 dispose，正是会关写句柄、摘 agent/session 的
  * 外层 teardown。`SessionController` 只取 `.agent`、把 handle 丢掉；本模块在服务实例上包一层，把 handle 按会话 id 记下来供 `evictLive`
  * 在移入回收站时**真正把 agent 也关掉**。不是公开契约（见 `evictLive` 的注释）。
  */
@@ -8,6 +8,9 @@ interface AgentHandleLike {
   dispose?: () => Promise<void>
 }
 type AgentMethod = (...args: unknown[]) => Promise<unknown>
+// 宿主直接从会话数据创建 side 会话，跳过常规 create / resume。
+const handleMethods = ['resume', 'create', 'createFromData'] as const
+type HandleMethod = (typeof handleMethods)[number]
 const CAPTURED_AGENT_HANDLES = Symbol.for('dsh-session-delete.captured-agent-handles')
 const CAPTURED_AGENT_WRAPPERS = Symbol.for('dsh-session-delete.captured-agent-wrappers')
 const CAPTURED_AGENT_OWNERS = Symbol.for('dsh-session-delete.captured-agent-owners')
@@ -17,14 +20,12 @@ type MethodRestoration = { readonly own: true; readonly descriptor: PropertyDesc
 /** 一次包装的记账：记录被包前方法来自自身 property descriptor 还是原型链。
  *  自有方法卸载时用原 descriptor 写回；原型方法卸载时删除自身遮蔽属性，绝不把代理读回的影子写死在实例上。 */
 interface WrapperRecord {
-  readonly name: 'resume' | 'create'
+  readonly name: HandleMethod
   readonly wrapped: AgentMethod
   readonly restore: MethodRestoration
 }
 
-interface AgentServiceLike {
-  resume?: AgentMethod
-  create?: AgentMethod
+interface AgentServiceLike extends Partial<Record<HandleMethod, AgentMethod>> {
   [CAPTURED_AGENT_HANDLES]?: Map<string, () => Promise<void>>
   [CAPTURED_AGENT_WRAPPERS]?: WrapperRecord[]
   [CAPTURED_AGENT_OWNERS]?: Set<symbol>
@@ -61,7 +62,7 @@ export interface AgentHandleStore {
 }
 
 /**
- * 在 `ctx.agents` 上包一层 `resume` / `create`，把返回的 agent handle 的 dispose 按会话 id 记下。
+ * 包装 `ctx.agents` 上可用的创建与恢复入口，把返回的 agent handle 的 dispose 按会话 id 记下。
  * - 原型方法感知：仅当服务自有 descriptor 存在时才按 descriptor 恢复，原型链方法直接 `Reflect.deleteProperty`。
  * - 多实例引用计数：热重载 / 双次安装共用句柄表与 `CAPTURED_AGENT_OWNERS`，仅最后一位卸载者才摘表并拆 wrapper。
  * - 句柄自清理：包装 `handle.dispose` 使宿主自身清理同步从表中摘除（避免双调 / 泄漏），并用 `FinalizationRegistry`
@@ -177,7 +178,7 @@ export function captureAgentHandles(ctx: AgentCtxLike): AgentHandleStore {
     }
     const wrappers: WrapperRecord[] = []
     let wrappedCount = 0
-    for (const name of ['resume', 'create'] as const) {
+    for (const name of handleMethods) {
       try {
         const original = service[name]
         if (typeof original !== 'function') continue
@@ -201,7 +202,7 @@ export function captureAgentHandles(ctx: AgentCtxLike): AgentHandleStore {
         wrappers.push({ name, wrapped, restore: restoration })
         wrappedCount += 1
       } catch {
-        // 一个方法装不上不该拖死另一个；两个都没装上才是"不捕获"。
+        // 一个方法装不上不影响其他入口。
       }
     }
     if (wrappedCount === 0) return

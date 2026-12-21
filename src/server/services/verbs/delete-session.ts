@@ -18,6 +18,7 @@ import { moveDirectoryWithRetry } from './member-move.js'
 import { moveGroup } from './member-move.js'
 import { writeProgress } from './write-progress.js'
 import type { ManifestBatch } from '../trash/manifest.js'
+import type { FilterMoveChecks } from './delete-groups.js'
 
 export interface DeleteResult {
   readonly entry: TrashEntry
@@ -33,7 +34,11 @@ export type CommitRollback = (restored: string[]) => Promise<never>
 export interface DeleteSessionPrefetch {
   readonly kids?: readonly SubagentMember[]
   readonly projectDir?: string
+  /** 已核对过组根目录：为 true 时即使 `projectDir` 缺席也不再回查宿主（缺失根不得重新查成存在）。 */
+  readonly projectDirVerified?: boolean
   readonly title?: string
+  /** 本批已核对的成员标题表（覆盖根与子会话），存在对应键时跳过重复 `titleOf`。 */
+  readonly titles?: ReadonlyMap<string, string>
   /** 批内共享的回收站根建目录闸：第一次真建、之后空转；失败不缓存（下一条会再试）。 */
   readonly ensureTrashRoot?: () => Promise<void>
   /** 批内共享的清册缓冲（ADR-0087）：批量搬移把每条一次原子写收成一段一次写；单条调用传缺席。 */
@@ -41,7 +46,7 @@ export interface DeleteSessionPrefetch {
   /** 清册写入失败可能晚于整组搬完，批尾再按原组撤销。 */
   readonly onCommitFailure?: (rollback: CommitRollback) => void
   /** 仅维护筛选带着确认范围。 */
-  readonly confirm?: (id: string, inWorkspace?: boolean) => void
+  readonly confirm?: FilterMoveChecks
   /** 批内只摘活体，批尾按实际归位和离场的成员分别通告。 */
   readonly deferred?: { gone: Set<string>; back: Set<string> }
 }
@@ -54,7 +59,7 @@ interface Member {
 }
 
 /**
- * **移入回收站**（线上动作名仍是 `delete`），**按组走**：用户点掉一条父会话时宿主把 `origin:"subagent"` 的孩子整排藏了 ⇒ 那些目录既看不见也继续占字节，
+ * **移入回收站**（线上动作名仍是 `delete`），**按组走**：用户点掉一条父会话时宿主把 `origin:"subagent"` / `"side"` 的孩子藏了 ⇒ 那些目录既看不见也继续占字节，
  * 所以父在盘上的孩子一起搬进来，各自一行，清册用 `parentEntryId` 记归属。
  *
  * 三段，顺序承重（成员循环与整组回滚住 `verbs/move-group.ts`）：
@@ -77,7 +82,9 @@ export function deleteSession(deps: DeleteSessionDeps) {
       kids = read.available ? (read.value[sessionId] ?? []) : []
     }
 
-    const parentProjectDir = prefetched?.projectDir ?? (await deps.host.projectDirOf(sessionId))
+    const parentProjectDir = prefetched?.projectDirVerified
+      ? prefetched.projectDir
+      : (prefetched?.projectDir ?? (await deps.host.projectDirOf(sessionId)))
     if (parentProjectDir === undefined) {
       throw verbErrorText(
         'not-found',
@@ -110,7 +117,7 @@ export function deleteSession(deps: DeleteSessionDeps) {
       }
     }
 
-    for (const member of members) prefetched?.confirm?.(member.sessionId)
+    for (const member of members) prefetched?.confirm?.admit(member.sessionId)
     const deletedAt = deps.now()
     // 相反顺序退回去（执行的最后一件先退）；某一步退不干净时**不能**让原错误独走——
     // 客户端只看 code 会以为已经回到移入回收站前，实际半组还挂在回收站里。
@@ -134,7 +141,8 @@ export function deleteSession(deps: DeleteSessionDeps) {
         // 根的第一拍复查整组（还没轮到搬的孩子也在名单里，这是提前闸）；跟随者只复查自己——
         // 根搬完后孩子还在盘上，轮到它时再查一次就够。
         const recheckIds = rootResult === undefined ? groupIds : [member.sessionId]
-        const prefetchedTitle = rootResult === undefined ? prefetched?.title : undefined
+        const prefetchedTitle =
+          prefetched?.titles?.get(member.sessionId) ?? (rootResult === undefined ? prefetched?.title : undefined)
         const move = await memberMove(
           deps,
           presence,
@@ -236,17 +244,7 @@ async function memberMove(
         // 第一笔写之前的复查（计划期与首笔写前双准入）：查完到搬目录之间可能被 resume 起来；
         // 这里不通过就整组回滚，不替用户终止活体。
         await assertNoLive(deps.host, recheckIds)
-        if (batch.confirm !== undefined) {
-          const current = await deps.host.workspaceOf(sessionId)
-          batch.confirm(sessionId, current !== undefined)
-          if (current !== workspaceId) {
-            throw verbErrorText(
-              'io',
-              failureText('workspace-changed', { id: sessionId }),
-              `会话工作区已变更：${sessionId}`,
-            )
-          }
-        }
+        if (batch.confirm !== undefined) await batch.confirm.recheck(sessionId, workspaceId)
       },
     },
     ...(workspaceId === undefined
@@ -343,8 +341,9 @@ async function memberMove(
       // 批量搬移把通告攒到批尾一次发：宿主客户端每收一条 removed 就整表重建一次。
       onDone: deferred === undefined ? 'leave' : 'leave-deferred',
       ...(deferred === undefined ? {} : { goneSink: deferred.gone, backSink: deferred.back }),
-      // 只有「未归档 + 有工作区归属」的会话会出现在宿主客户端侧栏：其余不发 removed，省掉一次整表重建。
-      announceVisible: workspaceId !== undefined && !wasArchived,
+      // 组根可能出现在宿主侧栏：有工作区的、未分组的、归档视图里的都算。只有随父一起搬走的
+      // 子会话在宿主侧栏里恒被隐藏，批尾可以不逐条发 removed。
+      announceVisible: parentEntryId === undefined,
       /** 组级回滚按目录与账本的实际结果通告归位，撤销尚未发出的离场通告。 */
       onUndone: (undo) => ({
         kind: 'return',

@@ -11,9 +11,6 @@ export type EvictionOutcome = 'evicted' | 'not-live' | 'unknown'
 /** 角色一：身份与归属——会话是谁、落在哪个项目/工作区、活不活/归档没有，以及账本与归档的写面。只切类型，adapter 仍是同一颗对象。 */
 export interface HostIdentityPort {
   workspaceOf(sessionId: string): Promise<string | undefined>
-  /** 子会话的直接父会话 id：仅 `header.origin === 'subagent'` 且 `parentSession` 非空时返回；
-   *  普通会话、fork、缺失会话均回 `undefined`（供 Agent 工作区归属沿子代理链回溯，不改变账本 `workspaceOf` 语义）。 */
-  subagentParentOf(sessionId: string): Promise<string | undefined>
   /** 账本里还有这个工作区吗：只读判别，不抛。宿主的「删除工作区」只删注册、保留目录与日志；恢复这类会话时跳过 attach，归入「未分组」。 */
   workspaceExists(workspaceId: string): Promise<boolean>
   /** 会话落盘的**项目目录名**（`<sessions>/<projectKey(cwd)>`）；账本里没有这个会话 ⇒ `undefined`。header 走公开 live/持久化读面；
@@ -33,13 +30,18 @@ export interface HostIdentityPort {
   archivedSessionIds(): Promise<readonly string[]>
   /** 当前挂在任意工作区账本里的会话 id 集合（内存同步投影）。 */
   workspaceSessionIds(): Promise<readonly string[]>
+  /** 写前复核候选 id 是否有任一被当前账本认领。只比较传入的原始写法。 */
+  hasWorkspaceSession(ids: ReadonlySet<string>): boolean
   unarchive(sessionId: string): Promise<void>
   detach(sessionId: string, workspaceId: string): Promise<void>
-  /** 挂账本。`when: 'if-unassigned'` 只给失败回滚用：会话已经被用户重新归到别的工作区、或原工作区
+  /** 挂账本。`when: 'if-unassigned'` 用于失败回滚与中断恢复：会话已经被用户重新归到别的工作区、或原工作区
    *  已经不在了，就**安静跳过**——回滚不许把用户的重新归属覆盖掉，也不许在 registry 里造幽灵归属。 */
   attach(sessionId: string, workspaceId: string, when?: 'if-unassigned'): Promise<void>
   /** 归档是 registry **全局**的，与工作区账目无关 ⇒ 只收 `sessionId`（未分组的会话同样只有这一条归档路）。 */
   archive(sessionId: string): Promise<void>
+  /** 清掉会话的置顶记录（幂等，旧宿主没有该写面时 adapter 安静跳过）。移入回收站保留置顶，
+   *  恢复后仍是置顶；只有永久删除才调用，避免在 registry 里留下不会复活的幽灵 pin。 */
+  unpin(sessionId: string): Promise<void>
 }
 
 /**
@@ -60,11 +62,13 @@ export interface SessionIdentity {
   readonly parentSessionId?: string
   readonly projectDir: string
   readonly subagent: boolean
+  /** `origin === 'side'`：宿主侧栏隐藏、跟随源会话的 side conversation。组员与孤儿扫描与 `subagent` 同口径收。 */
+  readonly side?: boolean
   /** `header.createdAt`（归档行「创建于」回退与排序的原料）；header 上真缺席或非正数 ⇒ **不落键**（不拿 0 冒充 1970）。 */
   readonly createdAt?: number
 }
 
-/** 闭包里的一条后代：`sessionId` 是宿主交回的原写法（身份只认它，归一比对交给闭包部件）。 */
+/** 闭包里的一条依赖子会话（`origin:'subagent'` 或 `'side'`）：`sessionId` 是宿主交回的原写法（身份只认它，归一比对交给闭包部件）。 */
 export interface SubagentMember {
   readonly sessionId: string
   readonly projectDir: string

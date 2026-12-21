@@ -336,28 +336,99 @@ describe('runFilterPreview', () => {
     ).resolves.toEqual({ available: false })
   })
 
-  it('跨块的已命中孩子纳入父所在块的确认范围，末块保留批量幂等语义', async () => {
-    const rows = Array.from({ length: FILTER_DELETE_CHUNK_SIZE + 1 }, (_, i) => ({
-      sessionId: `s-${i}`,
-      projectDir: '--p--',
-      subagent: i === FILTER_DELETE_CHUNK_SIZE,
-      title: '任务',
-    }))
-    const last = `s-${FILTER_DELETE_CHUNK_SIZE}`
+  it('工作区归属沿 subagent 父链回溯：已归账父的子代理不被「仅未归属」扫中，标题命中仍标为工作区内', async () => {
+    const made = createFakeDeps({
+      ownedIds: ['session-parent'],
+      cachedRows: {
+        status: 'ready',
+        rows: [
+          { sessionId: 'session-parent', projectDir: '--A--', subagent: false, title: '父会话' },
+          {
+            sessionId: 'kid',
+            projectDir: '--A--',
+            subagent: true,
+            parentSessionId: 'session-parent',
+            title: '子会话标题',
+            label: 'Review uncommitted job refactor',
+          },
+          {
+            sessionId: 'orphan',
+            projectDir: '--B--',
+            subagent: true,
+            parentSessionId: 'gone',
+            title: '孤儿',
+          },
+        ],
+      },
+    })
+
+    const unowned = await runFilterPreview(made.deps, {
+      prefixes: [],
+      unownedOnly: true,
+      archivedOnly: false,
+    })
+    expect(unowned).toMatchObject({
+      available: true,
+      sessionIds: ['orphan'],
+      unownedCount: 1,
+      subagentCount: 1,
+    })
+
+    const byTitle = await runFilterPreview(made.deps, {
+      prefixes: [],
+      titleQuery: 'review',
+      unownedOnly: false,
+      archivedOnly: false,
+    })
+    expect(byTitle).toMatchObject({
+      available: true,
+      sessionIds: ['kid'],
+      unownedCount: 0,
+      preview: [
+        {
+          sessionId: 'kid',
+          owned: true,
+          subagent: true,
+          label: 'Review uncommitted job refactor',
+        },
+      ],
+    })
+  })
+
+  it('截断全选先按已选祖先折叠重复后代再分块，跨块或子先父后均归入父所在块的确认范围', async () => {
+    const child = 's-child'
+    const rows = [
+      { sessionId: child, projectDir: '--p--', subagent: true, title: '子任务' },
+      ...Array.from({ length: FILTER_DELETE_CHUNK_SIZE + 1 }, (_, i) => ({
+        sessionId: `s-${i}`,
+        projectDir: '--p--',
+        subagent: false,
+        title: '任务',
+      })),
+    ]
+    const parent = `s-${FILTER_DELETE_CHUNK_SIZE}`
     const made = createFakeDeps({
       cachedRows: { status: 'ready', rows },
-      members: { 's-0': [{ sessionId: last, projectDir: '--p--' }] },
-      ownedIds: [last],
+      members: { [parent]: [{ sessionId: `session-${child}`, projectDir: '--p--' }] },
+      ownedIds: [child],
     })
     const result = await runFilterPreview(made.deps, { prefixes: ['s-'], unownedOnly: false, archivedOnly: false })
     expect(result).toMatchObject({
+      available: true,
+      totalSessions: rows.length,
       moveScope: {
         kind: 'all',
         total: rows.length,
         owned: 1,
         chunks: [
-          { size: FILTER_DELETE_CHUNK_SIZE - 1, guard: { extraIds: [last], ownedIds: [last] } },
-          { size: 2, guard: { extraIds: [], ownedIds: [last] } },
+          {
+            ids: Array.from({ length: FILTER_DELETE_CHUNK_SIZE - 1 }, (_, i) => `s-${i}`),
+            guard: { extraIds: [], ownedIds: [] },
+          },
+          {
+            ids: [`s-${FILTER_DELETE_CHUNK_SIZE - 1}`, parent],
+            guard: { extraIds: [child], ownedIds: [child] },
+          },
         ],
       },
     })
@@ -391,7 +462,12 @@ describe('runFilterPreview', () => {
       kind: 'all',
       total: FILTER_PREVIEW_LIMIT + 26,
       owned: 1,
-      chunks: [{ size: rows.length, guard: { extraIds: ['session-external'], ownedIds: ['session-external'] } }],
+      chunks: [
+        {
+          ids: rows.map((row) => row.sessionId),
+          guard: { extraIds: ['session-external'], ownedIds: ['session-external'] },
+        },
+      ],
     })
     expect(wire.sessionIds).toHaveLength(FILTER_PREVIEW_LIMIT + 25)
     expect(wire.preview).toHaveLength(FILTER_PREVIEW_LIMIT)
