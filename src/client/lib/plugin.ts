@@ -6,3 +6,6 @@ export const ENTRY_ID = 'xrn1997-session-delete'
 
 /** 同一身份的点号写法：宿主按字面派发、撞名即顶掉占用者，必须专属；改名时与 {@link PLUGIN_ID} 一起改。 */
 export const PLUGIN_KEY_PREFIX = 'xrn1997.session-delete'
+
+/** 回收站中央面板的 `main` key（与 `sidebar.panellist` 行 id 同字）；工具回执直达与布局寻址共用这一格。 */
+export const PANEL_ID = `${PLUGIN_ID}.trash`

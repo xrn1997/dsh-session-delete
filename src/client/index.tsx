@@ -22,11 +22,12 @@ import { createTranslate, type Translate } from './lib/copy.js'
 import { installFailureTranslator } from './lib/failure.js'
 import { DeleteActionHost, UndoToast } from './features/write/index.js'
 import { bindMainView } from './state/main-view.js'
-import { PLUGIN_ID, PLUGIN_KEY_PREFIX } from './lib/plugin.js'
+import { PANEL_ID, PLUGIN_ID, PLUGIN_KEY_PREFIX } from './lib/plugin.js'
 import { createHttpRemote, probeCapabilities, probeChannel, type SessionDeleteRemote } from './api/remote.js'
-import { TrashPanelIcon, TrashPanel } from './features/trash/index.js'
+import { PurgeToolview, TrashPanelIcon, TrashPanel } from './features/trash/index.js'
 import { installClientScene, type ConfigForms, type ClientScene } from './scene.js'
 import { installPointerModality, installStyles } from './ui/styles.js'
+import { AGENT_TOOL_NAMES } from '../shared/wire.js'
 
 export const name = '@xrn1997/dsh-session-delete/client'
 
@@ -42,9 +43,8 @@ const ROW_ACTION_SLOT = 'sidebar.workspaces.session.row.action'
 const OVERLAY_SLOT = 'shell.overlay'
 const PANEL_SLOT = 'sidebar.panellist'
 const MAIN_SLOT = 'main'
-
-/** 面板 id 与 `main` 的 key 同字：官方按 list id 去 `main` 里寻址同 id 的占用者。 */
-const PANEL_ID = `${PLUGIN_ID}.trash`
+/** 会话内工具回执：keyed 槽位，key 就是 wire 工具名（只接管 `dsd_purge`）。 */
+const TOOL_CALL_SLOT = 'tool.call.toolview'
 
 /* ── 勾选框座位的适配：槽位投影 → 组件 props ─── */
 /** 多选模式行首勾选框的宿主：槽位只投 `sessionId`，标题从 root hook 的 `byId[id].title` 读。 */
@@ -73,7 +73,10 @@ function PickRow({
 }
 
 /** 每种注入面允许的组件 Props：组件放错组会在编译期报错；宿主额外派发的字段只窄镜像、不拥有。 */
-type TComponent = ComponentType<ComponentProps<typeof PickLeadingRow>> | ComponentType<ComponentProps<typeof PickRow>>
+type TComponent =
+  | ComponentType<ComponentProps<typeof PickLeadingRow>>
+  | ComponentType<ComponentProps<typeof PickRow>>
+  | ComponentType<ComponentProps<typeof PurgeToolview>>
 type DepsComponent = ComponentType<ComponentProps<typeof DeleteActionHost>>
 type DepsTComponent =
   | ComponentType<ComponentProps<typeof UndoToast>>
@@ -138,6 +141,13 @@ function contributions(t: Translate): readonly SlotContribution[] {
     },
     // 中央面板：同字 key；清单本体（自带页面骨架与滚动）。
     { slot: MAIN_SLOT, spec: { name: MAIN_SLOT, key: PANEL_ID }, payload: 'deps+t', component: TrashPanel },
+    // 会话内彻底删除回执：只接管 dsd_purge 的 keyed 工具视图，其余工具仍走宿主原生行。
+    {
+      slot: TOOL_CALL_SLOT,
+      spec: { name: TOOL_CALL_SLOT, key: AGENT_TOOL_NAMES.purge },
+      payload: 't',
+      component: PurgeToolview,
+    },
   ]
 }
 
@@ -243,6 +253,7 @@ async function activate(client: ClientContextLike): Promise<void> {
   // Provider 带给组件（宿主槽位之间没有共同父级，共享靠实例本身）。
   const scene = installClientScene()
   bindMainView(client)
+  scene.panelNav.bind(client)
   // 探测是一次往返（有 5s 上限，但这道守卫不拿它当卸载信号）；期间宿主可能已经卸载本条目（HMR / 销毁）。
   // 卸载标记必须抢在探测之前登记，回来先看它——续拍再注册就是把贡献写进一个已销毁的注册表。
   let disposed = false

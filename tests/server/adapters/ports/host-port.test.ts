@@ -366,6 +366,41 @@ describe('HostCorpusPort.cachedSessionRows（单趟缓存投影读）', () => {
     expect(byId.get('session-miss')?.cold).toBe(true)
     expect(Object.hasOwn(byId.get('session-throws') ?? {}, 'cold')).toBe(false)
   })
+
+  it('isSeeded 透传播与 identity 表都只在 header 明确给出布尔值时落键，显式 false 保留、缺席不伪造 false', async () => {
+    const headers = [
+      { header: { id: 'seeded', cwd: 'C:/p', createdAt: 1, isSeeded: true } },
+      { header: { id: 'legacy', cwd: 'C:/p', createdAt: 2 } },
+      { header: { id: 'unseeded', cwd: 'C:/p', createdAt: 3, isSeeded: false } },
+    ]
+    const listSessions = vi.fn(async () => headers)
+    const port = createHostPort(
+      makeCtx({
+        sessionQuery: { listSessions },
+        sessionPersistence: {
+          stat: async () => undefined,
+          list: async () => headers,
+        },
+        sessionStore: { get: () => undefined, liveEntryFor: () => undefined, list: () => [] },
+        projectionCache: { cachedSnapshot: () => undefined, cachedPredecessorTitle: () => undefined },
+      }),
+    )
+    const read = await port.cachedSessionRows(['seeded', 'legacy', 'unseeded'], { sizeFailure: 'throw' })
+    if (read.status !== 'ready') throw new Error('应当就绪')
+    const byId = new Map(read.rows.map((row) => [row.sessionId, row]))
+    expect(byId.get('seeded')?.isSeeded).toBe(true)
+    expect(Object.hasOwn(byId.get('legacy') ?? {}, 'isSeeded')).toBe(false)
+    expect(byId.get('unseeded')?.isSeeded).toBe(false)
+    expect(Object.hasOwn(byId.get('unseeded') ?? {}, 'isSeeded')).toBe(true)
+
+    const identities = await port.listSessions()
+    if (!identities.available) throw new Error('应当可见语料')
+    const identityById = new Map(identities.value.map((identity) => [identity.sessionId, identity]))
+    expect(identityById.get('seeded')?.isSeeded).toBe(true)
+    expect(Object.hasOwn(identityById.get('legacy') ?? {}, 'isSeeded')).toBe(false)
+    expect(identityById.get('unseeded')?.isSeeded).toBe(false)
+    expect(Object.hasOwn(identityById.get('unseeded') ?? {}, 'isSeeded')).toBe(true)
+  })
 })
 
 describe('HostCorpusPort.batchSessionSnapshot（写路径的单趟语料快照）', () => {

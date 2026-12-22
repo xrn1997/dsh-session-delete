@@ -3,6 +3,7 @@
  * 不碰路由与 dispatcher；执行与权限复核仍住 `agent-tools.ts`。
  */
 import { z } from 'zod'
+import { NO_CWD_PROJECT_DIR, unescapeProjectKey } from '../../shared/project-key.js'
 import { AgentScopeError, agentScope } from '../services/verbs/agent-scope.js'
 import type { Caller, Execution } from './agent-contracts.js'
 
@@ -76,11 +77,30 @@ export function requireApproval(answer: unknown, policy: string | undefined): vo
 
 const purgeConfirmLabels = { approve: '批准彻底删除', reject: '取消' } as const
 const purgeConfirmTimeoutMs = 90 * 1000
+/** 确认卡必须完整展示全部目标；超出任一上限就短路转清单码，绝不隐藏目标却仍允许批准。 */
+const maxConfirmGroups = 5
+const maxConfirmMembers = 15
+const maxConfirmDetailChars = 2400
+const contractErrorCodes: ReadonlySet<string> = new Set([
+  'BAD_INTENT',
+  'BAD_TIMEOUT',
+  'EMPTY_QUESTIONS',
+  'INVALID_PARAMS',
+])
+
+export type ConfirmFallbackReason = 'scope-too-large' | 'confirm-unavailable' | 'confirm-timeout' | 'confirm-dismissed'
+export type ConfirmPurgeOutcome =
+  | { readonly status: 'approved' }
+  | { readonly status: 'manual-required'; readonly reason: ConfirmFallbackReason }
 
 function approvalText(value: string, max?: number): string {
   // 去掉控制符与行/段分隔符：标题、标识都不能在审批文本里伪造额外行。
   const cleaned = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
   return JSON.stringify(max === undefined ? cleaned : cleaned.slice(0, max))
+}
+
+function quoted(value: string, max?: number): string {
+  return approvalText(value, max).replaceAll('`', "'")
 }
 
 export function approvalLines(targets: Awaited<ReturnType<typeof agentScope>>['targets'], titles: boolean) {
@@ -97,6 +117,209 @@ export function approvalLines(targets: Awaited<ReturnType<typeof agentScope>>['t
 }
 
 type PurgeTargets = Awaited<ReturnType<typeof agentScope>>['targets']
+type ConfirmMemberKind = 'root' | 'ledger-child' | 'stranded'
+interface ConfirmMemberView {
+  readonly sessionId: string
+  readonly title: string
+  readonly kind: ConfirmMemberKind
+}
+interface ConfirmGroupView {
+  readonly id: string
+  readonly rootTitle: string
+  readonly project: string | null
+  readonly deletedAt: number | undefined
+  readonly members: readonly ConfirmMemberView[]
+}
+interface ConfirmScopeView {
+  readonly groups: readonly ConfirmGroupView[]
+  readonly groupCount: number
+  readonly sessionCount: number
+  readonly inLedgerChildren: number
+  readonly strandedChildren: number
+  readonly ledgerBytes: number
+}
+
+function projectNameOf(projectDir: string): string | null {
+  const bare = unescapeProjectKey(projectDir.replace(/^--/, '').replace(/--$/, ''))
+  return bare === '' || bare === NO_CWD_PROJECT_DIR ? null : bare
+}
+
+function bytesText(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0B'
+  if (bytes < 1024) return `${bytes}B`
+  const kb = bytes / 1024
+  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)}KB`
+  const mb = kb / 1024
+  if (mb < 1024) return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)}MB`
+  const gb = mb / 1024
+  return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)}GB`
+}
+
+function scopeViewOf(targets: PurgeTargets): ConfirmScopeView {
+  let inLedgerChildren = 0
+  let strandedChildren = 0
+  let ledgerBytes = 0
+  const groups = targets.map(({ id, members }) => {
+    const viewMembers = members.map((member, index): ConfirmMemberView => {
+      const kind: ConfirmMemberKind = index === 0 ? 'root' : member.entryId === undefined ? 'stranded' : 'ledger-child'
+      if (kind === 'ledger-child') inLedgerChildren += 1
+      else if (kind === 'stranded') strandedChildren += 1
+      if (member.entryId !== undefined && typeof member.sizeBytes === 'number' && Number.isFinite(member.sizeBytes)) {
+        ledgerBytes += member.sizeBytes
+      }
+      return { sessionId: member.sessionId, title: member.title, kind }
+    })
+    const root = members[0]
+    return {
+      id,
+      rootTitle: root?.title ?? '',
+      project: root === undefined ? null : projectNameOf(root.projectDir),
+      deletedAt: root?.deletedAt,
+      members: viewMembers,
+    }
+  })
+  return {
+    groups,
+    groupCount: groups.length,
+    sessionCount: groups.reduce((sum, group) => sum + group.members.length, 0),
+    inLedgerChildren,
+    strandedChildren,
+    ledgerBytes,
+  }
+}
+
+const untitledTitle = { en: 'untitled session', zh: '无标题会话' } as const
+
+function displayTitle(title: string, lang: 'en' | 'zh'): string {
+  return quoted(title.trim() === '' ? untitledTitle[lang] : title, 100)
+}
+
+function memberLabel(kind: ConfirmMemberKind, lang: 'en' | 'zh'): string {
+  if (lang === 'zh') return kind === 'root' ? '根会话' : kind === 'ledger-child' ? '在册子会话' : '盘上残留后代'
+  return kind === 'root' ? 'root session' : kind === 'ledger-child' ? 'in-ledger child' : 'stranded child'
+}
+
+function purgeBody(view: ConfirmScopeView, lang: 'en' | 'zh'): string {
+  const lines: string[] = []
+  if (lang === 'zh') {
+    lines.push(
+      `共 ${view.groupCount} 组 / ${view.sessionCount} 条会话（含 ${view.inLedgerChildren} 条在册子会话、${view.strandedChildren} 条盘上残留后代）。`,
+    )
+    lines.push(`移入时清册合计约 ${bytesText(view.ledgerBytes)}（不含盘上残留后代，不等于实际释放量）。`)
+  } else {
+    const groupWord = view.groupCount === 1 ? 'trash group' : 'trash groups'
+    const sessionWord = view.sessionCount === 1 ? 'session' : 'sessions'
+    const childWord = view.inLedgerChildren === 1 ? 'in-ledger child session' : 'in-ledger child sessions'
+    const strandedWord = view.strandedChildren === 1 ? 'stranded child' : 'stranded children'
+    lines.push(
+      `${view.groupCount} ${groupWord} / ${view.sessionCount} ${sessionWord} (${view.inLedgerChildren} ${childWord}, ${view.strandedChildren} ${strandedWord}).`,
+    )
+    lines.push(
+      `Ledger total at move time: about ${bytesText(view.ledgerBytes)} (excludes stranded children; not the actual freed bytes).`,
+    )
+  }
+  for (const group of view.groups) {
+    lines.push('')
+    const movedAt =
+      group.deletedAt === undefined ? (lang === 'zh' ? '未知' : 'unknown') : new Date(group.deletedAt).toISOString()
+    if (lang === 'zh') {
+      lines.push(`组 ${quoted(group.id, 512)} · ${displayTitle(group.rootTitle, 'zh')}`)
+      lines.push(`  项目：${group.project === null ? '未分组' : quoted(group.project)}`)
+      lines.push(`  移入时间：${movedAt}`)
+      lines.push(`  成员（${group.members.length} 条）：`)
+    } else {
+      lines.push(`Group ${quoted(group.id, 512)} · ${displayTitle(group.rootTitle, 'en')}`)
+      lines.push(`  Project: ${group.project === null ? 'ungrouped' : quoted(group.project)}`)
+      lines.push(`  Moved to trash: ${movedAt}`)
+      lines.push(`  Members (${group.members.length}):`)
+    }
+    for (const member of group.members) {
+      lines.push(
+        `    - ${memberLabel(member.kind, lang)} ${quoted(member.sessionId, 512)} ${displayTitle(member.title, lang)}`,
+      )
+    }
+  }
+  return lines.join('\n')
+}
+
+function purgeConfirmDetails(view: ConfirmScopeView): { readonly en: string; readonly zh: string } {
+  const body = { en: purgeBody(view, 'en'), zh: purgeBody(view, 'zh') }
+  const fenced = {
+    en: '\n\n```text\n' + body.en.replaceAll('`', "'") + '\n```\n\n',
+    zh: '\n\n```text\n' + body.zh.replaceAll('`', "'") + '\n```\n\n',
+  }
+  return {
+    en:
+      'The following trash groups and their members will be permanently deleted and cannot be recovered:' +
+      fenced.en +
+      'Closing this card, timing out, or lacking a question UI returns only a selection code; nothing is deleted.',
+    zh:
+      '以下回收站组及其成员将被彻底删除，且无法恢复：' +
+      fenced.zh +
+      '关闭问题卡、超时或无法显示问题时，只返回清单码，不会删除。',
+  }
+}
+
+/** 宿主 `userQuestions.ask()` 可能忽略 `signal` / `timeoutMs` 的旧代次兜底：插件侧自建 90 秒定时器与中止竞速。 */
+type ConfirmationOutcome =
+  | { readonly kind: 'answer'; readonly value: unknown }
+  | { readonly kind: 'error'; readonly error: unknown }
+  | { readonly kind: 'timeout' }
+
+async function askPurgeConfirmation(
+  service: UserQuestionsService,
+  request: Omit<Parameters<UserQuestionsService['ask']>[0], 'signal' | 'timeoutMs'>,
+  signal: AbortSignal,
+): Promise<ConfirmationOutcome> {
+  const guard = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let onAbort: (() => void) | undefined
+  const retired = new Promise<ConfirmationOutcome>((resolve) => {
+    timer = setTimeout(() => {
+      guard.abort()
+      resolve({ kind: 'timeout' })
+    }, purgeConfirmTimeoutMs)
+    // 父信号中止统一走 error 落面，由 confirmPurge 里的 signal.throwIfAborted() 抛出原中止原因。
+    if (signal.aborted) {
+      resolve({ kind: 'error', error: signal.reason })
+      return
+    }
+    onAbort = () => {
+      resolve({ kind: 'error', error: signal.reason })
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  const asked = Promise.resolve()
+    .then(() =>
+      service.ask({
+        ...request,
+        signal: AbortSignal.any([signal, guard.signal]),
+        timeoutMs: purgeConfirmTimeoutMs,
+      }),
+    )
+    .then(
+      (value): ConfirmationOutcome => ({ kind: 'answer', value }),
+      (error: unknown): ConfirmationOutcome => ({ kind: 'error', error }),
+    )
+  try {
+    return await Promise.race([asked, retired])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+    if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
+  }
+}
+
+function errorCodeOf(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) return undefined
+  const code = (error as { readonly code?: unknown }).code
+  return typeof code === 'string' && code !== '' ? code : undefined
+}
+
+function fallbackReasonOf(code: string | undefined): ConfirmFallbackReason {
+  if (code === 'ASK_TIMED_OUT') return 'confirm-timeout'
+  if (code === 'ASK_CANCELLED') return 'confirm-dismissed'
+  return 'confirm-unavailable'
+}
 
 // DSH 的附加答复字段是 custom。兼容其他答复方的字段名，存在附言时不能推断为无条件批准。
 const noComment = z.string().trim().max(0).optional()
@@ -129,38 +352,29 @@ function parsePurgeConfirmation(
   return 'invalid'
 }
 
-function purgeConfirmDetails(targets: PurgeTargets): { readonly en: string; readonly zh: string } {
-  // 标题是不可信数据：去掉控制符后放进代码围栏，再消掉可能截断围栏的反引号。
-  const fenced = '\n\n```text' + approvalLines(targets, true).replaceAll('`', "'") + '\n```\n\n'
-  return {
-    en:
-      'The following trash groups and their members will be permanently deleted and cannot be recovered:' +
-      fenced +
-      'Closing this card, timing out, or lacking a question UI returns only a selection code; nothing is deleted.',
-    zh:
-      '以下回收站组及其成员将被彻底删除，且无法恢复：' +
-      fenced +
-      '关闭问题卡、超时或无法显示问题时，只返回清单码，不会删除。',
-  }
-}
-
 export async function confirmPurge(
   service: UserQuestionsService | undefined,
   agent: unknown,
   targets: PurgeTargets,
   signal: AbortSignal,
-): Promise<'approved' | 'manual-required'> {
-  if (!service) return 'manual-required'
+): Promise<ConfirmPurgeOutcome> {
+  signal.throwIfAborted()
+  const view = scopeViewOf(targets)
+  if (view.groupCount > maxConfirmGroups || view.sessionCount > maxConfirmMembers) {
+    return { status: 'manual-required', reason: 'scope-too-large' }
+  }
+  const details = purgeConfirmDetails(view)
+  if (details.en.length > maxConfirmDetailChars || details.zh.length > maxConfirmDetailChars) {
+    return { status: 'manual-required', reason: 'scope-too-large' }
+  }
+  if (!service) return { status: 'manual-required', reason: 'confirm-unavailable' }
   const approve = purgeConfirmLabels.approve
   const reject = purgeConfirmLabels.reject
   const count = targets.length
-  const details = purgeConfirmDetails(targets)
-  let value: unknown
-  try {
-    value = await service.ask({
+  const answered = await askPurgeConfirmation(
+    service,
+    {
       agent,
-      signal,
-      timeoutMs: purgeConfirmTimeoutMs,
       questions: [
         {
           id: 'purge',
@@ -184,16 +398,24 @@ export async function confirmPurge(
           },
         },
       ],
-    })
-  } catch {
-    // 超时、关闭问题卡、无交互界面、子代理调用或服务缺席都只降级到清单码；
-    // 清单码不授予执行权限，用户仍须在回收站显式确认。
+    },
+    signal,
+  )
+  if (answered.kind === 'timeout') return { status: 'manual-required', reason: 'confirm-timeout' }
+  if (answered.kind === 'error') {
     signal.throwIfAborted()
-    return 'manual-required'
+    const code = errorCodeOf(answered.error)
+    if (code !== undefined && contractErrorCodes.has(code)) {
+      console.warn('[dsh-session-delete] userQuestions contract error:', answered.error)
+      throw new AgentScopeError('确认界面参数不兼容，未执行彻底删除，请在回收站界面手动处理')
+    }
+    // 关闭问题卡、无交互界面、子代理调用或服务异常都只降级到清单码；
+    // 清单码不授予执行权限，用户仍须在回收站显式确认。
+    return { status: 'manual-required', reason: fallbackReasonOf(code) }
   }
   signal.throwIfAborted()
-  const verdict = parsePurgeConfirmation(value, 'purge', approve, reject)
-  if (verdict === 'approved') return 'approved'
+  const verdict = parsePurgeConfirmation(answered.value, 'purge', approve, reject)
+  if (verdict === 'approved') return { status: 'approved' }
   if (verdict === 'rejected') throw new AgentScopeError('本次彻底删除已被拒绝')
   throw new AgentScopeError('彻底删除确认结果无效，未执行彻底删除')
 }

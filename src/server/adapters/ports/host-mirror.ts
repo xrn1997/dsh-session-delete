@@ -36,6 +36,8 @@ export interface SessionHeaderLike {
   readonly parentSession?: string
   readonly origin?: string
   readonly createdAt?: number
+  /** 宿主持久化 header 的 fork 继承标记；旧宿主或缺失 header 不带此字段，不伪造 `false`。 */
+  readonly isSeeded?: boolean
 }
 
 /** `ctx.sessions` 的最小面：`get(id)` 取会话（header 供公开 header 读面用），`liveEntryFor(session).detach()` 摘活体。
@@ -282,6 +284,7 @@ export interface SessionQueryLike {
         readonly parentSession?: string
         readonly origin?: string
         readonly createdAt?: number
+        readonly isSeeded?: boolean
       }
     }[]
   >

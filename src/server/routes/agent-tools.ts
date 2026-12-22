@@ -9,8 +9,10 @@ import {
   isRemoteResult,
   WIRE_VALUE_GUARDS,
   type AgentAction,
+  type PurgeManualReason,
 } from '../../shared/wire.js'
 import type { DeleteDeps } from '../deps.js'
+import type { SessionIdentity } from '../adapters/ports/host-port.js'
 import { AgentScopeError, agentScope, type AgentCall } from '../services/verbs/agent-scope.js'
 import type { AgentDispatcher, Dispatch } from './dispatch.js'
 import {
@@ -76,6 +78,89 @@ async function listTrash(dispatch: Dispatch, signal: AbortSignal, { cursor, limi
       groupBytes,
     }))
   return { items, nextCursor: start + limit < rows.length ? (items.at(-1)?.id ?? null) : null }
+}
+
+interface PreviewTargetMeta {
+  readonly projectDir?: string
+  readonly workspaceId?: string
+  readonly createdAt?: number
+  readonly lastPromptAt?: number
+  readonly sizeBytes?: number
+  readonly isSeeded?: boolean
+  readonly parentSessionId?: string
+}
+
+/** 预览回执的辨识元数据：优先单趟缓存投影读；旧宿主没有缓存时退回身份表与提问/大小读数。全程尽力，缺席就省略。 */
+async function previewMetaOf(deps: DeleteDeps, ids: readonly string[]): Promise<Map<string, PreviewTargetMeta>> {
+  const out = new Map<string, PreviewTargetMeta>()
+  if (ids.length === 0) return out
+  const wanted = new Set(ids)
+  const [cached, workspaceEntries] = await Promise.all([
+    deps.host.cachedSessionRows(ids, { sizeFailure: 'absent' }).catch(() => undefined),
+    Promise.all(
+      ids.map(async (id): Promise<readonly [string, string] | null> => {
+        try {
+          const workspaceId = await deps.host.workspaceOf(id)
+          return typeof workspaceId === 'string' && workspaceId !== '' ? [id, workspaceId] : null
+        } catch {
+          return null
+        }
+      }),
+    ),
+  ])
+  const workspaces = new Map(workspaceEntries.filter((entry): entry is readonly [string, string] => entry !== null))
+  if (cached?.status === 'ready') {
+    for (const row of cached.rows) {
+      if (!wanted.has(row.sessionId)) continue
+      const workspaceId = workspaces.get(row.sessionId)
+      out.set(row.sessionId, {
+        projectDir: row.projectDir,
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...(row.createdAt === undefined ? {} : { createdAt: row.createdAt }),
+        ...(row.lastPromptAt === undefined ? {} : { lastPromptAt: row.lastPromptAt }),
+        ...(row.sizeBytes === undefined ? {} : { sizeBytes: row.sizeBytes }),
+        ...(row.isSeeded === undefined ? {} : { isSeeded: row.isSeeded }),
+        ...(row.parentSessionId === undefined ? {} : { parentSessionId: row.parentSessionId }),
+      })
+    }
+    return out
+  }
+  const [corpus, sizes, activity] = await Promise.all([
+    deps.host.listSessions().catch(() => ({ available: false as const })),
+    deps.host.persistedSizes().catch(() => ({ available: false as const })),
+    deps.host.sessionActivity().catch(() => ({ available: false as const })),
+  ])
+  const identities = new Map<string, SessionIdentity>()
+  if (corpus.available) {
+    for (const identity of corpus.value) identities.set(identity.sessionId, identity)
+  }
+  for (const id of ids) {
+    const identity = identities.get(id)
+    const workspaceId = workspaces.get(id)
+    const createdAt = identity?.createdAt
+    // sessionActivity 给的是 updatedAt = max(createdAt, lastPromptAt)：只有严格大于 createdAt 才等于提问时间，
+    // 相等时可能是从未提问或 fork 继承的旧提问，省略 lastPromptAt 而不拿创建时间冒充。
+    const rawPromptAt = activity.available ? activity.value.get(id) : undefined
+    const promptAt =
+      createdAt !== undefined &&
+      typeof rawPromptAt === 'number' &&
+      Number.isFinite(rawPromptAt) &&
+      rawPromptAt > createdAt
+        ? rawPromptAt
+        : undefined
+    const rawSize = sizes.available ? sizes.value.get(id) : undefined
+    const sizeBytes = typeof rawSize === 'number' && Number.isFinite(rawSize) ? rawSize : undefined
+    out.set(id, {
+      ...(identity?.projectDir === undefined ? {} : { projectDir: identity.projectDir }),
+      ...(workspaceId === undefined ? {} : { workspaceId }),
+      ...(createdAt === undefined ? {} : { createdAt }),
+      ...(promptAt === undefined ? {} : { lastPromptAt: promptAt }),
+      ...(sizeBytes === undefined ? {} : { sizeBytes }),
+      ...(identity?.isSeeded === undefined ? {} : { isSeeded: identity.isSeeded }),
+      ...(identity?.parentSessionId === undefined ? {} : { parentSessionId: identity.parentSessionId }),
+    })
+  }
+  return out
 }
 
 async function write(dispatch: Dispatch, call: AgentCall, approved: string | undefined, check: () => void) {
@@ -199,10 +284,29 @@ async function executeTool(
       if (JSON.stringify(current.targets) !== approved) throw new AgentScopeError('操作范围已变化，请重新请求批准')
     }
     check()
+    const meta = await previewMetaOf(
+      deps,
+      targets.filter((target) => target.members.length > 0).map((target) => target.id),
+    )
+    // 元数据补读是异步窗口：返回标题与元数据前再核一次权限与信号，撤权途中不交付。
+    check()
     return targets.map(({ id, members }) => {
       if (!members.length)
         return { id, ok: false, error: { code: SESSION_DELETE_CODES['not-found'], reason: 'session-missing' } }
-      return { id, ok: true, members: members.map(({ sessionId, title }) => ({ sessionId, title })) }
+      const item = meta.get(id)
+      const projectDir = item?.projectDir ?? members[0]?.projectDir
+      return {
+        id,
+        ok: true,
+        members: members.map(({ sessionId, title }) => ({ sessionId, title })),
+        ...(projectDir === undefined ? {} : { projectDir }),
+        ...(item?.workspaceId === undefined ? {} : { workspaceId: item.workspaceId }),
+        ...(item?.createdAt === undefined ? {} : { createdAt: item.createdAt }),
+        ...(item?.lastPromptAt === undefined ? {} : { lastPromptAt: item.lastPromptAt }),
+        ...(item?.sizeBytes === undefined ? {} : { sizeBytes: item.sizeBytes }),
+        ...(item?.isSeeded === undefined ? {} : { isSeeded: item.isSeeded }),
+        ...(item?.parentSessionId === undefined ? {} : { parentSessionId: item.parentSessionId }),
+      }
     })
   }
   let approved: string | undefined
@@ -225,16 +329,20 @@ async function executeTool(
       }
       watcher?.addTargets(targets)
       // 仅发码或会话确认都沿用整组范围检查，不占写队列。
-      const decision =
-        access === 'manual'
-          ? 'manual-required'
-          : action === 'purge' && access === 'confirm'
-            ? await confirmPurge(questions(), agent, targets, signal)
-            : await ask(approvalLines(targets, false), approvalLines(targets, true))
-      if (decision === 'manual-required') {
+      let manualReason: PurgeManualReason | undefined
+      if (access === 'manual') {
+        manualReason = 'manual-policy'
+      } else if (action === 'purge' && access === 'confirm') {
+        const outcome = await confirmPurge(questions(), agent, targets, signal)
+        if (outcome.status === 'manual-required') manualReason = outcome.reason
+      } else if ((await ask(approvalLines(targets, false), approvalLines(targets, true))) === 'manual-required') {
+        manualReason = 'policy-never'
+      }
+      if (manualReason !== undefined) {
         check()
         if (watcher?.departed()) throw new AgentScopeError('操作范围已变化，请重新请求批准')
-        return dispatch.issueSelection(call, targets, lifetime)
+        const issued = dispatch.issueSelection(call, targets, lifetime)
+        return { ...issued, reason: manualReason }
       }
       approved = JSON.stringify(targets)
     }

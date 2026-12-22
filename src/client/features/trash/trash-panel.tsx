@@ -3,7 +3,16 @@
  * 一档的装配线住 `use-panel-tab.ts`，四格版面住 `panel-tab.tsx`，视图件与 adapter 住 `trash-tab.tsx`
  * / `archive-pane.tsx`。两个 `usePanelTab` 无条件调用（ADR-0065）：回收站 / 归档两档常驻挂载、同一次挂载内切档保留已读缓存。
  */
-import { useCallback, useLayoutEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { useClientScene } from '../../scene.js'
 import { useBusyGate } from '../write/index.js'
 import { zhTranslate, type Translate } from '../../lib/copy.js'
@@ -84,7 +93,9 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
       searchInputRef.current?.focus()
     }
   }, [collapsed])
-  const { searchTarget } = useClientScene()
+  const scene = useClientScene()
+  const { searchTarget } = scene
+  const pendingImport = scene.pendingPurgeImport.use()
   useLayoutEffect(() => {
     const resolve = () => {
       const input = searchInputRef.current
@@ -218,8 +229,6 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
       deactivate: () => {},
     },
   ]
-  const activeTrack = tracks.find((track) => track.id === tab) ?? tracks[0]
-  if (activeTrack === undefined) throw new Error('面板至少应有一档')
 
   /** 切档 = 两台选择面**双向清空**（跨档不带名单）；折叠集天然按档独立（各是各的实例）。 */
   const switchTab = (next: 'trash' | 'archive' | 'maintenance'): void => {
@@ -228,6 +237,24 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
     setCollapsed(false)
     setTab(next)
   }
+
+  // 工具回执投递了待导入码：每张票只切一次「回收站」档并展开左栏；处理未完成时允许用户自行切档，
+  // 不再因为 tab 变化被强行拉回。具体重验与勾选归 TrashTabView。
+  const handledImportRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (pendingImport === null) {
+      handledImportRef.current = null
+      return
+    }
+    if (handledImportRef.current === pendingImport.token) return
+    handledImportRef.current = pendingImport.token
+    setCollapsed(false)
+    if (tab !== 'trash') switchTab('trash')
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- switchTab 由 tracks 现拼；这里只在待导入码票号变化时触发。
+  }, [pendingImport])
+
+  const activeTrack = tracks.find((track) => track.id === tab) ?? tracks[0]
+  if (activeTrack === undefined) throw new Error('面板至少应有一档')
 
   return (
     <div

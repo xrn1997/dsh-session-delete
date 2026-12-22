@@ -50,6 +50,7 @@ const ROW_ACTION_SLOT = 'sidebar.workspaces.session.row.action'
 const OVERLAY_SLOT = 'shell.overlay'
 const PANEL_SLOT = 'sidebar.panellist'
 const MAIN_SLOT = 'main'
+const TOOL_CALL_SLOT = 'tool.call.toolview'
 /** 面板 id 与 `main` 的 key 是**同一个字**（官方：list id 寻址同 id 的中央面板）。 */
 const PANEL_ID = '@xrn1997/dsh-session-delete.trash'
 
@@ -280,13 +281,21 @@ async function bootstrap(
     },
     /** 手动让一个迟到的 `contextMenus` 就绪：模拟 `ui-context-menu` 晚于本条目激活。 */
     provideContextMenus: (menus: unknown): void => {
-      const pending = lateInject.shift()
-      if (pending === undefined) throw new Error('没有在等 contextMenus')
+      const index = lateInject.findIndex((row) => row.deps.includes('contextMenus'))
+      if (index < 0) throw new Error('没有在等 contextMenus')
+      const pending = must(lateInject.splice(index, 1)[0], 'contextMenus')
       pending.callback({
         slots: ctx.slots,
         get: (name: string) => (name === 'contextMenus' ? menus : name === 'sessions' ? services.sessions : undefined),
         effect: ctx.effect,
       })
+    },
+    /** 手动让迟到的 `layout` 服务就绪（工具回执直达入口按它就绪态显隐）。 */
+    provideLayout: (layout: unknown): void => {
+      const index = lateInject.findIndex((row) => row.deps.includes('layout'))
+      if (index < 0) throw new Error('没有在等 layout')
+      const pending = must(lateInject.splice(index, 1)[0], 'layout')
+      pending.callback({ ...ctx, get: (name: string) => (name === 'layout' ? layout : ctx.get(name)) })
     },
     /** 卸载这一刻：真宿主按登记逆序调用清理函数（`bindMainView` 与激活守卫都挂在这上面）。 */
     disposeAll: async () => {
@@ -350,7 +359,7 @@ function Scene({ registered, rowProps = {} }: { registered: Registration[]; rowP
 }
 
 describe('apply 的装配面', () => {
-  it('取数通道可用时：行首格与行尾排各一次、overlay 槽三次（提示 + 单删动作 + 浮条）、面板行与中央面板各一次；不再注册 plugins.bundle.config；面板 id 与 main 的 key 同字', async () => {
+  it('取数通道可用时：行首格与行尾排各一次、overlay 槽三次（提示 + 单删动作 + 浮条）、面板行与中央面板各一次、dsd_purge 工具回执一次；不再注册 plugins.bundle.config；面板 id 与 main 的 key 同字', async () => {
     const { injected, registered } = await bootstrap()
     // 同一个槽位 key 多次 `slots.inject` 是官方写法本身（宿主对 `conversation.chat.node`
     // 就连写十几次 inject，每次一个贡献），overlay 上的三样东西各是各的贡献。
@@ -362,6 +371,7 @@ describe('apply 的装配面', () => {
       OVERLAY_SLOT,
       PANEL_SLOT,
       MAIN_SLOT,
+      TOOL_CALL_SLOT,
     ])
     expect(registered.map((row) => row.id)).toEqual([
       '@xrn1997/dsh-session-delete.batch-pick-leading',
@@ -371,7 +381,12 @@ describe('apply 的装配面', () => {
       '@xrn1997/dsh-session-delete.batch-bar',
       PANEL_ID,
       undefined,
+      undefined,
     ])
+    // 工具回执只接管 dsd_purge 的 keyed key，其余工具仍走宿主原生行。
+    const toolview = registered.find((row) => row.name === TOOL_CALL_SLOT)
+    expect(toolview?.key).toBe('dsd_purge')
+    expect(toolview?.id).toBeUndefined()
     // 一对座位：`sidebar.panellist` 的 id 与 `main` 的 key 必须同字（官方 selectPanel 按 id
     // 去 main 里找占用者，找不着就抛）。
     const panelRow = registered.find((row) => row.id === PANEL_ID)
@@ -479,6 +494,7 @@ describe('apply 的装配面', () => {
         OVERLAY_SLOT,
         PANEL_SLOT,
         MAIN_SLOT,
+        TOOL_CALL_SLOT,
       ])
       expect(registered.filter((row) => row.name === MENU_SLOT)).toHaveLength(0)
       expect(warn).toHaveBeenCalled()
@@ -505,6 +521,16 @@ describe('apply 的装配面', () => {
     )
     expect(getDefaultClientScene().capabilities.warm()).toBe(false)
     expect(getDefaultClientScene().capabilities.purgeSelection()).toBe(true)
+  })
+
+  it('迟到的 layout 服务就绪后绑定到场景，工具回执直达入口按它就绪态工作', async () => {
+    const env = await bootstrap()
+    expect(getDefaultClientScene().panelNav.ready.get()).toBe(false)
+    const selectPanel = vi.fn()
+    env.provideLayout({ selectPanel })
+    expect(getDefaultClientScene().panelNav.ready.get()).toBe(true)
+    expect(getDefaultClientScene().panelNav.selectPanel(PANEL_ID)).toBe(true)
+    expect(selectPanel).toHaveBeenCalledWith(PANEL_ID)
   })
 
   it('样式随激活装、随卸载摘：入口 effect 拥有 style 标签（工厂零副作用）', async () => {

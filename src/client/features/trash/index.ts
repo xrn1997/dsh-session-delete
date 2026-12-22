@@ -7,3 +7,4 @@
  */
 export { TrashPanelIcon } from './trash-entry.js'
 export { TrashPanel } from './trash-panel.js'
+export { PurgeToolview } from './purge-toolview.js'

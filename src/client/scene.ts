@@ -11,6 +11,7 @@ import { createCapabilitiesScene, type CapabilitiesScene } from './state/capabil
 import { createDeleteActionScene, type DeleteActionScene } from './state/delete-action.js'
 import { createHostRowsScene, type HostRowsScene } from './state/host-rows.js'
 import { createMainViewScene, type MainViewScene } from './state/main-view.js'
+import { createPanelNavScene, type PanelNavScene } from './state/panel-nav.js'
 import { createTrashRevisionScene, type TrashRevisionScene } from './state/trash-store.js'
 import { createTrashSnapshotScene, type TrashSnapshotScene } from './state/trash-snapshot.js'
 import { createUndoNoticeScene, type UndoNoticeScene } from './state/undo-notices.js'
@@ -49,12 +50,20 @@ interface SearchBinding {
   readonly aria: string | undefined
 }
 
+/** 会话内 `dsd_purge` 工具回执要求回收站核对的清单码；`token` 递增让重复点旧回执也能触发一轮新导入。 */
+export interface PendingPurgeImport {
+  readonly token: number
+  readonly code: string
+}
+
 export interface ClientScene {
   readonly trashRevisions: TrashRevisionScene
   readonly archiveRevisions: ArchiveRevisionScene
   readonly snapshot: TrashSnapshotScene
   readonly undo: UndoNoticeScene
   readonly mainView: MainViewScene
+  /** 宿主 `layout` 窄桥：工具回执的「在回收站核对」入口按就绪态显隐并切面板。 */
+  readonly panelNav: PanelNavScene
   readonly hostRows: HostRowsScene
   readonly batchSelection: BatchSelectionScene
   readonly deleteAction: DeleteActionScene
@@ -63,6 +72,8 @@ export interface ClientScene {
   readonly settings: ClientStore<ConfigForms | null>
   readonly searchTarget: ClientStore<SearchTarget | null>
   readonly searchBinding: ClientStore<SearchBinding | null>
+  /** 从会话内工具回执投递到回收站面板的待导入码（`null` = 没有待处理）。 */
+  readonly pendingPurgeImport: ClientStore<PendingPurgeImport | null>
   /** 场景收场：各份现场一起回初值（测试收场只调这一条）。 */
   reset(): void
 }
@@ -74,6 +85,7 @@ export function createClientScene(): ClientScene {
     snapshot: createTrashSnapshotScene(),
     undo: createUndoNoticeScene(),
     mainView: createMainViewScene(),
+    panelNav: createPanelNavScene(),
     hostRows: createHostRowsScene(),
     batchSelection: createBatchSelectionScene(),
     deleteAction: createDeleteActionScene(),
@@ -81,6 +93,7 @@ export function createClientScene(): ClientScene {
     settings: createStore<ConfigForms | null>(null),
     searchTarget: createStore<SearchTarget | null>(null),
     searchBinding: createStore<SearchBinding | null>(null),
+    pendingPurgeImport: createStore<PendingPurgeImport | null>(null),
     reset(): void {
       scene.settings.reset()
       scene.searchTarget.reset()
@@ -90,10 +103,12 @@ export function createClientScene(): ClientScene {
       scene.snapshot.reset()
       scene.undo.reset()
       scene.mainView.reset()
+      scene.panelNav.reset()
       scene.hostRows.reset()
       scene.batchSelection.reset()
       scene.deleteAction.reset()
       scene.capabilities.reset()
+      scene.pendingPurgeImport.reset()
     },
   }
   return scene

@@ -21,6 +21,8 @@ export interface CachedSessionRow {
   /** `origin === 'side'`：隐藏的 side conversation，随父进入组与孤儿扫描。 */
   readonly side?: boolean
   readonly createdAt?: number
+  /** `header.isSeeded`（是否含 fork 继承的事件前缀）；缺席不落键，不伪造 `false`。 */
+  readonly isSeeded?: boolean
   readonly title: string
   readonly label?: string
   readonly lastPromptAt?: number

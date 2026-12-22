@@ -266,6 +266,7 @@ export function createHostPort(ctx: unknown): HostPort {
           ...(typeof record.header?.createdAt === 'number' && record.header.createdAt > 0
             ? { createdAt: record.header.createdAt }
             : {}),
+          ...(typeof record.header?.isSeeded === 'boolean' ? { isSeeded: record.header.isSeeded } : {}),
         })
       }
       return { available: true, value: out }

@@ -66,6 +66,8 @@ export interface SessionIdentity {
   readonly side?: boolean
   /** `header.createdAt`（归档行「创建于」回退与排序的原料）；header 上真缺席或非正数 ⇒ **不落键**（不拿 0 冒充 1970）。 */
   readonly createdAt?: number
+  /** `header.isSeeded`（是否含 fork 继承的事件前缀）；旧宿主没有这一格时**不落键**，不伪造 `false`。 */
+  readonly isSeeded?: boolean
 }
 
 /** 闭包里的一条依赖子会话（`origin:'subagent'` 或 `'side'`）：`sessionId` 是宿主交回的原写法（身份只认它，归一比对交给闭包部件）。 */

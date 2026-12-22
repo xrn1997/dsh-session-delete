@@ -8,11 +8,39 @@ import { ConfirmDialog } from '../../ui/confirm-dialog.js'
 import { TrashEntryCards } from './trash-confirm.js'
 import type { TrashQuery } from './use-trash-query.js'
 
+/** 查码的统一落面：整批（`total > 0`）先重读清单再交结果；否则交失败句；已取消回 `null`。 */
+export type PurgeSelectionLookup =
+  | { readonly kind: 'found'; readonly result: PurgeSelectionWire }
+  | { readonly kind: 'error'; readonly message: string }
+
+export async function lookupPurgeSelection(
+  deps: Pick<SessionDeleteRemote, 'purgeSelection'>,
+  reload: () => Promise<void>,
+  selectionCode: string,
+  signal: AbortSignal,
+  invalidMessage: string,
+): Promise<PurgeSelectionLookup | null> {
+  const outcome = await deps.purgeSelection(selectionCode, signal)
+  const found = outcome.ok && outcome.value.total > 0
+  if (found && !signal.aborted) await reload()
+  if (signal.aborted) return null
+  if (outcome.ok && found) return { kind: 'found', result: outcome.value }
+  return { kind: 'error', message: outcome.ok ? invalidMessage : outcome.failure.message }
+}
+
+/** 自动打开对话框时要预填的清单码、已查结果或失败原文（从工具回执直达时不再重复查一次）。 */
+export interface PurgeSelectionSeed {
+  readonly code: string
+  readonly result: PurgeSelectionWire | null
+  readonly error: string
+}
+
 export function PurgeSelectionDialog({
   deps,
   query,
   rows,
   checkedCount,
+  initial,
   onClose,
   onSelect,
   t,
@@ -21,13 +49,15 @@ export function PurgeSelectionDialog({
   query: Pick<TrashQuery, 'list' | 'refreshing' | 'reload'>
   rows: ReadonlyMap<string, TrashEntryLike>
   checkedCount: number
+  /** 自动打开时预填：跳过输入与首次查码，直接显示外部那一次的结果或错误。 */
+  initial?: PurgeSelectionSeed | undefined
   onClose: () => void
   onSelect: (ids: readonly string[], code: string) => void
   t: Translate
 }) {
-  const [input, setInput] = useState('')
-  const [result, setResult] = useState<PurgeSelectionWire | null>(null)
-  const [error, setError] = useState('')
+  const [input, setInput] = useState(initial?.code ?? '')
+  const [result, setResult] = useState<PurgeSelectionWire | null>(initial?.result ?? null)
+  const [error, setError] = useState(initial?.error ?? '')
   const [loading, setLoading] = useState(false)
   const request = useRef<AbortController | null>(null)
   useLayoutEffect(() => () => request.current?.abort(), [])
@@ -40,13 +70,14 @@ export function PurgeSelectionDialog({
   const skipped = (result?.total ?? 0) - matches.length
 
   // 等重读结果真正落到当前视图后再勾选，覆盖助手刚移入、开窗时还没出现在清单里的条目。
+  // 已有其他手动勾选时不自动替换：让用户在「将替换当前已选」提示下自己确认。
   useLayoutEffect(() => {
-    if (result && code && skipped === 0 && query.list.status === 'ready' && !query.refreshing)
+    if (result && code && skipped === 0 && checkedCount === 0 && query.list.status === 'ready' && !query.refreshing)
       onSelect(
         result.entries.map((entry) => entry.id),
         code,
       )
-  }, [result, code, skipped, query.list.status, query.refreshing, onSelect])
+  }, [result, code, skipped, checkedCount, query.list.status, query.refreshing, onSelect])
 
   async function lookup(selectionCode: string) {
     const controller = new AbortController()
@@ -54,14 +85,16 @@ export function PurgeSelectionDialog({
     setLoading(true)
     setError('')
     setResult(null)
-    const outcome = await deps.purgeSelection(selectionCode, controller.signal)
-    const found = outcome.ok && outcome.value.total > 0
-    if (found && !controller.signal.aborted) {
-      await query.reload()
-    }
+    const found = await lookupPurgeSelection(
+      deps,
+      query.reload,
+      selectionCode,
+      controller.signal,
+      t('selection.invalid'),
+    )
     if (controller.signal.aborted) return
-    if (found) setResult(outcome.value)
-    else setError(outcome.ok ? t('selection.invalid') : outcome.failure.message)
+    if (found?.kind === 'found') setResult(found.result)
+    else setError(found?.message ?? t('selection.invalid'))
     setLoading(false)
   }
 

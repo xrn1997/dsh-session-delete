@@ -21,7 +21,7 @@ src/client                      ────────────────
 - **落地面唯一**：请求体不合法 → 400 + 信封；操作失败 → 200 + 失败信封（形状住 `src/shared/wire.ts`）；浏览器半先解信封再看状态，只消费 `RemoteOutcome`。
 - **附件字节段**挂同源取数闸（`Sec-Fetch-Site` 与 Host 对齐），拒收回 403 + 失败信封。
 - **两半隔离**：唯一相交面是 `src/shared/`（完整规则见 I8）。
-- **契约原文只在事实源**：段名与方法住 `src/shared/routes.ts`，`/apply` 动作集住 `src/shared/apply-actions.ts`，信封与值形状住 `src/shared/wire.ts` / `apply-values.ts`，失败文案码住 `src/shared/failure-text.ts`；本文只写语义。
+- **契约原文只在事实源**：段名与方法住 `src/shared/routes.ts`，`/apply` 动作集住 `src/shared/apply-actions.ts`，信封与值形状住 `src/shared/wire.ts` / `apply-values.ts`，Agent 工具回执值形状住 `src/shared/agent-values.ts`，失败文案码住 `src/shared/failure-text.ts`；本文只写语义。
 
 ## 2. Node 半与依赖方向
 
@@ -72,7 +72,7 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 - **场景 hub 唯一**：`scene.ts` 是唯一跨功能 hub，聚合并暴露安装入口；安装状态、默认读取与 Provider 住 `state/scene-context.ts`，未安装即抛错。
 - **注册只在一处**：条目注册只在 `index.tsx`；唯一例外是会话菜单数据动作注册与 `contextMenu.icon`，住 `features/host/context-menu-actions.tsx`（ADR-0109）。探测不过时不注册任何入口。
 - **宿主隔离**：零 `@deepseek-ai/*` import（含 type-only，I8）；React 由宿主模块表提供，其余 npm 依赖构建期内联。
-- **宿主结构契约**：槽位注册与 `contextMenu.icon` 的口径住注册入口的头注；主题 token 以宿主 `Theme.listTokens` 为准，口径住样式头注；会话行键带 `session:` 前缀，侧栏面板行是 `<button>`。宿主换代时逐条核对这些契约。
+- **宿主结构契约**：槽位注册与 `contextMenu.icon` 的口径住注册入口的头注；主题 token 以宿主 `Theme.listTokens` 为准，口径住样式头注；会话行键带 `session:` 前缀，侧栏面板行是 `<button>`。宿主换代时逐条核对这些契约。会话内 `dsd_purge` 工具回执经 keyed 槽位 `tool.call.toolview` 注册；直达回收站经场景待导入状态与可选 `layout.selectPanel` 窄桥，服务缺席或抛错时保留复制清单码与手动导入。
 - **样式归属**：`src/client/ui/` 的 CSS（布局按 feature 分文件、由 `styles.ts` 按级联顺序汇总）由 `installStyles` 在激活的 `ctx.effect` 里装、摘（ADR-0106）；工厂零副作用。
 - **网络边界只有一个 adapter**：组件只消费落地面与场景；首帧快照跨面板挂载保留；写动作按「写身份」认领进度段的 k/N。
 
@@ -102,7 +102,7 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 可调项与权限按条目订阅宿主 `configForms`，保存时按版本一次提交逐字段变更。过期草稿可放弃，数值须明确覆盖，权限须重新选择。`src/server/config.ts` 只标记叶子为 volatile，未知子键不参与授权。插件入口收到 `loader/volatile-update` 后更新工具注册，执行时及审批后复核当前授权。
 `src/server/services/verbs/agent-scope.ts` 用原有闭包与清册分组展开成员。审批在写队列外等待，进入队列后复核范围并将同一份成员和清册快照交给写动作。调用者保护覆盖组内成员和永久删除涉及的盘上后代，卸载撤回待审批请求。
 
-`agent.purge` 默认 `deny`。`manual` 只核对范围并生成清单码，不请求审批、不进写队列。`ask` 要求宿主单次批准，仅在宿主策略稳定为 `never` 且自动拒绝时转为发码。`confirm` 通过宿主 `userQuestions` 的 approval 问题卡确认，不经过 `ApprovalService` 因而不受会话审批策略影响，也不产生宿主 `approval/*` 审计；关闭、超时、没有问题界面或调用者是子代理时转为发码，明确拒绝不删除也不发码。等待确认使用整组范围快照且不占写队列，确认后再核对权限和范围。`src/server/routes/purge-selections.ts` 按 dispatcher 限量、限时暂存组快照摘要，权限切换即失效。查码只读，导入只替换勾选；客户端导入后清除检索并自动切到「仅看已选」，已选项不再被折叠或组窗口藏住，点「显示全部」回到完整清单并可继续增选；「导入清单」入口仅在 `/capabilities` 确认 `purgeSelection` 为真（`tools` 就绪、`agent.enabled` 且 `purge` 非 `deny`）时显示，保存 Agent 权限后按服务端重探一次。用户确认仍走 `/apply`，须显式传入条目 ID，清单码仅用于入队后拒绝过期或范围已变的操作，不授予执行权限。
+`agent.purge` 默认 `deny`。`manual` 只核对范围并生成清单码，不请求审批、不进写队列。`ask` 要求宿主单次批准，仅在宿主策略稳定为 `never` 且自动拒绝时转为发码。`confirm` 通过宿主 `userQuestions` 的 approval 问题卡确认，不经过 `ApprovalService` 因而不受会话审批策略影响，也不产生宿主 `approval/*` 审计；关闭、超时、没有问题界面或调用者是子代理时转为发码，明确拒绝不删除也不发码。确认卡完整展示每组目标与清册合计；组数、成员数或详情字数超出展示上限时直接短路为 `manual-required` 并带 `reason`，插件侧另有 90 秒兜底与契约错误告警。`dsd_preview` 附宿主可得的轻量辨识元数据与 `isSeeded`，不改变 fork / rewind 独立生命周期。等待确认使用整组范围快照且不占写队列，确认后再核对权限和范围。`src/server/routes/purge-selections.ts` 按 dispatcher 限量、限时暂存组快照摘要，权限切换即失效。查码只读，导入只替换勾选；客户端导入后清除检索并自动切到「仅看已选」，已选项不再被折叠或组窗口藏住，点「显示全部」回到完整清单并可继续增选；「导入清单」入口仅在 `/capabilities` 确认 `purgeSelection` 为真（`tools` 就绪、`agent.enabled` 且 `purge` 非 `deny`）时显示，保存 Agent 权限后按服务端重探一次。会话内回执卡提供复制清单码与直达回收站入口；直达码必须由回收站重新向服务端校验，失效、部分失效或已有勾选时落回导入框确认。用户确认仍走 `/apply`，须显式传入条目 ID，清单码仅用于入队后拒绝过期或范围已变的操作，不授予执行权限。
 
 **维护与可调项（全手动）**
 按条件移入 / 孤儿会话 / 孤儿附件 / 投影缓存 / 可调项都只在主面板「维护」档手动触发；挂载与切进「维护」档不启动扫描、请求或轮询（切进「可调项」或「Agent 权限」时订阅当前值）；清理前先检查并内联预览，确认后才执行。I4。

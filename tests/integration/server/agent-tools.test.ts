@@ -5,7 +5,12 @@ import {
   type ApprovalRequest,
   type UserQuestionsService,
 } from '../../../src/server/routes/agent-tools.js'
-import { AGENT_OFF, type AgentPermissions } from '../../../src/shared/wire.js'
+import {
+  AGENT_OFF,
+  PURGE_MANUAL_REASONS,
+  PURGE_MANUAL_RESULT_SCHEMA,
+  type AgentPermissions,
+} from '../../../src/shared/wire.js'
 import { ROUTES } from '../../../src/shared/routes.js'
 import { DEFAULT_CONFIG } from '../../../src/server/config.js'
 import { pick } from '../../support/fixture.js'
@@ -92,7 +97,7 @@ it.each(['ask', 'never', 'unavailable'])('仅生成清单码，宿主为 %s 时�
   const { id } = pick(await w.list(), 0)
   w.approval.config.policy = policy
   const result = await w.run('purge', { ids: [id] })
-  expect(result).toMatchObject({ status: 'manual-required', groupCount: 1, deleted: false })
+  expect(result).toMatchObject({ status: 'manual-required', groupCount: 1, deleted: false, reason: 'manual-policy' })
   expect((await w.lookup(codeOf(result))).body).toMatchObject({ ok: true, value: { entries: [{ id }] } })
   expect(w.request).not.toHaveBeenCalled()
   expect(w.approval.overrideOf).not.toHaveBeenCalled()
@@ -139,7 +144,11 @@ it('confirm 档在会话问题卡确认后执行并返回逐条回执，不请�
   expect(display?.question.zh).toContain('1 组')
   expect(display?.detail?.en).toContain(id)
   expect(display?.detail?.zh).toContain(id)
+  expect(display?.detail?.zh).toContain('共 1 组 / 1 条会话')
+  expect(display?.detail?.zh).toContain('移入时清册合计约')
   expect(request.questions[0]?.detail).toContain(id)
+  expect(request.questions[0]?.detail).toBe(display?.detail?.zh)
+  expect(request.questions[0]?.options).toHaveLength(2)
   expect(w.request).not.toHaveBeenCalled()
   expect(result).toMatchObject([{ id, action: 'purge', ok: true }])
   expect(await w.list()).toHaveLength(0)
@@ -183,18 +192,68 @@ it('confirm 档问题卡关闭、超时或服务缺席时只发码，查码不�
   const { id, deletedAt } = pick(await w.list(), 0)
   w.question.mockRejectedValueOnce(Object.assign(new Error('closed'), { code: 'ASK_CANCELLED' }))
   const closed = await w.run('purge', { ids: [id] })
-  expect(closed).toMatchObject({ status: 'manual-required', groupCount: 1, deleted: false })
+  expect(closed).toMatchObject({
+    status: 'manual-required',
+    groupCount: 1,
+    deleted: false,
+    reason: 'confirm-dismissed',
+  })
   expect((await w.lookup(codeOf(closed))).body).toEqual({ ok: true, value: { total: 1, entries: [{ id, deletedAt }] } })
   expect(await w.list()).toMatchObject([{ id }])
+
+  w.question.mockRejectedValueOnce(Object.assign(new Error('timeout'), { code: 'ASK_TIMED_OUT' }))
+  const timedOut = await w.run('purge', { ids: [id] })
+  expect(timedOut).toMatchObject({ status: 'manual-required', reason: 'confirm-timeout', deleted: false })
+  expect((await w.lookup(codeOf(timedOut))).body).toMatchObject({ ok: true, value: { entries: [{ id }] } })
 
   const absent = await setup({ enabled: true, purge: 'confirm' }, true, false)
   await seedSession(absent.home, { sessionId: 'two' })
   await absent.apply('delete', ['two'])
   const other = pick(await absent.list(), 0)
   const coded = await absent.run('purge', { ids: [other.id] })
-  expect(coded).toMatchObject({ status: 'manual-required', groupCount: 1, deleted: false })
+  expect(coded).toMatchObject({
+    status: 'manual-required',
+    groupCount: 1,
+    deleted: false,
+    reason: 'confirm-unavailable',
+  })
   expect(absent.request).not.toHaveBeenCalled()
   expect((await absent.lookup(codeOf(coded))).body).toMatchObject({ ok: true, value: { entries: [{ id: other.id }] } })
+})
+
+it('confirm 档目标范围超限时跳过确认卡，短路签发清单码并注明 scope-too-large', async () => {
+  const w = await setup({ enabled: true, purge: 'confirm' }, false, true)
+  const ids = ['one', 'two', 'three', 'four', 'five', 'six']
+  for (const sessionId of ids) await seedSession(w.home, { sessionId })
+  await w.apply('delete', ids)
+  const rows = await w.list()
+  expect(rows).toHaveLength(6)
+  const result = await w.run('purge', { ids: rows.map((row) => row.id) })
+  expect(result).toMatchObject({ status: 'manual-required', groupCount: 6, deleted: false, reason: 'scope-too-large' })
+  expect(w.question).not.toHaveBeenCalled()
+  expect((await w.lookup(codeOf(result))).body).toMatchObject({ ok: true, value: { total: 6 } })
+  expect(await w.list()).toHaveLength(6)
+})
+
+it('confirm 档成员数超限同样短路签发清单码', async () => {
+  const w = await setup({ enabled: true, purge: 'confirm' }, false, true)
+  await seedSession(w.home, { sessionId: 'parent' })
+  await w.apply('delete', ['parent'])
+  const { id } = pick(await w.list(), 0)
+  w.host.subagentMembersOf.mockResolvedValue({
+    available: true,
+    value: {
+      parent: Array.from({ length: 15 }, (_, index) => ({
+        sessionId: `stranded-${index}`,
+        projectDir: PROJECT_DIR,
+      })),
+    },
+  })
+  const result = await w.run('purge', { ids: [id] })
+  expect(result).toMatchObject({ status: 'manual-required', groupCount: 1, reason: 'scope-too-large', deleted: false })
+  expect(w.question).not.toHaveBeenCalled()
+  expect((await w.lookup(codeOf(result))).body).toMatchObject({ ok: true, value: { total: 1, entries: [{ id }] } })
+  expect(await w.list()).toHaveLength(1)
 })
 
 it('confirm 等待确认时撤权，回答批准也不删除不发码', async () => {
@@ -260,7 +319,13 @@ it('never 自动拒绝时仍留下宿主审计，只交回临时清单，查码�
   w.request.mockResolvedValue('rejected')
   const result = await w.run('purge', { ids: [id, id] })
   expect(w.request).toHaveBeenCalledTimes(1)
-  expect(result).toMatchObject({ status: 'manual-required', deleted: false, groupCount: 1, expiresIn: 1800 })
+  expect(result).toMatchObject({
+    status: 'manual-required',
+    deleted: false,
+    groupCount: 1,
+    expiresIn: 1800,
+    reason: 'policy-never',
+  })
   const code = codeOf(result)
   expect(code).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/)
   expect(JSON.stringify(result)).not.toContain(PROJECT_DIR)
@@ -621,6 +686,155 @@ it('预览审批等待时组成员变化，不返回旧范围或未获准的新�
   })
   await expect(w.run('preview', { ids: ['parent'] })).rejects.toThrow('变化')
   expect(w.request).toHaveBeenCalledTimes(1)
+})
+
+it('预览回执附轻量辨识元数据：优先缓存投影单趟读，缺席字段省略且不伪造', async () => {
+  const w = await setup({ enabled: true, preview: 'allow' })
+  w.host.subagentMembersOf.mockResolvedValue({ available: true, value: { a: [], b: [] } })
+  w.host.titleOf.mockImplementation(async (id) => `标题-${id}`)
+  w.host.projectDirOf.mockResolvedValue(PROJECT_DIR)
+  w.host.workspaceOf.mockImplementation(async (id) => (id === 'a' ? WORKSPACE_ID : undefined))
+  w.host.cachedSessionRows.mockResolvedValue({
+    status: 'ready',
+    rows: [
+      {
+        sessionId: 'a',
+        projectDir: PROJECT_DIR,
+        subagent: false,
+        title: 'A',
+        createdAt: 10,
+        lastPromptAt: 20,
+        sizeBytes: 300,
+        isSeeded: true,
+        parentSessionId: 'origin',
+      },
+      { sessionId: 'b', projectDir: PROJECT_DIR, subagent: false, title: 'B', isSeeded: false },
+    ],
+  })
+  const result = await w.run('preview', { ids: ['a', 'b'] })
+  expect(result).toStrictEqual([
+    {
+      id: 'a',
+      ok: true,
+      members: [{ sessionId: 'a', title: '标题-a' }],
+      projectDir: PROJECT_DIR,
+      workspaceId: WORKSPACE_ID,
+      createdAt: 10,
+      lastPromptAt: 20,
+      sizeBytes: 300,
+      isSeeded: true,
+      parentSessionId: 'origin',
+    },
+    {
+      id: 'b',
+      ok: true,
+      members: [{ sessionId: 'b', title: '标题-b' }],
+      projectDir: PROJECT_DIR,
+      isSeeded: false,
+    },
+  ])
+  expect(w.host.cachedSessionRows).toHaveBeenCalledWith(['a', 'b'], { sizeFailure: 'absent' })
+})
+
+it('旧宿主没有投影缓存时预览回退身份表 / 提问时间 / 大小读数，updatedAt 等于创建时间不冒充提问时间', async () => {
+  const w = await setup({ enabled: true, preview: 'allow' })
+  w.host.subagentMembersOf.mockResolvedValue({ available: true, value: { a: [], b: [] } })
+  w.host.titleOf.mockImplementation(async (id) => `标题-${id}`)
+  w.host.projectDirOf.mockResolvedValue(PROJECT_DIR)
+  w.host.workspaceOf.mockResolvedValue(undefined)
+  w.host.listSessions.mockResolvedValue({
+    available: true,
+    value: [
+      {
+        sessionId: 'a',
+        projectDir: PROJECT_DIR,
+        subagent: false,
+        createdAt: 11,
+        isSeeded: true,
+        parentSessionId: 'source',
+      },
+      { sessionId: 'b', projectDir: PROJECT_DIR, subagent: false, createdAt: 5 },
+    ],
+  })
+  w.host.sessionActivity.mockResolvedValue({
+    available: true,
+    value: new Map([
+      ['a', 22],
+      ['b', 5],
+    ]),
+  })
+  w.host.persistedSizes.mockResolvedValue({
+    available: true,
+    value: new Map<string, number | undefined>([
+      ['a', 512],
+      ['b', undefined],
+    ]),
+  })
+  const result = await w.run('preview', { ids: ['a', 'b'] })
+  expect(result).toStrictEqual([
+    {
+      id: 'a',
+      ok: true,
+      members: [{ sessionId: 'a', title: '标题-a' }],
+      projectDir: PROJECT_DIR,
+      createdAt: 11,
+      lastPromptAt: 22,
+      sizeBytes: 512,
+      isSeeded: true,
+      parentSessionId: 'source',
+    },
+    {
+      id: 'b',
+      ok: true,
+      members: [{ sessionId: 'b', title: '标题-b' }],
+      projectDir: PROJECT_DIR,
+      createdAt: 5,
+    },
+  ])
+})
+
+it('预览元数据补读途中撤权：补读完再核权限，不向模型交付标题与元数据', async () => {
+  const w = await setup({ enabled: true, preview: 'allow' })
+  w.host.subagentMembersOf.mockResolvedValue({ available: true, value: { a: [] } })
+  w.host.titleOf.mockResolvedValue('会话A')
+  w.host.projectDirOf.mockResolvedValue(PROJECT_DIR)
+  w.host.workspaceOf.mockResolvedValue(undefined)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  w.host.cachedSessionRows.mockImplementation(async () => {
+    await gate
+    return {
+      status: 'ready' as const,
+      rows: [{ sessionId: 'a', projectDir: PROJECT_DIR, subagent: false, title: 'A', isSeeded: false }],
+    }
+  })
+
+  const pending = w.run('preview', { ids: ['a'] })
+  await vi.waitFor(() => expect(w.host.cachedSessionRows).toHaveBeenCalledTimes(1))
+  Object.assign(w.deps.config.agent ?? {}, { preview: 'deny' })
+  release()
+  await expect(pending).rejects.toThrow('工具权限已变化')
+})
+
+it('manual 档工具输出 JSON Schema 与实发回执（含 reason 枚举）一致', async () => {
+  const w = await setup({ enabled: true, purge: 'manual' })
+  await seedSession(w.home, { sessionId: 'one' })
+  await w.apply('delete', ['one'])
+  const result = await w.run('purge', { ids: [pick(await w.list(), 0).id] })
+  expect(PURGE_MANUAL_RESULT_SCHEMA.safeParse(result).success).toBe(true)
+  if (result === null || typeof result !== 'object') throw new Error('回执应为对象')
+
+  const schema = w.tools.get('dsd_purge')?.output.schema ?? {}
+  const props = schema.properties !== null && typeof schema.properties === 'object' ? schema.properties : {}
+  expect(schema).toMatchObject({ properties: { reason: { enum: [...PURGE_MANUAL_REASONS] } } })
+  for (const key of Object.keys(result)) expect(Object.keys(props)).toContain(key)
+  const required = Array.isArray(schema.required)
+    ? schema.required.filter((key): key is string => typeof key === 'string')
+    : []
+  expect(required).toEqual(['status', 'selectionCode', 'groupCount', 'expiresIn', 'deleted'])
+  for (const key of required) expect(Object.hasOwn(result, key)).toBe(true)
 })
 
 it('审批过程中撤权，已经发出的批准不能移入会话', async () => {

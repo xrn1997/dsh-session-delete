@@ -365,6 +365,7 @@ export function projectCollectedRows(
         ? { parentSessionId: header.parentSession }
         : {}),
       ...(createdAt === undefined ? {} : { createdAt }),
+      ...(typeof header.isSeeded === 'boolean' ? { isSeeded: header.isSeeded } : {}),
       title,
       ...(label === '' ? {} : { label }),
       ...(lastPromptAt === undefined ? {} : { lastPromptAt }),

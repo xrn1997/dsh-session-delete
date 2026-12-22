@@ -7,6 +7,7 @@
  * 同属跨槽位协议，两档读路都经它记账。边界由 `eslint.config.ts` 的 boundaries 判据钉住。
  */
 export { outlineIsNarrow, QuestionOutline, type OutlineControlHandle } from './question-outline.js'
+export { CopyAction } from './copy-action.js'
 export { DetailChromeContext, type DetailChrome, type OutlineControl } from './detail-chrome.js'
 export { type DetailInfoRow, type DetailJump, type DetailNav } from './session-detail.js'
 export { DetailProjection, type DetailShellProps } from './detail-projection.js'

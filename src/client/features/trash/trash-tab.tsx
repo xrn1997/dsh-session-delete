@@ -7,7 +7,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
-  useState,
+  useRef,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -58,6 +58,7 @@ import { restorePersistOf, useTabSearch } from './use-tab-search.js'
 import { PanelSearchResults, SearchPreviewDetail } from './panel-search-results.js'
 import { PanelToolbar } from './panel-toolbar.js'
 import { PurgeSelectionDialog } from './purge-selection-dialog.js'
+import { usePendingPurgeImport } from './use-pending-purge-import.js'
 
 /** 回收站相对宿主**数据根**的位置。**不写 `~/.dsh/`**：数据根可以是 `$DSH_HOME` 指的别处；
  *  字面量住 `shared/wire.ts` 的 `TRASH_DIR_LABEL`（ADR-0003）。 */
@@ -155,6 +156,7 @@ export function TrashTabView({
   t,
 }: TrashTabViewProps) {
   const { controller, selection, query, view, previewRow } = tab
+  const scene = useClientScene()
   const entries = view.rows
   const listRows = query.list.status === 'ready' ? query.list.rows : null
   const hasEntries = entries !== null && entries.length > 0
@@ -422,11 +424,30 @@ export function TrashTabView({
     />
   )
 
-  const canImportSelection = useClientScene().capabilities.usePurgeSelection() === true
-  const [importOpen, setImportOpen] = useState(false)
+  const canImportSelection = scene.capabilities.usePurgeSelection() === true
+  const importHandle = usePendingPurgeImport({
+    deps,
+    query,
+    rows: entriesById,
+    busy: controller.busy,
+    checkedCount: selection.checkedIds.length,
+    onSearchClear: () => {
+      onSearchQuery('')
+    },
+    onSelect: (ids, code) => {
+      selection.replaceChecked(ids, code)
+    },
+    t,
+  })
+  const { close: closeImport, openManual: openManualImport } = importHandle
+  // 只在能力从有到无时收框（处理手动开的导入框）；挂载即 false 时可能正带着工具回执直达票，
+  // 进场就调 close 会把刚起的重验查码撤掉、票也吞掉。
+  const prevCanImportRef = useRef(canImportSelection)
   useEffect(() => {
-    if (!canImportSelection) setImportOpen(false)
-  }, [canImportSelection])
+    const prev = prevCanImportRef.current
+    prevCanImportRef.current = canImportSelection
+    if (prev && !canImportSelection) closeImport()
+  }, [canImportSelection, closeImport])
   const importAction = (compact: boolean): ReactNode =>
     canImportSelection ? (
       <Tooltip label={t('selection.import')} side="bottom">
@@ -435,7 +456,7 @@ export function TrashTabView({
           className={compact ? 'sd-icon-btn' : 'sd-tool-text'}
           aria-label={t('selection.import')}
           disabled={controller.busy}
-          onClick={() => setImportOpen(true)}
+          onClick={openManualImport}
         >
           <IconImportOutlineRegular size={14} />
           {compact ? null : <span>{t('selection.import')}</span>}
@@ -676,17 +697,19 @@ export function TrashTabView({
   return (
     <>
       {frame}
-      {canImportSelection && importOpen && (
+      {(canImportSelection || importHandle.seed !== null) && importHandle.open && (
         <PurgeSelectionDialog
+          key={importHandle.seed?.token ?? 'manual'}
           deps={deps}
           query={query}
           rows={entriesById}
           checkedCount={selection.checkedIds.length}
-          onClose={() => setImportOpen(false)}
+          {...(importHandle.seed === null ? {} : { initial: importHandle.seed })}
+          onClose={closeImport}
           onSelect={(ids, code) => {
             onSearchQuery('')
             selection.replaceChecked(ids, code)
-            setImportOpen(false)
+            closeImport()
           }}
           t={t}
         />

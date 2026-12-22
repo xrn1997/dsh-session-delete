@@ -18,6 +18,8 @@ interface Target extends SubagentMember {
   readonly entryId?: string
   readonly deletedAt?: number
   readonly groupId?: string
+  /** 清册行的目录字节（根与在册子会话有；盘上残留后代没有）——确认卡只读透传，不再量盘。 */
+  readonly sizeBytes?: number
 }
 export interface AgentCall {
   readonly action: Operation
@@ -140,6 +142,6 @@ export async function scopeFromRows<D extends CoreDeps>(
 }
 
 function entryTarget(row: TrashEntry, groupId: string): Target {
-  const { sessionId, id, projectDir, title, deletedAt } = row
-  return { sessionId, entryId: id, groupId, projectDir, title, deletedAt }
+  const { sessionId, id, projectDir, title, deletedAt, sizeBytes } = row
+  return { sessionId, entryId: id, groupId, projectDir, title, deletedAt, sizeBytes }
 }

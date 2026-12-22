@@ -532,8 +532,20 @@ describe('面板维护与设置 · 用户场景', () => {
     const purge = screen.getByRole('combobox', { name: '彻底删除' })
     expect(purge).toHaveValue('deny')
     expect(within(purge).queryByRole('option', { name: '始终允许' })).toBeNull()
-    expect(within(trash).queryByRole('option', { name: '仅生成清单码' })).toBeNull()
+    expect(within(trash).queryByRole('option', { name: '仅在回收站核对' })).toBeNull()
     expect(within(trash).getByRole('option', { name: '每次询问' })).toHaveValue('ask')
+    expect([...purge.querySelectorAll('option')].map((option) => option.value)).toEqual([
+      'deny',
+      'confirm',
+      'manual',
+      'ask',
+    ])
+    expect([...purge.querySelectorAll('option')].map((option) => option.textContent)).toEqual([
+      '禁止',
+      '在会话中确认（推荐）',
+      '仅在回收站核对',
+      '使用宿主审批',
+    ])
     fireEvent.change(purge, { target: { value: 'ask' } })
     fireEvent.change(trash, { target: { value: 'allow' } })
     fireEvent.click(screen.getByRole('button', { name: '取消' }))
@@ -580,11 +592,11 @@ describe('面板维护与设置 · 用户场景', () => {
     clickMaintNav('Agent 权限')
     const purge = await screen.findByRole('combobox', { name: '彻底删除' })
     expect(purge).toHaveValue('ask')
-    expect(within(purge).getByRole('option', { name: '请求宿主审批' })).toHaveValue('ask')
-    expect(within(purge).getByRole('option', { name: '在会话中确认' })).toHaveValue('confirm')
+    expect(within(purge).getByRole('option', { name: '使用宿主审批' })).toHaveValue('ask')
+    expect(within(purge).getByRole('option', { name: '在会话中确认（推荐）' })).toHaveValue('confirm')
     expect(purge).toHaveAccessibleDescription(/ask.*never.*清单码.*拒绝/)
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled()
-    expect(within(purge).getByRole('option', { name: '仅生成清单码' })).toHaveValue('manual')
+    expect(within(purge).getByRole('option', { name: '仅在回收站核对' })).toHaveValue('manual')
     fireEvent.change(purge, { target: { value: 'manual' } })
     expect(purge).toHaveAccessibleDescription(/导入清单.*勾选.*确认/)
     expect(purge).not.toHaveAccessibleDescription(/never/)

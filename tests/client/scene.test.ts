@@ -180,6 +180,8 @@ describe('场景实例 · Provider 下发', () => {
     scene.capabilities.setPurgeSelection(true)
     scene.searchTarget.set(() => searchTarget)
     scene.searchBinding.set({ keys: ['K'], aria: 'K' })
+    scene.panelNav.ready.set(true)
+    scene.pendingPurgeImport.set({ token: 3, code: 'K7M9-X2PF' })
 
     scene.reset()
 
@@ -191,6 +193,8 @@ describe('场景实例 · Provider 下发', () => {
     expect(scene.capabilities.purgeSelection()).toBeUndefined()
     expect(scene.searchTarget.get()).toBeNull()
     expect(scene.searchBinding.get()).toBeNull()
+    expect(scene.panelNav.ready.get()).toBe(false)
+    expect(scene.pendingPurgeImport.get()).toBeNull()
     // 动作现场只能经 hook 读；`reset` 后没有待执行请求 → Provider 里的读数回初值。
     render(createElement(ClientSceneProvider, { scene }, createElement(Probe)))
     expect(probeText()).toBe('rev:0|notice:-|selecting:no|delete:-|rows:0')

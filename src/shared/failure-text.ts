@@ -92,6 +92,11 @@ export function isFailureText(value: unknown): value is FailureText {
   )
 }
 
+/** 单个值是不是已知的失败文案码（工具回执只带码不带参；带占位参数的文案需调用方自行回退，别直接缺参渲染）。 */
+export function isFailureTextCode(value: unknown): value is FailureTextCode {
+  return typeof value === 'string' && CODE_SET.has(value)
+}
+
 /** 给任意抛出物挂文案码（不动 message）：端口层不能 import `server/errors.ts`，但 `details.text` 的读法只有一处。 */
 export function attachFailureText<T extends object>(error: T, text: FailureText): T {
   const carrier = error as { details?: Record<string, unknown> }

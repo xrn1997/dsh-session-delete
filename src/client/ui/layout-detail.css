@@ -1235,3 +1235,148 @@ button:has([data-dsh-session-delete="trash-drop"][data-dst-shake="true"]) {
     transform: translateX(3px);
   }
 }
+
+/* 会话内 dsd_purge 工具回执卡：沿用宿主卡片层与圆角，正文列不被撑宽。 */
+.sd-purge-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 0.5px solid var(--sd-border-l4);
+  border-radius: var(--sd-radius-lg);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.sd-purge-tool-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sd-purge-tool-icon {
+  display: inline-flex;
+  flex: none;
+  padding-top: 2px;
+  color: var(--sd-label-tertiary);
+}
+
+.sd-purge-tool-icon-danger {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.sd-purge-tool-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sd-purge-tool-title {
+  font-weight: 600;
+  font-size: 13.5px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
+
+.sd-purge-tool-meta,
+.sd-purge-tool-note,
+.sd-purge-tool-reason {
+  color: var(--sd-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.sd-purge-tool-code {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--sd-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.sd-purge-tool-code code {
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-purge-tool-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sd-purge-tool-failures {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sd-purge-tool-failures-title {
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12.5px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.sd-purge-tool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding-inline-start: 18px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--sd-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.sd-purge-tool-list code {
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
+  color: var(--dsw-alias-label-primary);
+}
+
+.sd-purge-tool-details {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--sd-label-secondary);
+}
+
+.sd-purge-tool-details > summary {
+  cursor: pointer;
+  color: var(--sd-label-secondary);
+  font-weight: 500;
+}
+
+.sd-purge-tool-details[open] > summary {
+  margin-bottom: 4px;
+}
+
+.sd-purge-tool-raw {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--sd-radius-sm);
+  background: var(--sd-markdown-code-block);
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
