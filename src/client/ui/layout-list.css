@@ -181,6 +181,14 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
+/* 多选态行内「预览」：文字钮沿用工具行的文字钮皮肤，但按行内密度收高、不换行、不被标题挤扁。 */
+.sd-session-row .sd-row-preview {
+  flex: none;
+  height: 24px;
+  padding: 0 7px;
+  white-space: nowrap;
+}
+
 /*
  * 触屏没有悬停那一层：动作常亮，横排在行尾（两颗 28px 目标 + 4px 间距）。
  * 竖排的浮层药丸在触屏上会一直占着整行高度、相邻两行的药丸连成一根长条；横排后去掉底板，

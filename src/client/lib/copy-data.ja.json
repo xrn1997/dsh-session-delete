@@ -493,6 +493,8 @@
   "list.select.countOf": "{count} / {visible} 件選択中",
   "list.select.onlySelected": "選択済みのみ表示",
   "list.select.showAll": "すべて表示",
+  "list.select.preview": "「{title}」をプレビュー",
+  "list.select.previewShort": "プレビュー",
   "list.select.hiddenCount": "非表示の {count} 件の選択を解除",
   "list.select.groupHint": "全 {count} 件を選択（折りたたみ・未表示を含む）"
 }

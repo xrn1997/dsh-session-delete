@@ -179,6 +179,8 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
         />
       ),
       deactivate: () => {
+        // 多选预览是临时下钻：切档先收掉，别让它在切回来时变成普通选中详情。
+        if (trashTab.previewOpen) trashTab.controller.clearDrill()
         trashTab.selection.exitSelect()
       },
     },
@@ -200,6 +202,10 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
         />
       ),
       deactivate: () => {
+        if (archiveTab.previewOpen) {
+          archiveTab.controller.closeChild()
+          archiveTab.controller.drop()
+        }
         archiveTab.selection.exitSelect()
       },
     },

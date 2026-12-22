@@ -157,6 +157,8 @@ export function useTrashNav<R>(input: TrashNavInput<R>): TrashNav {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       if (!isPanelKeyTarget(event, scope)) return
       if (hasTopLayer(document)) return
+      // 这一层已经消费 Esc：标记已处理，宿主侧栏的 Esc 不再叠加响应。
+      event.preventDefault()
       refocusRow.current = selectedId
       back()
     }

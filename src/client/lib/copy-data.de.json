@@ -526,6 +526,8 @@
   "list.select.countOf": "{count} / {visible} ausgewählt",
   "list.select.onlySelected": "Nur Ausgewählte anzeigen",
   "list.select.showAll": "Alle anzeigen",
+  "list.select.preview": "„{title}“ ansehen",
+  "list.select.previewShort": "Vorschau",
   "list.select.hiddenCount": "{count} ausgeblendete Sitzungen abwählen",
   "list.select.hiddenCount.one": "{count} ausgeblendete Sitzung abwählen",
   "list.select.groupHint": "Alle {count} Sitzungen auswählen (einschl. eingeklappt)",

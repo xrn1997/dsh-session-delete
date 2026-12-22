@@ -493,6 +493,8 @@
   "list.select.countOf": "已选 {count} / {visible}",
   "list.select.onlySelected": "仅看已选",
   "list.select.showAll": "显示全部",
+  "list.select.preview": "预览「{title}」",
+  "list.select.previewShort": "预览",
   "list.select.hiddenCount": "取消勾选隐藏的 {count} 条",
   "list.select.groupHint": "勾选全部 {count} 条（含已折叠或未展开的）"
 }

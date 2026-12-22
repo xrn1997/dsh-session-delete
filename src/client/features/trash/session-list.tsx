@@ -58,7 +58,8 @@ const GROUP_LEAD: CSSProperties = {
   alignItems: 'center',
   color: 'var(--sd-label-tertiary)',
 }
-const ROW_CELL: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 1, flex: '1 1 auto', minWidth: 0 }
+const ROW_CELL: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 auto', minWidth: 0 }
+const ROW_TEXT: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 1, flex: '1 1 auto', minWidth: 0 }
 const ROW_TITLE: CSSProperties = { ...ELLIPSIS, fontSize: 13.5, lineHeight: '20px' }
 const ROW_META: CSSProperties = {
   ...ELLIPSIS,
@@ -128,6 +129,12 @@ export interface SessionRowView {
   readonly checkLabel: string
   readonly failure: string | null
   readonly actions: ReactNode
+  /** 多选态行内「预览」的可及名（含标题）：换详情，不改变勾选。 */
+  readonly previewLabel: string
+  /** 多选态行内「预览」的可见短文案。 */
+  readonly previewText: string
+  /** 多选态预览这一行（宽档更新右栏 / 窄档下钻），与勾选互不影响。 */
+  readonly onPreview: () => void
   /** 点行 = 选中看详情；多选态由本模块先拦成「勾 / 取消这一条」。 */
   readonly onSelect: () => void
 }
@@ -238,21 +245,37 @@ function SessionRowInner<R>({
         </div>
       ) : null}
       <div role="gridcell" style={ROW_CELL}>
-        <div style={ROW_TITLE} className="sd-session-title" title={view.titleTip ?? undefined}>
-          {view.title}
-        </div>
-        <div style={ROW_META} title={view.metaTip}>
-          {view.meta}
-        </div>
-        {/* 动作与原因同一行：失败只坏这一行，不冻结清单。 */}
-        {view.failure === null ? null : (
-          <div role="status" style={ROW_FAILURE}>
-            <span style={{ display: 'inline-flex', flex: 'none' }} aria-hidden="true">
-              <IconWarningOutlineRegular size={13} />
-            </span>
-            <span>{view.failure}</span>
+        <div style={ROW_TEXT}>
+          <div style={ROW_TITLE} className="sd-session-title" title={view.titleTip ?? undefined}>
+            {view.title}
           </div>
-        )}
+          <div style={ROW_META} title={view.metaTip}>
+            {view.meta}
+          </div>
+          {/* 动作与原因同一行：失败只坏这一行，不冻结清单。 */}
+          {view.failure === null ? null : (
+            <div role="status" style={ROW_FAILURE}>
+              <span style={{ display: 'inline-flex', flex: 'none' }} aria-hidden="true">
+                <IconWarningOutlineRegular size={13} />
+              </span>
+              <span>{view.failure}</span>
+            </div>
+          )}
+        </div>
+        {selectMode ? (
+          <button
+            type="button"
+            className="sd-tool-text sd-row-preview"
+            aria-label={view.previewLabel}
+            title={view.previewLabel}
+            onClick={(event) => {
+              event.stopPropagation()
+              view.onPreview()
+            }}
+          >
+            {view.previewText}
+          </button>
+        ) : null}
       </div>
       {/* 动作浮在行右：桌面纵向（彻底删除在上、恢复/解除归档在下），悬停 / 聚焦 / 选中时露出；
           触屏横排在行尾（layout-*.css）。多选态整排退场。 */}

@@ -154,7 +154,7 @@ export function TrashTabView({
   searchRestoreRef,
   t,
 }: TrashTabViewProps) {
-  const { controller, selection, query, view } = tab
+  const { controller, selection, query, view, previewRow } = tab
   const entries = view.rows
   const listRows = query.list.status === 'ready' ? query.list.rows : null
   const hasEntries = entries !== null && entries.length > 0
@@ -298,6 +298,11 @@ export function TrashTabView({
           .join(' · '),
         metaTip: absoluteText(entry.deletedAt),
         checkLabel: t('trash.select.row', { title }),
+        previewLabel: t('list.select.preview', { title }),
+        previewText: t('list.select.previewShort'),
+        onPreview: () => {
+          previewRow(entry)
+        },
         // 恢复/彻底删除的失败原文留在这一行：动作与原因同一行。
         failure: rowFailures[entry.id] ?? null,
         onSelect: () => {
@@ -337,7 +342,7 @@ export function TrashTabView({
         ),
       }
     },
-    [t, nowMinute, rowFailures, rowBusy, selectEntry, restoreEntry, requestAction, tab.split],
+    [t, nowMinute, rowFailures, rowBusy, selectEntry, restoreEntry, requestAction, tab.split, previewRow],
   )
   /** 多选态 + 检索词：结果视图让位给清单，但检索结果里的 groupId 用来过滤清单行，勾选语义原样保留。 */
   const multiSearch = selection.selectMode && searchQuery.trim() !== ''
@@ -440,6 +445,20 @@ export function TrashTabView({
   const batch = { ids: selection.checkedIds, selectionCode: selection.selectionCode }
   const purgeChecked = () => controller.request({ kind: 'entries', ...batch })
   const restoreChecked = () => controller.request({ kind: 'restore', ...batch })
+  /** 「仅看已选 / 显示全部」是清单读法开关，和工具行的「退出多选」同一处，不混进页脚的批量动作。 */
+  const reviewAction =
+    selection.selectMode && selection.checkedIds.length > 0 ? (
+      <button
+        type="button"
+        className="sd-tool-text"
+        onClick={() => {
+          onSearchQuery('')
+          selection.toggleSelectedOnly()
+        }}
+      >
+        {selection.selectedOnly ? t('list.select.showAll') : t('list.select.onlySelected')}
+      </button>
+    ) : null
   usePanelSelectionShortcuts({
     selection,
     scope: tab.scope,
@@ -448,6 +467,7 @@ export function TrashTabView({
     onSearchQuery,
     onRun: purgeChecked,
     onAlt: restoreChecked,
+    previewOpen: tab.previewOpen,
   })
   /**
    * 视图开关住面板体顶端，不进滚动容器；空表仍可导入助手刚移入的清单。
@@ -457,6 +477,7 @@ export function TrashTabView({
   const toolbar = (
     <PanelToolbar
       importAction={importAction(true)}
+      reviewAction={reviewAction}
       selection={selection}
       sortMode={tab.sortMode}
       onSelectSort={tab.setSortMode}
@@ -478,24 +499,7 @@ export function TrashTabView({
     <div style={selection.selectMode ? SELECTION_BAR_STYLE : PANEL_FOOTER_STYLE} title={footerNote}>
       {/* 清单页脚：非多选态是 drive 图标 + 移入时合计，多选态是三态全选 + 已选计数。 */}
       {selection.selectMode ? (
-        <SelectionFooterLead
-          selection={selection}
-          t={t}
-          reviewAction={
-            selection.checkedIds.length > 0 ? (
-              <button
-                type="button"
-                className="sd-selection-hidden-btn"
-                onClick={() => {
-                  onSearchQuery('')
-                  selection.toggleSelectedOnly()
-                }}
-              >
-                {selection.selectedOnly ? t('list.select.showAll') : t('list.select.onlySelected')}
-              </button>
-            ) : null
-          }
-        />
+        <SelectionFooterLead selection={selection} t={t} />
       ) : (
         <>
           <span style={{ display: 'inline-flex', flex: 'none', alignItems: 'center' }} aria-hidden="true">

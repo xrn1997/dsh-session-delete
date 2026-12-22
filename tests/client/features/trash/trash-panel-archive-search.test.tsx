@@ -397,6 +397,24 @@ describe('两档共用检索框 · 归档档', () => {
     expect(await screen.findByRole('checkbox', { name: /回收站里的会话/ })).toBeChecked()
   })
 
+  it('「仅看已选 / 显示全部」住在工具行，切换时清掉检索词', async () => {
+    const deps = makeDeps({
+      list: vi.fn(async () => remoteOk([trashRow('t1', '回收站里的会话'), trashRow('t2', '另一条回收站会话')])),
+    })
+    const { container } = await renderWide(deps)
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    expect(screen.queryByRole('button', { name: '仅看已选' })).toBeNull()
+    fireEvent.click(screen.getByRole('checkbox', { name: /回收站里的会话/ }))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '另一条' } })
+    const onlySelected = screen.getByRole('button', { name: '仅看已选' })
+    expect(onlySelected.closest('[data-dsh-session-delete="trash-toolbar"]')).not.toBeNull()
+    fireEvent.click(onlySelected)
+    expect(screen.getByRole('searchbox')).toHaveValue('')
+    const showAll = screen.getByRole('button', { name: '显示全部' })
+    expect(showAll.closest('[data-dsh-session-delete="trash-toolbar"]')).not.toBeNull()
+    expect(container.querySelectorAll('[data-dsh-session-delete="trash-row"]')).toHaveLength(1)
+  })
+
   it('多选态检索过滤后 Shift 范围只勾命中行，不带上被藏起来的行', async () => {
     const makeArchiveRow = (sessionId: string, title: string, updatedAt: number) => ({
       sessionId,

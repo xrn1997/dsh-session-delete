@@ -116,16 +116,7 @@ export function toolbarVisible({ hasRows, selectMode, searchQuery }: ToolbarVisi
 }
 
 /** 总勾选框只算可见行。若有隐藏勾选，另列取消入口，合计与写入名单保持一致。 */
-export function SelectionFooterLead<R>({
-  selection,
-  t,
-  reviewAction,
-}: {
-  selection: ListSelection<R>
-  t: Translate
-  /** 回收站档的“仅看已选”入口；归档档不传。 */
-  reviewAction?: ReactNode
-}): ReactElement {
+export function SelectionFooterLead<R>({ selection, t }: { selection: ListSelection<R>; t: Translate }): ReactElement {
   const { checkedIds, ordered, hiddenCheckedIds } = selection
   const checkedCount = checkedIds.length
   const visibleCount = ordered.length
@@ -152,7 +143,6 @@ export function SelectionFooterLead<R>({
             ? t('list.select.countOf', { count: checkedCount, visible: visibleCount })
             : t('list.select.count', { count: checkedCount })}
       </span>
-      {reviewAction}
       {hiddenCount > 0 ? (
         <button
           type="button"
@@ -174,6 +164,8 @@ interface PanelSelectionShortcutsInput<R> {
   readonly onSearchQuery: (next: string) => void
   readonly onRun: () => void
   readonly onAlt: () => void
+  /** 窄档多选态打开了行内预览详情：Esc 先由下钻层返回清单，不退出多选。 */
+  readonly previewOpen: boolean
 }
 
 /**
@@ -181,7 +173,7 @@ interface PanelSelectionShortcutsInput<R> {
  * 冒泡顺序是控件 → document 上的面板 → window 上的侧栏浮条，已处理的键由 preventDefault 标记。
  */
 export function usePanelSelectionShortcuts<R>(input: PanelSelectionShortcutsInput<R>): void {
-  const { selection, scope, busy, searchQuery, onSearchQuery, onRun, onAlt } = input
+  const { selection, scope, busy, searchQuery, onSearchQuery, onRun, onAlt, previewOpen } = input
   // 最新选择面经 ref 读：勾选变化不换 effect 依赖，keydown 监听不在渲染 / 勾选时反复重绑。
   const selectionRef = useRef(selection)
   selectionRef.current = selection
@@ -194,6 +186,8 @@ export function usePanelSelectionShortcuts<R>(input: PanelSelectionShortcutsInpu
       if (event.defaultPrevented || !isPanelKeyTarget(event, scope) || isEditableTarget(event.target)) return
       const intent = selectionKeyIntent(event)
       if (intent === null || hasTopLayer(document)) return
+      // 预览详情盖在清单上时，Esc 先归下钻返回那一层（由它标记已处理）；这里不抢事件。
+      if (intent === 'exit' && previewOpen) return
       // 忙、没勾选或长按重复时也不能漏给宿主侧栏。
       event.preventDefault()
       if (event.repeat) return
@@ -215,7 +209,7 @@ export function usePanelSelectionShortcuts<R>(input: PanelSelectionShortcutsInpu
     return () => {
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [selectMode, scope, busy, searchQuery, onSearchQuery, onRun, onAlt])
+  }, [selectMode, scope, busy, searchQuery, onSearchQuery, onRun, onAlt, previewOpen])
 }
 
 /** 详情格的槽位：外壳由帧统一画，调用方只交外壳要的四格（档位、滚动容器、目录接线、正文）。 */

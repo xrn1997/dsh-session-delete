@@ -526,6 +526,8 @@
   "list.select.countOf": "{count} / {visible} selecionadas",
   "list.select.onlySelected": "Mostrar apenas selecionadas",
   "list.select.showAll": "Mostrar tudo",
+  "list.select.preview": "Pré-visualizar «{title}»",
+  "list.select.previewShort": "Visualizar",
   "list.select.hiddenCount": "Desmarcar {count} sessões ocultas",
   "list.select.hiddenCount.one": "Desmarcar {count} sessão oculta",
   "list.select.groupHint": "Selecionar todas as {count} sessões (incluindo recolhidas ou ocultas)",

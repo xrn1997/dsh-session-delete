@@ -141,6 +141,10 @@ export interface PanelTab<Q, R, S, D extends OutlineDetailLike, C extends PanelT
   readonly split: boolean
   /** 窄档下详情栏该不该在 DOM 里（宽档恒真）。 */
   readonly detailMounted: boolean
+  /** 窄档多选态是否正由行内「预览」临时打开详情（Esc / 返回先回清单，不退出多选）。 */
+  readonly previewOpen: boolean
+  /** 行内「预览」：宽档读进右栏，窄档下钻详情；不改勾选。 */
+  readonly previewRow: (row: R) => void
   /** 清单的活动行（行底色 / `aria-activedescendant` / 键盘落点读它）。 */
   readonly activeId: string | null
   /** 清单排序方式：按文件夹分组（默认）/ 按时间倒序 / 按时间正序。两档各一份，切档不丢。 */
@@ -159,6 +163,8 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
   const rows = view.rows
   /** 排序方式是**视图偏好**，不是面板壳的跨档状态：两台装配线各持一份，切档往返仍记得自己那一份。 */
   const [sortMode, setSortMode] = useState<ListSortMode>('folder')
+  /** 窄档多选态的临时详情预览：只有显式点行内「预览」才挂出详情，普通勾选不抢右栏。 */
+  const [previewId, setPreviewId] = useState<string | null>(null)
   const groups = useMemo(() => adapter.groupsOf(rows ?? [], ctx.t, sortMode), [adapter, rows, ctx.t, sortMode])
 
   /** 选择面（多选/折叠/勾选）：两档各一台实例，读同一份实现。 */
@@ -184,12 +190,23 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
 
   const activeId = controller.nav.activeId
   const { revealRow } = selection
+  const previewOpen =
+    previewId !== null && selection.selectMode && !split && controller.selected !== null && controller.nav.drilled
+  /** 预览请求只在窄档多选里成立；下方已无此行的读数时让位给清单状态卡。 */
+  const drilledRef = useRef(controller.nav.drilled)
+  useEffect(() => {
+    if (drilledRef.current && !controller.nav.drilled) setPreviewId(null)
+    drilledRef.current = controller.nav.drilled
+  }, [controller.nav.drilled])
+  useEffect(() => {
+    if (!selection.selectMode || split) setPreviewId(null)
+  }, [selection.selectMode, split])
   // 检索跳转或外部选中落在组内默认窗口之外时自动扩窗，确保活动行真的渲染并可落焦。
   useEffect(() => {
     if (activeId !== null) revealRow(activeId)
   }, [activeId, revealRow])
-  /** 宽档常驻详情。多选时缩到窄档仍显示清单与批量条，不能对看不见的名单执行快捷键。 */
-  const detailMounted = split || (!selection.selectMode && controller.nav.detailMountedNarrow)
+  /** 宽档常驻详情。多选时缩到窄档仍显示清单与批量条；只有显式请求的预览才在窄档多选里临时挂出详情。 */
+  const detailMounted = split || (!selection.selectMode && controller.nav.detailMountedNarrow) || previewOpen
   /** 详情帧的挂载判据：缺省与 DOM 判据同一份，归档档另加档位门。 */
   const framePaneMounted =
     controller.nav.framePaneMounted?.({
@@ -198,6 +215,19 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
       active: ctx.active,
     }) ?? detailMounted
   const frame = useDetailFrame(controller, { scrollRef, paneMounted: framePaneMounted })
+  const previewRowId = adapter.idOf
+  const previewSelect = controller.nav.select
+  const previewRow = useCallback(
+    (row: R): void => {
+      if (split) {
+        void previewSelect(row)
+        return
+      }
+      setPreviewId(previewRowId(row))
+      void previewSelect(row, { drill: true })
+    },
+    [previewRowId, previewSelect, split],
+  )
 
   /**
    * 键盘导航：屏幕顺序与四个动作从这里进去。`drillEnabled` 只跟**当前档**走——两台导航都听
@@ -208,7 +238,7 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
     idOf: adapter.idOf,
     selectedId: activeId,
     selectMode: selection.selectMode,
-    drillEnabled: !split && ctx.active && !selection.selectMode,
+    drillEnabled: !split && ctx.active && (!selection.selectMode || previewOpen),
     drilled: controller.nav.drilled,
     select: controller.nav.select,
     toggleCheck: selection.toggleCheck,
@@ -236,6 +266,8 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
     scrollRef,
     split,
     detailMounted,
+    previewOpen,
+    previewRow,
     activeId,
     sortMode,
     setSortMode,

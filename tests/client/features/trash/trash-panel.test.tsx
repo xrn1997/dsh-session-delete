@@ -634,6 +634,81 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
     expect(detail()).toBe(before)
   })
 
+  it('多选态行内「预览」只换右栏详情，不改勾选', async () => {
+    const detail = vi.fn(
+      async (entryId: string): Promise<RemoteOutcome<TrashDetailLike>> =>
+        remoteOk(
+          entryId === 'b'
+            ? {
+                ...detailFixture,
+                entryId: 'b',
+                blocks: [{ kind: 'user', id: '0', time: 1, text: '第二条的正文', truncated: false, attachments: [] }],
+              }
+            : detailFixture,
+        ),
+    )
+    const { container } = renderWide(makeDeps({ list: vi.fn(async () => remoteOk(three)), detail }))
+    await screen.findByText('先看改动')
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    fireEvent.click(within(rowOf(container, 'a')).getByRole('checkbox'))
+    const rowB = rowOf(container, 'b')
+    fireEvent.click(within(rowB).getByRole('button', { name: /^预览/ }))
+    expect(await screen.findByText('第二条的正文')).toBeInTheDocument()
+    expect(boxes(container).map((box) => box.checked)).toEqual([true, false, false])
+    expect(screen.getByText('已选 1 / 3')).toBeInTheDocument()
+  })
+
+  it('窄档多选预览遇到清单读失败时让位给清单状态卡', async () => {
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce(remoteOk(three))
+      .mockResolvedValueOnce(remoteFail({ code: 'sessiondelete/io', message: '清单损坏' }))
+    const { container } = renderNarrow(depsOf({ list }))
+    await screen.findByText('第一条')
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    fireEvent.click(within(rowOf(container, 'b')).getByRole('button', { name: /^预览/ }))
+    expect(await screen.findByText('先看改动')).toBeInTheDocument()
+    act(() => {
+      invalidateTrash()
+    })
+    expect(await screen.findByText('清单损坏')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+    expect(container.querySelector('[data-dsh-session-delete="trash-detail"]')).toBeNull()
+  })
+
+  it('窄档多选态：行内「预览」进详情，返回清单后勾选保持', async () => {
+    const deps = depsOf()
+    const { container } = renderNarrow(deps)
+    await screen.findByText('第一条')
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    fireEvent.click(rowOf(container, 'c'))
+    expect(boxes(container).map((box) => box.checked)).toEqual([false, false, true])
+    fireEvent.click(within(rowOf(container, 'b')).getByRole('button', { name: /^预览/ }))
+    expect(await screen.findByText('先看改动')).toBeInTheDocument()
+    expect(deps.detail).toHaveBeenCalledWith('b', undefined, expect.anything())
+    expect(container.querySelector('[data-dsh-session-delete="trash-detail"]')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '← 返回清单' }))
+    expect(screen.getByRole('row', { name: /第二条/ })).toBeInTheDocument()
+    expect(boxes(container).map((box) => box.checked)).toEqual([false, false, true])
+    expect(screen.getByText('已选 1 / 3')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '退出多选' })).toBeInTheDocument()
+  })
+
+  it('窄档多选预览：Esc 先回清单，再按才退出多选', async () => {
+    const { container } = renderNarrow(depsOf())
+    await screen.findByText('第一条')
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    fireEvent.click(rowOf(container, 'b'))
+    fireEvent.click(within(rowOf(container, 'b')).getByRole('button', { name: /^预览/ }))
+    expect(await screen.findByText('先看改动')).toBeInTheDocument()
+    expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(false)
+    expect(await screen.findByRole('row', { name: /第一条/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '退出多选' })).toBeInTheDocument()
+    expect(boxes(container).map((box) => box.checked)).toEqual([false, true, false])
+    expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(false)
+    expect(screen.queryByRole('button', { name: '退出多选' })).toBeNull()
+  })
+
   // `Checkbox` 里那句 stopPropagation 的钉子：不拦住冒泡，点框这一下会被行再处理一次 ⇒ 看着像点不动。
 
   it('页脚那颗换成「彻底删除 N 条」：**一次** apply 带走整批（顺序仍是清单从上往下），并重读一次', async () => {
@@ -1124,6 +1199,131 @@ describe('归档档（平级分段）', () => {
     act(() => observer.pump(400))
     expect(screen.getByRole('button', { name: '移入回收站所选 1 条' })).toBeEnabled()
     expect(pick(rowCheckboxes(), 1)).toBeChecked()
+  })
+
+  it('归档多选态行内「预览」只换详情，不改勾选', async () => {
+    const deps = makeArchiveDeps({
+      archiveDetail: vi.fn(async (sessionId: string) =>
+        remoteOk({
+          ...archiveDetailOf(sessionId),
+          blocks: [
+            { kind: 'user', id: '0', time: 1, text: `归档正文-${sessionId}`, truncated: false, attachments: [] },
+          ],
+        }),
+      ),
+    })
+    const { container } = renderWide(deps)
+    fireEvent.click(archiveTab())
+    await waitFor(() => {
+      expect(rowCount(container, 'archive-row')).toBe(2)
+    })
+    await screen.findByText('归档正文-session-x')
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    const rowX = must(
+      container.querySelector<HTMLElement>('[data-dsh-session-delete="archive-row"][data-session-id="session-x"]'),
+      '归档行 session-x',
+    )
+    const rowY = must(
+      container.querySelector<HTMLElement>('[data-dsh-session-delete="archive-row"][data-session-id="session-y"]'),
+      '归档行 session-y',
+    )
+    fireEvent.click(within(rowX).getByRole('checkbox'))
+    fireEvent.click(within(rowY).getByRole('button', { name: /^预览/ }))
+    expect(await screen.findByText('归档正文-session-y')).toBeInTheDocument()
+    expect(within(rowX).getByRole('checkbox')).toBeChecked()
+    expect(within(rowY).getByRole('checkbox')).not.toBeChecked()
+    expect(screen.getByText('已选 1 / 2')).toBeInTheDocument()
+  })
+
+  it('窄档归档多选：行内「预览」进详情，返回清单后勾选保持', async () => {
+    const deps = makeArchiveDeps()
+    const { container } = renderNarrow(deps)
+    fireEvent.click(archiveTab())
+    await waitFor(() => {
+      expect(rowCount(container, 'archive-row')).toBe(2)
+    })
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    const rowOf = (sessionId: string) =>
+      must(
+        container.querySelector<HTMLElement>(`[data-dsh-session-delete="archive-row"][data-session-id="${sessionId}"]`),
+        `归档行 ${sessionId}`,
+      )
+    fireEvent.click(within(rowOf('session-y')).getByRole('checkbox'))
+    fireEvent.click(within(rowOf('session-x')).getByRole('button', { name: /^预览/ }))
+    expect(await screen.findByRole('button', { name: '← 返回清单' })).toBeInTheDocument()
+    expect(deps.archiveDetail).toHaveBeenCalledWith('session-x', undefined, undefined, expect.anything())
+    expect(container.querySelector('[data-dsh-session-delete="archive-detail"]')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '← 返回清单' }))
+    expect(await screen.findByRole('row', { name: /子任务名/ })).toBeInTheDocument()
+    expect(within(rowOf('session-y')).getByRole('checkbox')).toBeChecked()
+    expect(within(rowOf('session-x')).getByRole('checkbox')).not.toBeChecked()
+    expect(screen.getByRole('button', { name: '退出多选' })).toBeInTheDocument()
+  })
+
+  it('窄档归档多选预览：Esc 先回清单，再按才退出多选', async () => {
+    const { container } = renderNarrow(makeArchiveDeps())
+    fireEvent.click(archiveTab())
+    await waitFor(() => {
+      expect(rowCount(container, 'archive-row')).toBe(2)
+    })
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    const rowOf = (sessionId: string) =>
+      must(
+        container.querySelector<HTMLElement>(`[data-dsh-session-delete="archive-row"][data-session-id="${sessionId}"]`),
+        `归档行 ${sessionId}`,
+      )
+    fireEvent.click(within(rowOf('session-y')).getByRole('checkbox'))
+    fireEvent.click(within(rowOf('session-x')).getByRole('button', { name: /^预览/ }))
+    expect(await screen.findByRole('button', { name: '← 返回清单' })).toBeInTheDocument()
+    expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(false)
+    expect(await screen.findByRole('row', { name: /子任务名/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '退出多选' })).toBeInTheDocument()
+    expect(within(rowOf('session-y')).getByRole('checkbox')).toBeChecked()
+    expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(false)
+    expect(screen.queryByRole('button', { name: '退出多选' })).toBeNull()
+  })
+
+  it('窄档多选预览切档回来回到清单，不把预览留成普通详情', async () => {
+    const { container } = renderNarrow(makeArchiveDeps())
+    await waitFor(() => {
+      expect(rowCount(container, 'trash-row')).toBe(1)
+    })
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    const trashRow = must(container.querySelector<HTMLElement>('[data-dsh-session-delete="trash-row"]'), '回收站行')
+    fireEvent.click(within(trashRow).getByRole('button', { name: /^预览/ }))
+    expect(await screen.findByRole('button', { name: '← 返回清单' })).toBeInTheDocument()
+    fireEvent.click(archiveTab())
+    await waitFor(() => {
+      expect(rowCount(container, 'archive-row')).toBe(2)
+    })
+    fireEvent.click(screen.getByRole('button', { name: '回收站' }))
+    await waitFor(() => {
+      expect(rowCount(container, 'trash-row')).toBe(1)
+    })
+    expect(container.querySelector('[data-dsh-session-delete="trash-detail"]')).toBeNull()
+    expect(screen.getByRole('button', { name: '多选' })).toBeInTheDocument()
+
+    fireEvent.click(archiveTab())
+    await waitFor(() => {
+      expect(rowCount(container, 'archive-row')).toBe(2)
+    })
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    const archiveRowY = must(
+      container.querySelector<HTMLElement>('[data-dsh-session-delete="archive-row"][data-session-id="session-y"]'),
+      '归档行 session-y',
+    )
+    fireEvent.click(within(archiveRowY).getByRole('button', { name: /^预览/ }))
+    expect(await screen.findByRole('button', { name: '← 返回清单' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '回收站' }))
+    await waitFor(() => {
+      expect(rowCount(container, 'trash-row')).toBe(1)
+    })
+    fireEvent.click(archiveTab())
+    await waitFor(() => {
+      expect(rowCount(container, 'archive-row')).toBe(2)
+    })
+    expect(container.querySelector('[data-dsh-session-delete="archive-detail"]')).toBeNull()
+    expect(screen.getByRole('button', { name: '多选' })).toBeInTheDocument()
   })
 
   it('归档档快捷键：Ctrl+Enter 解除所选、Delete 移入回收站所选', async () => {

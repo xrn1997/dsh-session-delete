@@ -526,6 +526,8 @@
   "list.select.countOf": "Выбрано: {count} / {visible}",
   "list.select.onlySelected": "Показать только выбранные",
   "list.select.showAll": "Показать все",
+  "list.select.preview": "Предпросмотр «{title}»",
+  "list.select.previewShort": "Просмотр",
   "list.select.hiddenCount": "Снять выделение со скрытых ({count})",
   "list.select.hiddenCount.one": "Снять выделение со скрытой сессии ({count})",
   "list.select.groupHint": "Выбрать все (включая свёрнутые): {count}",

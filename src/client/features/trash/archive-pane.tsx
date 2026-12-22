@@ -92,6 +92,8 @@ export interface ArchiveListProps {
   selection: ListSelection<ArchiveRowWire>
   groups: readonly ProjectGroup<ArchiveRowWire>[]
   controller: Pick<ArchivePanelController, 'selectRow' | 'unarchive' | 'deleteOne' | 'actionFailure' | 'busy'>
+  /** 多选态行内「预览」：换右栏详情 / 窄档下钻，不改勾选。 */
+  previewRow: (row: ArchiveRowWire) => void
   prefetch: DelayedPrefetch<ArchiveRowWire>
   listRef: RefObject<HTMLDivElement | null>
   /** 键盘契约（导航状态住档的装配线，窄档下钻时清单卸载也不丢 Esc 与焦点交还）。 */
@@ -109,6 +111,7 @@ export function ArchiveList({
   selection,
   groups,
   controller,
+  previewRow,
   prefetch,
   listRef,
   nav,
@@ -174,6 +177,11 @@ export function ArchiveList({
         meta,
         metaTip: row.updatedAt === undefined ? '' : absoluteText(row.updatedAt),
         checkLabel: displayName,
+        previewLabel: t('list.select.preview', { title: displayName }),
+        previewText: t('list.select.previewShort'),
+        onPreview: () => {
+          previewRow(row)
+        },
         failure: rowFailures[row.sessionId] ?? null,
         onSelect: () => {
           void selectListRow(row, { drill: true })
@@ -210,7 +218,7 @@ export function ArchiveList({
         ),
       }
     },
-    [t, nowMinute, rowFailures, rowBusy, selectListRow, unarchiveRows, deleteRow],
+    [t, nowMinute, rowFailures, rowBusy, selectListRow, unarchiveRows, deleteRow, previewRow],
   )
   return (
     <SessionList
@@ -390,7 +398,7 @@ export function ArchiveTabView({
   searchRestoreRef,
   t,
 }: ArchiveTabViewProps) {
-  const { query, selection, controller, groups } = tab
+  const { query, selection, controller, groups, previewRow } = tab
   const listRows = query.list.status === 'ready' ? query.list.rows : null
   // 行索引吃合并过补丁的那一份（检索结果标题 / 撤销提示都要看到补读回来的名字）；但 `listVersion` 与
   // `listReady` 仍认 `listRows`——补丁每次落地都换 `query.rows` 的身份，拿它当「清单换版」会重跑检索。
@@ -526,6 +534,7 @@ export function ArchiveTabView({
       groups={listGroups}
       noticeOverride={multiSearch ? searchNotice : undefined}
       controller={controller}
+      previewRow={previewRow}
       prefetch={tab.prefetch}
       listRef={tab.listRef}
       nav={tab.nav}
@@ -627,6 +636,7 @@ export function ArchiveTabView({
     onSearchQuery,
     onRun: moveChecked,
     onAlt: unarchiveChecked,
+    previewOpen: tab.previewOpen,
   })
   return (
     <PanelTabFrame
