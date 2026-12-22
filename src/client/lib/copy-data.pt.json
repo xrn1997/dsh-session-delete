@@ -562,5 +562,6 @@
   "agent.tool.failedGeneric": "A exclusão permanente não foi concluída; verifique o resultado na Lixeira.",
   "agent.tool.cancelled": "Cancelado; a exclusão permanente não chegou a iniciar.",
   "agent.tool.abortedUnknown": "Operação interrompida; não se sabe se algo foi excluído. Verifique na Lixeira.",
-  "agent.tool.rawDetail": "Resposta bruta"
+  "agent.tool.rawDetail": "Resposta bruta",
+  "detail.outline.jumpLatest": "Ir para a última pergunta"
 }

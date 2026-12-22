@@ -287,3 +287,30 @@ describe('开合状态', () => {
     }
   })
 })
+
+describe('提问目录 · 最近一次提问', () => {
+  it('窄抽屉目录头部提供「跳到最后一次提问」，保持期禁用，可点后交回最后一条 id', () => {
+    const { onJump, rerenderOutline } = renderOutline({ paneWidth: 500, disabled: true })
+    fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.outline.open') }))
+    expect(screen.getByRole('button', { name: zhTranslate('detail.outline.jumpLatest') })).toBeDisabled()
+    rerenderOutline({ paneWidth: 500, disabled: false, loadedIds: new Set(['10', '20', '30']) })
+    fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.outline.jumpLatest') }))
+    expect(onJump).toHaveBeenCalledWith('30')
+  })
+
+  it('宽面板框内不与右侧浮开关抢位置：独立宽列头不放同名按钮，入口在详情标题区', () => {
+    renderOutline()
+    expect(screen.queryByRole('button', { name: zhTranslate('detail.outline.jumpLatest') })).toBeNull()
+  })
+
+  it('窄面板抽屉头部同样可用，已加载的最后一条点击后收起抽屉', () => {
+    const { onJump } = renderOutline({
+      paneWidth: 500,
+      loadedIds: new Set(['10', '20', '30']),
+    })
+    fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.outline.open') }))
+    fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.outline.jumpLatest') }))
+    expect(onJump).toHaveBeenCalledWith('30')
+    expect(screen.queryByRole('navigation')).toBeNull()
+  })
+})

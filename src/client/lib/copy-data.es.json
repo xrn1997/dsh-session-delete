@@ -562,5 +562,6 @@
   "agent.tool.failedGeneric": "La eliminación definitiva no se completó; revisa el resultado en la papelera.",
   "agent.tool.cancelled": "Cancelado; la eliminación definitiva no llegó a iniciarse.",
   "agent.tool.abortedUnknown": "Operación interrumpida; no se sabe si se eliminó algo. Revisa la papelera.",
-  "agent.tool.rawDetail": "Respuesta original"
+  "agent.tool.rawDetail": "Respuesta original",
+  "detail.outline.jumpLatest": "Ir a la última pregunta"
 }

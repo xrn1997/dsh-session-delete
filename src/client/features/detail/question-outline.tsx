@@ -14,6 +14,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -23,7 +24,7 @@ import {
 } from 'react'
 import { formatDateTime } from '../../lib/format.js'
 import { absoluteText, type Translate } from '../../lib/copy.js'
-import { IconCloseOutlineRegular, IconListOutlineRegular } from '../../ui/icons.js'
+import { IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconListOutlineRegular } from '../../ui/icons.js'
 import { cssEscape } from '../../ui/css-escape.js'
 import type { OutlineNotice } from './use-question-outline.js'
 import type { TrashDetailPromptWire } from '../../../shared/wire.js'
@@ -165,8 +166,21 @@ export function QuestionOutline({
     writeColumnOpen(true)
   }, [narrow])
 
-  // 外壳（DetailPane）要的当前开合：标题区按钮的 aria-expanded 与图标态跟着走。
-  useEffect(() => {
+  /** 跳转并收抽屉：已加载的直接收起，没加载的等补页落定再收，别把反馈一起藏掉。 */
+  const jumpTo = useCallback(
+    (id: string): void => {
+      if (disabled) return
+      onJump(id)
+      if (!narrow) return
+      if (loadedIds.has(id)) close()
+      else closeAfterJump.current = true
+    },
+    [disabled, onJump, narrow, loadedIds, close],
+  )
+
+  // 外壳（DetailPane）要的当前开合：标题区按钮的 aria-expanded、同名快捷入口显隐跟着走。
+  // layout 阶段同步：抽屉已画而顶栏按钮还没收的那一拍不画出来（一帧里两颗同名按钮也不给读屏）。
+  useLayoutEffect(() => {
     onShownChange?.(shown)
   }, [shown, onShownChange])
 
@@ -296,13 +310,7 @@ export function QuestionOutline({
               setFocusId(prompt.id)
             }}
             onClick={() => {
-              if (disabled) return
-              onJump(prompt.id)
-              // 抽屉挡着正文：已加载的直接收起，落点立刻可见；没加载的等补页落定再收，别把反馈一起藏掉。
-              if (narrow) {
-                if (loaded) close()
-                else closeAfterJump.current = true
-              }
+              jumpTo(prompt.id)
             }}
           >
             <span className="sd-outline-preview">
@@ -321,17 +329,33 @@ export function QuestionOutline({
     <div className="sd-outline-head">
       <span className="sd-outline-title">{t('detail.outline.label')}</span>
       <span className="sd-outline-count">{prompts.length}</span>
-      {/* 宽面板的开关固定在详情栏右上角（同一颗药丸开/收）；抽屉里才需要框内关闭钮。 */}
+      {/* 宽面板开关浮在列头右侧（wideToggle）或详情标题区（hideOwnToggle），框内不另放按钮，避免被浮层盖住。 */}
       {narrow ? (
-        <button
-          ref={closeRef}
-          type="button"
-          className="sd-outline-close"
-          aria-label={t('detail.outline.close')}
-          onClick={close}
-        >
-          <IconCloseOutlineRegular size={12} />
-        </button>
+        <span className="sd-outline-head-actions">
+          <button
+            type="button"
+            className="sd-outline-close sd-outline-latest-head"
+            data-dsh-session-delete="outline-latest"
+            aria-label={t('detail.outline.jumpLatest')}
+            title={t('detail.outline.jumpLatest')}
+            disabled={disabled}
+            onClick={() => {
+              const latest = prompts[prompts.length - 1]
+              if (latest !== undefined) jumpTo(latest.id)
+            }}
+          >
+            <IconChevronDownOutlineRegular size={13} />
+          </button>
+          <button
+            ref={closeRef}
+            type="button"
+            className="sd-outline-close"
+            aria-label={t('detail.outline.close')}
+            onClick={close}
+          >
+            <IconCloseOutlineRegular size={12} />
+          </button>
+        </span>
       ) : null}
     </div>
   )

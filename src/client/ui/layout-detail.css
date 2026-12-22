@@ -100,6 +100,17 @@
   }
 }
 
+@container (max-width: 760px) {
+  /* 顶栏多一颗「跳到最后一次提问」后，中等宽度先收它的文字（保留图标、title 与 aria-label），别挤没标题。 */
+  .sd-outline-latest-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 /* 按正文可用宽度决定是否留出编号列。宿主侧栏、会话列表和提问目录都可能改变这一宽度。 */
 .sd-detail-thread {
   container-type: inline-size;
@@ -1380,3 +1391,29 @@ button:has([data-dsh-session-delete="trash-drop"][data-dst-shake="true"]) {
   overflow-wrap: anywhere;
 }
 
+/* 提问目录头部的「最近一次提问」按钮与详情栏顶栏的同名快捷入口。 */
+.sd-outline-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.sd-outline-head-actions .sd-outline-close {
+  margin-left: 0;
+}
+
+.sd-outline-close:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.sd-sub-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.sd-sub-btn:disabled:hover {
+  background: transparent;
+  color: var(--sd-label-secondary);
+}

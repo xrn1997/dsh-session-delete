@@ -562,5 +562,6 @@
   "agent.tool.failedGeneric": "Permanent deletion did not complete; check the result in Trash.",
   "agent.tool.cancelled": "Cancelled; permanent deletion did not start.",
   "agent.tool.abortedUnknown": "Operation aborted; it is unknown whether anything was deleted. Check Trash.",
-  "agent.tool.rawDetail": "Raw result"
+  "agent.tool.rawDetail": "Raw result",
+  "detail.outline.jumpLatest": "Jump to the latest question"
 }
