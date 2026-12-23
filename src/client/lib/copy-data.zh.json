@@ -370,6 +370,7 @@
   "detail.copy.toolResultTruncated": "复制工具结果（已截断）",
   "detail.copy.code": "复制代码",
   "detail.copy.codeTruncated": "复制代码（已截断）",
+  "detail.copy.field": "复制{field}",
   "detail.copy.copied": "已复制",
   "detail.copy.failed": "复制失败",
   "detail.process.header": "工作步骤",

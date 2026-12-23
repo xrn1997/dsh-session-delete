@@ -89,14 +89,23 @@ export const HOLD_NOTICE: CSSProperties = {
   color: 'var(--sd-label-tertiary)',
 }
 
-/** 会话信息弹层属性表的一行（标签 + 值）：长串省略、全称走 `title`。 */
+/** 会话信息弹层属性表的一行（标签 + 值）：值可换成多行完整显示，不靠悬停看全。 */
 export const META_LABEL = { color: 'var(--sd-label-tertiary)', whiteSpace: 'nowrap' } as CSSProperties
 
-export const META_VALUE = {
-  ...ELLIPSIS,
-  ...TABULAR_NUMS,
+/** 值单元格：正文吃满剩余宽度，右侧留给复制钮；`alignItems: flex-start` 让钮跟着首行走。 */
+export const META_ROW = {
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 6,
   margin: 0,
   minWidth: 0,
+} as CSSProperties
+
+export const META_VALUE = {
+  ...TABULAR_NUMS,
+  flex: '1 1 auto',
+  minWidth: 0,
+  overflowWrap: 'anywhere',
 } as CSSProperties
 
 export const META_CODE = {

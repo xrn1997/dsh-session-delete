@@ -31,10 +31,16 @@ export function ArchiveDetail({ frame, ...shell }: ArchiveDetailProps) {
     row === null || detail === undefined
       ? []
       : [
-          { label: t('detail.field.project'), value: project, title: project },
+          { label: t('detail.field.project'), value: project, title: project, copyable: detail.cwd !== '' },
           // 「日志末条」是详情侧的标签：它与列表的「最后活动」（updatedAt）不是同一个读数，不共用名字。
           { label: t('archive.detail.lastEvent'), value: timeText(detail.lastActivity) },
-          { label: t('detail.field.sessionId'), value: row.sessionId, title: row.sessionId, code: true },
+          {
+            label: t('detail.field.sessionId'),
+            value: row.sessionId,
+            title: row.sessionId,
+            code: true,
+            copyable: true,
+          },
           { label: t('detail.field.size'), value: sizeText ?? t('archive.size.absent') },
           {
             label: t('archive.detail.statusLabel'),

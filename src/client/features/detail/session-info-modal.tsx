@@ -1,35 +1,47 @@
 /** 「会话信息」弹层（从 session-detail.tsx 拆出）：属性表与计量读数。 */
 import type { ReactElement } from 'react'
 import { spanText } from './detail-text.js'
-import { META_CODE, META_LABEL, META_VALUE, METRIC_LABEL, METRIC_VALUE } from './detail-style.js'
+import { META_CODE, META_LABEL, META_ROW, META_VALUE, METRIC_LABEL, METRIC_VALUE } from './detail-style.js'
+import { CopyAction } from './copy-action.js'
 import { Modal } from '../../ui/Modal.js'
 import type { Translate } from '../../lib/copy.js'
 import type { SessionDetailWire } from '../../../shared/wire.js'
 
-/** 信息表的一行：标签 + 值（`title` 只在原文值得展开时给，不给就没有悬停提示；`code` 走等宽样式）。 */
+/** 信息表的一行：标签 + 值（`title` 只在原文值得展开时给，不给就没有悬停提示；`code` 走等宽样式；
+ *  `copyable` 的行在值尾挂一颗按字段命名的复制钮，复制完整值）。 */
 export interface DetailInfoRow {
   readonly label: string
   readonly value: string
   readonly title?: string
   readonly code?: boolean
+  readonly copyable?: boolean
 }
 
 function Meta({
   label,
   title,
   code,
+  copyable,
+  t,
   children,
 }: {
   label: string
   title?: string | undefined
   code?: boolean
+  copyable?: boolean
+  t: Translate
   children: string
 }) {
   return (
     <>
       <dt style={META_LABEL}>{label}</dt>
-      <dd style={META_VALUE} title={title}>
-        {code === true ? <code style={META_CODE}>{children}</code> : children}
+      <dd style={META_ROW}>
+        <span style={META_VALUE} title={title}>
+          {code === true ? <code style={META_CODE}>{children}</code> : children}
+        </span>
+        {copyable === true && children !== '' ? (
+          <CopyAction text={children} label={t('detail.copy.field', { field: label })} t={t} />
+        ) : null}
       </dd>
     </>
   )
@@ -76,7 +88,14 @@ export function SessionInfoModal({
         {head.displayName === '' ? null : <h2 className="sd-sheet-title">{head.displayName}</h2>}
         <dl className="sd-sheet-dl">
           {infoRows.map((row) => (
-            <Meta key={row.label} label={row.label} title={row.title} code={row.code === true}>
+            <Meta
+              key={row.label}
+              label={row.label}
+              title={row.title}
+              code={row.code === true}
+              copyable={row.copyable === true}
+              t={t}
+            >
               {row.value}
             </Meta>
           ))}

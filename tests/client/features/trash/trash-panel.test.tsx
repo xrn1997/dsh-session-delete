@@ -231,8 +231,26 @@ describe('回收站面板 · 两栏与下钻', () => {
     const dialog = await screen.findByRole('dialog', { name: '会话信息' })
     expect(within(dialog).getByText('回收站目录')).toBeInTheDocument()
     expect(within(dialog).getByText('工具调用')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '复制会话 id' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '复制回收站目录' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '复制项目' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '复制模型' })).toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }))
     expect(screen.queryByRole('dialog', { name: '会话信息' })).not.toBeInTheDocument()
+  })
+
+  it('项目与模型没有值 ⇒ 项目显式占位、两行都不挂复制钮，会话 id 仍可复制', async () => {
+    const deps = makeDeps({
+      detail: vi.fn(async () => remoteOk({ ...detailFixture, cwd: '', models: [] })),
+    })
+    renderWide(deps)
+    await screen.findByText('先看改动')
+    fireEvent.click(screen.getByRole('button', { name: '会话信息' }))
+    const dialog = await screen.findByRole('dialog', { name: '会话信息' })
+    expect(within(dialog).getByText('未记录项目')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: '复制项目' })).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: '复制模型' })).toBeNull()
+    expect(within(dialog).getByRole('button', { name: '复制会话 id' })).toBeInTheDocument()
   })
 
   it('宽档首读完成后自动选中第一条（右栏不该空着）', async () => {

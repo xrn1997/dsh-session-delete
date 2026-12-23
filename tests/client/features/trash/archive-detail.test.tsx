@@ -115,9 +115,26 @@ describe('归档详情投影（ArchiveDetail）', () => {
     expect(within(dialog).getByText('已归档')).toBeInTheDocument()
     expect(within(dialog).queryByText('回收站目录')).not.toBeInTheDocument()
     expect(within(dialog).queryByText('原本归档')).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '复制项目' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '复制会话 id' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: '复制状态' })).toBeNull()
     // 标题与大小与选中行配对：显示名 = 行的 label/title，大小 = 行的 sizeBytes（详情不重算）。
     expect(screen.getAllByText('日志标题').length).toBeGreaterThanOrEqual(1)
     expect(within(dialog).getByText(fileSizeText(2048))).toBeInTheDocument()
+  })
+
+  it('项目路径缺席 ⇒ 项目行显式占位且不挂复制钮，空槽不靠空值按钮冒充可复制', () => {
+    render(
+      detailElement({
+        kind: 'ready',
+        subject: row(),
+        detail: detailOf({ cwd: '' }),
+      }),
+    )
+    const dialog = openInfo()
+    expect(within(dialog).getByText('未记录项目')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: '复制项目' })).toBeNull()
+    expect(within(dialog).getByRole('button', { name: '复制会话 id' })).toBeInTheDocument()
   })
 
   it('sizeText 缺席 ⇒ 大小显式「—」、计量行不摆大小（详情不重算、不拿 0 冒充）', () => {

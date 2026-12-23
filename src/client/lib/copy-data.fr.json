@@ -370,6 +370,7 @@
   "detail.copy.toolResultTruncated": "Copier le résultat de l’outil (tronqué)",
   "detail.copy.code": "Copier le code",
   "detail.copy.codeTruncated": "Copier le code (tronqué)",
+  "detail.copy.field": "Copier {field}",
   "detail.copy.copied": "Copié",
   "detail.copy.failed": "Échec de la copie",
   "detail.process.header": "Étapes de travail",

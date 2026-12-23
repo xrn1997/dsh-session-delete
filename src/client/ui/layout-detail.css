@@ -1164,6 +1164,11 @@
   line-height: 1.55;
 }
 
+/* 值很长时，值正文负责收缩换行；复制钮不参与收缩，否则各行按钮会被挤出不同的右缘。 */
+.sd-sheet-dl .sd-copy {
+  flex: none;
+}
+
 .sd-sheet-hr {
   border-top: 1px solid var(--dsw-alias-border-l2);
   margin: 18px 0;

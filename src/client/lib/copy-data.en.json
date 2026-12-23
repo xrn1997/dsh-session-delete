@@ -370,6 +370,7 @@
   "detail.copy.toolResultTruncated": "Copy tool result (truncated)",
   "detail.copy.code": "Copy code",
   "detail.copy.codeTruncated": "Copy code (truncated)",
+  "detail.copy.field": "Copy {field}",
   "detail.copy.copied": "Copied",
   "detail.copy.failed": "Copy failed",
   "detail.process.header": "Work steps",

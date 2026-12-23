@@ -370,6 +370,7 @@
   "detail.copy.toolResultTruncated": "Скопировать результат инструмента (обрезан)",
   "detail.copy.code": "Скопировать код",
   "detail.copy.codeTruncated": "Скопировать код (обрезан)",
+  "detail.copy.field": "Скопировать {field}",
   "detail.copy.copied": "Скопировано",
   "detail.copy.failed": "Не удалось скопировать",
   "detail.process.header": "Шаги работы",

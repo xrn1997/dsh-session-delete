@@ -370,6 +370,7 @@
   "detail.copy.toolResultTruncated": "ツール結果をコピー（省略）",
   "detail.copy.code": "コードをコピー",
   "detail.copy.codeTruncated": "コードをコピー（省略）",
+  "detail.copy.field": "{field}をコピー",
   "detail.copy.copied": "コピーしました",
   "detail.copy.failed": "コピーできませんでした",
   "detail.process.header": "作業ステップ",

@@ -35,12 +35,18 @@ function trashInfoRows(entry: TrashEntryWire, detail: TrashDetailLike, t: Transl
   const project = detail.cwd === '' ? t('trash.project.unknown') : detail.cwd
   const models = detail.models.join(', ') || '—'
   return [
-    { label: t('detail.field.project'), value: project, title: project },
-    { label: t('detail.field.models'), value: models, title: models },
+    { label: t('detail.field.project'), value: project, title: project, copyable: detail.cwd !== '' },
+    { label: t('detail.field.models'), value: models, title: models, copyable: detail.models.length > 0 },
     { label: t('detail.field.created'), value: timeText(detail.createdAt) },
     { label: t('detail.field.lastActivity'), value: timeText(detail.lastActivity) },
-    { label: t('detail.field.sessionId'), value: entry.sessionId, title: entry.sessionId, code: true },
-    { label: t('detail.field.trashDir'), value: entry.id, title: entry.id, code: true },
+    {
+      label: t('detail.field.sessionId'),
+      value: entry.sessionId,
+      title: entry.sessionId,
+      code: true,
+      copyable: true,
+    },
+    { label: t('detail.field.trashDir'), value: entry.id, title: entry.id, code: true, copyable: true },
     { label: t('detail.field.wasArchived'), value: entry.wasArchived ? t('detail.value.yes') : t('detail.value.no') },
   ]
 }
