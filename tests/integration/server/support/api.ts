@@ -24,7 +24,12 @@ import {
 import type { EmptyBatchResult } from '../../../../src/server/services/verbs/permanent-removal.js'
 import type { TrashEntry } from '../../../../src/server/services/trash/entry.js'
 import { createMemberPresence } from '../../../../src/server/services/verbs/member-move.js'
-import { OFFICIAL_SESSION_DELETE_API_PREFIX, ROUTES, type ApplyAction } from '../../../../src/shared/routes.js'
+import {
+  ATTACHMENT_SCOPE_HEADER,
+  OFFICIAL_SESSION_DELETE_API_PREFIX,
+  ROUTES,
+  type ApplyAction,
+} from '../../../../src/shared/routes.js'
 import type { ApplyOutcome, AttachmentCleanupWire, TrashRowWire } from '../../../../src/shared/wire.js'
 import {
   createFakeHost,
@@ -137,11 +142,14 @@ export async function createWorld(over: WorldOptions = {}): Promise<IntegrationW
     const route = routes.get(fullPath)
     if (route === undefined) throw new Error(`集成世界没有注册段：${fullPath}`)
     const payload = init.body === undefined ? undefined : JSON.stringify(init.body)
-    const headers = init.headers ?? (payload === undefined ? undefined : { 'content-type': 'application/json' })
+    const headers = init.headers ?? {
+      [ATTACHMENT_SCOPE_HEADER]: 'images-files-cache',
+      ...(payload === undefined ? {} : { 'content-type': 'application/json' }),
+    }
     const response = await route.fetch(
       new Request(`http://127.0.0.1${fullPath}`, {
         method: init.method ?? 'GET',
-        ...(headers === undefined ? {} : { headers }),
+        headers,
         ...(payload === undefined ? {} : { body: payload }),
       }),
     )

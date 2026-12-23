@@ -151,15 +151,15 @@ export type SearchPreviewMessageWire = ReadonlyDeep<z.infer<typeof SEARCH_PREVIE
 /** 命中预览的值：至多三条（前邻 / 命中 / 后邻），命中为首尾时少一格。 */
 export type SearchPreviewWire = ReadonlyDeep<z.infer<typeof SEARCH_PREVIEW_SCHEMA>>
 
-/** 一次永久删除顺带或孤儿附件清理的附件读数（字段清单住 `ATTACHMENT_CLEANUP_SCHEMA`）。
+/** 一次永久删除顺带或孤儿附件清理的附件与请求图片缓存读数（字段清单住 `ATTACHMENT_CLEANUP_SCHEMA`）。
  *  `skipped` 有值 = 部分或整体没清，`removed` 仍可能 > 0；`failed` 是逐文件真出错的那几件。 */
 export type AttachmentCleanupWire = z.infer<typeof ATTACHMENT_CLEANUP_SCHEMA>
 
-/** 孤儿附件报告里的一条：内容哈希 + 实测字节。没有原始文件名（附件库只存内容）。 */
+/** 孤儿附件报告里的一条：内容哈希 + kind + 实测字节；普通文件附带首个文件名别名供预览 / 下载。 */
 export type AttachmentOrphanItemWire = z.infer<typeof ATTACHMENT_ORPHAN_ITEM_SCHEMA>
 
-/** 孤儿附件报告：数量、总字节与对象清单（供「维护」档预览，条数由 `orphanPreviewLimit` 限）。
- *  任何一处引用源读不出时不返回这一形状，而是 `io` 失败——不拿 0 冒充「没有孤儿」。 */
+/** 孤儿附件报告：数量、总字节与对象清单（供「维护」档预览，条数由 `orphanPreviewLimit` 限），另附请求图片缓存占用。
+ *  任何一处引用源或缓存读不出时不返回这一形状，而是 `io` 失败——不拿 0 冒充「没有孤儿」。 */
 export type AttachmentOrphanReportWire = z.infer<typeof ATTACHMENT_ORPHAN_REPORT_SCHEMA>
 
 /** 清空回收站的聚合回执（字段清单住 `PURGE_STATS_SCHEMA`）；`attachments` 缺席 = 这一轮没有读数。 */

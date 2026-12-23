@@ -5,7 +5,7 @@ import { createProgressScope } from '../services/verbs/write-progress.js'
 import { SESSION_DELETE_API_PREFIX } from '../../shared/routes.js'
 import { FS_CORE_METHODS, FS_REMOVAL_METHODS, fsSlice } from '../adapters/ports/fs-port.js'
 import { routeError } from '../errors.js'
-import type { CoreDeps, DeleteDeps } from '../deps.js'
+import type { AttachmentScopeOption, CoreDeps, DeleteDeps } from '../deps.js'
 import { createPurgeSelections, type PurgeSelections } from './purge-selections.js'
 import {
   routeOf,
@@ -20,7 +20,7 @@ import {
 } from './route-table.js'
 
 /** 适配器归一后的一次请求：`rest` 是插件前缀之后的段名（如 `/list`）。 */
-export interface ApiInput extends Pick<RouteContext, 'prepareApply'> {
+export interface ApiInput extends Pick<RouteContext, 'prepareApply'>, AttachmentScopeOption {
   readonly method: string
   readonly rest: string
   readonly search: URLSearchParams
@@ -130,7 +130,8 @@ export function createDispatcher(
     // 请求本身不对在这里就是 400，早于纯度判定与到达序链（零字段段原样透传）。
     const body = spec.parse === undefined ? input.body : spec.parse(input.body)
     // body 由适配器读好再进来：`apply` 的纯读判断与处理共用这一份（流不能被消费两遍）。
-    const rowDeps = depsFor(spec, slices)
+    const slice = depsFor(spec, slices)
+    const rowDeps = input.attachmentScope === undefined ? slice : { ...slice, attachmentScope: input.attachmentScope }
     const signal = input.signal ?? NEVER_ABORTED
     const task = (): Promise<unknown> => {
       if (spec.response === 'binary') return spec.run(rowDeps, input.search)

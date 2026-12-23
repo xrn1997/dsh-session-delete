@@ -2,7 +2,14 @@
  *  路径必须带 `/api` 前缀（宿主 `assertFetchRoute` 校验）；`request.url` 已被 bridge 重写，只取 pathname / searchParams。
  *  本适配器不重复宿主鉴权；声明了 `fetchGate` 的段（`/attachment`）再判一次同源取数。4xx 与 200 信封在这里落地。 */
 import { failureText, routeError, toRemoteFailure } from '../errors.js'
-import { OFFICIAL_SESSION_DELETE_API_PREFIX } from '../../shared/routes.js'
+import {
+  ATTACHMENT_SCOPE,
+  ATTACHMENT_SCOPE_HEADER,
+  OFFICIAL_SESSION_DELETE_API_PREFIX,
+  PARAMS,
+  ROUTES,
+  usesAttachmentScope,
+} from '../../shared/routes.js'
 import { ROUTE_TABLE, type BinaryResponse, type JsonBody } from './route-table.js'
 import type { ApiResult, Dispatch } from './dispatch.js'
 
@@ -216,11 +223,20 @@ export function registerConnectionRoutes(service: ConnectionFetchServiceLike, di
             }
             try {
               const body = spec.body === 'json' ? await readRequestJson(request) : null
+              const scoped = usesAttachmentScope(routePath, body?.[PARAMS.action])
+              const scope = ATTACHMENT_SCOPE.safeParse(request.headers.get(ATTACHMENT_SCOPE_HEADER) ?? 'images')
+              if (
+                scoped &&
+                (!scope.success || (scope.data === 'cache-only' && routePath !== ROUTES.attachmentClean.path))
+              ) {
+                throw routeError('bad-request', 400, '附件清理范围无效，请刷新页面后重新确认')
+              }
               const result = await dispatch({
                 method: request.method,
                 rest: routePath,
                 search: new URL(request.url).searchParams,
                 body,
+                ...(scoped && scope.success ? { attachmentScope: scope.data } : {}),
                 signal: request.signal,
               })
               return toResponse(result)

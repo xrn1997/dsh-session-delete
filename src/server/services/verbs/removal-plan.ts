@@ -354,7 +354,7 @@ export interface RemovalPlan {
   readonly unarchive: readonly string[]
   /** 计划量到的合计；成功回执的 freedBytes 只念它。 */
   readonly bytes: number
-  /** 本组被删目录（附件候选来源）：批驱动拿它喂 `planBatchImageAttachmentRemoval`（一次批一扫）。
+  /** 本组被删目录（附件候选来源）：批驱动拿它喂 `planBatchAttachmentRemoval`（一次批一扫）。
    *  附件字节**不进** `bytes`（那是会话目录的释放量）；附件读数单独走批尾的回执。 */
   readonly attachmentDirs: readonly string[]
 }
@@ -369,7 +369,7 @@ function totalBytes(items: readonly { readonly bytes: number }[]): number {
  *
  * - `trash` 按 targets 原序逐个实测（目录缺席的行 `present:false` / 0 字节，但清册行仍要摘）；盘上后代经 `selectStrandedMembers` 选出。
  * - `members` 只收盘上还有目录的成员；`unarchive` = targets + 这些成员（只摘真要碰的 id）。
- * - `attachmentDirs` = 本组被删目录（附件候选来源），独占判定提到批级（`planBatchImageAttachmentRemoval` 一次扫描）。
+ * - `attachmentDirs` = 本组被删目录（附件候选来源），独占判定提到批级（`planBatchAttachmentRemoval` 一次扫描）。
  * - 活体准入在量目录与任何写之前逐个查 targets 与**全部枚举到的**盘上后代；没有跳过它的开关（执行器首笔写前还会复查）。
  * - `sessionQuery` 缺席 ⇒ members 为空、不抛（盘上残留留给 `GET /orphans` 兜底）。
  * - `candidates` 给了就跳过本组那次宿主读（批量入口批首一次 `subagentMembersOf` 后按组切好传进来）；
@@ -413,7 +413,7 @@ export async function planTrashRemoval(
 /**
  * 第二波补跑面的附件候选目录（ADR-0070 决定 5）：一组**未来会删**的目录 = 行目录 + 盘上残离子会话目录。
  * 与 `planTrashRemoval` 的区别只是不过闸、不补账本：计划期被活体准入拒掉的组，它的挂起条目仍可能在第二波
- * 补跑成功；批级扫描必须提前把这批目录喂进去，否则它们的独占图片永远进不了尾的候选面。多喂不会多删——
+ * 补跑成功；批级扫描必须提前把这批目录喂进去，否则它们的独占附件永远进不了尾的候选面。多喂不会多删——
  * 尾的复核以盘上剩余引用为准，没删掉的目录自动保留（附件红线不靠预测兜）。
  * 盘上后代读不出时 `complete: false`、只交行目录：调用方要据此把该组的第二波补跑判失败（留着让人重试），
  * 不能让它删掉一批没进过扫描面的目录——那才是孤儿附件的来源。

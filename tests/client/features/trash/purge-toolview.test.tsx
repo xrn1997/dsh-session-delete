@@ -112,7 +112,7 @@ describe('dsd_purge 工具回执卡', () => {
     )
     expect(screen.getByText('部分组已彻底删除，其余未完成')).toBeInTheDocument()
     expect(screen.getByText('删除组数：1 · 删除会话：2 · 释放：2.0KB')).toBeInTheDocument()
-    expect(screen.getByText('独占图片：已清理 1（512B），失败 0')).toBeInTheDocument()
+    expect(screen.getByText('独占附件：已清理 1（512B），失败 0')).toBeInTheDocument()
     expect(screen.getByText('未完成组数：1')).toBeInTheDocument()
     expect(screen.getByText(/未完成的组可能已删除部分成员/)).toBeInTheDocument()
     expect(screen.queryByText('尚未删除任何会话')).toBeNull()

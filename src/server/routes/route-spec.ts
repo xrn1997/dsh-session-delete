@@ -4,7 +4,7 @@
  */
 import { BODY_SCHEMAS, ROUTES, type RouteBody } from '../../shared/routes.js'
 import type { z } from 'zod'
-import type { CoreDeps, DeleteDeps, RemovalDeps } from '../deps.js'
+import type { AttachmentScopeOption, CoreDeps, DeleteDeps, ScopedRemovalDeps } from '../deps.js'
 import type { AttachmentsPort } from '../adapters/ports/attachments-port.js'
 import type { TrashEntry } from '../services/trash/entry.js'
 import type { VerifiedDeleteScope } from '../services/verbs/delete-groups.js'
@@ -59,9 +59,9 @@ export interface RouteRead extends RouteContext {
 export type RouteSlice = 'core' | 'removal' | 'full' | 'attachment'
 /** 切片名 → 依赖面：{@link RouteSpec.run} 的 deps 参数类型与 `depsFor` 的返回类型都从这一格取。 */
 export type SliceDeps = {
-  core: CoreDeps
-  removal: RemovalDeps
-  full: DeleteDeps
+  core: CoreDeps & AttachmentScopeOption
+  removal: ScopedRemovalDeps
+  full: DeleteDeps & AttachmentScopeOption
   attachment: CoreDeps & { readonly attachments: AttachmentsPort }
 }
 

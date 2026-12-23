@@ -19,7 +19,8 @@ import { PARAMS } from '../../shared/routes.js'
 import {
   attachmentPathOf,
   isAttachmentId,
-  scanOrphanImageAttachments,
+  scanRequestImageCache,
+  scanOrphanAttachments,
   type AttachmentReadDeps,
 } from '../services/trash/attachments.js'
 import { failureText, routeError, verbErrorText } from '../errors.js'
@@ -364,13 +365,25 @@ export interface AttachmentOrphanReportDeps extends AttachmentReadDeps {
 }
 
 export async function reportAttachmentOrphans(deps: AttachmentOrphanReportDeps): Promise<AttachmentOrphanReportWire> {
-  const plan = await scanOrphanImageAttachments(deps)
+  const plan = await scanOrphanAttachments(deps)
   if (plan.skipped !== undefined)
     throw verbErrorText('io', plan.skipReasons?.[0]?.text ?? failureText('orphan-refs'), plan.skipped)
   const limit = deps.config.orphanPreviewLimit
-  return {
+  const report = {
     count: plan.entries.length,
     totalBytes: plan.bytes,
-    items: plan.entries.slice(0, limit).map((entry) => ({ attachmentId: entry.id, bytes: entry.bytes })),
+    items: plan.entries.slice(0, limit).map((entry) => ({
+      attachmentId: entry.id,
+      kind: entry.kind,
+      ...(entry.name === undefined ? {} : { name: entry.name }),
+      bytes: entry.bytes,
+    })),
+  }
+  if (deps.attachmentScope === 'images') return report
+  try {
+    return { ...report, cache: await scanRequestImageCache(deps) }
+  } catch (error) {
+    const raw = `读不到请求图片缓存，无法完成检查：${String(error)}`
+    throw verbErrorText('io', failureText('orphan-cache'), raw, error)
   }
 }

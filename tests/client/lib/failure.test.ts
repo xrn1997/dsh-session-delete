@@ -77,6 +77,26 @@ it('批量成功信封内的失败条与部分清理原因按界面语言显示�
   expect(attachmentSkippedSentence({ ...cleanup, skipped: 'legacy' }, t)).toContain('legacy')
 })
 
+it('引用源与请求缓存两条结构化跳过原因按界面语言并列显示', () => {
+  const t = englishTranslate()
+  installFailureTranslator(t)
+  const rawRefs = '读不到引用源'
+  const rawCache = '请求图片缓存清理失败：EACCES'
+  const wire = {
+    removed: 0,
+    freedBytes: 0,
+    failed: 0,
+    skipped: `${rawRefs}；${rawCache}`,
+    skipReasons: [
+      { raw: rawRefs, text: { code: 'orphan-refs' as const } },
+      { raw: rawCache, text: { code: 'orphan-cache' as const } },
+    ],
+  }
+  const sentence = attachmentSkippedSentence(wire, t)
+  expect(sentence).toContain(enData['failure.orphan-refs'])
+  expect(sentence).toContain(enData['failure.orphan-cache'])
+})
+
 // 码表是「显示用的」不是「值形状」：老客户端 + 新服务端（或反过来）遇到没见过的码，
 // 必须整份读数照收、那句话退回原文——否则下一个版本加一个码就等于整批回执判形失败。
 it('未知的清理原因码不算值形状错误：读数照收，句子退回原文', () => {

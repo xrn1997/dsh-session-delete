@@ -9,7 +9,12 @@
 // 不再用到——浏览器半不抛失败、也不补标记，那条判别的用例住在 `tests/integration/server/contract/routes.test.ts`。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type TrashEntryWire } from '../../../src/shared/wire.js'
-import { PARAMS, ROUTES, OFFICIAL_SESSION_DELETE_API_PREFIX } from '../../../src/shared/routes.js'
+import {
+  ATTACHMENT_SCOPE_HEADER,
+  PARAMS,
+  ROUTES,
+  OFFICIAL_SESSION_DELETE_API_PREFIX,
+} from '../../../src/shared/routes.js'
 import {
   createHttpRemote,
   probeChannel,
@@ -297,6 +302,24 @@ describe('createHttpRemote · orphans 那一趟（各段里的 `GET /orphans`）
 describe('createHttpRemote · 孤儿附件两段（各段里的 `GET /attachment-orphans` / `POST /attachment-clean`）', () => {
   const envelope = (value: unknown) =>
     new Response(JSON.stringify({ ok: true, value }), { headers: { 'content-type': 'application/json' } })
+
+  it('仅永久删除与附件维护声明附件范围，仅确认缓存时明确收窄', async () => {
+    const scopes: Array<string | null> = []
+    vi.stubGlobal('fetch', async (_path: string, init: RequestInit) => {
+      scopes.push(new Headers(init.headers).get(ATTACHMENT_SCOPE_HEADER))
+      return new Response(JSON.stringify({ ok: false, error: { code: 'sessiondelete/io', message: 'test' } }))
+    })
+    const remote = createHttpRemote()
+    await remote.applyOutcomes('delete', ['session-a'])
+    await remote.applyOutcomes('restore', ['e1'])
+    await remote.applyOutcomes('purge', ['e1'])
+    await remote.applyOutcomes('orphan-clean', ['session-b'])
+    await remote.emptyTrash()
+    await remote.scanAttachmentOrphans()
+    await remote.cleanAttachmentOrphans()
+    await remote.cleanAttachmentOrphans('cache-only')
+    expect(scopes).toEqual([null, null, ...Array<string>(5).fill('images-files-cache'), 'cache-only'])
+  })
 
   it('报告 GET 到 /attachment-orphans，不带 body；成功信封原样展开', async () => {
     const calls: Array<{ path: string; init?: RequestInit }> = []

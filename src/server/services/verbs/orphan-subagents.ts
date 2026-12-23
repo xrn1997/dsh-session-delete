@@ -148,7 +148,7 @@ export async function planOrphanGroup(deps: CoreDeps, group: OrphanGroup): Promi
  * 这里只把这一组的计划递上去。顺序与移入回收站那一半**对偶**但不照抄：
  * - 移入回收站那一半不碰归档（ADR-0008）；这里目录是**删掉**不是搬走 ⇒ 归档集**在写之前整批摘掉**：失败时目录还在可重试，
  *   不留"会话没了却还在归档集里挂着"的幽灵 id（`unarchive` 对未归档会话本就是幂等 no-op，无需那次 `wasArchived` 读）。
- * - 摘账本只在账本真记着它时做（`workspaceOf` 未命中 = 未分组，不是故障）；独占图片的剩余引用源由附件域在批级扫。
+ * - 摘账本只在账本真记着它时做（`workspaceOf` 未命中 = 未分组，不是故障）；独占附件的剩余引用源由附件域在批级扫。
  */
 export async function runOrphanGroup(deps: RemovalDeps, plan: RemovalPlan): Promise<RemovalStats> {
   return await executeRemoval(deps, plan)

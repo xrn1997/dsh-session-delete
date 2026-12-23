@@ -204,7 +204,7 @@ export function verdictOf(slot: IdSlot | undefined): 'ok' | 'failed' | 'carried'
  * 回执；执行级「谁删了哪组目录」的第二本账本层不加，组归属就是这本账。carried 幂等支不带 `attachments`
  * （那一趟没有读数，缺席与 0 是两件事）。skipped 逐组归因——候选日志 / 对象 stat 的读不出只落**自己组**
  * 的载体（不串台）；全批共享的两段（证明失败、执行期复核失败）按三档落点——先落有对象要删的组，
- * 没有这种组时落有候选图的组（不误挂 `absent` / 无图组），连候选都没有才全挂
+ * 没有这种组时落有候选附件的组（不误挂 `absent` / 无候选组），连候选都没有才全挂
  * （skipped 原文是 fail-closed 的用户可见落点，丢了就是红线回归）。
  * ok 支没有读数也带零读数（与 carried 的缺席区分）；失败支没有信号不带（缺席与 0 是两件事）。
  * 组归属不变 ⇒ 批内各 id 的读数（成功回执 + 失败 details）相加 = 尾 `run` 的合计，客户端「按批相加」的归并不动。
@@ -257,6 +257,7 @@ export function synthesizeAttachmentReadings(
       if (tail.recheckSkipped !== undefined)
         parts.push({ raw: tail.recheckSkipped, text: failureText('cleanup-recheck') })
     }
+    if (tail.cacheSkip?.groupId === run.id) parts.push(tail.cacheSkip.reason)
     if (parts.length > 0) {
       const slot = slotOf(run.id)
       slot.skipped = parts.map((part) => part.raw).join(ATTACHMENT_SKIPPED_SEPARATOR)
@@ -298,7 +299,7 @@ export function receiptsOf(
 }
 
 /** purge 的批驱动（一次批一扫）：`claimAll` 预裁决 → 逐组计划（`'measuring'` tick 的唯一落点在 `planTrashRemoval`
- *  进门）→ `planBatchImageAttachmentRemoval` 一次扫描（吃各组的 `attachmentDirs`）→ 逐组 `runGroup`（成功才收缩）
+ *  进门）→ `planBatchAttachmentRemoval` 一次扫描（吃各组的 `attachmentDirs`）→ 逐组 `runGroup`（成功才收缩）
  *  → 批尾 `executeAttachmentTail`（一次复核 + 删除，只带走真删掉的目录的独占副本）→ 合成 per-id 回执。
  *  逐条隔离照旧：计划失败与执行失败都只折进那一条的信封，不传染下一条；absent 照样响亮报 trash-empty
  *  （幂等只留给 carried）。条目级 tick 归这一层的 per-id 收口：每完成一条（含失败条）`advance()` 一次。 */

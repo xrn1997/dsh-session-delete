@@ -278,6 +278,7 @@ export interface HostCtxLike {
 export interface SessionQueryLike {
   listSessions(signal?: unknown): Promise<
     readonly {
+      readonly live?: boolean
       readonly header?: {
         readonly id?: string
         readonly cwd?: string

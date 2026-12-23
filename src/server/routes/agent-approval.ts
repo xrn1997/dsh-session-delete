@@ -5,7 +5,7 @@
 import { z } from 'zod'
 import { NO_CWD_PROJECT_DIR, unescapeProjectKey } from '../../shared/project-key.js'
 import { AgentScopeError, agentScope } from '../services/verbs/agent-scope.js'
-import type { Caller, Execution } from './agent-contracts.js'
+import { purgeAttachmentNotice, type Caller, type Execution } from './agent-contracts.js'
 
 export interface ApprovalRequest extends Execution {
   readonly agent: Caller
@@ -250,11 +250,11 @@ function purgeConfirmDetails(view: ConfirmScopeView): { readonly en: string; rea
   }
   return {
     en:
-      'The following trash groups and their members will be permanently deleted and cannot be recovered:' +
+      `The following trash groups and their members will be permanently deleted and cannot be recovered. ${purgeAttachmentNotice.en}` +
       fenced.en +
       'Closing this card, timing out, or lacking a question UI returns only a selection code; nothing is deleted.',
     zh:
-      '以下回收站组及其成员将被彻底删除，且无法恢复：' +
+      `以下回收站组及其成员将被彻底删除，且无法恢复。${purgeAttachmentNotice.zh}` +
       fenced.zh +
       '关闭问题卡、超时或无法显示问题时，只返回清单码，不会删除。',
   }

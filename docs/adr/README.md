@@ -12,7 +12,7 @@
 | --- | --- |
 | 通道 / 路由 / 鉴权 | [`0003`](./0003-wire-owns-the-online-shape.md)（清册与线上投影）、[`0033`](./0033-connection-fetch-route-and-host-auth.md)（exact Fetch 路由）、[`0053`](./0053-client-channel-single-outcome.md)（落地面只有一种）、[`0090`](./0090-body-gate-at-dispatch.md)（字段闸在分发边界）、[`0032`](./0032-route-deps-slices-are-runtime-facts.md)（读写能力隔离）、[`0004`](./0004-route-table-is-one-record.md)（路由记录） |
 | 回收站 / 清册 / 目录搬移 | [`0008`](./0008-trash-independent-of-archive.md)（与归档解耦）、[`0012`](./0012-trash-ledger-owns-reconcile.md)（账本拥有对账）、[`0042`](./0042-storage-record-schema-promises-parse-only.md)（schema 只承诺 parse）、[`0039`](./0039-path-absence-is-enoent-not-read-error.md)（缺席只认 ENOENT / ENOTDIR）、[`0001`](./0001-group-membership-has-one-home.md)（根行与删除范围）、[`0087`](./0087-trash-manifest-batched-chunk-records.md)（清册分块与崩溃恢复）、[`0130`](./0130-dependent-child-includes-side.md)（side 也是组员） |
-| 永久删除 / 附件 | [`0027`](./0027-permanent-removal-live-recheck.md)（计划与首笔写前复查）、[`0020`](./0020-attachment-lifecycle.md)（只清独占副本）、[`0021`](./0021-maintenance-settings.md)（孤儿附件清理）、[`0041`](./0041-attachment-recheck-before-delete.md)（执行前复核引用）、[`0040`](./0040-failed-purge-restores-archive-state.md)（失败要把归档态放回）、[`0078`](./0078-dir-measure-race-split-read-vs-write.md)（目录消失时的复核）、[`0089`](./0089-trash-ledger-removal-batch.md)（清册批量摘除） |
+| 永久删除 / 附件 | [`0027`](./0027-permanent-removal-live-recheck.md)（计划与首笔写前复查）、[`0020`](./0020-attachment-lifecycle.md)（只清独占副本）、[`0131`](./0131-session-owned-attachment-lifecycle.md)（会话语料引用源、普通文件与请求缓存）、[`0021`](./0021-maintenance-settings.md)（孤儿附件清理）、[`0041`](./0041-attachment-recheck-before-delete.md)（执行前复核引用）、[`0040`](./0040-failed-purge-restores-archive-state.md)（失败要把归档态放回）、[`0078`](./0078-dir-measure-race-split-read-vs-write.md)（目录消失时的复核）、[`0089`](./0089-trash-ledger-removal-batch.md)（清册批量摘除） |
 | 批量与写链 | [`0013`](./0013-write-settlement-by-action.md)（按 action 收尾）、[`0070`](./0070-batch-scan-and-bounded-concurrency.md)（批级扫描与并发）、[`0083`](./0083-batch-write-corpus-reads.md)（语料读收成批级一次）、[`0085`](./0085-filter-bulk-move-chunked-and-slow-tier.md)（分块与失败停跑）、[`0005`](./0005-member-presence-has-one-home.md)（回滚通告）、[`0088`](./0088-batch-removal-presence-announcements.md)（离场通告）、[`0002`](./0002-batch-and-journal-own-the-request.md)（批次与单次搬移）、[`0069`](./0069-write-progress-channel.md)（写入进度） |
 | 归档与检索 | [`0074`](./0074-search-scans-on-demand.md)（按需扫描）、[`0104`](./0104-dual-generation-projection-read.md)（宿主投影接口）、[`0081`](./0081-archive-list-single-pass-cached-rows.md)（归档单趟读取）、[`0091`](./0091-archive-search-resume-by-corpus-identity.md)（续页与语料变更）、[`0064`](./0064-row-reads-follow-output-plan.md)（有界行投影）、[`0058`](./0058-subagent-display-name-is-label.md)（子会话显示名） |
 | 浏览器半状态 / 面板 | [`0067`](./0067-scene-installed-instance-only.md)（场景只认安装的那一份）、[`0102`](./0102-feature-first-client-directories.md)（按功能切目录）、[`0099`](./0099-two-track-families-for-panel-tabs.md)（维护面收口主面板）、[`0065`](./0065-panel-tab-single-assembly-line.md)（两档装配）、[`0063`](./0063-read-path-liveness-is-shared.md)（失效与重读） |
@@ -37,8 +37,8 @@
 | [`0012`](./0012-trash-ledger-owns-reconcile.md) | 生效中 | 清册读只有一个入口：ledger 拥有对账 |
 | [`0013`](./0013-write-settlement-by-action.md) | 生效中 | 写入收尾按 action 收进 settlement |
 | [`0019`](./0019-presence-capability-split.md) | 生效中 | 在场能力独立于宿主端口。恢复通告只传 id 列表，适配器每批读取一次摘要。回滚判据见 `0005`，语料缺席见 `0007` |
-| [`0020`](./0020-attachment-lifecycle.md) | 生效中 | 永久删除只清独占的图片副本，删前复核见 `0041`。独立的孤儿附件清理见 `0021` |
-| [`0021`](./0021-maintenance-settings.md) | 生效中 | 维护由用户手动触发。孤儿附件的预览限条数，清理时重新扫描全部对象，不能用旧报告决定删什么。入口按 `0099` 移入维护档 |
+| [`0020`](./0020-attachment-lifecycle.md) | 生效中 | 永久删除只清独占的图片副本；现行附件范围（普通文件、请求缓存）与引用判据按 `0131` 扩大。删前复核见 `0041`，独立的孤儿附件清理见 `0021` |
+| [`0021`](./0021-maintenance-settings.md) | 生效中 | 维护由用户手动触发。孤儿附件的预览限条数，清理时重新扫描全部对象，不能用旧报告决定删什么；附件范围（普通文件、请求缓存、报告文件名）与引用源按 `0131` 扩大。入口按 `0099` 移入维护档 |
 | [`0025`](./0025-github-release-artifact-channel.md) | 生效中 | 源码装的第二条渠道：GitHub Release 挂预构建 tarball |
 | [`0026`](./0026-trash-detail-dialogue-full.md) | 生效中 | 回收站详情按块投影并用游标分页。子会话导航见 `0029`，四档折叠和简洁档补页见 `0057` |
 | [`0027`](./0027-permanent-removal-live-recheck.md) | 生效中 | 永久删除分只读计划和执行器，计划期与首笔写前各查一次活体，防止误删扫描期间恢复活动的会话。测量竞态见 `0078`，列表与预览见 `0094`，通告见 `0088` |
@@ -51,7 +51,7 @@
 | [`0038`](./0038-subagent-membership-is-origin.md) | 生效中 | 组员判定看 origin 不看 parentSession（普通 fork 不跟随）；`side` 由 `0130` 纳入依赖子会话 |
 | [`0039`](./0039-path-absence-is-enoent-not-read-error.md) | 生效中 | 路径缺席只认 ENOENT / ENOTDIR：`FsPort.exists` 不再把读错误折成「没有」 |
 | [`0040`](./0040-failed-purge-restores-archive-state.md) | 生效中 | 永久删除失败时，目录仍在的会话恢复原归档态，已删除的目录不回滚。工作区归属见 `0077` |
-| [`0041`](./0041-attachment-recheck-before-delete.md) | 生效中 | 附件计划在执行期复核：删对象之前重扫剩余引用 |
+| [`0041`](./0041-attachment-recheck-before-delete.md) | 生效中 | 附件计划在执行期复核：删对象之前重扫剩余引用；复核源按 `0131` 改为会话语料，不再读 storages/cache JSON |
 | [`0042`](./0042-storage-record-schema-promises-parse-only.md) | 生效中 | 清册记录只提供 `valueSchema.parse`，避免另写一份字段表。线上值已用 zod，见 `0101` |
 | [`0045`](./0045-patch-row-id-carries-plugin-prefix.md) | 生效中 | patch 行 id 带插件前缀，避免 profile 寻址冲突。旧覆盖项须同步改名，升级说明见发布日志 |
 | [`0046`](./0046-manifest-public-face-and-private-ledger.md) | 生效中 | 清单的公开面只放官方字段，真机代次账本移入私有命名空间 |
@@ -107,5 +107,6 @@
 | [`0128`](./0128-search-scan-and-preview-share-worker.md) | 生效中 | 扫描和预览共用 worker 通道，`mode` 区分操作，`raw` 与 `events` 区分来源，两种来源共用命中和预览判据 |
 | [`0129`](./0129-agent-tools-drop-workspace-scope.md) | 生效中 | Agent 工具取消工作区范围校验，仍按逐工具授权与确认并保护调用会话；取代 `0124` 的工作区范围部分 |
 | [`0130`](./0130-dependent-child-includes-side.md) | 生效中 | 依赖子会话的组员含 `origin:'side'`，与 subagent 同生命周期；普通 fork / rewind 仍不跟随 |
+| [`0131`](./0131-session-owned-attachment-lifecycle.md) | 生效中 | 剩余引用源改用会话语料，删除路径清普通文件副本与请求图片缓存；维护档只查漏 |
 
 </details>

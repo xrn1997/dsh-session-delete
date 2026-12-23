@@ -3,17 +3,24 @@
  */
 import { failureText, type FailureText } from '../../../shared/failure-text.js'
 import { ATTACHMENT_SKIPPED_SEPARATOR } from '../../../shared/wire.js'
-import { attachmentPathOf, isMissing } from './attachment-refs.js'
 import {
-  imageIdsOfDir,
+  attachmentKeyOf,
+  attachmentPathOf,
+  hasAttachmentRef,
+  isMissing,
+  parseAttachmentKey,
+} from './attachment-refs.js'
+import { assertStorePath, listFileAliasPaths, probeAttachmentObject } from './attachment-store.js'
+import {
+  attachmentIdsOfDir,
   remainingRefsFailClosed,
   type AttachmentReadDeps,
   type AttachmentRemovalDeps,
-  type PlannedImageRemoval,
+  type PlannedAttachmentRemoval,
 } from './attachment-scan.js'
 
-export interface ImageRemovalPlan {
-  entries: readonly PlannedImageRemoval[]
+export interface AttachmentRemovalPlan {
+  entries: readonly PlannedAttachmentRemoval[]
   bytes: number
   skipped?: string
   /** 与 `skipped` **同序**的结构化原因：`skipped` 是合计句（诊断与旧客户端用），码让浏览器半按语言重拼；
@@ -58,48 +65,50 @@ export interface BatchAttachmentGroup {
 }
 
 /** 一批一份的独占计划：`plan` 全批一份（候选 ∪ + **一次**剩余引用扫描），`byGroup` 是候选 → 组的映射——
- *  只收进 `plan.entries` 的对象，且对象单归属（一个对象只出现在一个组的集合里）。 */
+ *  只收进 `plan.entries` 的对象，且对象单归属（一个对象只出现在一个组的集合里）。键带 kind（图片与普通文件
+ *  是两个内容寻址 store，同一个 sha256 可以同时存在两边）。 */
 export interface BatchAttachmentPlan {
-  readonly plan: ImageRemovalPlan
+  readonly plan: AttachmentRemovalPlan
   readonly byGroup: ReadonlyMap<string, ReadonlySet<string>>
   /** 每组候选日志读不出的次数：skipped 按组归因——随自己组的回执落（成功回执的 `value.attachments` 或失败信封的
    *  `error.details.attachments`），不串台（ADR-0070 边界）。 */
   readonly unreadableCandidatesByGroup: ReadonlyMap<string, number>
-  /** 每组 stat 读不出的附件对象数（按 `owner` 的单归属记）：同样是逐组归因，不进 `sharedSkipped`。 */
+  /** 每组 stat / 别名枚举读不出的附件对象数（按 `owner` 的单归属记）：同样是逐组归因，不进 `sharedSkipped`。 */
   readonly unreadableObjectsByGroup: ReadonlyMap<string, number>
   /** 全批共享的 skip 原因：只有「剩余引用证明失败」这一种——候选与对象的读不出都逐组记。 */
   readonly sharedSkipped?: string
-  /** 计划期确实发现过候选图片 id 的组（按 `group.id`；空集 = 没有任何组有候选）：`sharedSkipped` 提前
-   *  返回时 `byGroup` 为空，合成层用这格把全批证明失败只落到真正有候选图的组，不误挂 `absent` 或无图组。 */
+  /** 计划期确实发现过候选附件 id 的组（按 `group.id`；空集 = 没有任何组有候选）：`sharedSkipped` 提前
+   *  返回时 `byGroup` 为空，合成层用这格把全批证明失败只落到真正有候选的组，不误挂 `absent` 或无候选组。 */
   readonly candidateGroupIds: ReadonlySet<string>
   /** 扫描时确认在场的目录；第二波只按路径 membership 放行不够，缺席时读成空集不算扫过。 */
   readonly presentDirs: ReadonlySet<string>
 }
 
 /**
- * 批级独占计划：候选 = 各组被删目录日志里的图片 id（逐组 `imageIdsOfDir`）；剩余引用 = 活动会话 + 全部未删
- * `session-trash` 目录 + storages/cache，**全批只扫一趟**（排除面 = 全部被删目录）。剩余引用源读不出 ⇒ 整体跳过；
- * 候选日志读不出 / 附件对象 stat 失败 ⇒ 只跳过那一部分，其余照常。
+ * 批级独占计划：候选 = 各组被删目录日志里的图片 / 普通文件 id（逐组 `attachmentIdsOfDir`）；剩余引用 = 活动会话
+ * （含宿主活体语料读出的未落盘事件）+ 全部 `sessions/` 日志 + 全部未删 `session-trash` 目录，**全批只扫一趟**
+ * （排除面 = 全部被删目录）。宿主没有会话语料读面时回退旧的 storages/cache JSON 保守扫描。剩余引用源读不出 ⇒ 整体跳过；
+ * 候选日志读不出 / 附件对象 stat 或别名枚举失败 ⇒ 只跳过那一部分，其余照常。
  * 对象单归属：一个对象被多组候选命中时只归**第一组**（组序先到先得）——批尾拆回逐条读数时批内相加才不双计。
  * 同 id 的两组按**并集**合并候选（调用点保证 id 唯一；重复时丢后一组等于静默漏删，宁可合并不静默）。
  */
-export async function planBatchImageAttachmentRemoval(
+export async function planBatchAttachmentRemoval(
   deps: AttachmentReadDeps,
   groups: readonly BatchAttachmentGroup[],
 ): Promise<BatchAttachmentPlan> {
   const candidatesByGroup = new Map<string, Set<string>>()
   const unreadableCandidatesByGroup = new Map<string, number>()
   const presentDirs = new Set<string>()
-  const readsByDir = new Map<string, Awaited<ReturnType<typeof imageIdsOfDir>>>()
+  const readsByDir = new Map<string, Awaited<ReturnType<typeof attachmentIdsOfDir>>>()
   let unreadableCandidates = 0
   for (const group of groups) {
-    const ids = new Set<string>()
+    const keys = new Set<string>()
     let groupUnreadable = 0
     for (const dir of new Set(group.dirs)) {
       let read = readsByDir.get(dir)
       const firstRead = read === undefined
       if (read === undefined) {
-        read = await imageIdsOfDir(deps, dir)
+        read = await attachmentIdsOfDir(deps, dir)
         readsByDir.set(dir, read)
       }
       if (read.present) presentDirs.add(dir)
@@ -108,14 +117,17 @@ export async function planBatchImageAttachmentRemoval(
         groupUnreadable += 1
         continue
       }
-      for (const id of read.ids) ids.add(id)
+      for (const id of read.refs.images) keys.add(attachmentKeyOf('image', id))
+      if (deps.attachmentScope !== 'images') {
+        for (const id of read.refs.files) keys.add(attachmentKeyOf('file', id))
+      }
     }
     if (groupUnreadable > 0) {
       unreadableCandidatesByGroup.set(group.id, (unreadableCandidatesByGroup.get(group.id) ?? 0) + groupUnreadable)
     }
     const previous = candidatesByGroup.get(group.id)
-    if (previous === undefined) candidatesByGroup.set(group.id, ids)
-    else for (const id of ids) previous.add(id)
+    if (previous === undefined) candidatesByGroup.set(group.id, keys)
+    else for (const key of keys) previous.add(key)
   }
 
   const skipReasons: SkipReasons = []
@@ -128,9 +140,9 @@ export async function planBatchImageAttachmentRemoval(
   const unreadableObjectsByGroup = new Map<string, number>()
   const candidateGroupIds = new Set<string>()
   const candidates = new Set<string>()
-  for (const [groupId, ids] of candidatesByGroup) {
-    if (ids.size > 0) candidateGroupIds.add(groupId)
-    for (const id of ids) candidates.add(id)
+  for (const [groupId, keys] of candidatesByGroup) {
+    if (keys.size > 0) candidateGroupIds.add(groupId)
+    for (const key of keys) candidates.add(key)
   }
   if (candidates.size === 0) {
     const skipped = skippedOf(skipReasons)
@@ -170,34 +182,42 @@ export async function planBatchImageAttachmentRemoval(
   // 对象单归属（组序先到先得）：一个对象多组候选命中时只有第一个组拿得到它的读数。
   const owner = new Map<string, string>()
   for (const group of groups) {
-    for (const id of candidatesByGroup.get(group.id) ?? []) {
-      if (!owner.has(id)) owner.set(id, group.id)
+    for (const key of candidatesByGroup.get(group.id) ?? []) {
+      if (!owner.has(key)) owner.set(key, group.id)
     }
   }
 
-  const entries: PlannedImageRemoval[] = []
+  const entries: PlannedAttachmentRemoval[] = []
   const byGroup = new Map<string, Set<string>>()
   let bytes = 0
   let unreadableObjects = 0
-  for (const id of candidates) {
-    if (remaining.ids.has(id)) continue
-    const path = attachmentPathOf(deps.home, 'image', id)
+  for (const key of candidates) {
+    const parsed = parseAttachmentKey(key)
+    if (parsed === undefined) continue
+    if (hasAttachmentRef(remaining.refs, parsed.kind, parsed.id)) continue
     try {
-      const stat = await deps.fs.statFile(path)
-      entries.push({ id, path, bytes: stat.size })
-      bytes += stat.size
-      const groupId = owner.get(id)
+      const probed = await probeAttachmentObject(deps, parsed.kind, parsed.id)
+      entries.push({
+        kind: parsed.kind,
+        id: parsed.id,
+        path: probed.path,
+        bytes: probed.bytes,
+        ...(probed.name === undefined ? {} : { name: probed.name }),
+      })
+      bytes += probed.bytes
+      const groupId = owner.get(key)
       if (groupId !== undefined) {
         const owned = byGroup.get(groupId) ?? new Set<string>()
-        owned.add(id)
+        owned.add(key)
         byGroup.set(groupId, owned)
       }
     } catch (error) {
-      // 对象已经不在：没有可删的字节，也不算失败。别的 stat 失败（权限/盘挂）**不是"不在"**：这一件这次没敢删，
-      // 按单归属记进**它自己的组**（`unreadableObjectsByGroup`），合计句进 `skipped`——逐组归因不串台（ADR-0070）。
+      // 对象已经不在：没有可删的字节，也不算失败。别的 stat / 别名枚举失败（权限/盘挂）**不是"不在"**：
+      // 这一件这次没敢删，按单归属记进**它自己的组**（`unreadableObjectsByGroup`），合计句进 `skipped`——
+      // 逐组归因不串台（ADR-0070）。
       if (!isMissing(error)) {
         unreadableObjects += 1
-        const groupId = owner.get(id)
+        const groupId = owner.get(key)
         if (groupId !== undefined) {
           unreadableObjectsByGroup.set(groupId, (unreadableObjectsByGroup.get(groupId) ?? 0) + 1)
         }
@@ -227,20 +247,21 @@ export async function planBatchImageAttachmentRemoval(
 /** 复核结果：`plan` 是这一刻仍无引用的那一份；`recheckSkipped` 只在**复核读不出**剩余引用源时给——
  *  批驱动合成 per-id 读数按这格结构化地认领原因，不拿 `skipped` 原文子串当判据。 */
 export interface RecheckedRemovalPlan {
-  readonly plan: ImageRemovalPlan
+  readonly plan: AttachmentRemovalPlan
   readonly recheckSkipped?: string
 }
 
 /**
- * 执行期复核：计划与真删对象之间隔着一整趟目录删除（秒级），这期间别的会话可能把同一张图（内容寻址 ⇒ 同一个 sha256 id）再引用一次，
- * 或派生存储新写一条引用。计划是数据、会过期：删对象之前用同一套剩余引用扫描再判一次，**只删这一刻仍无引用的那些**（ADR-0041）。
+ * 执行期复核：计划与真删对象之间隔着一整趟目录删除（秒级），这期间别的会话可能把同一份内容（内容寻址 ⇒ 同一个
+ * sha256 id）再引用一次。计划是数据、会过期：删对象之前用同一套剩余引用扫描再判一次，**只删这一刻仍无引用的那些**
+ * （ADR-0041）。图片与普通文件各按自己的 store 判，裸 id 相同也不会互相保护。
  *
- * 调用时机：会话 / 回收站目录已经删掉之后、`executeImageAttachmentRemoval` 之前——扫到的就是真正的"剩余"。读不出照旧 fail closed：回空计划 + `skipped`。
- * 空计划直接返回（不为零删付一次全 home 扫描）。
+ * 调用时机：会话 / 回收站目录已经删掉之后、`executeAttachmentRemoval` 之前——扫到的就是真正的"剩余"。读不出照旧
+ * fail closed：回空计划 + `skipped`。空计划直接返回（不为零删付一次全 home 扫描）。
  */
-export async function recheckImageRemovalExclusivity(
+export async function recheckAttachmentRemovalExclusivity(
   deps: AttachmentReadDeps,
-  plan: ImageRemovalPlan,
+  plan: AttachmentRemovalPlan,
 ): Promise<RecheckedRemovalPlan> {
   if (plan.entries.length === 0) return { plan }
   const scanned = await remainingRefsFailClosed(deps, [], RECHECK_SKIP_REASON)
@@ -261,7 +282,7 @@ export async function recheckImageRemovalExclusivity(
     }
   }
   const remaining = scanned.refs
-  const entries = plan.entries.filter((entry) => !remaining.ids.has(entry.id))
+  const entries = plan.entries.filter((entry) => !hasAttachmentRef(remaining.refs, entry.kind, entry.id))
   const bytes = entries.reduce((total, entry) => total + entry.bytes, 0)
   return {
     plan: {
@@ -274,50 +295,63 @@ export async function recheckImageRemovalExclusivity(
 }
 
 /**
- * 逐文件删；ENOENT 由端口的 `force` 吞掉；其他错误计数并继续。删除动作只认「`home` + `id` 自己推导出来的那一条路径」：
+ * 逐对象删；ENOENT 由端口的 `force` 吞掉；其他错误计数并继续。删除动作只认「`home` + kind + id 自己推导出来的路径」：
  * 计划是数据，手搭的/被改过的条目只要路径与推导不一致就拒绝（计数为失败，不删），源文件因此没有删除入口。
- * `failedIds` 逐个点名失败对象：批尾按组归失败读数要用（`failed` 计数保留）。
+ * 普通文件对象要连同 `files/<2hex>/<sha>/*` 的全部文件名别名一起删——别名是硬链接，只删一处不会释放空间。
+ * `failedKeys` 逐个点名失败对象的 `kind:id` 键：批尾按组归失败读数要用（`failed` 计数保留）。
  */
-export async function executeImageAttachmentRemoval(
+export async function executeAttachmentRemoval(
   deps: AttachmentRemovalDeps,
-  plan: ImageRemovalPlan,
-): Promise<{ removed: number; freedBytes: number; failed: number; failedIds: readonly string[] }> {
+  plan: AttachmentRemovalPlan,
+): Promise<{ removed: number; freedBytes: number; failed: number; failedKeys: readonly string[] }> {
   let removed = 0
   let freedBytes = 0
   let failed = 0
-  const failedIds: string[] = []
+  const failedKeys: string[] = []
   for (const entry of plan.entries) {
+    const key = attachmentKeyOf(entry.kind, entry.id)
     let derived: string
     try {
-      derived = attachmentPathOf(deps.home, 'image', entry.id)
+      derived = attachmentPathOf(deps.home, entry.kind, entry.id)
     } catch (error) {
       failed += 1
-      failedIds.push(entry.id)
+      failedKeys.push(key)
       console.warn(`附件清理拒绝：计划条目的 id 形状不对：${entry.id}`, error)
       continue
     }
     if (derived !== entry.path) {
       failed += 1
-      failedIds.push(entry.id)
+      failedKeys.push(key)
       console.warn(`附件清理拒绝：计划路径与 id 推导不一致：${entry.id}`, entry.path)
       continue
     }
     try {
-      await deps.fs.removeFile(derived)
+      // 计划与执行之间目录可能被换成联接。所有校验都通过后才动该对象的第一笔写。
+      const aliases = entry.kind === 'file' ? await listFileAliasPaths(deps, entry.id) : undefined
+      if (aliases?.unreadable !== undefined) throw new Error(aliases.unreadable)
+      const aliasPaths = aliases?.paths ?? []
+      if (aliasPaths.length === 0 || (await deps.fs.exists(derived))) {
+        await assertStorePath(deps, derived)
+        await deps.fs.removeFile(derived)
+      }
+      for (const alias of aliasPaths) {
+        await assertStorePath(deps, alias)
+        await deps.fs.removeFile(alias)
+      }
       removed += 1
       freedBytes += entry.bytes
     } catch (error) {
       failed += 1
-      failedIds.push(entry.id)
+      failedKeys.push(key)
       console.warn(`附件清理失败：${entry.id}`, error)
     }
   }
-  return { removed, freedBytes, failed, failedIds }
+  return { removed, freedBytes, failed, failedKeys }
 }
 
-/** 两条清理路径共用最后一次独占判定。目录搬移、图片桶枚举和 stat 都必须在此之前完成。 */
-export async function removeUnreferencedImages(deps: AttachmentRemovalDeps, candidates: ImageRemovalPlan) {
-  const rechecked = await recheckImageRemovalExclusivity(deps, candidates)
-  const run = await executeImageAttachmentRemoval(deps, rechecked.plan)
+/** 会话删除批尾的最后一次独占判定。目录搬移、对象桶枚举和 stat 都必须在此之前完成。 */
+export async function removeUnreferencedAttachments(deps: AttachmentRemovalDeps, candidates: AttachmentRemovalPlan) {
+  const rechecked = await recheckAttachmentRemovalExclusivity(deps, candidates)
+  const run = await executeAttachmentRemoval(deps, rechecked.plan)
   return { ...rechecked, run }
 }

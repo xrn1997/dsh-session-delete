@@ -2,14 +2,16 @@ import zlib from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import type { SessionDeleteConfig } from '../../../../src/server/config.js'
 import {
+  attachmentKeyOf,
   attachmentPathOf,
+  fileAliasDirOf,
   attachmentsInContent,
-  cleanOrphanImageAttachments,
-  executeImageAttachmentRemoval,
-  imageIdsOfDir,
-  planBatchImageAttachmentRemoval,
-  recheckImageRemovalExclusivity,
-  scanOrphanImageAttachments,
+  cleanOrphanAttachments,
+  executeAttachmentRemoval,
+  attachmentIdsOfDir,
+  planBatchAttachmentRemoval,
+  recheckAttachmentRemovalExclusivity,
+  scanOrphanAttachments,
 } from '../../../../src/server/services/trash/attachments.js'
 import { createFakeDeps } from '../../../support/fake-deps.js'
 import { MAX_SESSION_LOG_BYTES } from '../../../../src/server/services/log/session-log.js'
@@ -45,8 +47,8 @@ const log = (id: string) =>
 const imagePath = (id: string) => attachmentPathOf(HOME, 'image', id)
 
 /** 独占计划的单组形：批级计划的一组 = 全部被删目录；测试要的只是它退化出来的 `plan` 那一格。 */
-const planRemoval = async (deps: Parameters<typeof planBatchImageAttachmentRemoval>[0], dirs: readonly string[]) =>
-  (await planBatchImageAttachmentRemoval(deps, [{ id: 'all', dirs }])).plan
+const planRemoval = async (deps: Parameters<typeof planBatchAttachmentRemoval>[0], dirs: readonly string[]) =>
+  (await planBatchAttachmentRemoval(deps, [{ id: 'all', dirs }])).plan
 
 /** 额外安全用例的载荷构造：与 `log` 同一日志形状，content 段由用例点名。 */
 const imageBlock = (id: string) => ({
@@ -192,9 +194,9 @@ describe('日志提取', () => {
       logs: { [`${dir}/session.v4.jsonl.zstd`]: log(ID) },
       files: (p) => (p === dir ? ['session.v4.jsonl.zstd'] : []),
     })
-    const read = await imageIdsOfDir(made.deps, dir)
+    const read = await attachmentIdsOfDir(made.deps, dir)
     expect(read.unreadable).toBeUndefined()
-    expect([...read.ids]).toEqual([ID])
+    expect([...read.refs.images]).toEqual([ID])
   })
 
   it('队列消息（agent/inbox/spliced）的 inserted[].content 也读出图片 id', async () => {
@@ -213,9 +215,9 @@ describe('日志提取', () => {
       },
       files: (p) => (p === dir ? ['session.v4.jsonl.zstd'] : []),
     })
-    const read = await imageIdsOfDir(made.deps, dir)
+    const read = await attachmentIdsOfDir(made.deps, dir)
     expect(read.unreadable).toBeUndefined()
-    expect([...read.ids]).toEqual([ID])
+    expect([...read.refs.images]).toEqual([ID])
   })
 
   it('v3 工具结果的嵌套 tool-result 块里也读出图片 id', async () => {
@@ -237,9 +239,9 @@ describe('日志提取', () => {
       },
       files: (p) => (p === dir ? ['session.v3.jsonl.zstd'] : []),
     })
-    const read = await imageIdsOfDir(made.deps, dir)
+    const read = await attachmentIdsOfDir(made.deps, dir)
     expect(read.unreadable).toBeUndefined()
-    expect([...read.ids]).toEqual([ID])
+    expect([...read.refs.images]).toEqual([ID])
   })
 
   it('标题请求（messages[].content）与压缩摘要（summary / rawOutput）的图片 id 也读出', async () => {
@@ -254,9 +256,9 @@ describe('日志提取', () => {
       },
       files: (p) => (p === dir ? ['session.v4.jsonl.zstd'] : []),
     })
-    const read = await imageIdsOfDir(made.deps, dir)
+    const read = await attachmentIdsOfDir(made.deps, dir)
     expect(read.unreadable).toBeUndefined()
-    expect([...read.ids].sort()).toEqual([ID, ID2, ID3].sort())
+    expect([...read.refs.images].sort()).toEqual([ID, ID2, ID3].sort())
   })
 
   it('assistant/attempt 的 stream 里 block-end 的图片 id 也读出', async () => {
@@ -275,9 +277,9 @@ describe('日志提取', () => {
       },
       files: (p) => (p === dir ? ['session.v4.jsonl.zstd'] : []),
     })
-    const read = await imageIdsOfDir(made.deps, dir)
+    const read = await attachmentIdsOfDir(made.deps, dir)
     expect(read.unreadable).toBeUndefined()
-    expect([...read.ids]).toEqual([ID])
+    expect([...read.refs.images]).toEqual([ID])
   })
 
   it('v1 顶层 assistant/chunk 的 block-end 图片 id 也读出', async () => {
@@ -292,17 +294,17 @@ describe('日志提取', () => {
       },
       files: (p) => (p === dir ? ['session.v1.jsonl.zstd'] : []),
     })
-    const read = await imageIdsOfDir(made.deps, dir)
+    const read = await attachmentIdsOfDir(made.deps, dir)
     expect(read.unreadable).toBeUndefined()
-    expect([...read.ids]).toEqual([ID])
+    expect([...read.refs.images]).toEqual([ID])
   })
 })
 
 describe('单目录引用扫描', () => {
   it('空目录 = 没有引用；只有子目录、没有规范日志 = 不可读', async () => {
     const empty = makeWorld({ logs: {}, dirs: () => [], files: () => [] })
-    expect(await imageIdsOfDir(empty.deps, '/h/sessions/--p--/session-empty')).toEqual({
-      ids: new Set(),
+    expect(await attachmentIdsOfDir(empty.deps, '/h/sessions/--p--/session-empty')).toEqual({
+      refs: { images: new Set(), files: new Set() },
       present: true,
     })
 
@@ -311,8 +313,8 @@ describe('单目录引用扫描', () => {
       dirs: (p) => (p === '/h/sessions/--p--/session-nested' ? ['child'] : []),
       files: () => [],
     })
-    const read = await imageIdsOfDir(nested.deps, '/h/sessions/--p--/session-nested')
-    expect(read.ids.size).toBe(0)
+    const read = await attachmentIdsOfDir(nested.deps, '/h/sessions/--p--/session-nested')
+    expect(read.refs.images.size).toBe(0)
     expect(read.unreadable).toMatch(/没有可读的会话日志/)
   })
 
@@ -328,8 +330,8 @@ describe('单目录引用扫描', () => {
       files: (p) => (p === dir ? ['session.v4.jsonl.zstd'] : []),
       statFile: () => ({ size: MAX_SESSION_LOG_BYTES + 1 }),
     })
-    const read = await imageIdsOfDir(made.deps, dir)
-    expect(read.ids.size).toBe(0)
+    const read = await attachmentIdsOfDir(made.deps, dir)
+    expect(read.refs.images.size).toBe(0)
     expect(read.unreadable).toMatch(/超过整本读取上限/)
     expect(made.fs.readFile).not.toHaveBeenCalled()
   })
@@ -410,9 +412,9 @@ describe('独占计划与执行', () => {
       dirs: (p) => (p === '/h/sessions' ? ['--p--'] : p === '/h/sessions/--p--' ? ['session-b'] : []),
       files: (p) => (p === remaining ? ['session.v4.jsonl.zstd'] : []),
     })
-    const plan = { entries: [{ id: ID, path: imagePath(ID), bytes: 7 }], bytes: 7 }
+    const plan = { entries: [{ kind: 'image' as const, id: ID, path: imagePath(ID), bytes: 7 }], bytes: 7 }
 
-    const rechecked = await recheckImageRemovalExclusivity(made.deps, plan)
+    const rechecked = await recheckAttachmentRemovalExclusivity(made.deps, plan)
 
     expect(rechecked.plan.entries).toEqual([])
     expect(rechecked.plan.bytes).toBe(0)
@@ -427,9 +429,9 @@ describe('独占计划与执行', () => {
       // 非规范日志（明文）：这个引用源读不懂，复核必须整体跳过。
       files: (p) => (p === remaining ? ['session.v4.jsonl'] : []),
     })
-    const plan = { entries: [{ id: ID, path: imagePath(ID), bytes: 7 }], bytes: 7 }
+    const plan = { entries: [{ kind: 'image' as const, id: ID, path: imagePath(ID), bytes: 7 }], bytes: 7 }
 
-    const rechecked = await recheckImageRemovalExclusivity(made.deps, plan)
+    const rechecked = await recheckAttachmentRemovalExclusivity(made.deps, plan)
 
     expect(rechecked.plan.entries).toEqual([])
     expect(rechecked.plan.bytes).toBe(0)
@@ -452,12 +454,12 @@ describe('独占计划与执行', () => {
       },
     })
     const plan = await planRemoval(made.deps, [removed])
-    const stats = await executeImageAttachmentRemoval(made.deps, plan)
+    const stats = await executeAttachmentRemoval(made.deps, plan)
     expect(removedFiles).toEqual([imagePath(ID)])
-    expect(stats).toEqual({ removed: 1, freedBytes: 7, failed: 0, failedIds: [] })
+    expect(stats).toEqual({ removed: 1, freedBytes: 7, failed: 0, failedKeys: [] })
   })
 
-  // 以下三条补简报样例没走到的分支：ENOENT、失败计数、普通文件不代删。
+  // 以下三条覆盖 ENOENT、失败计数与普通文件对象加别名的删除。
   it('对象已不在（ENOENT）：不进计划，也不算失败、不置 skipped', async () => {
     const removed = '/h/session-trash/20260101T000000Z-session-a'
     const made = makeWorld({
@@ -469,25 +471,89 @@ describe('独占计划与执行', () => {
       },
     })
     const plan = await planRemoval(made.deps, [removed])
-    const stats = await executeImageAttachmentRemoval(made.deps, plan)
+    const stats = await executeAttachmentRemoval(made.deps, plan)
     expect(plan.entries).toEqual([])
     expect(plan.bytes).toBe(0)
     expect(plan.skipped).toBeUndefined()
-    expect(stats).toEqual({ removed: 0, freedBytes: 0, failed: 0, failedIds: [] })
+    expect(stats).toEqual({ removed: 0, freedBytes: 0, failed: 0, failedKeys: [] })
     expect(made.fs.removeFile).not.toHaveBeenCalled()
   })
 
-  it('普通文件附件只渲染、不代删', async () => {
+  it('普通文件附件：独占时删 file-objects 对象与 files 别名', async () => {
     const removed = '/h/session-trash/20260101T000000Z-session-a'
+    const fileObject = attachmentPathOf(HOME, 'file', ID2)
+    const aliasDir = fileAliasDirOf(HOME, ID2)
+    const alias = `${aliasDir}/a.pdf`
+    const removedFiles: string[] = []
     const made = makeWorld({
       logs: { [`${removed}/session.v4.jsonl.zstd`]: logWith(fileBlock(ID2)) },
-      files: (p) => (p === removed ? ['session.v4.jsonl.zstd'] : []),
+      files: (p) => {
+        if (p === removed) return ['session.v4.jsonl.zstd']
+        if (p === aliasDir) return ['a.pdf']
+        return []
+      },
+      sizes: { [fileObject]: 9, [alias]: 9 },
+      removeFile: (p) => {
+        removedFiles.push(p)
+      },
     })
     const plan = await planRemoval(made.deps, [removed])
-    const stats = await executeImageAttachmentRemoval(made.deps, plan)
+    expect(plan.entries).toEqual([{ kind: 'file', id: ID2, name: 'a.pdf', path: fileObject, bytes: 9 }])
+    const stats = await executeAttachmentRemoval(made.deps, plan)
+    expect(stats).toEqual({ removed: 1, freedBytes: 9, failed: 0, failedKeys: [] })
+    expect(removedFiles).toEqual([fileObject, alias])
+  })
+
+  it('普通文件对象存在但别名目录读不出：计划不删，按对象不可读跳过', async () => {
+    const removed = '/h/session-trash/20260101T000000Z-session-a'
+    const fileObject = attachmentPathOf(HOME, 'file', ID2)
+    const aliasDir = fileAliasDirOf(HOME, ID2)
+    const made = makeWorld({
+      logs: { [`${removed}/session.v4.jsonl.zstd`]: logWith(fileBlock(ID2)) },
+      files: (p) => {
+        if (p === removed) return ['session.v4.jsonl.zstd']
+        if (p === aliasDir) throw new Error('EACCES: read alias dir')
+        return []
+      },
+      sizes: { [fileObject]: 9 },
+    })
+    const plan = await planRemoval(made.deps, [removed])
     expect(plan.entries).toEqual([])
-    expect(stats).toEqual({ removed: 0, freedBytes: 0, failed: 0, failedIds: [] })
+    expect(plan.bytes).toBe(0)
+    expect(plan.skipped).toMatch(/附件对象读不出/)
     expect(made.fs.removeFile).not.toHaveBeenCalled()
+  })
+
+  it('同一个 sha256 同时是图片与普通文件：引用按 kind 分桶，不互相保护', async () => {
+    const removed = '/h/session-trash/20260101T000000Z-session-a'
+    const remaining = '/h/sessions/--p--/session-b'
+    const made = makeWorld({
+      logs: {
+        [`${removed}/session.v4.jsonl.zstd`]: logWith(imageBlock(ID), fileBlock(ID)),
+        [`${remaining}/session.v4.jsonl.zstd`]: logWith(imageBlock(ID)),
+      },
+      dirs: (p) => (p === '/h/sessions' ? ['--p--'] : p === '/h/sessions/--p--' ? ['session-b'] : []),
+      files: (p) => (p === removed ? ['session.v4.jsonl.zstd'] : p === remaining ? ['session.v4.jsonl.zstd'] : []),
+      sizes: { [imagePath(ID)]: 7, [attachmentPathOf(HOME, 'file', ID)]: 9 },
+    })
+    const plan = await planRemoval(made.deps, [removed])
+    expect(plan.entries).toEqual([{ kind: 'file', id: ID, path: attachmentPathOf(HOME, 'file', ID), bytes: 9 }])
+  })
+
+  it('同一个 sha256 同时是图片与普通文件：普通文件受保护时图片仍按独占清理', async () => {
+    const removed = '/h/session-trash/20260101T000000Z-session-a'
+    const remaining = '/h/sessions/--p--/session-b'
+    const made = makeWorld({
+      logs: {
+        [`${removed}/session.v4.jsonl.zstd`]: logWith(imageBlock(ID), fileBlock(ID)),
+        [`${remaining}/session.v4.jsonl.zstd`]: logWith(fileBlock(ID)),
+      },
+      dirs: (p) => (p === '/h/sessions' ? ['--p--'] : p === '/h/sessions/--p--' ? ['session-b'] : []),
+      files: (p) => (p === removed ? ['session.v4.jsonl.zstd'] : p === remaining ? ['session.v4.jsonl.zstd'] : []),
+      sizes: { [imagePath(ID)]: 7, [attachmentPathOf(HOME, 'file', ID)]: 9 },
+    })
+    const plan = await planRemoval(made.deps, [removed])
+    expect(plan.entries).toEqual([{ kind: 'image', id: ID, path: imagePath(ID), bytes: 7 }])
   })
 
   it('storages/cache 的 JSON 引用也算共享：保留对象', async () => {
@@ -509,6 +575,57 @@ describe('独占计划与执行', () => {
     expect(plan.entries).toEqual([])
     expect(plan.bytes).toBe(0)
   })
+
+  it('会话语料可用时：活体会话的当前事件流保护图片与普通文件，JSON 里的同 id 引用不再当权威', async () => {
+    const removed = '/h/session-trash/20260101T000000Z-session-a'
+    const storages = '/h/storages'
+    const json = `${storages}/index.json`
+    const made = makeWorld({
+      logs: {
+        [`${removed}/session.v4.jsonl.zstd`]: logWith(imageBlock(ID), imageBlock(ID3), fileBlock(ID2)),
+        [json]: Buffer.from(JSON.stringify({ attachments: [ID3] }), 'utf8'),
+      },
+      dirs: () => [],
+      files: (p) => (p === removed ? ['session.v4.jsonl.zstd'] : p === storages ? ['index.json'] : []),
+      sizes: { [imagePath(ID3)]: 7 },
+    })
+    made.host.listSessions.mockResolvedValue({
+      available: true,
+      value: [{ sessionId: 'session-live', projectDir: '--p--', subagent: false, live: true }],
+    })
+    made.host.readSession.mockResolvedValue({
+      session: {},
+      events: [
+        {
+          type: 'user/message',
+          time: 2,
+          data: { source: { kind: 'user' }, content: [imageBlock(ID), fileBlock(ID2)] },
+        },
+      ],
+    })
+    const plan = await planRemoval(made.deps, [removed])
+    expect(plan.entries).toEqual([{ kind: 'image', id: ID3, path: imagePath(ID3), bytes: 7 }])
+    expect(plan.skipped).toBeUndefined()
+  })
+
+  it('活体会话快照读不出 ⇒ fail closed，不把「读不到」折成「没有引用」', async () => {
+    const removed = '/h/session-trash/20260101T000000Z-session-a'
+    const made = makeWorld({
+      logs: { [`${removed}/session.v4.jsonl.zstd`]: log(ID) },
+      files: (p) => (p === removed ? ['session.v4.jsonl.zstd'] : []),
+      sizes: { [imagePath(ID)]: 7 },
+    })
+    made.host.listSessions.mockResolvedValue({
+      available: true,
+      value: [{ sessionId: 'session-live', projectDir: '--p--', subagent: false, live: true }],
+    })
+    made.host.readSession.mockRejectedValue(new Error('snapshot failed'))
+
+    const plan = await planRemoval(made.deps, [removed])
+    expect(plan.entries).toEqual([])
+    expect(plan.skipped).toMatch(/读不到剩余引用源/)
+    expect(plan.skipped).toMatch(/snapshot failed/)
+  })
 })
 
 describe('引用源不可读（fail closed）', () => {
@@ -523,13 +640,13 @@ describe('引用源不可读（fail closed）', () => {
       statFile: () => ({ size: 10 * 1024 * 1024 + 1 }),
     })
     const plan = await planRemoval(made.deps, [removed])
-    const stats = await executeImageAttachmentRemoval(made.deps, plan)
+    const stats = await executeAttachmentRemoval(made.deps, plan)
     expect(plan.entries).toEqual([])
     expect(plan.bytes).toBe(0)
     expect(plan.skipped).toMatch(/无法证明独占/)
     expect(plan.skipped).toMatch(/未扫描/)
     expect(plan.skipped).toContain(big)
-    expect(stats).toEqual({ removed: 0, freedBytes: 0, failed: 0, failedIds: [] })
+    expect(stats).toEqual({ removed: 0, freedBytes: 0, failed: 0, failedKeys: [] })
     expect(made.fs.removeFile).not.toHaveBeenCalled()
   })
 
@@ -562,11 +679,11 @@ describe('损坏日志按不可读处理', () => {
       sizes: { [imagePath(ID)]: 7 },
     })
     const plan = await planRemoval(made.deps, [removed])
-    const stats = await executeImageAttachmentRemoval(made.deps, plan)
+    const stats = await executeAttachmentRemoval(made.deps, plan)
     expect(plan.entries).toEqual([])
     expect(plan.bytes).toBe(0)
     expect(plan.skipped).toMatch(/日志读不出/)
-    expect(stats).toEqual({ removed: 0, freedBytes: 0, failed: 0, failedIds: [] })
+    expect(stats).toEqual({ removed: 0, freedBytes: 0, failed: 0, failedKeys: [] })
     expect(made.fs.removeFile).not.toHaveBeenCalled()
   })
 
@@ -597,14 +714,16 @@ describe('执行闸：只认 ID 推导出的 objects 路径', () => {
     try {
       const made = makeWorld({ logs: {} })
       const plan = {
-        entries: [{ id: ID, path: '/h/sessions/--p--/session-b/session.v4.jsonl.zstd', bytes: 7 }],
+        entries: [
+          { kind: 'image' as const, id: ID, path: '/h/sessions/--p--/session-b/session.v4.jsonl.zstd', bytes: 7 },
+        ],
         bytes: 7,
       }
-      expect(await executeImageAttachmentRemoval(made.deps, plan)).toEqual({
+      expect(await executeAttachmentRemoval(made.deps, plan)).toEqual({
         removed: 0,
         freedBytes: 0,
         failed: 1,
-        failedIds: [ID],
+        failedKeys: [attachmentKeyOf('image', ID)],
       })
       expect(made.fs.removeFile).not.toHaveBeenCalled()
       expect(warn).toHaveBeenCalledTimes(1)
@@ -619,15 +738,20 @@ describe('执行闸：只认 ID 推导出的 objects 路径', () => {
       const made = makeWorld({ logs: {} })
       const plan = {
         entries: [
-          { id: ID, path: `${imagePath(ID)}/../../../sessions/--p--/session-b/session.v4.jsonl.zstd`, bytes: 7 },
+          {
+            kind: 'image' as const,
+            id: ID,
+            path: `${imagePath(ID)}/../../../sessions/--p--/session-b/session.v4.jsonl.zstd`,
+            bytes: 7,
+          },
         ],
         bytes: 7,
       }
-      expect(await executeImageAttachmentRemoval(made.deps, plan)).toEqual({
+      expect(await executeAttachmentRemoval(made.deps, plan)).toEqual({
         removed: 0,
         freedBytes: 0,
         failed: 1,
-        failedIds: [ID],
+        failedKeys: [attachmentKeyOf('image', ID)],
       })
       expect(made.fs.removeFile).not.toHaveBeenCalled()
     } finally {
@@ -635,16 +759,19 @@ describe('执行闸：只认 ID 推导出的 objects 路径', () => {
     }
   })
 
-  it('计划条目用 file-objects 路径也拒绝：只删图片', async () => {
+  it('计划条目用 file-objects 路径也拒绝：kind=image 只认 objects', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       const made = makeWorld({ logs: {} })
-      const plan = { entries: [{ id: ID, path: attachmentPathOf(HOME, 'file', ID), bytes: 7 }], bytes: 7 }
-      expect(await executeImageAttachmentRemoval(made.deps, plan)).toEqual({
+      const plan = {
+        entries: [{ kind: 'image' as const, id: ID, path: attachmentPathOf(HOME, 'file', ID), bytes: 7 }],
+        bytes: 7,
+      }
+      expect(await executeAttachmentRemoval(made.deps, plan)).toEqual({
         removed: 0,
         freedBytes: 0,
         failed: 1,
-        failedIds: [ID],
+        failedKeys: [attachmentKeyOf('image', ID)],
       })
       expect(made.fs.removeFile).not.toHaveBeenCalled()
     } finally {
@@ -657,12 +784,12 @@ describe('执行闸：只认 ID 推导出的 objects 路径', () => {
     try {
       const made = makeWorld({ logs: {} })
       const badId = `sha256:${'a'.repeat(62)}/..`
-      const plan = { entries: [{ id: badId, path: '../../etc/passwd', bytes: 7 }], bytes: 7 }
-      expect(await executeImageAttachmentRemoval(made.deps, plan)).toEqual({
+      const plan = { entries: [{ kind: 'image' as const, id: badId, path: '../../etc/passwd', bytes: 7 }], bytes: 7 }
+      expect(await executeAttachmentRemoval(made.deps, plan)).toEqual({
         removed: 0,
         freedBytes: 0,
         failed: 1,
-        failedIds: [badId],
+        failedKeys: [attachmentKeyOf('image', badId)],
       })
       expect(made.fs.removeFile).not.toHaveBeenCalled()
     } finally {
@@ -671,9 +798,10 @@ describe('执行闸：只认 ID 推导出的 objects 路径', () => {
   })
 })
 
-// 孤儿附件（2026-10-27）：对象存在、但活动会话、清册外回收站目录与 storages/cache 都不再引用它。
-// 扫的是**全部引用源**（`collectRemainingImageRefs`），只列 `objects/<2 hex>/<64 hex>` 这一种真实形状；
-// file-objects / tmp / v2 / cache 与非规范名字一律不进候选。任一引用源或对象列表读不出 ⇒ 整份跳过。
+// 孤儿附件：对象存在、但活动会话、清册外回收站目录与缓存都不再引用它。
+// 扫的是全部引用源（宿主会话语料 + 日志 + 回收站；无会话语料读面的旧宿主回退 storages/cache JSON），
+// 只列规范形状：objects / file-objects 的 `<2 hex>/<64 hex>` 与 files 的 `<2 hex>/<64 hex>/<name>` 别名；
+// tmp / v2 / cache 与非规范名字一律不进候选。任一引用源或对象列表读不出 ⇒ 整份跳过。
 describe('孤儿附件扫描与清理', () => {
   const OBJECTS = `${HOME}/attachments/v1/objects`
   const ACTIVE = '/h/sessions/--p--/session-active'
@@ -726,10 +854,83 @@ describe('孤儿附件扫描与清理', () => {
 
   it('objects 下三个对象：活动会话与回收站引用保留，只报无引用那个', async () => {
     const made = orphanWorld()
-    const plan = await scanOrphanImageAttachments(made.deps)
+    const plan = await scanOrphanAttachments(made.deps)
     expect(plan.skipped).toBeUndefined()
-    expect(plan.entries).toEqual([{ id: ID3, path: imagePath(ID3), bytes: 30 }])
+    expect(plan.entries).toEqual([{ kind: 'image', id: ID3, path: imagePath(ID3), bytes: 30 }])
     expect(plan.bytes).toBe(30)
+  })
+  it('普通文件孤儿：file-objects 对象与 files 别名一起清理', async () => {
+    const FILE = `sha256:${hex('d')}`
+    const fileObject = attachmentPathOf(HOME, 'file', FILE)
+    const aliasDir = fileAliasDirOf(HOME, FILE)
+    const alias = `${aliasDir}/d.pdf`
+    const fileObjectsRoot = `${HOME}/attachments/v1/file-objects`
+    const filesRoot = `${HOME}/attachments/v1/files`
+    const removed: string[] = []
+    const made = orphanWorld({
+      dirs: (p) => {
+        if (p === fileObjectsRoot) return ['dd']
+        if (p === filesRoot) return ['dd']
+        if (p === `${filesRoot}/dd`) return [hex('d')]
+        return worldDirs(p)
+      },
+      files: (p) => {
+        if (p === `${fileObjectsRoot}/dd`) return [hex('d')]
+        if (p === aliasDir) return ['d.pdf']
+        return worldFiles(p)
+      },
+      sizes: { ...worldSizes(), [fileObject]: 9, [alias]: 9 },
+      removeFile: (p) => {
+        removed.push(p)
+      },
+    })
+    const plan = await scanOrphanAttachments(made.deps)
+    expect(plan.skipped).toBeUndefined()
+    expect(plan.entries).toEqual([
+      { kind: 'image', id: ID3, path: imagePath(ID3), bytes: 30 },
+      { kind: 'file', id: FILE, name: 'd.pdf', path: fileObject, bytes: 9 },
+    ])
+    expect(plan.bytes).toBe(39)
+
+    const stats = await cleanOrphanAttachments(made.deps)
+    expect(stats).toEqual({ removed: 2, freedBytes: 39, failed: 0 })
+    expect(removed).toEqual([imagePath(ID3), fileObject, alias])
+  })
+
+  it('对象已不在、只剩 files 别名：仍按孤儿普通文件报出并清掉别名', async () => {
+    const FILE = `sha256:${hex('e')}`
+    const fileObject = attachmentPathOf(HOME, 'file', FILE)
+    const aliasDir = fileAliasDirOf(HOME, FILE)
+    const alias = `${aliasDir}/e.pdf`
+    const filesRoot = `${HOME}/attachments/v1/files`
+    const removed: string[] = []
+    const sizes = { ...worldSizes(), [alias]: 9 }
+    const made = orphanWorld({
+      dirs: (p) => {
+        if (p === filesRoot) return ['ee']
+        if (p === `${filesRoot}/ee`) return [hex('e')]
+        return worldDirs(p)
+      },
+      files: (p) => {
+        if (p === aliasDir) return ['e.pdf']
+        if (p === `${OBJECTS}/cc`) return []
+        return worldFiles(p)
+      },
+      statFile: (p) => {
+        if (p === fileObject) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+        return { size: sizes[p] ?? 0 }
+      },
+      removeFile: (p) => {
+        removed.push(p)
+      },
+    })
+    const plan = await scanOrphanAttachments(made.deps)
+    expect(plan.skipped).toBeUndefined()
+    expect(plan.entries).toEqual([{ kind: 'file', id: FILE, name: 'e.pdf', path: fileObject, bytes: 9 }])
+
+    const stats = await cleanOrphanAttachments(made.deps)
+    expect(stats).toEqual({ removed: 1, freedBytes: 9, failed: 0 })
+    expect(removed).toEqual([fileObject, alias])
   })
 
   // `listDirs` 跟随软链之后，目录图不再是树：软链绕回祖先时按真实路径去重才停得住。
@@ -751,7 +952,7 @@ describe('孤儿附件扫描与清理', () => {
       },
       realpath: (p) => (p === LOOP || p.startsWith(`${LOOP}/`) ? STORAGES : p),
     })
-    const plan = await scanOrphanImageAttachments(made.deps)
+    const plan = await scanOrphanAttachments(made.deps)
     expect(plan.skipped).toBeUndefined()
     expect(loopListings).toBe(0) // 环在 realpath 那一步就断了，一次都没去列它
     expect(plan.entries.map((entry) => entry.id)).toEqual([ID3])
@@ -764,7 +965,7 @@ describe('孤儿附件扫描与清理', () => {
       files: (p) => (p === ACTIVE || p === TRASHED ? [LOG, 'session.lock'] : worldFiles(p)),
       statFile: (p) => ({ size: p.endsWith('/session.lock') ? 0 : (worldSizes()[p] ?? 100) }),
     })
-    const plan = await scanOrphanImageAttachments(made.deps)
+    const plan = await scanOrphanAttachments(made.deps)
     expect(plan.skipped).toBeUndefined()
     expect(plan.entries.map((entry) => entry.id)).toEqual([ID3])
     expect(plan.bytes).toBe(30)
@@ -774,7 +975,7 @@ describe('孤儿附件扫描与清理', () => {
     const made = orphanWorld({
       files: (p) => (p === ACTIVE ? ['session.v4.jsonl'] : worldFiles(p)),
     })
-    const plan = await scanOrphanImageAttachments(made.deps)
+    const plan = await scanOrphanAttachments(made.deps)
     expect(plan.entries).toEqual([])
     expect(plan.bytes).toBe(0)
     expect(plan.skipped).toMatch(/无法判定孤儿/)
@@ -788,7 +989,7 @@ describe('孤儿附件扫描与清理', () => {
         return worldDirs(p)
       },
     })
-    const listed = await scanOrphanImageAttachments(listFailed.deps)
+    const listed = await scanOrphanAttachments(listFailed.deps)
     expect(listed.entries).toEqual([])
     expect(listed.skipped).toMatch(/无法判定孤儿/)
 
@@ -798,21 +999,21 @@ describe('孤儿附件扫描与清理', () => {
         return { size: worldSizes()[p] ?? 0 }
       },
     })
-    const planned = await scanOrphanImageAttachments(statFailed.deps)
+    const planned = await scanOrphanAttachments(statFailed.deps)
     expect(planned.entries).toEqual([])
     expect(planned.bytes).toBe(0)
     expect(planned.skipped).toMatch(/无法判定孤儿/)
   })
 
-  it('clean 只删计划里的孤儿对象；file-objects / tmp / v2 / cache 一个都不碰', async () => {
+  it('clean 只删计划里的孤儿对象；objects 内非规范名字与平级 tmp / v2 / cache 不碰', async () => {
     const removed: string[] = []
     const made = orphanWorld({
       removeFile: (p) => {
         removed.push(p)
       },
     })
-    const stats = await cleanOrphanImageAttachments(made.deps)
-    // 线上读数就这三格：`failedIds` 是批尾的内部读数，不从维护卡的回执过线。
+    const stats = await cleanOrphanAttachments(made.deps)
+    // 线上读数就这三格：`failedKeys` 是批尾的内部读数，不从维护卡的回执过线。
     expect(stats).toEqual({ removed: 1, freedBytes: 30, failed: 0 })
     expect(removed).toEqual([imagePath(ID3)])
     const listed = made.fs.listFiles.mock.calls.map(([p]) => p)
@@ -830,7 +1031,7 @@ describe('孤儿附件扫描与清理', () => {
         removed.push(p)
       },
     })
-    const stats = await cleanOrphanImageAttachments(made.deps)
+    const stats = await cleanOrphanAttachments(made.deps)
     expect(stats).toMatchObject({ removed: 0, freedBytes: 0, failed: 0 })
     expect(stats.skipped).toMatch(/无法判定孤儿/)
     expect(removed).toEqual([])
@@ -848,7 +1049,7 @@ describe('孤儿附件扫描与清理', () => {
         removed.push(p)
       },
     })
-    await expect(cleanOrphanImageAttachments(referencedStatFailed.deps)).resolves.toEqual({
+    await expect(cleanOrphanAttachments(referencedStatFailed.deps)).resolves.toEqual({
       removed: 1,
       freedBytes: 30,
       failed: 0,
@@ -864,7 +1065,7 @@ describe('孤儿附件扫描与清理', () => {
         removed.push(p)
       },
     })
-    const stats = await cleanOrphanImageAttachments(orphanStatFailed.deps)
+    const stats = await cleanOrphanAttachments(orphanStatFailed.deps)
     expect(stats).toMatchObject({ removed: 0, freedBytes: 0, failed: 0 })
     expect(stats.skipped).toMatch(/无法判定孤儿/)
     expect(removed).toEqual([imagePath(ID3)])
@@ -893,7 +1094,7 @@ describe('批级独占计划：一次批一扫', () => {
       files: (p) => (p === GA || p === GB || p === REMAINING ? [LOG] : []),
       sizes: { [imagePath(ID)]: 7, [imagePath(ID2)]: 8, [imagePath(ID3)]: 9 },
     })
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [
+    const batch = await planBatchAttachmentRemoval(made.deps, [
       { id: 'ga', dirs: [GA] },
       { id: 'gb', dirs: [GB] },
     ])
@@ -916,14 +1117,14 @@ describe('批级独占计划：一次批一扫', () => {
       if (p === GA) throw new Error('EACCES: exists')
       return true
     })
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [
+    const batch = await planBatchAttachmentRemoval(made.deps, [
       { id: 'ga', dirs: [GA] },
       { id: 'gb', dirs: [GB] },
     ])
     expect(batch.plan.entries.map((entry) => entry.id)).toEqual([ID2])
     expect(batch.plan.skipped).toMatch(/1 个被删会话日志读不出/)
     expect(batch.unreadableCandidatesByGroup.get('ga')).toBe(1)
-    expect(batch.byGroup.get('gb')).toEqual(new Set([ID2]))
+    expect(batch.byGroup.get('gb')).toEqual(new Set([attachmentKeyOf('image', ID2)]))
   })
 
   it('对象 stat 读不出按单归属记进自己的组：合计句在 skipped，组数在 byGroup 面', async () => {
@@ -938,7 +1139,7 @@ describe('批级独占计划：一次批一扫', () => {
       if (p === imagePath(ID)) throw new Error('EACCES: stat')
       return { size: 8 }
     })
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [
+    const batch = await planBatchAttachmentRemoval(made.deps, [
       { id: 'ga', dirs: [GA] },
       { id: 'gb', dirs: [GB] },
     ])
@@ -962,12 +1163,12 @@ describe('批级独占计划：一次批一扫', () => {
       files: (p) => (p === GA || p === GB || p === REMAINING ? [LOG] : []),
       sizes: { [imagePath(ID)]: 7, [imagePath(ID2)]: 8 },
     })
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [
+    const batch = await planBatchAttachmentRemoval(made.deps, [
       { id: 'ga', dirs: [GA] },
       { id: 'gb', dirs: [GB] },
     ])
     expect(batch.plan.entries.map((e) => e.id)).toEqual([ID])
-    expect(batch.byGroup.get('ga')).toEqual(new Set([ID]))
+    expect(batch.byGroup.get('ga')).toEqual(new Set([attachmentKeyOf('image', ID)]))
     expect(batch.byGroup.has('gb')).toBe(false)
   })
 
@@ -978,12 +1179,12 @@ describe('批级独占计划：一次批一扫', () => {
       files: (p) => (p === GA || p === GB ? [LOG] : []),
       sizes: { [imagePath(ID)]: 7 },
     })
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [
+    const batch = await planBatchAttachmentRemoval(made.deps, [
       { id: 'ga', dirs: [GA] },
       { id: 'gb', dirs: [GB] },
     ])
     expect(batch.plan.entries.map((e) => e.id)).toEqual([ID])
-    expect(batch.byGroup.get('ga')).toEqual(new Set([ID]))
+    expect(batch.byGroup.get('ga')).toEqual(new Set([attachmentKeyOf('image', ID)]))
     expect(batch.byGroup.has('gb')).toBe(false)
   })
 
@@ -994,12 +1195,12 @@ describe('批级独占计划：一次批一扫', () => {
       files: (p) => (p === GA || p === GB ? [LOG] : []),
       sizes: { [imagePath(ID)]: 7, [imagePath(ID2)]: 8 },
     })
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [
+    const batch = await planBatchAttachmentRemoval(made.deps, [
       { id: 'dup', dirs: [GA] },
       { id: 'dup', dirs: [GB] },
     ])
     expect(batch.plan.entries.map((e) => e.id)).toEqual([ID, ID2])
-    expect(batch.byGroup.get('dup')).toEqual(new Set([ID, ID2]))
+    expect(batch.byGroup.get('dup')).toEqual(new Set([attachmentKeyOf('image', ID), attachmentKeyOf('image', ID2)]))
   })
 
   it('跨组共享候选目录只读一次，对象仍按组序单归属', async () => {
@@ -1009,14 +1210,14 @@ describe('批级独占计划：一次批一扫', () => {
       files: (p) => (p === GA || p === GB ? [LOG] : []),
       sizes: { [imagePath(ID)]: 7, [imagePath(ID2)]: 8 },
     })
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [
+    const batch = await planBatchAttachmentRemoval(made.deps, [
       { id: 'ga', dirs: [GA] },
       { id: 'gb', dirs: [GA, GB] },
     ])
     expect(made.fs.listFiles.mock.calls.filter(([p]) => p === GA)).toHaveLength(1)
     expect(batch.plan.entries.map((entry) => entry.id)).toEqual([ID, ID2])
-    expect(batch.byGroup.get('ga')).toEqual(new Set([ID]))
-    expect(batch.byGroup.get('gb')).toEqual(new Set([ID2]))
+    expect(batch.byGroup.get('ga')).toEqual(new Set([attachmentKeyOf('image', ID)]))
+    expect(batch.byGroup.get('gb')).toEqual(new Set([attachmentKeyOf('image', ID2)]))
   })
 
   it('同一不可读候选目录被两组共享 ⇒ 合计只数一次，逐组仍各归因一次', async () => {
@@ -1025,7 +1226,7 @@ describe('批级独占计划：一次批一扫', () => {
       dirs: sessionsEmpty,
       files: (p) => (p === GA ? [LOG] : []),
     })
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [
+    const batch = await planBatchAttachmentRemoval(made.deps, [
       { id: 'ga', dirs: [GA] },
       { id: 'gb', dirs: [GA] },
     ])
@@ -1043,13 +1244,13 @@ describe('批级独占计划：一次批一扫', () => {
       files: (p) => (p === GA || p === REMAINING ? [LOG] : []),
       sizes: { [imagePath(ID)]: 7 },
     })
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [{ id: 'ga', dirs: [GA] }])
+    const batch = await planBatchAttachmentRemoval(made.deps, [{ id: 'ga', dirs: [GA] }])
     expect(batch.plan.entries).toEqual([])
     expect(batch.plan.skipped).toMatch(/无法证明独占|读不到/)
     expect(batch.byGroup.size).toBe(0)
   })
 
-  it('executeImageAttachmentRemoval 回执带 failedIds：失败对象逐个点名（批尾按组归失败要用）', async () => {
+  it('executeAttachmentRemoval 回执带 failedKeys：失败对象逐个点名（批尾按组归失败要用）', async () => {
     const made = makeWorld({
       logs: {},
       sizes: { [imagePath(ID)]: 7, [imagePath(ID2)]: 8 },
@@ -1059,14 +1260,14 @@ describe('批级独占计划：一次批一扫', () => {
     })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      const stats = await executeImageAttachmentRemoval(made.deps, {
+      const stats = await executeAttachmentRemoval(made.deps, {
         entries: [
-          { id: ID, path: imagePath(ID), bytes: 7 },
-          { id: ID2, path: imagePath(ID2), bytes: 8 },
+          { kind: 'image' as const, id: ID, path: imagePath(ID), bytes: 7 },
+          { kind: 'image' as const, id: ID2, path: imagePath(ID2), bytes: 8 },
         ],
         bytes: 15,
       })
-      expect(stats).toEqual({ removed: 1, freedBytes: 7, failed: 1, failedIds: [ID2] })
+      expect(stats).toEqual({ removed: 1, freedBytes: 7, failed: 1, failedKeys: [attachmentKeyOf('image', ID2)] })
     } finally {
       warn.mockRestore()
     }

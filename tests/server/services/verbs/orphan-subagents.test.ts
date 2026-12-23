@@ -13,7 +13,7 @@ import {
 } from '../../../../src/server/services/verbs/orphan-subagents.js'
 import type { SessionIdentity } from '../../../../src/server/adapters/ports/host-port.js'
 import { pick } from '../../../support/fixture.js'
-import { attachmentPathOf, planBatchImageAttachmentRemoval } from '../../../../src/server/services/trash/attachments.js'
+import { attachmentPathOf, planBatchAttachmentRemoval } from '../../../../src/server/services/trash/attachments.js'
 import { executeAttachmentTail } from '../../../../src/server/services/verbs/permanent-removal.js'
 import { synthesizeAttachmentReadings } from '../../../../src/server/services/verbs/batch.js'
 import type { DeleteDeps } from '../../../../src/server/deps.js'
@@ -79,7 +79,7 @@ function deps(corpus: readonly SessionIdentity[], seed: TrashEntry[] = []) {
  *  → 执行 → 批尾 → 合成回执。回执形状照旧：`attachments` 随 ok 支带（单组时它就是尾的全批读数）。 */
 async function cleanGroup(d: DeleteDeps, group: OrphanGroup) {
   const plan = await planOrphanGroup(d, group)
-  const batch = await planBatchImageAttachmentRemoval(d, [{ id: group.root.sessionId, dirs: plan.attachmentDirs }])
+  const batch = await planBatchAttachmentRemoval(d, [{ id: group.root.sessionId, dirs: plan.attachmentDirs }])
   const stats = await runOrphanGroup(d, plan)
   const tail = await executeAttachmentTail(d, batch)
   const readings = synthesizeAttachmentReadings(batch, tail, [{ id: group.root.sessionId, verdict: 'ok' }])

@@ -41,7 +41,7 @@ export interface SessionSpec {
   readonly createdAt?: number | undefined
   /** 日志正文里的一张图片引用（附件 id，如 `sha256:…`）。 */
   readonly images?: readonly string[] | undefined
-  /** 日志正文里的普通文件附件引用：只用于断言「附件库的 file-objects 不被图片清理碰」。 */
+  /** 日志正文里的普通文件附件引用（独占删除会连同 file-objects 与 files 别名一起清）。 */
   readonly files?: readonly { readonly id: string; readonly name: string }[] | undefined
   /** 正文文字（详情用例认它）；缺省一句固定中文。 */
   readonly text?: string | undefined

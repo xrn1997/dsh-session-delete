@@ -43,9 +43,9 @@ export const ROUTES = {
   orphans: { path: '/orphans', method: 'GET', body: 'none' },
   /** 附件字节（图片/普通文件）：全仓唯一的二进制响应段，按查询串寻址。 */
   attachment: { path: '/attachment', method: 'GET', body: 'query' },
-  /** 纯读：扫全部引用源与附件库 `objects`，报无引用图片的数量、字节与预览清单。 */
+  /** 纯读：扫全部引用源与附件库（图片、普通文件及别名），报无引用附件的数量、字节与预览清单；另附请求图片缓存占用。 */
   attachmentOrphans: { path: '/attachment-orphans', method: 'GET', body: 'none' },
-  /** 聚合清理：只删 `objects` 下无引用的图片，回 `AttachmentCleanupWire`。 */
+  /** 聚合清理：删无引用的图片/普通文件（含文件名别名）并失效请求图片缓存，回 `AttachmentCleanupWire`。 */
   attachmentClean: { path: '/attachment-clean', method: 'POST', body: 'none' },
   /** 纯读：宿主 `session_projcache` 里找不到会话痕迹（语料/持久化、清册 raw 行与回收站目录都不认）的记录条数。 */
   projectionOrphans: { path: '/projection-orphans', method: 'GET', body: 'none' },
@@ -80,6 +80,20 @@ export const ROUTES = {
 export type RouteName = (typeof ROUTES)[keyof typeof ROUTES]['path']
 
 export type ApplyAction = 'delete' | 'restore' | 'purge' | 'count' | 'orphan-clean' | 'unarchive'
+
+/** 只声明页面确认过的清理范围，不承担鉴权。旧页面没有这个头，只能看和清图片副本。 */
+export const ATTACHMENT_SCOPE_HEADER = 'x-dsh-session-delete-attachments'
+export const ATTACHMENT_SCOPE = z.enum(['images', 'images-files-cache', 'cache-only'])
+export type AttachmentScope = z.infer<typeof ATTACHMENT_SCOPE>
+
+export function usesAttachmentScope(path: string, action: unknown): boolean {
+  return (
+    path === ROUTES.attachmentOrphans.path ||
+    path === ROUTES.attachmentClean.path ||
+    path === ROUTES.empty.path ||
+    (path === ROUTES.apply.path && (action === 'purge' || action === 'orphan-clean'))
+  )
+}
 
 /** 请求参数名：浏览器半发、Node 半读，同名同义；附件段是 query 参数。 */
 export const PARAMS = {

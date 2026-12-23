@@ -26,7 +26,7 @@ export interface MaintenanceSectionView<R> {
   readonly failure: string | null
   /** 「这一组已经不在」/ 上一趟清理的回执——不是失败：单独一条中性提示。 */
   readonly notice: string | null
-  /** 同一次清理顺带产生的第二份回执（如孤儿会话清理顺手清掉的图片副本）；下一次检查赢了自然收掉。 */
+  /** 同一次清理顺带产生的第二份回执（如孤儿会话清理顺手清掉的附件副本）；下一次检查赢了自然收掉。 */
   readonly secondaryNotice: string | null
   readonly confirm: boolean
   readonly phase: MaintenancePhase | null

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { isAbsentPath } from '../../../../src/server/adapters/ports/fs-port.js'
 import { applyActions } from '../../../../src/server/services/verbs/batch.js'
 import { deleteSession } from '../../../../src/server/services/verbs/delete-session.js'
-import { attachmentPathOf, scanOrphanImageAttachments } from '../../../../src/server/services/trash/attachments.js'
+import { attachmentPathOf, scanOrphanAttachments } from '../../../../src/server/services/trash/attachments.js'
 import { trashDirOf } from '../../../../src/server/services/trash/entry.js'
 import { createFakeDeps } from '../../../support/fake-deps.js'
 import { createLogWorld, trashEntry } from '../../../support/world.js'
@@ -59,7 +59,7 @@ describe('ADR-0039 · 读错误不是缺席', () => {
     expect(await made.manifest.list()).toEqual([])
   })
 
-  // 分支 3：剩余引用源读不出必须整份跳过；折成「没有引用」就会把仍被共享引用的图片副本删掉。
+  // 分支 3：剩余引用源读不出必须整份跳过；折成「没有引用」就会把仍被共享引用的附件副本删掉。
   describe('附件孤儿扫描：剩余引用源读不出 ⇒ fail closed，不删图', () => {
     const HEX = 'a'.repeat(64)
     const ID = `sha256:${HEX}`
@@ -98,7 +98,7 @@ describe('ADR-0039 · 读错误不是缺席', () => {
     // 2026-11-05 · 对照：读不出被当「没有引用」才会误删共享图；判据：读得出且无引用才进候选。
     it('对照：日志读得出且无引用 ⇒ 这张图进孤儿候选', async () => {
       const made = world(() => zlib.zstdCompressSync(Buffer.from(`${LOG_LINES.join('\n')}\n`, 'utf8')))
-      const plan = await scanOrphanImageAttachments(made.deps)
+      const plan = await scanOrphanAttachments(made.deps)
       expect(plan.skipped).toBeUndefined()
       expect(plan.entries.map((entry) => entry.id)).toEqual([ID])
       expect(plan.bytes).toBe(10)
@@ -109,7 +109,7 @@ describe('ADR-0039 · 读错误不是缺席', () => {
       const made = world(() => {
         throw eacces('permission denied')
       })
-      const plan = await scanOrphanImageAttachments(made.deps)
+      const plan = await scanOrphanAttachments(made.deps)
       expect(plan.entries).toEqual([])
       expect(plan.bytes).toBe(0)
       expect(plan.skipped).toMatch(/读不到引用源/)

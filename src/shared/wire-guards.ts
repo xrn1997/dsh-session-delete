@@ -109,7 +109,7 @@ function isFilterPreviewValue(value: unknown): value is FilterPreviewWire {
   )
 }
 
-/** 附件清理读数（`AttachmentCleanupWire`）：字段清单住 `ATTACHMENT_CLEANUP_SCHEMA`。 */
+/** 附件与请求图片缓存清理读数（`AttachmentCleanupWire`）：字段清单住 `ATTACHMENT_CLEANUP_SCHEMA`。 */
 function isAttachmentCleanupValue(value: unknown): value is AttachmentCleanupWire {
   return isValueOf(ATTACHMENT_CLEANUP_SCHEMA, value)
 }

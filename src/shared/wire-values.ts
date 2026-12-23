@@ -297,14 +297,26 @@ export const SEARCH_PREVIEW_SCHEMA = z.object({
 
 export const ATTACHMENT_ORPHAN_ITEM_SCHEMA = z.object({
   attachmentId: z.string(),
+  /** 图片与普通文件共用附件库的 id 形状；老服务端不带这一格时按 `image` 读（兼容旧客户端/旧服务端混跑）。 */
+  kind: z.union([z.literal('image'), z.literal('file')]).optional(),
+  /** 普通文件报告项的首个文件名别名；老服务端不带时不伪造。 */
+  name: z.string().optional(),
   bytes: FINITE,
 })
 
-/** 孤儿附件报告：任何一处引用源读不出时不返回这一形状，而是 `io` 失败——不拿 0 冒充「没有孤儿」。 */
+/** 请求图片派生缓存的实测占用（可整体失效，见 `cache/attachments/request-images`）。 */
+export const REQUEST_IMAGE_CACHE_REPORT_SCHEMA = z.object({
+  files: FINITE,
+  bytes: FINITE,
+})
+
+/** 孤儿附件报告：任何一处引用源读不出时不返回这一形状，而是 `io` 失败——不拿 0 冒充「没有孤儿」；`cache` 是请求图片缓存占用，缺席不当 0。 */
 export const ATTACHMENT_ORPHAN_REPORT_SCHEMA = z.object({
   count: FINITE,
   totalBytes: FINITE,
   items: z.array(ATTACHMENT_ORPHAN_ITEM_SCHEMA),
+  /** 老服务端不带这一格；缺席 = 没读到缓存占用，不冒充 0。 */
+  cache: REQUEST_IMAGE_CACHE_REPORT_SCHEMA.optional(),
 })
 
 export const PROJECTION_CACHE_ORPHAN_REPORT_SCHEMA = z.object({ count: FINITE })

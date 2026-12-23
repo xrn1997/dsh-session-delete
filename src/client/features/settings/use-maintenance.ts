@@ -125,7 +125,7 @@ export function useOrphansSection({
       }
       const { summary } = summarizeReceipt(readReceipt('orphan-clean', report.roots, outcome.value))
       const plan: { notice?: string; failure?: string; secondaryNotice?: string | null } = {}
-      // 这一趟顺带清的图片副本也是用户要看见的后果：与孤儿附件段同一套回执句子。
+      // 这一趟顺带清的附件副本也是用户要看见的后果：与孤儿附件段同一套回执句子。
       if (summary.attachmentCleanup !== undefined) {
         plan.secondaryNotice = attachmentCleanupNotice(summary.attachmentCleanup, t)
       }
@@ -150,7 +150,10 @@ export function useAttachmentsSection({
   return useMaintenanceSection<AttachmentOrphanReportWire, AttachmentCleanupWire>({
     scan: async () =>
       scanText(await deps.scanAttachmentOrphans(), (message) => t('maintenance.attachments.scanFailed', { message })),
-    clean: (report) => (report.count === 0 ? null : deps.cleanAttachmentOrphans()),
+    clean: (report) => {
+      if (report.count > 0) return deps.cleanAttachmentOrphans()
+      return (report.cache?.files ?? 0) > 0 ? deps.cleanAttachmentOrphans('cache-only') : null
+    },
     // 成功且没有跳过/失败时，重查飞着时先收成 0（旧报告已过期），重查回来再落真实读数。
     afterClean: (outcome) => {
       if (!outcome.ok) {
@@ -160,7 +163,9 @@ export function useAttachmentsSection({
       const receipt = outcome.value
       const plan: MaintenanceSettlePlan = { notice: attachmentCleanupNotice(receipt, t) }
       const cleared = receipt.failed === 0 && receipt.skipped === undefined
-      return cleared ? { preset: { count: 0, totalBytes: 0, items: [] }, plan } : { plan }
+      return cleared
+        ? { preset: { count: 0, totalBytes: 0, items: [], cache: { files: 0, bytes: 0 } }, plan }
+        : { plan }
     },
   })
 }

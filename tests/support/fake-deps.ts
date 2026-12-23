@@ -287,7 +287,7 @@ export interface FakeFsOptions extends CallLog {
 }
 
 /**
- * 内存里的 `FsPort`：12 个方法；**路径树状态机**。
+ * 内存里的 `FsPort`：**路径树状态机**。
  *
  * 世界 = `present`（盘上真在的目录：`seedDirs` 初值 + 写操作搬进来/建出来的）与 `absent`
  * （被写操作明确搬走/删掉的目录，墓碑）。三个读口（`exists` / `listDirs` / `sizeOfDir`）按这个世界作答，
@@ -414,6 +414,7 @@ export function createFakeFs(over: FakeFsOptions = {}): FakeFs {
     }),
     // 内存世界是棵树：没有软链，真实路径就是自己。
     realpath: vi.fn(async (p: string) => (over.realpath === undefined ? p : await over.realpath(p))),
+    verifyFileAlias: vi.fn(async () => {}),
     readFile: readFileMock,
     readFileHead: vi.fn<(p: string, maxBytes: number) => Promise<Buffer>>(),
     statFile: vi.fn(async (p: string) => {

@@ -27,7 +27,7 @@ export const TRASH_ENTRY_SCHEMA = z.object({
   label: z.string().optional(),
 })
 
-/** 附件清理读数：`skipped` 有值 = 部分或整体没清，`removed` 仍可能 > 0（跳过不是失败）。 */
+/** 附件与请求图片缓存清理读数：`skipped` 有值 = 部分或整体没清，`removed` 仍可能 > 0（跳过不是失败）。 */
 export const ATTACHMENT_CLEANUP_SCHEMA = z.object({
   removed: FINITE,
   freedBytes: FINITE,

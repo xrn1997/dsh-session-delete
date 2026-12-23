@@ -39,7 +39,7 @@ export function OrphanConfirm({
     >
       <p>{t('trash.orphans.body')}</p>
       <p style={{ fontSize: 12, lineHeight: '17px', color: 'var(--sd-label-tertiary)' }}>
-        {t('trash.orphans.cacheNote')}
+        {t('trash.confirm.scope')} {t('trash.orphans.cacheNote')}
       </p>
       <WriteProgressLine face={face} t={t} />
     </ConfirmDialog>

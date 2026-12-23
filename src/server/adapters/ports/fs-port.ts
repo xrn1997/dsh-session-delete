@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { attachFailureText, failureText } from '../../../shared/failure-text.js'
@@ -38,6 +40,8 @@ export interface FsPort {
   readFileHead: (p: string, maxBytes: number) => Promise<Buffer>
   /** 只读的单文件读数：附件渲染与独占计划都用它（不递归、不跟随目录）。 */
   statFile: (p: string) => Promise<{ size: number }>
+  /** 别名必须是对象的硬链接，或是内容摘要相同的普通文件（如对象已缺席的残留）。 */
+  verifyFileAlias: (alias: string, object: string, sha256: string) => Promise<void>
   /** 删单个文件（不是目录）。危险能力，只挂到 `RemovalDeps` 上。 */
   removeFile: (p: string) => Promise<void>
 }
@@ -55,6 +59,7 @@ export const FS_CORE_METHODS = [
   'readFile',
   'readFileHead',
   'statFile',
+  'verifyFileAlias',
 ] as const
 
 /** 删除能力（目录 / 单文件）：只挂在 `RemovalDeps` 与孤儿附件清理段上。 */
@@ -77,6 +82,7 @@ export const FS_REFERENCE_SCAN_METHODS = [
   'readFileHead',
   'statFile',
   'realpath',
+  'verifyFileAlias',
 ] as const
 
 export const FS_REFERENCE_SCAN_REMOVAL_METHODS = [...FS_REFERENCE_SCAN_METHODS, 'removeFile'] as const
@@ -215,6 +221,24 @@ export function createFsPort(): FsPort {
     },
     async statFile(p) {
       return { size: (await stat(p)).size }
+    },
+    async verifyFileAlias(alias, object, sha256) {
+      const leaf = await lstat(alias, { bigint: true })
+      if (!leaf.isFile()) throw new Error(`附件别名不是普通文件：${alias}`)
+      try {
+        const source = await lstat(object, { bigint: true })
+        if (!source.isFile()) throw new Error(`附件对象不是普通文件：${object}`)
+        if (source.dev === leaf.dev && source.ino === leaf.ino && leaf.ino !== 0n) return
+      } catch (error) {
+        if (!isAbsentPath(error)) throw error
+      }
+      // 宿主允许同内容的既有别名。没有硬链接可证时才流式校验，避免整份大附件进内存。
+      const hash = createHash('sha256')
+      for await (const chunk of createReadStream(alias)) {
+        if (!Buffer.isBuffer(chunk)) throw new Error(`附件别名读取失败：${alias}`)
+        hash.update(chunk)
+      }
+      if (hash.digest('hex') !== sha256) throw new Error(`附件别名与对象摘要不符：${alias}`)
     },
     async removeFile(p) {
       await rm(p, { force: true })

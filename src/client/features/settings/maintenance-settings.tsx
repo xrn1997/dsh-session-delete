@@ -156,7 +156,7 @@ function OrphansPane({
               {t('trash.orphans.body')}
             </p>
             <p className="sd-maint-note" style={{ margin: 0 }}>
-              {t('trash.orphans.cacheNote')}
+              {t('trash.confirm.scope')} {t('trash.orphans.cacheNote')}
             </p>
           </div>
         </>
@@ -175,13 +175,25 @@ function AttachmentsPane({
   t: Translate
 }): ReactElement {
   const { report, failure, notice, confirm, busy } = section
-  const hasMatches = !busy && report !== null && report.count > 0
+  const cacheFiles = report?.cache?.files ?? 0
+  const cacheBytes = report?.cache?.bytes ?? 0
+  const hasMatches = !busy && report !== null && (report.count > 0 || cacheFiles > 0)
+  const orphanLabel =
+    report && report.count > 0
+      ? `${t('maintenance.attachments.orphanLabel')} ${t('maintenance.attachments.count', {
+          count: report.count,
+        })} · ${fileSizeText(report.totalBytes)}`
+      : null
+  const cacheLabel =
+    cacheFiles > 0 ? t('maintenance.attachments.cache', { files: cacheFiles, size: fileSizeText(cacheBytes) }) : null
+  const cleanLabel = orphanLabel ? t('maintenance.attachments.clean') : t('maintenance.attachments.cleanCache')
   const attachments =
     report === null
       ? []
       : report.items.map((item) => ({
           attachmentId: item.attachmentId,
-          kind: 'image' as const,
+          kind: item.kind ?? ('image' as const),
+          ...(item.name === undefined ? {} : { name: item.name }),
           bytes: item.bytes,
         }))
 
@@ -200,8 +212,8 @@ function AttachmentsPane({
       action={
         hasMatches ? (
           <MaintenanceActionBar
-            summary={`${t('maintenance.attachments.count', { count: report.count })} · ${fileSizeText(report.totalBytes)}`}
-            label={t('maintenance.attachments.clean')}
+            summary={[orphanLabel, cacheLabel].filter(Boolean).join(' · ')}
+            label={cleanLabel}
             busy={busy}
             danger
             onClick={() => {
@@ -213,17 +225,22 @@ function AttachmentsPane({
       confirm={
         confirm && report !== null ? (
           <ConfirmDialog
-            title={t('maintenance.attachments.confirm', { count: report.count })}
+            title={
+              report.count > 0
+                ? t('maintenance.attachments.confirm', { count: report.count })
+                : t('maintenance.attachments.confirmCache')
+            }
             closeLabel={t('common.close')}
             cancelLabel={t('common.cancel')}
-            confirmLabel={t('maintenance.attachments.clean')}
+            confirmLabel={cleanLabel}
             busy={busy}
             busyLabel={t('progress.working')}
             onCancel={() => section.cancel()}
             onConfirm={() => void section.clean()}
             danger
           >
-            <p>{t('maintenance.attachments.body')}</p>
+            {orphanLabel ? <p>{t('maintenance.attachments.body')}</p> : null}
+            {cacheLabel ? <p className="sd-maint-note">{cacheLabel}</p> : null}
             {report.items.length < report.count ? (
               <p className="sd-maint-note">
                 {t('maintenance.attachments.previewTruncated', {
@@ -255,12 +272,19 @@ function AttachmentsPane({
       {hasMatches ? (
         <>
           <MaintenanceBanner slot="attachment-banner">
-            <div className="sd-maint-lead" style={TABULAR_NUMS}>
-              {t('maintenance.attachments.count', { count: report.count })}
-              {' · '}
-              {fileSizeText(report.totalBytes)}
-            </div>
-            <div className="sd-maint-meta">{t('maintenance.attachments.previewHint')}</div>
+            {orphanLabel ? (
+              <div className="sd-maint-lead" style={TABULAR_NUMS}>
+                {orphanLabel}
+              </div>
+            ) : null}
+            {cacheLabel ? (
+              <div className="sd-maint-lead" style={TABULAR_NUMS}>
+                {cacheLabel}
+              </div>
+            ) : null}
+            {attachments.length > 0 ? (
+              <div className="sd-maint-meta">{t('maintenance.attachments.previewHint')}</div>
+            ) : null}
           </MaintenanceBanner>
 
           {attachments.length > 0 ? <AttachmentStrip attachments={attachments} t={t} align="start" /> : null}
@@ -274,9 +298,11 @@ function AttachmentsPane({
             </p>
           ) : null}
 
-          <p className="sd-maint-note" style={{ margin: 0 }}>
-            {t('maintenance.attachments.body')}
-          </p>
+          {orphanLabel ? (
+            <p className="sd-maint-note" style={{ margin: 0 }}>
+              {t('maintenance.attachments.body')}
+            </p>
+          ) : null}
         </>
       ) : null}
     </MaintenancePane>
@@ -316,8 +342,13 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
   const attachments = sectionStatus({
     phase: state.attachments.phase,
     failure: state.attachments.failure,
-    count: state.attachments.report?.count ?? null,
-    countKey: 'maintenance.attachments.count',
+    count:
+      state.attachments.report === null
+        ? null
+        : state.attachments.report.count + (state.attachments.report.cache?.files ?? 0),
+    countKey: state.attachments.report?.cache?.files
+      ? 'maintenance.attachments.navCount'
+      : 'maintenance.attachments.count',
     t,
   })
   const projection = sectionStatus({

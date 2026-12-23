@@ -8,7 +8,7 @@ import {
   planTrashRemoval,
   type RemovalPlan,
 } from '../../../../src/server/services/verbs/permanent-removal.js'
-import { planBatchImageAttachmentRemoval, attachmentPathOf } from '../../../../src/server/services/trash/attachments.js'
+import { planBatchAttachmentRemoval, attachmentPathOf } from '../../../../src/server/services/trash/attachments.js'
 import { runPurgeBatch, type StatsOutcome } from '../../../../src/server/services/verbs/batch.js'
 import { sessionDirOf, trashDirOf, type TrashEntry } from '../../../../src/server/services/trash/entry.js'
 import { createLogWorld, trashEntry } from '../../../support/world.js'
@@ -75,7 +75,7 @@ function deps(seed: TrashEntry[]) {
     //（`/empty` 的驱动序与进度 tick 由 `tests/integration/server/contract/routes.test.ts` 经真 `runEmptyBatch` 端到端钉住）。
     const emptyAll = async () => {
       const plan = await planTrashRemoval(d, rows, rows)
-      const batch = await planBatchImageAttachmentRemoval(d, [{ id: 'empty', dirs: plan.attachmentDirs }])
+      const batch = await planBatchAttachmentRemoval(d, [{ id: 'empty', dirs: plan.attachmentDirs }])
       const stats = await scope.purgeAll(plan)
       const tail = await executeAttachmentTail(d, batch)
       return { removed: stats.removed, freedBytes: stats.freedBytes, attachments: tail.run }

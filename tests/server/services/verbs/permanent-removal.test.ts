@@ -17,7 +17,11 @@ import {
   trashDirOf,
   type TrashEntry,
 } from '../../../../src/server/services/trash/entry.js'
-import { attachmentPathOf, planBatchImageAttachmentRemoval } from '../../../../src/server/services/trash/attachments.js'
+import {
+  attachmentKeyOf,
+  attachmentPathOf,
+  planBatchAttachmentRemoval,
+} from '../../../../src/server/services/trash/attachments.js'
 import { unreadableCandidatesReason } from '../../../../src/server/services/trash/attachment-removal.js'
 import { visibleGroups } from '../../../../src/server/services/trash/groups.js'
 import { verbError } from '../../../../src/server/errors.js'
@@ -583,7 +587,7 @@ describe('附件连带清理：独占图片', () => {
     })
 
     const plan = await planTrashRemoval(made.deps, [root], [root])
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
+    const batch = await planBatchAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
     const stats = await executeRemoval(made.deps, plan)
     const tail = await executeAttachmentTail(made.deps, batch)
 
@@ -609,7 +613,7 @@ describe('附件连带清理：独占图片', () => {
     made.fs.readFile.mockImplementation(async () => imageLog())
 
     const plan = await planTrashRemoval(made.deps, [root], [root])
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
+    const batch = await planBatchAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
 
     expect(batch.plan.entries).toEqual([])
     // 有剩余引用是**判定出来**的共享，不是读不出：不置 skipped（上屏的提示半句不出现）。
@@ -632,7 +636,7 @@ describe('附件连带清理：独占图片', () => {
     made.fs.statFile.mockImplementation(async (p: string) => ({ size: p === imagePath(IMAGE) ? 7 : 0 }))
 
     const plan = await planTrashRemoval(made.deps, [root], [root])
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
+    const batch = await planBatchAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
     expect(batch.plan.entries.map((item) => item.id)).toEqual([IMAGE])
 
     const stats = await executeRemoval(made.deps, plan)
@@ -662,7 +666,7 @@ describe('附件连带清理：独占图片', () => {
     })
 
     const plan = await planTrashRemoval(made.deps, [root], [root])
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
+    const batch = await planBatchAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
     const stats = await executeRemoval(made.deps, plan)
     const tail = await executeAttachmentTail(made.deps, batch)
 
@@ -690,7 +694,7 @@ describe('附件连带清理：独占图片', () => {
     })
 
     const plan = await planTrashRemoval(made.deps, [root], [root])
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
+    const batch = await planBatchAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
     const tail = await executeAttachmentTail(made.deps, batch)
 
     const raw = unreadableCandidatesReason(1)
@@ -714,15 +718,13 @@ describe('附件连带清理：独占图片', () => {
     }))
 
     const exclusive = await planOrphanRemoval(made.deps, [member('session-root')])
-    const exclusiveBatch = await planBatchImageAttachmentRemoval(made.deps, [
-      { id: 'root', dirs: exclusive.attachmentDirs },
-    ])
+    const exclusiveBatch = await planBatchAttachmentRemoval(made.deps, [{ id: 'root', dirs: exclusive.attachmentDirs }])
     expect(exclusiveBatch.plan.entries.map((item) => item.id)).toEqual([IMAGE])
 
     // 清册行所在的目录也是剩余引用源：把它列出来，扫描就会读它并保留 IMAGE。
     made.fs.listDirs.mockImplementation(async (p: string) => (p === '/h/session-trash' ? [row.id] : []))
     const shared = await planOrphanRemoval(made.deps, [member('session-root')])
-    const sharedBatch = await planBatchImageAttachmentRemoval(made.deps, [{ id: 'root', dirs: shared.attachmentDirs }])
+    const sharedBatch = await planBatchAttachmentRemoval(made.deps, [{ id: 'root', dirs: shared.attachmentDirs }])
     expect(sharedBatch.plan.entries).toEqual([])
     expect(sharedBatch.plan.skipped).toBeUndefined()
   })
@@ -783,14 +785,14 @@ describe('批级附件尾：只带走真删掉的目录的独占副本', () => {
 
     const planA = await planTrashRemoval(made.deps, [rowA, rowB], [rowA])
     const planB = await planTrashRemoval(made.deps, [rowA, rowB], [rowB])
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [
+    const batch = await planBatchAttachmentRemoval(made.deps, [
       { id: rowA.id, dirs: planA.attachmentDirs },
       { id: rowB.id, dirs: planB.attachmentDirs },
     ])
     // 一次扫描：两组的独占图都进了同一份批计划（候选 → 组的映射各归各组）。
     expect(batch.plan.entries.map((e) => e.id)).toEqual([IMAGE, IMAGE_B])
-    expect(batch.byGroup.get(rowA.id)).toEqual(new Set([IMAGE]))
-    expect(batch.byGroup.get(rowB.id)).toEqual(new Set([IMAGE_B]))
+    expect(batch.byGroup.get(rowA.id)).toEqual(new Set([attachmentKeyOf('image', IMAGE)]))
+    expect(batch.byGroup.get(rowB.id)).toEqual(new Set([attachmentKeyOf('image', IMAGE_B)]))
 
     await expect(executeRemoval(made.deps, planA)).rejects.toMatchObject({ code: 'sessiondelete/io' })
     const statsB = await executeRemoval(made.deps, planB)
@@ -820,7 +822,7 @@ describe('批级附件尾：只带走真删掉的目录的独占副本', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       const plan = await planTrashRemoval(made.deps, [row], [row])
-      const batch = await planBatchImageAttachmentRemoval(made.deps, [{ id: row.id, dirs: plan.attachmentDirs }])
+      const batch = await planBatchAttachmentRemoval(made.deps, [{ id: row.id, dirs: plan.attachmentDirs }])
       await executeRemoval(made.deps, plan)
       const tail = await executeAttachmentTail(made.deps, batch)
 
@@ -843,7 +845,7 @@ describe('批级附件尾：只带走真删掉的目录的独占副本', () => {
     made.fs.readFile.mockImplementation(async () => logWith(IMAGE))
     made.fs.statFile.mockImplementation(async (p: string) => ({ size: p === imagePath(IMAGE) ? 7 : 0 }))
     const plan = await planTrashRemoval(made.deps, [row], [row])
-    const batch = await planBatchImageAttachmentRemoval(made.deps, [{ id: row.id, dirs: plan.attachmentDirs }])
+    const batch = await planBatchAttachmentRemoval(made.deps, [{ id: row.id, dirs: plan.attachmentDirs }])
     await executeRemoval(made.deps, plan)
 
     writeProgress.begin('purge', [row.id], 1)
@@ -978,7 +980,7 @@ describe('executeRemoval：执行器', () => {
     await at(heldCache) // 成员的清缓存：finishing
     await run
     // 附件尾提到批级：尾进门 tick 一次，空计划也进这一步（唯一映射，执行器里不再有这一步）。
-    const batch = await planBatchImageAttachmentRemoval(deps, [{ id: root.id, dirs: plan.attachmentDirs }])
+    const batch = await planBatchAttachmentRemoval(deps, [{ id: root.id, dirs: plan.attachmentDirs }])
     await executeAttachmentTail(deps, batch)
     const settled = readWriteProgress()
     observed.push(settled.status === 'running' ? settled.step : 'idle')

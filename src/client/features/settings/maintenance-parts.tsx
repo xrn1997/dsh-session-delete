@@ -184,6 +184,7 @@ export function MaintenanceFailure({
 export type MaintenanceCountKey =
   | 'maintenance.orphans.count'
   | 'maintenance.attachments.count'
+  | 'maintenance.attachments.navCount'
   | 'maintenance.projection.count'
 
 /** 左栏项目分三组：批量写、检查与清理、设置。分组只改导航的组织方式，不改变右栏的档位与状态归属。 */

@@ -64,6 +64,9 @@ export interface SessionIdentity {
   readonly subagent: boolean
   /** `origin === 'side'`：宿主侧栏隐藏、跟随源会话的 side conversation。组员与孤儿扫描与 `subagent` 同口径收。 */
   readonly side?: boolean
+  /** 会话此刻在宿主内存里（`sessionQuery.listSessions()` 的 `live`）。只对「引用源」有意义：
+   *  活会话当前事件流可能还没落盘，附件独占判定必须能读到它。 */
+  readonly live?: boolean
   /** `header.createdAt`（归档行「创建于」回退与排序的原料）；header 上真缺席或非正数 ⇒ **不落键**（不拿 0 冒充 1970）。 */
   readonly createdAt?: number
   /** `header.isSeeded`（是否含 fork 继承的事件前缀）；旧宿主没有这一格时**不落键**，不伪造 `false`。 */

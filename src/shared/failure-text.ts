@@ -27,6 +27,7 @@ export const FAILURE_TEXT_CODES = [
   'cleanup-recheck',
   'orphan-refs',
   'orphan-objects',
+  'orphan-cache',
   'attachment-unreadable',
   'attachment-too-large',
   'ledger-failed',

@@ -254,6 +254,10 @@ export function createHostPort(ctx: unknown): HostPort {
       const out: SessionIdentity[] = []
       for (const record of records) {
         const id = record.header?.id
+        // 活体的未落盘事件只能按 id 补读。丢掉这条记录会把不完整的引用面误报为可用。
+        if (record.live === true && (typeof id !== 'string' || id.trim() === '')) {
+          throw new Error('session-delete: 活体会话缺少 sessionId')
+        }
         if (typeof id !== 'string' || id === '') continue
         const parent = record.header?.parentSession
         const cwd = record.header?.cwd
@@ -267,6 +271,7 @@ export function createHostPort(ctx: unknown): HostPort {
             ? { createdAt: record.header.createdAt }
             : {}),
           ...(typeof record.header?.isSeeded === 'boolean' ? { isSeeded: record.header.isSeeded } : {}),
+          ...(record.live === true ? { live: true } : {}),
         })
       }
       return { available: true, value: out }

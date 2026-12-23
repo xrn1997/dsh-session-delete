@@ -1,8 +1,10 @@
 /**
- * 附件引用扫描：一个会话目录里的图片 id、剩余引用源的 fail-closed 扫描。
+ * 附件引用扫描：一个会话目录里的图片 / 普通文件 id、剩余引用源的 fail-closed 扫描。
  */
 import type { FsReferenceScanPort, FsReferenceScanRemovalPort } from '../../adapters/ports/fs-port.js'
+import type { HostCorpusPort } from '../../adapters/ports/host-port.js'
 import type { SessionDeleteConfig } from '../../config.js'
+import type { AttachmentScopeOption } from '../../deps.js'
 import { trashRootOf } from './entry.js'
 import { mapLimit } from '../domain/map-limit.js'
 import {
@@ -11,12 +13,21 @@ import {
   pickSessionLog,
   readWholeSessionLog,
 } from '../log/session-log.js'
-import { scanImageIdsInLog } from './attachment-refs.js'
+import {
+  addAttachmentRefSets,
+  emptyAttachmentRefSets,
+  scanAttachmentIdsInEvents,
+  scanAttachmentIdsInLog,
+  type AttachmentKind,
+  type AttachmentRefSets,
+} from './attachment-refs.js'
 
-export interface AttachmentReadDeps {
+export interface AttachmentReadDeps extends AttachmentScopeOption {
   fs: FsReferenceScanPort
   home: string
   config: Pick<SessionDeleteConfig, 'maxJsonRefBytes'>
+  /** 只读会话语料：用于取活体会话尚未落盘的引用，以及把引用源从任意 JSON 缓存收回到会话本身。 */
+  host: Pick<HostCorpusPort, 'listSessions' | 'readSession'>
 }
 
 export interface AttachmentRemovalDeps extends AttachmentReadDeps {
@@ -43,7 +54,7 @@ const LOCK_NAME = 'session.lock'
 
 /** 规范日志之外允许并存的几类文件：更老一代的规范日志（新代包含旧代）、0 字节临时日志（没有消息），以及宿主的**格式迁移暂存**
  *  （完整拷贝，可读规范日志已覆盖其引用——判据见 {@link MIGRATION_TEMP_LOG_NAME}）。其余任何文件都可能是规范日志没覆盖到的引用
- *  （例如写入中的非空临时日志），一律按不可读处理。宿主的 `session.lock` 到不了这里——它在 `imageIdsOfDir` 挑名单时就按"不是会话内容"剥掉了。 */
+ *  （例如写入中的非空临时日志），一律按不可读处理。宿主的 `session.lock` 到不了这里——它在 `attachmentIdsOfDir` 挑名单时就按"不是会话内容"剥掉了。 */
 async function unreadableExtraFile(
   deps: AttachmentReadDeps,
   dir: string,
@@ -59,15 +70,15 @@ async function unreadableExtraFile(
   return undefined
 }
 
-interface ImageDirRead {
-  ids: Set<string>
+interface AttachmentDirRead {
+  refs: AttachmentRefSets
   /** 有值 = 日志不完整（坏行 / 截断尾巴），它的引用集合不可信。 */
   unreadable?: string
   /** 本次扫描确认目录在场；缺席或探测失败都算 false，批级补跑守卫据此 fail closed。 */
   present: boolean
 }
 
-/** 一个会话目录里的图片引用；`unreadable` 有值 = 这一组不可知（调用方按"跳过它"处理）。
+/** 一个会话目录里的附件引用；`unreadable` 有值 = 这一组不可知（调用方按"跳过它"处理）。
  *
  *  **没有规范 zstd 日志 ≠ 没有引用**：明文日志、别的版本/布局、以及子目录都可能藏着引用。**有规范日志但还有子目录也不够**：日志只覆盖本目录。
  *  **规范日志旁的文件也要过关**：老一代可并存；0 字节临时日志是空产物；迁移暂存是完整拷贝。非空临时日志、明文日志或其他文件仍 fail closed。
@@ -75,7 +86,10 @@ interface ImageDirRead {
  *  **宿主的内核写锁不是会话内容**：0 字节的锁在判目录形状之前先剥掉——不然每个已实体化的会话目录都会被读成"读不懂"，整份引用扫描在真机上恒跳过；
  *  非空的锁说明我们对这个文件的理解失效，仍按不可读处理。
  */
-async function imageIdsOfPresentDir(deps: AttachmentReadDeps, dir: string): Promise<Omit<ImageDirRead, 'present'>> {
+async function attachmentIdsOfPresentDir(
+  deps: AttachmentReadDeps,
+  dir: string,
+): Promise<Omit<AttachmentDirRead, 'present'>> {
   let names: string[]
   try {
     names = await deps.fs.listFiles(dir)
@@ -86,12 +100,12 @@ async function imageIdsOfPresentDir(deps: AttachmentReadDeps, dir: string): Prom
         continue
       }
       if ((await deps.fs.statFile(`${dir}/${name}`)).size > 0) {
-        return { ids: new Set(), unreadable: `${dir}: 锁文件 ${name} 非空，无法确认里面没有引用` }
+        return { refs: emptyAttachmentRefSets(), unreadable: `${dir}: 锁文件 ${name} 非空，无法确认里面没有引用` }
       }
     }
     names = withoutLock
   } catch (error) {
-    return { ids: new Set(), unreadable: String(error) }
+    return { refs: emptyAttachmentRefSets(), unreadable: String(error) }
   }
   const log = pickSessionLog(names)
   if (log === undefined) {
@@ -108,63 +122,64 @@ async function imageIdsOfPresentDir(deps: AttachmentReadDeps, dir: string): Prom
               break
             }
           }
-          if (allEmpty) return { ids: new Set() }
+          if (allEmpty) return { refs: emptyAttachmentRefSets() }
         }
       } catch (error) {
-        return { ids: new Set(), unreadable: String(error) }
+        return { refs: emptyAttachmentRefSets(), unreadable: String(error) }
       }
     }
-    if (names.length > 0) return { ids: new Set(), unreadable: `${dir}: 没有可读的会话日志` }
+    if (names.length > 0) return { refs: emptyAttachmentRefSets(), unreadable: `${dir}: 没有可读的会话日志` }
     let subdirs: string[]
     try {
       subdirs = await deps.fs.listDirs(dir)
     } catch (error) {
-      return { ids: new Set(), unreadable: String(error) }
+      return { refs: emptyAttachmentRefSets(), unreadable: String(error) }
     }
-    if (subdirs.length > 0) return { ids: new Set(), unreadable: `${dir}: 没有可读的会话日志` }
-    return { ids: new Set() }
+    if (subdirs.length > 0) return { refs: emptyAttachmentRefSets(), unreadable: `${dir}: 没有可读的会话日志` }
+    return { refs: emptyAttachmentRefSets() }
   }
   try {
     const extra = await unreadableExtraFile(deps, dir, names)
-    if (extra !== undefined) return { ids: new Set(), unreadable: extra }
+    if (extra !== undefined) return { refs: emptyAttachmentRefSets(), unreadable: extra }
     const subdirs = await deps.fs.listDirs(dir)
     if (subdirs.length > 0) {
-      return { ids: new Set(), unreadable: `${dir}: 目录里还有子目录，规范日志覆盖不到它们` }
+      return { refs: emptyAttachmentRefSets(), unreadable: `${dir}: 目录里还有子目录，规范日志覆盖不到它们` }
     }
     // 整本读取（含大小闸）归 `readWholeSessionLog`：超限与读错误都按不可读跳过（fail closed）——上限是"读不出"的判据，不是截断阈值。
     const logPath = `${dir}/${log}`
     const read = await readWholeSessionLog(deps.fs, logPath)
     if (!read.ok) {
       return {
-        ids: new Set(),
+        refs: emptyAttachmentRefSets(),
         unreadable:
           read.kind === 'too-large'
             ? `${logPath}: 日志 ${read.size} 字节超过整本读取上限 ${MAX_SESSION_LOG_BYTES} 字节，未扫描`
             : String(read.cause),
       }
     }
-    const scan = scanImageIdsInLog(read.raw)
+    const scan = scanAttachmentIdsInLog(read.raw)
     // 损坏的日志：解析出来的 id 也不可信（少读的行可能正是引用），整组按不可读处理。
-    if (scan.damaged !== undefined) return { ids: new Set(), unreadable: `${dir}/${log}: ${scan.damaged}` }
-    return { ids: scan.ids }
+    if (scan.damaged !== undefined)
+      return { refs: emptyAttachmentRefSets(), unreadable: `${dir}/${log}: ${scan.damaged}` }
+    return { refs: scan.refs }
   } catch (error) {
-    return { ids: new Set(), unreadable: String(error) }
+    return { refs: emptyAttachmentRefSets(), unreadable: String(error) }
   }
 }
 
-export async function imageIdsOfDir(deps: AttachmentReadDeps, dir: string): Promise<ImageDirRead> {
+export async function attachmentIdsOfDir(deps: AttachmentReadDeps, dir: string): Promise<AttachmentDirRead> {
   let present: boolean
   try {
     present = await deps.fs.exists(dir)
   } catch (error) {
-    return { ids: new Set(), unreadable: String(error), present: false }
+    return { refs: emptyAttachmentRefSets(), unreadable: String(error), present: false }
   }
-  if (!present) return { ids: new Set(), present: false }
-  return { present: true, ...(await imageIdsOfPresentDir(deps, dir)) }
+  if (!present) return { refs: emptyAttachmentRefSets(), present: false }
+  return { present: true, ...(await attachmentIdsOfPresentDir(deps, dir)) }
 }
 
-interface RemainingImageRefs {
-  ids: Set<string>
+interface RemainingAttachmentRefs {
+  refs: AttachmentRefSets
   unreadable: string[]
 }
 
@@ -173,16 +188,51 @@ interface RemainingImageRefs {
  *  病态家庭推到 GiB 级峰值；**失败关闭**不受影响——任一条读不出仍然整趟判失败。 */
 const REFERENCE_SCAN_CONCURRENCY = 4
 
+/** 只保留活体 id。语料服务缺席才允许回退 JSON，读取失败由 remainingRefsFailClosed 收口。 */
+async function liveSessionIds(deps: AttachmentReadDeps): Promise<string[] | undefined> {
+  const listed = await deps.host.listSessions()
+  if (!listed.available) return undefined
+  const ids: string[] = []
+  for (const identity of listed.value) {
+    if (identity.live !== true) continue
+    if (identity.sessionId.trim() === '') throw new Error('活体会话缺少 sessionId')
+    ids.push(identity.sessionId)
+  }
+  return ids
+}
+
+/** 盘扫期间可能有活体刚刷盘退出，也可能有新活体。合并首尾名单，每个 id 只补读一次最新快照；
+ *  已退出的由宿主读落盘版。若语料服务中途消失或快照不可读，整次引用证明失败。 */
+async function liveSessionAttachmentRefs(
+  deps: AttachmentReadDeps,
+  before: readonly string[] | undefined,
+): Promise<AttachmentRefSets | undefined> {
+  const after = await liveSessionIds(deps)
+  if (before === undefined && after === undefined) return undefined
+  if (before === undefined || after === undefined) throw new Error('扫描期间会话语料服务可用性发生变化')
+  const refs = emptyAttachmentRefSets()
+  for (const id of new Set([...before, ...after])) {
+    try {
+      const snapshot = await deps.host.readSession(id)
+      addAttachmentRefSets(refs, scanAttachmentIdsInEvents(snapshot.events))
+    } catch (error) {
+      throw new Error(`读取活体会话快照失败（${id}）：${String(error)}`, { cause: error })
+    }
+  }
+  return refs
+}
+
 /** 读全部剩余引用源；任何一处读不出都记进 `unreadable`。 */
-async function collectRemainingImageRefs(
+async function collectRemainingAttachmentRefs(
   deps: AttachmentReadDeps,
   input: {
     sessionRoot: string
     excludeDirs: readonly string[]
   },
-): Promise<RemainingImageRefs> {
+): Promise<RemainingAttachmentRefs> {
   const exclude = new Set(input.excludeDirs)
   const dirs: string[] = []
+  const liveBefore = await liveSessionIds(deps)
 
   if (await deps.fs.exists(input.sessionRoot)) {
     const projectDirs = (await deps.fs.listDirs(input.sessionRoot))
@@ -211,14 +261,22 @@ async function collectRemainingImageRefs(
   // 目录清单先摆好，再按一份有界队列读完；合并按输入序（`mapLimit` 同序同长），所以 `unreadable[0]`
   // 与串行时是同一句——失败原文不随完成序漂。
   const uniqueDirs = [...new Set(dirs)]
-  const reads = await mapLimit(uniqueDirs, REFERENCE_SCAN_CONCURRENCY, (dir) => imageIdsOfDir(deps, dir))
-  const ids = new Set<string>()
+  const reads = await mapLimit(uniqueDirs, REFERENCE_SCAN_CONCURRENCY, (dir) => attachmentIdsOfDir(deps, dir))
+  const refs = emptyAttachmentRefSets()
   const unreadable: string[] = []
   for (const read of reads) {
     if (read.unreadable !== undefined) unreadable.push(read.unreadable)
-    for (const id of read.ids) ids.add(id)
+    addAttachmentRefSets(refs, read.refs)
   }
 
+  const live = await liveSessionAttachmentRefs(deps, liveBefore)
+  if (live !== undefined) {
+    addAttachmentRefSets(refs, live)
+    return { refs, unreadable }
+  }
+
+  /** 宿主没有会话语料读面时的兼容回退：旧判据把所有 JSON 中的 sha256 都当引用，宁可多留。
+   *  这种主机上无法区分图片与普通文件，因此两个桶都加，维持“永不误删”的保守方向。 */
   const scanJson = async (root: string): Promise<void> => {
     if (!(await deps.fs.exists(root))) return
     const maxJsonRefBytes = deps.config.maxJsonRefBytes
@@ -267,7 +325,10 @@ async function collectRemainingImageRefs(
           if (!item.ok) {
             unreadable.push(item.unreadable)
           } else {
-            for (const id of item.matches) ids.add(id)
+            for (const id of item.matches) {
+              refs.images.add(id)
+              refs.files.add(id)
+            }
           }
         }
       } catch (error) {
@@ -278,7 +339,7 @@ async function collectRemainingImageRefs(
   await scanJson(`${deps.home}/storages`)
   await scanJson(`${deps.home}/cache`)
 
-  return { ids, unreadable }
+  return { refs, unreadable }
 }
 
 /**
@@ -289,9 +350,9 @@ export async function remainingRefsFailClosed(
   deps: AttachmentReadDeps,
   excludeDirs: readonly string[],
   reasonLabel: string,
-): Promise<{ ok: true; refs: RemainingImageRefs } | { ok: false; reason: string }> {
+): Promise<{ ok: true; refs: RemainingAttachmentRefs } | { ok: false; reason: string }> {
   try {
-    const refs = await collectRemainingImageRefs(deps, { sessionRoot: `${deps.home}/sessions`, excludeDirs })
+    const refs = await collectRemainingAttachmentRefs(deps, { sessionRoot: `${deps.home}/sessions`, excludeDirs })
     if (refs.unreadable.length > 0) return { ok: false, reason: `${reasonLabel}：${refs.unreadable[0]}` }
     return { ok: true, refs }
   } catch (error) {
@@ -299,8 +360,11 @@ export async function remainingRefsFailClosed(
   }
 }
 
-export interface PlannedImageRemoval {
-  id: string
-  path: string
-  bytes: number
+export interface PlannedAttachmentRemoval {
+  readonly kind: AttachmentKind
+  readonly id: string
+  readonly path: string
+  readonly bytes: number
+  /** 普通文件的首个文件名别名叶名；图片与没有别名时缺席。 */
+  readonly name?: string
 }

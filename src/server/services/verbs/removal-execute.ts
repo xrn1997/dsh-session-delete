@@ -1,9 +1,20 @@
 /**
  * 永久删除的**执行器**：按计划动盘、回执读数、批级附件尾。准入在执行首笔写前再查一次。
  */
-import { removeUnreferencedImages, type AttachmentRemovalDeps, type BatchAttachmentPlan } from '../trash/attachments.js'
+import {
+  attachmentKeyOf,
+  clearRequestImageCache,
+  removeUnreferencedAttachments,
+  type AttachmentRemovalDeps,
+  type BatchAttachmentPlan,
+  type RemovalSkipReason,
+} from '../trash/attachments.js'
 import type { RemovalDeps } from '../../deps.js'
-import { isSessionDeleteCodeError, type AttachmentCleanupWire } from '../../../shared/wire.js'
+import {
+  ATTACHMENT_SKIPPED_SEPARATOR,
+  isSessionDeleteCodeError,
+  type AttachmentCleanupWire,
+} from '../../../shared/wire.js'
 import { dropDeletedSessionsCache } from '../trash/projection-cache.js'
 import { attachFailureText, failureText, verbErrorText, rollbackReason, withRollbackFailures } from '../../errors.js'
 import { assertNoLive } from './live-admission.js'
@@ -376,6 +387,8 @@ export interface AttachmentTailResult {
   readonly run: AttachmentCleanupWire
   readonly byGroupRun: ReadonlyMap<string, AttachmentGroupReading>
   readonly recheckSkipped?: string
+  /** 缓存整批只失效一次，残留提示归首个确实删掉图片的组。 */
+  readonly cacheSkip?: { readonly groupId: string; readonly reason: RemovalSkipReason }
 }
 
 /** 归组读数的累加形（只在尾内部变；交出去按只读看）。 */
@@ -387,9 +400,9 @@ interface TallyGroupReading {
 
 /**
  * 批级附件尾：整批**一次**复核（ADR-0041）+ 删除，在**全部组执行完之后**跑。
- * **尾只带走真删掉的目录的独占副本**：引用扫描以盘上剩余引用源为判据 ⇒ 失败组没删掉的目录仍在扫描面里，
- * 它们的图片自动保留；已删掉的目录的独占图片随尾清掉——附件红线「附件只随永久删除清」在失败路径上不再漏成孤儿。
- * 复核与删除的顺序一格不换：先 `recheckImageRemovalExclusivity` 再 `executeImageAttachmentRemoval`；
+ * **尾只带走真删掉的目录的独占副本**：引用扫描以剩余引用源为判据 ⇒ 失败组没删掉的目录仍在扫描面里，
+ * 它们的附件自动保留；已删掉的目录的独占图片 / 普通文件随尾清掉——附件红线「附件只随永久删除清」在失败路径上不再漏成孤儿。
+ * 复核与删除的顺序一格不换：先 `recheckAttachmentRemovalExclusivity` 再 `executeAttachmentRemoval`；
  * 复核剔除的对象不进任何组读数（没删就没读数），删除失败的按组计入 `byGroupRun.failed`（只记失败对象）。
  * 对象单归属沿用计划期的 `byGroup`（先到先得）⇒ 批内各组读数相加 = `run` 的合计，不双计。
  * `run.skipped` 原样带回计划期与复核两段原因——skipped 原文是 fail-closed 的用户可见落点（ADR-0041），不许丢。
@@ -400,36 +413,55 @@ export async function executeAttachmentTail(
 ): Promise<AttachmentTailResult> {
   // 步骤 tick（只加观测）：'attachments' 跟尾走——批级尾进门 tick 一次（唯一映射，执行器里不再有这一步）。
   writeProgress.step('attachments')
-  const { plan: attachmentPlan, run, recheckSkipped } = await removeUnreferencedImages(deps, batch.plan)
+  const { plan: attachmentPlan, run, recheckSkipped } = await removeUnreferencedAttachments(deps, batch.plan)
 
   const groupOf = new Map<string, string>()
   for (const [groupId, ids] of batch.byGroup) {
     for (const id of ids) if (!groupOf.has(id)) groupOf.set(id, groupId)
   }
-  const failedIds = new Set(run.failedIds)
+  const failedKeys = new Set(run.failedKeys)
   const byGroupRun = new Map<string, TallyGroupReading>()
+  let imageGroup: string | undefined
   for (const entry of attachmentPlan.entries) {
-    const groupId = groupOf.get(entry.id)
+    const key = attachmentKeyOf(entry.kind, entry.id)
+    const groupId = groupOf.get(key)
     if (groupId === undefined) continue
     const slot = byGroupRun.get(groupId) ?? { removed: 0, freedBytes: 0, failed: 0 }
     byGroupRun.set(groupId, slot)
-    if (failedIds.has(entry.id)) {
+    if (failedKeys.has(key)) {
       slot.failed += 1
     } else {
+      if (entry.kind === 'image') imageGroup ??= groupId
       slot.removed += 1
       slot.freedBytes += entry.bytes
     }
   }
+  // 请求图片缓存没有反向索引，只要这一批真删掉了图片，就把最终缓存文件整体失效。
+  // 缓存可重建，失败不翻转删除；把残留提示带回去，便于用户在维护档重试。
+  let cacheSkip: AttachmentTailResult['cacheSkip']
+  if (imageGroup !== undefined && deps.attachmentScope !== 'images') {
+    let raw: string | undefined
+    try {
+      const cache = await clearRequestImageCache(deps)
+      if (cache.failed > 0) raw = `请求图片缓存有 ${cache.failed} 个文件未清理`
+    } catch (error) {
+      raw = `请求图片缓存清理失败：${String(error)}`
+    }
+    if (raw !== undefined) cacheSkip = { groupId: imageGroup, reason: { raw, text: failureText('orphan-cache') } }
+  }
+  const reasons = [...(attachmentPlan.skipReasons ?? []), ...(cacheSkip ? [cacheSkip.reason] : [])]
+  const skipped = [attachmentPlan.skipped, cacheSkip?.reason.raw].filter(Boolean).join(ATTACHMENT_SKIPPED_SEPARATOR)
   return {
     run: {
       removed: run.removed,
       freedBytes: run.freedBytes,
       failed: run.failed,
       // 结构化原因与合计句同源（`/empty` 的读数直接就是这一格，客户端按码本地化后再按语言的分隔符重拼）。
-      ...(attachmentPlan.skipped === undefined ? {} : { skipped: attachmentPlan.skipped }),
-      ...(attachmentPlan.skipReasons === undefined ? {} : { skipReasons: attachmentPlan.skipReasons }),
+      ...(skipped ? { skipped } : {}),
+      ...(reasons.length > 0 ? { skipReasons: reasons } : {}),
     },
     byGroupRun,
+    ...(cacheSkip ? { cacheSkip } : {}),
     ...(recheckSkipped === undefined ? {} : { recheckSkipped }),
   }
 }

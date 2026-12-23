@@ -3,12 +3,12 @@
  * 共享件（信封、去重、波次、收口槽、附件读数合成）在 `batch-shared.ts`。
  */
 import { failureText, trashEmpty, verbErrorText } from '../../errors.js'
-import type { RemovalDeps } from '../../deps.js'
+import type { ScopedRemovalDeps } from '../../deps.js'
 import { bareSessionId } from '../domain/closure.js'
 import type { SubagentMember } from '../../adapters/ports/host-port.js'
 import { sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
 import {
-  planBatchImageAttachmentRemoval,
+  planBatchAttachmentRemoval,
   type BatchAttachmentGroup,
   type BatchAttachmentPlan,
 } from '../trash/attachments.js'
@@ -37,7 +37,7 @@ import {
 } from './batch-shared.js'
 import type { ApplyOutcome } from '../../../shared/wire.js'
 
-export async function applyPurge(deps: RemovalDeps, ids: readonly string[]): Promise<ApplyOutcome[]> {
+export async function applyPurge(deps: ScopedRemovalDeps, ids: readonly string[]): Promise<ApplyOutcome[]> {
   const wanted = unique(ids)
   const rows = await deps.ledger.list()
   // 删的能力不在作用域手里（类型面也够不着 `removeDir`），按调用点注入执行器。
@@ -54,7 +54,7 @@ function closeSlot(slots: Map<number, IdSlot>, index: number, slot: IdSlot): voi
 /** 批尾统一收口：一次附件尾 → 合成 per-id 读数 → 逐条信封；purge 与 orphan-clean 同形。 */
 async function finishStatsBatch(
   action: 'purge' | 'orphan-clean',
-  deps: RemovalDeps,
+  deps: ScopedRemovalDeps,
   batch: BatchAttachmentPlan,
   wanted: readonly string[],
   slots: ReadonlyMap<number, IdSlot>,
@@ -73,7 +73,7 @@ async function finishStatsBatch(
  *  预裁决（`claimAll`，absent 裁决即落定、carried 挂起）→ 逐组计划 → 一次批一扫 → 波次 1 有界并发
  *  （组内串行不动）→ 第二波串行补跑（实况为准）→ 批尾附件尾 → 合成 per-id 回执。 */
 export async function runPurgeBatch(
-  deps: RemovalDeps,
+  deps: ScopedRemovalDeps,
   scope: TrashScope,
   rows: readonly TrashEntry[],
   wanted: readonly string[],
@@ -136,7 +136,7 @@ export async function runPurgeBatch(
     }
   }
   // 一次批一扫的喂食：计划里各组的被删目录 + **挂起条目的原始组行目录与盘上残离子会话目录**——载体失败时
-  // 挂起条目第二波会补跑并删这些目录，独占图片的候选必须在扫描面里（尾的复核以盘上为准：没删掉的目录，图片
+  // 挂起条目第二波会补跑并删这些目录，独占附件的候选必须在扫描面里（尾的复核以盘上为准：没删掉的目录，附件
   // 自动保留）。载体计划成功时它的 `attachmentDirs` 已经覆盖整组行目录，不必重读；只有覆盖不到（计划期被闸
   // 拒掉）才补一份只读扫面。行目录全覆盖即成员目录同覆盖：`groupOf` 的组是快照上的规范集，覆盖整组行目录的
   // 计划必是这一组自己的计划，进门时已把盘上残离子会话目录一并喂过（`plannedAttachmentDirs`）。同一目录被
@@ -171,7 +171,7 @@ export async function runPurgeBatch(
     ...prepared.map((item) => ({ id: item.id, dirs: item.plan.attachmentDirs })),
     ...carriedScan,
   ]
-  const batch = await planBatchImageAttachmentRemoval(deps, scan)
+  const batch = await planBatchAttachmentRemoval(deps, scan)
   const settle = async (index: number, plan: RemovalPlan) => {
     try {
       closeSlot(slots, index, { kind: 'done', stats: await scope.runGroup(plan) })
@@ -248,7 +248,7 @@ export async function runPurgeBatch(
  * 收缩无关，不经过清册作用域。组内没有回收站这一层可退：live 准入在任何写之前（整组拒绝、零副作用）；删到一半
  * 失败不回滚，`details` 带 `{ removed, freedBytes }` 作部分回执，不伪装成"整组清完了"。
  */
-export async function applyOrphanClean(deps: RemovalDeps, ids: readonly string[]): Promise<ApplyOutcome[]> {
+export async function applyOrphanClean(deps: ScopedRemovalDeps, ids: readonly string[]): Promise<ApplyOutcome[]> {
   const wanted = unique(ids)
   // 对账交回的行直接给扫描，不再读第二遍 raw 索引；语料面缺席时这一句抛 `io` ⇒ 整次调用失败，不回"零条"的假回执。
   const groups = await loadOrphanGroups(deps, await deps.ledger.list(), wanted)
@@ -259,7 +259,7 @@ export async function applyOrphanClean(deps: RemovalDeps, ids: readonly string[]
  *  按 `bareSessionId` 对同批异形同根（`abc` 与 `session-abc`）做输入序预裁决：首个进波次 1 有界并发（组判据是
  *  计划会碰的目录与归档解锁会话），同根后来者挂第二波（载体成功回幂等 `{0,0}`，载体失败则重新计划补跑）。 */
 export async function runOrphanBatch(
-  deps: RemovalDeps,
+  deps: ScopedRemovalDeps,
   groups: readonly OrphanGroup[],
   wanted: readonly string[],
 ): Promise<StatsOutcome[]> {
@@ -301,8 +301,8 @@ export async function runOrphanBatch(
     }
   }
   // 一次批一扫的喂食：计划里各组的被删目录 + **同根挂起条目**的成员目录——首条的计划被闸拒掉时它的计划不存在，
-  // 挂起条目的补跑仍会删这些目录，独占图片的候选必须进扫描面（ADR-0070 决定 5；尾的复核以盘上为准：没删掉的
-  // 目录，图片自动保留，多喂不会多删）。成员目录由组名单纯推导（`sessionDirForId`），没有读失败这一档 ⇒
+  // 挂起条目的补跑仍会删这些目录，独占附件的候选必须进扫描面（ADR-0070 决定 5；尾的复核以盘上为准：没删掉的
+  // 目录，附件自动保留，多喂不会多删）。成员目录由组名单纯推导（`sessionDirForId`），没有读失败这一档 ⇒
   // 不必学 purge 的 incomplete 守卫；同根多条挂起只喂一份，对象单归属仍按组序先到先得。
   const scannedRoots = new Set(prepared.map((item) => item.bare))
   const scan: BatchAttachmentGroup[] = prepared.map((item) => ({ id: item.id, dirs: item.plan.attachmentDirs }))
@@ -314,7 +314,7 @@ export async function runOrphanBatch(
       dirs: item.group.members.map((member) => sessionDirForId(member.projectDir, member.sessionId, deps.home)),
     })
   }
-  const batch = await planBatchImageAttachmentRemoval(deps, scan)
+  const batch = await planBatchAttachmentRemoval(deps, scan)
   const succeededRoots = new Set<string>()
   await runWave(
     chainsOf(prepared, (item) => [

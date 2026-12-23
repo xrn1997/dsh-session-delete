@@ -66,6 +66,11 @@ export interface ToolRegistry {
 /** 工具可执行权限档（deny 不注册）：审批、契约投影与上下文共用同一种形状。 */
 export type ToolAccess = Exclude<AgentPermissions[AgentAction], 'deny'>
 
+export const purgeAttachmentNotice = {
+  en: 'This also deletes exclusive image and file copies, including file aliases. Deleting an image clears the entire request-image cache.',
+  zh: '同时删除独占图片与普通文件副本（含文件名别名）。删掉图片时清空全部请求图片缓存。',
+} as const
+
 export const tools = [
   [
     'list',
@@ -89,8 +94,8 @@ export const tools = [
   ],
   [
     'purge',
-    'Permanently delete groups across all workspaces (including unowned sessions) by trash entry IDs, including dependent child sessions, stranded children, and exclusive images. Requires explicit approval. Check each outcome.',
-    '彻底删除（含关联子会话和独占图片，不可恢复）',
+    `Permanently delete groups across all workspaces (including unowned sessions) by trash entry IDs, including dependent and stranded child sessions. ${purgeAttachmentNotice.en} Requires explicit approval. Check each outcome.`,
+    `彻底删除会话和关联子会话，无法恢复。${purgeAttachmentNotice.zh}`,
   ],
 ] as const satisfies readonly (readonly [AgentAction, string, string])[]
 
@@ -178,7 +183,7 @@ export function toolContract(action: AgentAction, access: ToolAccess, descriptio
   if (access === 'confirm') {
     return {
       description:
-        'Permanently delete groups by trash entry IDs, including stranded dependent children (subagent and side) and exclusive images. Confirm the full scope in the DSH question card. If the scope is too large to show in full, or the question is closed, times out, or the question UI is unavailable, only a selection code is returned; nothing was deleted. Check each outcome.' +
+        `Permanently delete groups by trash entry IDs, including stranded dependent children (subagent and side). ${purgeAttachmentNotice.en} Confirm the full scope in the DSH question card. If the scope is too large to show in full, or the question is closed, times out, or the question UI is unavailable, only a selection code is returned. Nothing was deleted. Check each outcome.` +
         manualHint,
       schema: purgeSchema,
     }

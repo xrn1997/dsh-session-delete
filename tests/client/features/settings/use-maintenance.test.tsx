@@ -392,6 +392,30 @@ describe('维护编排 · 孤儿附件检查', () => {
 })
 
 describe('维护编排 · 孤儿附件清理', () => {
+  it('只有请求图片缓存也允许清理', async () => {
+    const scanAttachmentOrphans = vi.fn(async () =>
+      remoteOk({ count: 0, totalBytes: 0, items: [], cache: { files: 2, bytes: 10 } }),
+    )
+    const cleanAttachmentOrphans = vi.fn(async () => remoteOk({ removed: 2, freedBytes: 10, failed: 0 }))
+    const { result } = mount({ scanAttachmentOrphans, cleanAttachmentOrphans })
+    await act(async () => {
+      await current(result).attachments.scan()
+    })
+    act(() => {
+      current(result).attachments.openPreview()
+    })
+    expect(current(result).attachments.confirm).toBe(true)
+    let pending!: Promise<void>
+    act(() => {
+      pending = current(result).attachments.clean()
+    })
+    await act(async () => {
+      await pending
+    })
+    expect(cleanAttachmentOrphans).toHaveBeenCalledTimes(1)
+    expect(cleanAttachmentOrphans).toHaveBeenCalledWith('cache-only')
+  })
+
   it('清理后自动重查，已清件数与体积上屏；确认框收起', async () => {
     const scanAttachmentOrphans = vi
       .fn()

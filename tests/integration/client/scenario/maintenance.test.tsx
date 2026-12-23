@@ -393,6 +393,55 @@ describe('面板维护与设置 · 用户场景', () => {
     expect(await within(pane).findByText(/已清理 2 个/)).toBeInTheDocument()
   })
 
+  it('孤儿附件：普通文件与请求图片缓存也在同一段里显示并计入可清理项', async () => {
+    const deps = makeDeps({
+      scanAttachmentOrphans: vi.fn(async () =>
+        remoteOk({
+          count: 1,
+          totalBytes: 10,
+          items: [{ attachmentId: 'file-1', kind: 'file', name: 'report.pdf', bytes: 10 }],
+          cache: { files: 2, bytes: 20 },
+        }),
+      ),
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('孤儿附件')
+    const pane = slotElement('maintenance-attachments')
+    fireEvent.click(within(pane).getByRole('button', { name: '检查' }))
+    expect(await within(pane).findByRole('button', { name: /report\.pdf/ })).toBeInTheDocument()
+    expect(within(slotElement('attachment-banner')).getByText(/孤儿附件（图片与普通文件） 1 个/)).toBeInTheDocument()
+    expect(within(slotElement('maintenance-actionbar')).getByText(/请求图片缓存.*2 个文件/)).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('navigation', { name: '维护项目' })).getByRole('button', { name: '孤儿附件' })
+        .textContent,
+    ).toContain('3 个（含缓存）')
+    expect(
+      within(slotElement('maintenance-actionbar')).getByRole('button', { name: '清理这些附件' }),
+    ).toBeInTheDocument()
+  })
+
+  it('仅有缓存时只确认并清理缓存，完成后重新检查', async () => {
+    const scan = vi.fn(async () => remoteOk({ count: 0, totalBytes: 0, items: [], cache: { files: 0, bytes: 0 } }))
+    scan.mockResolvedValueOnce(remoteOk({ count: 0, totalBytes: 0, items: [], cache: { files: 2, bytes: 20 } }))
+    const deps = makeDeps({
+      scanAttachmentOrphans: scan,
+      cleanAttachmentOrphans: vi.fn(async () => remoteOk({ removed: 2, freedBytes: 20, failed: 0 })),
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('孤儿附件')
+    const pane = within(slotElement('maintenance-attachments'))
+    fireEvent.click(pane.getByRole('button', { name: '检查' }))
+    fireEvent.click(await screen.findByRole('button', { name: '清理缓存' }))
+    const dialog = within(await screen.findByRole('dialog', { name: '清理请求图片缓存？' }))
+    expect(deps.cleanAttachmentOrphans).not.toHaveBeenCalled()
+    fireEvent.click(dialog.getByRole('button', { name: '清理缓存' }))
+    await waitFor(() => expect(scan).toHaveBeenCalledTimes(2))
+    expect(deps.cleanAttachmentOrphans).toHaveBeenCalledWith('cache-only')
+    expect(pane.queryByRole('button', { name: '清理缓存' })).toBeNull()
+  })
+
   it('孤儿会话：内联展示项目分组，切回回收站再切回维护仍保留所在项目与已查报告', async () => {
     const deps = makeDeps({
       scanOrphans: vi.fn(async () => remoteOk(ORPHANS)),

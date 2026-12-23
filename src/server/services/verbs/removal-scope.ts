@@ -4,10 +4,10 @@
  */
 import type { TrashEntry } from '../trash/entry.js'
 import { createShrinkingView, type GroupClaim, type IdGroupClaim } from '../trash/groups.js'
-import type { RemovalDeps } from '../../deps.js'
+import type { ScopedRemovalDeps } from '../../deps.js'
 import type { AttachmentCleanupWire } from '../../../shared/wire.js'
 import { rollbackReason, withRollbackFailures } from '../../errors.js'
-import { planBatchImageAttachmentRemoval } from '../trash/attachments.js'
+import { planBatchAttachmentRemoval } from '../trash/attachments.js'
 import { writeProgress } from './write-progress.js'
 import { planTrashRemoval, type RemovalPlan } from './removal-plan.js'
 import {
@@ -77,7 +77,7 @@ export interface EmptyBatchResult {
   readonly attachments: AttachmentCleanupWire
 }
 
-export async function runEmptyBatch(deps: RemovalDeps, rows: readonly TrashEntry[]): Promise<EmptyBatchResult> {
+export async function runEmptyBatch(deps: ScopedRemovalDeps, rows: readonly TrashEntry[]): Promise<EmptyBatchResult> {
   // 清空一趟也报进度：身份就是当时那些行的 id、总数 = 当时行数，落定必回 idle。
   writeProgress.begin(
     'empty',
@@ -89,7 +89,7 @@ export async function runEmptyBatch(deps: RemovalDeps, rows: readonly TrashEntry
       executeRemoval(deps, plan, { onRowDone: () => writeProgress.advance() }),
     )
     const plan = await planTrashRemoval(deps, rows, rows)
-    const batch = await planBatchImageAttachmentRemoval(deps, [{ id: 'empty', dirs: plan.attachmentDirs }])
+    const batch = await planBatchAttachmentRemoval(deps, [{ id: 'empty', dirs: plan.attachmentDirs }])
     const outcome = await scope.purgeAll(plan).then(
       (stats) => ({ ok: true as const, stats }),
       (error: unknown) => ({ ok: false as const, error }),

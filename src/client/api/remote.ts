@@ -96,10 +96,10 @@ export interface SessionDeleteRemote {
   releasePreview(ids: readonly string[], signal?: AbortSignal): Promise<RemoteOutcome<ReleasePreviewWire>>
   /** 纯读：扫描无主子会话；不清理（清理是 `apply` 的 `orphan-clean`），读不到是失败，不折成「零条残留」。 */
   scanOrphans(signal?: AbortSignal): Promise<RemoteOutcome<OrphanReportWire>>
-  /** 纯读：`.dsh` 内无引用图片对象的数量、字节与预览清单（引用源读不出是失败，不折成 0）。 */
+  /** 纯读：`.dsh` 内无引用附件（图片、普通文件及别名）的数量、字节与预览清单，并附请求图片缓存占用（读不出是失败，不折成 0）。 */
   scanAttachmentOrphans(signal?: AbortSignal): Promise<RemoteOutcome<AttachmentOrphanReportWire>>
-  /** 聚合写：只删上一条报告那一刻无引用的图片对象，回 `AttachmentCleanupWire`。 */
-  cleanAttachmentOrphans(): Promise<RemoteOutcome<AttachmentCleanupWire>>
+  /** 聚合写：按确认范围重扫清理，只有缓存时不扩大到新出现的孤儿附件。 */
+  cleanAttachmentOrphans(scope?: 'cache-only' | 'images-files-cache'): Promise<RemoteOutcome<AttachmentCleanupWire>>
   /** 纯读：`session_projcache` 里找不到会话痕迹的记录条数（判据住 `src/server/services/trash/projection-cache.ts`）；读不出是失败。 */
   scanProjectionCacheOrphans(signal?: AbortSignal): Promise<RemoteOutcome<ProjectionCacheOrphanReportWire>>
   /** 聚合写：现扫一遍，只删这一刻仍找不到会话痕迹的投影缓存记录，回 `ProjectionCacheCleanupWire`。 */
@@ -218,12 +218,14 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         slowTimeoutMs,
         signal,
       ),
-    cleanAttachmentOrphans: () =>
+    cleanAttachmentOrphans: (scope) =>
       requestOutcome<AttachmentCleanupWire>(
         ROUTES.attachmentClean,
         {},
         WIRE_VALUE_GUARDS.attachmentClean,
         slowTimeoutMs,
+        undefined,
+        scope,
       ),
     scanProjectionCacheOrphans: (signal) =>
       requestOutcome<ProjectionCacheOrphanReportWire>(

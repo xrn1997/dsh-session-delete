@@ -189,6 +189,16 @@ describe('宿主服务层端口的接线', () => {
   })
 
   describe('listSessions（无主子会话扫描的语料）', () => {
+    it('活体会话缺 id 时拒绝交出残缺语料，避免漏掉未落盘的附件引用', async () => {
+      const { ctx } = makeEnv({
+        sessionQuery: {
+          listSessions: async () => [{ header: { id: '' }, live: true }],
+          filterSessions: async () => [],
+        },
+      })
+      await expect(createHostPort(ctx).listSessions()).rejects.toThrow(/sessionId/)
+    })
+
     it('把 header 折成 id/parent/projectDir/subagent；缺 id 的记录跳过', async () => {
       const { ctx } = makeEnv({
         sessionQuery: {
@@ -196,6 +206,7 @@ describe('宿主服务层端口的接线', () => {
             { header: { id: 'session-root', cwd: 'C:/p', origin: 'subagent', parentSession: 'session-gone' } },
             { header: { id: 'session-kid', cwd: 'C:/p', parentSession: 'session-root' } },
             { header: { id: 'session-side', cwd: 'C:/p', origin: 'side', parentSession: 'session-root' } },
+            { header: { id: 'session-live', cwd: 'C:/p' }, live: true },
             { header: { cwd: 'C:/p' } },
           ],
           filterSessions: async () => [],
@@ -213,6 +224,7 @@ describe('宿主服务层端口的接线', () => {
             subagent: false,
             side: true,
           },
+          { sessionId: 'session-live', projectDir: '--C-p--', subagent: false, live: true },
         ],
       })
     })

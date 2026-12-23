@@ -48,6 +48,7 @@ const KEY_OF: Record<FailureTextCode, CopyKey> = {
   'cleanup-recheck': 'failure.cleanup-recheck',
   'orphan-refs': 'failure.orphan-refs',
   'orphan-objects': 'failure.orphan-objects',
+  'orphan-cache': 'failure.orphan-cache',
   'attachment-unreadable': 'failure.attachment-unreadable',
   'attachment-too-large': 'failure.attachment-too-large',
   'ledger-failed': 'failure.ledger-failed',

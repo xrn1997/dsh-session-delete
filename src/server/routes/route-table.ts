@@ -17,7 +17,7 @@ import { filterBodyOf, runFilterPreview } from '../services/verbs/filter-preview
 import { readRowTitles, rowTitlesBodyOf } from './read-models.js'
 import { runProjectionWarm } from '../services/verbs/projection-warm.js'
 import { searchBodyOf, searchPreviewBodyOf } from './search.js'
-import { cleanOrphanImageAttachments } from '../services/trash/attachments.js'
+import { cleanOrphanAttachments } from '../services/trash/attachments.js'
 import { cleanProjectionCacheOrphans, reportProjectionCacheOrphans } from '../services/trash/projection-cache.js'
 import { readAttachmentResponse } from './attachment.js'
 import { reportAttachmentOrphans } from './attachment.js'
@@ -137,7 +137,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     read: 'none',
     response: 'json',
     // 写动作：先扫引用源再逐文件删，必须排在到达序链上；不读清册。
-    run: async (deps) => cleanOrphanImageAttachments(deps),
+    run: async (deps) => cleanOrphanAttachments(deps),
   }),
   projectionOrphans: defineRoute('projectionOrphans', {
     slice: 'core',

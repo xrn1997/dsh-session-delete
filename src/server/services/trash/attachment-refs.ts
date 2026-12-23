@@ -1,5 +1,5 @@
 /**
- * 附件引用与路径：内容块提取、ID / 路径闸、日志里的图片引用扫描。
+ * 附件引用与路径：内容块提取、ID / 路径闸、日志与活体会话事件里的附件引用扫描。
  * 引用扫描与独占计划在 `attachment-scan.ts` / `attachment-removal.ts`。
  */
 import path from 'node:path'
@@ -25,6 +25,8 @@ export interface FileRef {
 
 export type AttachmentRef = ImageRef | FileRef
 
+export type AttachmentKind = AttachmentRef['kind']
+
 const ATTACHMENT_ID = /^sha256:[0-9a-f]{64}$/u
 
 /** 合法附件 ID：形状是 `sha256:` + 64 位小写十六进制。谓词必须收成**模板字面量形状**而不是 `string`：`attachmentPathOf` 里
@@ -45,6 +47,42 @@ function numberOf(value: unknown): number {
  *  "不在"只认这两枚；权限、盘挂、I/O 错误都必须露成读不出（ADR-0039），别在这里另写只有 ENOENT 的抄本。 */
 export const isMissing = isAbsentPath
 
+/** 图片与普通文件是两个内容寻址 store：同一个 sha256 可以同时是一张图和一份文件。
+ *  引用集必须按 kind 分桶，内部映射的键也带 kind，不能拿裸 id 当唯一键。 */
+export interface AttachmentRefSets {
+  images: Set<string>
+  files: Set<string>
+}
+
+export function emptyAttachmentRefSets(): AttachmentRefSets {
+  return { images: new Set(), files: new Set() }
+}
+
+export function addAttachmentRefSets(target: AttachmentRefSets, source: AttachmentRefSets): void {
+  for (const id of source.images) target.images.add(id)
+  for (const id of source.files) target.files.add(id)
+}
+
+export function hasAttachmentRef(refs: AttachmentRefSets, kind: AttachmentKind, id: string): boolean {
+  return (kind === 'image' ? refs.images : refs.files).has(id)
+}
+
+/** 批内映射用的唯一键：`kind` 是闭集，冒号只作分隔；裸 id 自带的 `sha256:` 在分隔符之后不受影响。 */
+export function attachmentKeyOf(kind: AttachmentKind, id: string): string {
+  return `${kind}:${id}`
+}
+
+/** `attachmentKeyOf` 的逆：只认两个已知 kind，其余形状回 `undefined`（内部键也当不可信输入校验）。 */
+export function parseAttachmentKey(key: string): { readonly kind: AttachmentKind; readonly id: string } | undefined {
+  const separator = key.indexOf(':')
+  if (separator <= 0) return undefined
+  const kind = key.slice(0, separator)
+  if (kind !== 'image' && kind !== 'file') return undefined
+  const id = key.slice(separator + 1)
+  if (!isAttachmentId(id)) return undefined
+  return { kind, id }
+}
+
 /** 合法附件 ID → 宿主附件库里的绝对路径。`name` 不参与拼接。 */
 export function attachmentPathOf(home: string, kind: 'image' | 'file', id: string): string {
   if (!isAttachmentId(id)) throw new Error(`附件 id 形状不对：${id}`)
@@ -59,6 +97,20 @@ export function attachmentPathOf(home: string, kind: 'image' | 'file', id: strin
     throw new Error(`附件路径越界：${id}`)
   }
   return file
+}
+
+/** 普通文件附件另有一层按展示名建的文件名别名：`attachments/v1/files/<2hex>/<sha>/<name>`。
+ *  它是与 `file-objects` 对象共享 inode 的硬链接；删对象不删别名不会释放空间，两处都要清。 */
+export function fileAliasDirOf(home: string, id: string): string {
+  if (!isAttachmentId(id)) throw new Error(`附件 id 形状不对：${id}`)
+  const hex = id.slice('sha256:'.length)
+  const base = `${home}/attachments/v1/files/${hex.slice(0, 2)}`
+  const dir = `${base}/${hex}`
+  const rel = path.relative(path.resolve(base), path.resolve(dir))
+  if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new Error(`附件路径越界：${id}`)
+  }
+  return dir
 }
 
 /** 一个内容块的附件读数；`image` / `file` 之外的类型与畸形块回 `undefined`。 */
@@ -116,8 +168,8 @@ export function attachmentsInContent(content: unknown): AttachmentRef[] {
  *  （system / developer / assistant / `tool/result` / team 消息等）、`agent/inbox/spliced` 的 `data.inserted[].content`、
  *  `session/title-llm-request` 的 `data.messages[].content`、`compaction/summary` 的 `data.summary` / `data.rawOutput`、
  *  `assistant/message` / `assistant/attempt` 的 `data.stream[]` 里 `block-end` 的 `block`（v0/v1 顶层 `assistant/chunk` 在 `data.chunk.block`）。
- *  漏一处就是删会话时漏清独占图片、或在剩余引用里看不见它。 */
-function contentArraysOf(record: SessionRecord): unknown[] {
+ *  漏一处就是删会话时漏清独占附件、或在剩余引用里看不见它。 */
+function contentArraysOf(record: Pick<SessionRecord, 'data'>): unknown[] {
   const data = record.data
   if (!isRecord(data)) return []
   const out: unknown[] = []
@@ -147,9 +199,9 @@ function contentArraysOf(record: SessionRecord): unknown[] {
   return out
 }
 
-/** 一条日志的图片 id 读数，外加「这条日志是否完整」的判据。 */
-interface LogImageIds {
-  ids: Set<string>
+/** 一条日志的附件 id 读数（图片与普通文件分桶），外加「这条日志是否完整」的判据。 */
+interface LogAttachmentIds {
+  refs: AttachmentRefSets
   /** 有值 = 日志不完整（坏行 / 截断尾巴），它的引用集合不可信。 */
   damaged?: string
 }
@@ -158,16 +210,33 @@ interface LogImageIds {
  * `walkSessionLog` 对坏行与截断尾巴是**跳过并计数**，不抛：引用扫描只看解析出来的记录，就会把"少读了一行"当成"那一行没有引用"。
  * `.damaged` 有值 ⇒ 调用方必须按不可读处理。
  */
-export function scanImageIdsInLog(raw: Buffer): LogImageIds {
-  const ids = new Set<string>()
+export function scanAttachmentIdsInLog(raw: Buffer): LogAttachmentIds {
+  const refs = emptyAttachmentRefSets()
   const stats = walkSessionLog(raw, (record) => {
     for (const content of contentArraysOf(record)) {
-      for (const ref of attachmentsInContent(content)) if (ref.kind === 'image') ids.add(ref.id)
+      for (const ref of attachmentsInContent(content)) {
+        if (ref.kind === 'image') refs.images.add(ref.id)
+        else refs.files.add(ref.id)
+      }
     }
   })
   const damaged =
     stats.unparsedLines > 0 || stats.truncatedTailBytes > 0
       ? `日志不完整（坏行 ${stats.unparsedLines} 条、截断尾巴 ${stats.truncatedTailBytes} 字节）`
       : undefined
-  return { ids, ...(damaged === undefined ? {} : { damaged }) }
+  return { refs, ...(damaged === undefined ? {} : { damaged }) }
+}
+
+/** 宿主活体会话的事件快照 → 附件 id 集。事件已由宿主做 replay 校验，没有「坏行」可判。 */
+export function scanAttachmentIdsInEvents(events: readonly { readonly data?: unknown }[]): AttachmentRefSets {
+  const refs = emptyAttachmentRefSets()
+  for (const event of events) {
+    for (const content of contentArraysOf(event)) {
+      for (const ref of attachmentsInContent(content)) {
+        if (ref.kind === 'image') refs.images.add(ref.id)
+        else refs.files.add(ref.id)
+      }
+    }
+  }
+  return refs
 }

@@ -4,7 +4,7 @@
  * 进度生命周期、纯读的 `count` 与幂等的 `unarchive`，并把其余公开面原样再导出。
  */
 import { writeProgress } from './write-progress.js'
-import type { CoreDeps, DeleteDeps } from '../../deps.js'
+import type { AttachmentScopeOption, CoreDeps, DeleteDeps } from '../../deps.js'
 import type { ApplyAction, FilterMoveGuard } from '../../../shared/routes.js'
 import type { ApplyOutcome } from '../../../shared/wire.js'
 import { forEachId, success, unique } from './batch-shared.js'
@@ -45,7 +45,7 @@ async function applyUnarchive(deps: CoreDeps, ids: readonly string[]): Promise<A
 
 /** `POST /apply` 的落点：进度记录的 begin/finish 包在最外层；`count` 是纯读、不 begin。 */
 export async function applyActions(
-  deps: DeleteDeps,
+  deps: DeleteDeps & AttachmentScopeOption,
   action: ApplyAction,
   ids: readonly string[],
   filterGuard?: FilterMoveGuard,

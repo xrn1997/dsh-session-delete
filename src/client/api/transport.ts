@@ -2,7 +2,13 @@
  * 取数通道的**传输引擎**（从 remote.ts 拆出）：同源 fetch 一次往返 → 落地面 `RemoteOutcome`，
  * 永不抛；超时、调用方取消、非信封诊断与值形状闸都在这里收口（无 raw 层）。
  */
-import type { ROUTES } from '../../shared/routes.js'
+import {
+  ATTACHMENT_SCOPE_HEADER,
+  PARAMS,
+  usesAttachmentScope,
+  type AttachmentScope,
+  type ROUTES,
+} from '../../shared/routes.js'
 import { isRemoteResult, type RemoteFailure, type WireValueGuard } from '../../shared/wire.js'
 import { apiPath } from './api-base.js'
 import { CLIENT_UNKNOWN_CODE } from './receipt.js'
@@ -23,11 +29,13 @@ export type RouteSeg = (typeof ROUTES)[keyof typeof ROUTES]
 const UNTRUSTED_MESSAGE = '非受信来源'
 const UNAUTHENTICATED_MESSAGE = '需要宿主的 Web 身份：请用 dsh web 打印的那一行 URL 打开页面后重试'
 
-function requestInit(route: RouteSeg, payload: Record<string, unknown>): RequestInit {
-  if (route.method === 'GET') return { method: 'GET' }
+function requestInit(route: RouteSeg, payload: Record<string, unknown>, scope: AttachmentScope): RequestInit {
+  const headers: Record<string, string> = {}
+  if (usesAttachmentScope(route.path, payload[PARAMS.action])) headers[ATTACHMENT_SCOPE_HEADER] = scope
+  if (route.method === 'GET') return { method: 'GET', headers }
   return {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { ...headers, 'content-type': 'application/json' },
     body: JSON.stringify(payload),
   }
 }
@@ -79,6 +87,7 @@ export async function requestOutcome<T>(
   guard: WireValueGuard<T>,
   timeoutMs: number,
   signal?: AbortSignal,
+  attachmentScope: AttachmentScope = 'images-files-cache',
 ): Promise<RemoteOutcome<T>> {
   if (signal?.aborted === true) {
     return { ok: false, failure: channelFailure(CALLER_ABORT_MESSAGE, 'channel-aborted') }
@@ -121,7 +130,7 @@ export async function requestOutcome<T>(
     try {
       const first = await Promise.race([
         fetch(apiPath(route.path), {
-          ...requestInit(route, payload),
+          ...requestInit(route, payload, attachmentScope),
           signal: controller.signal,
         }),
         timeout,
