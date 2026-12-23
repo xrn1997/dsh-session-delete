@@ -527,6 +527,5 @@
   "agent.tool.failedGeneric": "完全に削除が完了しませんでした。ゴミ箱で結果を確認してください。",
   "agent.tool.cancelled": "キャンセルされました。完全に削除は開始されませんでした。",
   "agent.tool.abortedUnknown": "操作が中断されました。削除されたかどうか不明です。ゴミ箱で確認してください。",
-  "agent.tool.rawDetail": "元のツール結果",
-  "detail.outline.jumpLatest": "最後の質問へ移動"
+  "agent.tool.rawDetail": "元のツール結果"
 }

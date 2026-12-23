@@ -527,6 +527,5 @@
   "agent.tool.failedGeneric": "彻底删除未完成，请在回收站界面核对结果。",
   "agent.tool.cancelled": "已取消，彻底删除未开始执行。",
   "agent.tool.abortedUnknown": "操作已中止，无法确认是否已删除，请在回收站核对。",
-  "agent.tool.rawDetail": "原始回执",
-  "detail.outline.jumpLatest": "跳到最后一次提问"
+  "agent.tool.rawDetail": "原始回执"
 }

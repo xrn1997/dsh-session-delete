@@ -562,6 +562,5 @@
   "agent.tool.failedGeneric": "La suppression définitive n’a pas abouti ; vérifiez le résultat dans la Corbeille.",
   "agent.tool.cancelled": "Annulé ; la suppression définitive n’a pas démarré.",
   "agent.tool.abortedUnknown": "Opération interrompue ; impossible de confirmer si des éléments ont été supprimés. Vérifiez la Corbeille.",
-  "agent.tool.rawDetail": "Réponse brute",
-  "detail.outline.jumpLatest": "Aller à la dernière question"
+  "agent.tool.rawDetail": "Réponse brute"
 }

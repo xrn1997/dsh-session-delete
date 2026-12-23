@@ -562,6 +562,5 @@
   "agent.tool.failedGeneric": "Die endgültige Löschung wurde nicht abgeschlossen; prüfen Sie das Ergebnis im Papierkorb.",
   "agent.tool.cancelled": "Abgebrochen; die endgültige Löschung wurde nicht gestartet.",
   "agent.tool.abortedUnknown": "Vorgang abgebrochen; ob etwas gelöscht wurde, ist unklar. Prüfen Sie den Papierkorb.",
-  "agent.tool.rawDetail": "Rohantwort",
-  "detail.outline.jumpLatest": "Zur letzten Frage springen"
+  "agent.tool.rawDetail": "Rohantwort"
 }

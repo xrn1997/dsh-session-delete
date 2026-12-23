@@ -261,8 +261,6 @@ export function SessionDetail<S, D extends SessionDetailWire>({
 
   const currentMode = VIEW_MODES.find(({ key }) => key === viewMode) ?? VIEW_MODES[1]
   const currentModeLabel = currentMode === undefined ? '' : t(currentMode.label)
-  /** 窄面板抽屉打开时，最新提问入口已在抽屉头部；顶栏不再重复同一颗可及名按钮。 */
-  const showLatestInHeader = outlineControl !== null && !(chrome?.narrow === true && outlineControl.open)
 
   /** 标题区右上角的视图档位菜单与目录开关：同一颗节点不随目录开合换位置。 */
   const headerControls = (
@@ -285,43 +283,19 @@ export function SessionDetail<S, D extends SessionDetailWire>({
         <IconChevronDownOutlineRegular size={12} aria-hidden="true" />
       </PopupMenu>
       {outlineControl === null ? null : (
-        <>
-          {showLatestInHeader ? (
-            <button
-              type="button"
-              className="sd-sub-btn sd-outline-latest-opener"
-              data-dsh-session-delete="detail-outline-latest"
-              title={t('detail.outline.jumpLatest')}
-              aria-label={t('detail.outline.jumpLatest')}
-              disabled={frame.outline.disabled}
-              onClick={() => {
-                const latest = frame.outline.prompts[frame.outline.prompts.length - 1]
-                if (latest === undefined) return
-                // 最后一条不在当前页时需要补页：收起状态下先展开目录，让补页与「太远」提示可见。
-                if (!outlineControl.open && !frame.outline.loadedIds.has(latest.id)) {
-                  outlineControl.onToggle()
-                }
-                frame.outline.handle.jump(latest.id)
-              }}
-            >
-              <IconChevronDownOutlineRegular size={15} aria-hidden="true" />
-              <span className="sd-outline-opener-label sd-outline-latest-label">{t('detail.outline.jumpLatest')}</span>
-            </button>
-          ) : null}
-          <button
-            type="button"
-            ref={outlineControl.toggleRef}
-            className="sd-sub-btn sd-outline-opener"
-            data-dsh-session-delete="detail-outline-toggle"
-            title={t('detail.outline.label')}
-            aria-expanded={outlineControl.open}
-            onClick={outlineControl.onToggle}
-          >
-            <IconListOutlineRegular size={15} aria-hidden="true" />
-            <span className="sd-outline-opener-label">{t('detail.outline.label')}</span>
-            <span className="sd-outline-opener-count">{outlineControl.count}</span>
-          </button>
-        </>
+        <button
+          type="button"
+          ref={outlineControl.toggleRef}
+          className="sd-sub-btn sd-outline-opener"
+          data-dsh-session-delete="detail-outline-toggle"
+          title={t('detail.outline.label')}
+          aria-expanded={outlineControl.open}
+          onClick={outlineControl.onToggle}
+        >
+          <IconListOutlineRegular size={15} aria-hidden="true" />
+          <span className="sd-outline-opener-label">{t('detail.outline.label')}</span>
+          <span className="sd-outline-opener-count">{outlineControl.count}</span>
+        </button>
       )}
     </>
   )
