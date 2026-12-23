@@ -31,6 +31,8 @@ export const ROUTES = {
   capabilities: { path: '/capabilities', method: 'GET', body: 'none' },
   /** 单条详情（读回收站目录里那条会话自己的日志）。 */
   detail: { path: '/detail', method: 'POST', body: 'entry' },
+  /** 纯读：按条目 id 从清册取一行（不读日志）；打开摘要之外的原会话 / 子会话时用。 */
+  entry: { path: '/entry', method: 'POST', body: 'entryRef' },
   /** 一组 id 上的同一个动作；批量已选清单的子会话计数也走这里（`action: 'count'`，纯读语义）。 */
   apply: { path: '/apply', method: 'POST', body: 'apply' },
   /** 纯读：确认框打开时现测选中组的「将释放」字节；不改清册、不对账、不进写链（ADR-0094）。 */
@@ -170,6 +172,9 @@ export const BODY_SCHEMAS = {
   entry: z.object({
     [PARAMS.entryId]: requiredString(PARAMS.entryId),
     [PARAMS.before]: optionalCursor(PARAMS.before),
+  }),
+  entryRef: z.object({
+    [PARAMS.entryId]: requiredString(PARAMS.entryId),
   }),
   apply: z.object({
     [PARAMS.action]: z.enum(APPLY_ACTIONS, {

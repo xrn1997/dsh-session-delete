@@ -198,7 +198,7 @@ export function TrashTabView({
       drilled: controller.drilled,
       childId: controller.childView?.id ?? null,
     }),
-    /** 还原进入检索前的视图（选中 + 窄档下钻位 + 孩子视图）；孩子交给接线在父详情就绪后打开。 */
+    /** 还原进入检索前的视图（选中 + 窄档下钻位 + 孩子视图）；孩子交给接线在父行选中后按 id 打开。 */
     restore: (saved) => {
       const entry = saved.entry === null ? undefined : entriesById.get(saved.entry.id)
       if (entry === undefined) {
@@ -210,7 +210,9 @@ export function TrashTabView({
       void controller.select(entry, { drill: saved.drilled })
       // `select` 只会在 drill=true 时置位，复位这一半要显式做（`back` 在孩子视图里只退一层）。
       if (!saved.drilled) controller.clearDrill()
-      return saved.childId === null ? null : { parentId: entry.id, childId: saved.childId, time: null, query: '' }
+      return saved.childId === null
+        ? null
+        : { parentId: entry.id, childId: saved.childId, time: null, query: '', expectedQuery: '' }
     },
     persist,
     // 先退回清单，结果才在眼前。
@@ -221,14 +223,13 @@ export function TrashTabView({
     pauseSnapshot: (paused) => {
       controller.setSnapshotPaused(paused)
     },
-    // 子会话命中打开的是那条孩子视图；标题命中与同会话命中不开孩子。
+    // 子会话命中（正文或会话 id）打开的是那条孩子视图；标题命中与根会话上的 id 命中不开孩子。
     childOfTarget: (row, target, query) =>
       target !== null && target.rowId !== row.groupId
-        ? { parentId: row.groupId, childId: target.rowId, time: target.time, query }
+        ? { parentId: row.groupId, childId: target.rowId, time: target.time, query, expectedQuery: '' }
         : null,
-    childExists: (childId) =>
-      controller.detail.kind === 'ready' &&
-      (controller.detail.detail.subagents?.some((kid) => kid.id === childId) ?? false),
+    // 回收站按 id 查清册就能开孩子；父详情只作摘要快路径。
+    childNeedsParentDetail: false,
     detailSubjectId: controller.detail.kind === 'ready' ? controller.detail.subject.id : null,
     detailFailed: controller.detail.kind === 'failed',
     canNavigate: controller.canNavigate,
@@ -629,7 +630,7 @@ export function TrashTabView({
 
   /**
    * 右栏两种内容：检索态选中正文命中 ⇒ 命中预览（不进详情读路、不画提问目录）；其余照旧是详情投影
-   * （标题命中行选中时走的就是这条，打开它那条的正常详情）。
+   * （标题与会话 id 命中行选中时走的就是这条，打开它那条的正常详情）。
    */
   const detail =
     search.active && search.selectedRow?.kind === 'body' && rootEntry !== undefined

@@ -4,7 +4,12 @@
  */
 import type { ApplyAction, ROUTES } from './routes.js'
 import { isValueOf } from './schema.js'
-import { APPLY_VALUE_SCHEMAS, ATTACHMENT_CLEANUP_SCHEMA, PURGE_STATS_SCHEMA } from './apply-values.js'
+import {
+  APPLY_VALUE_SCHEMAS,
+  ATTACHMENT_CLEANUP_SCHEMA,
+  PURGE_STATS_SCHEMA,
+  TRASH_ENTRY_SCHEMA,
+} from './apply-values.js'
 import {
   ARCHIVE_DETAIL_SCHEMA,
   ARCHIVE_LIST_VALUE,
@@ -41,6 +46,7 @@ import type {
   SearchPageWire,
   SearchPreviewWire,
   TrashDetailWire,
+  TrashEntryWire,
   TrashRowWire,
   CapabilitiesWire,
   ProjectionWarmWire,
@@ -212,6 +218,7 @@ export const WIRE_VALUE_GUARDS = {
   ping: isStringValue,
   capabilities: isCapabilitiesValue,
   detail: (value): value is TrashDetailWire => isValueOf(TRASH_DETAIL_SCHEMA, value),
+  entry: (value): value is TrashEntryWire => isValueOf(TRASH_ENTRY_SCHEMA, value),
   apply: (value): value is ApplyOutcome[] => Array.isArray(value) && value.every(isApplyOutcomeValue),
   releasePreview: (value): value is ReleasePreviewWire => isValueOf(RELEASE_PREVIEW_VALUE, value),
   purgeSelection: (value): value is PurgeSelectionWire => isValueOf(PURGE_SELECTION_VALUE, value),

@@ -10,6 +10,7 @@ import { runEmptyBatch } from '../services/verbs/permanent-removal.js'
 import { reportOrphans, loadOrphanGroups } from '../services/verbs/orphan-subagents.js'
 import { readWriteProgress } from '../services/verbs/write-progress.js'
 import { readTrashDetail } from '../services/trash/detail.js'
+import { entryWire, trashEntryOf } from '../services/trash/entry.js'
 import { readArchiveDetail } from '../services/trash/archive-detail.js'
 import { runArchivePreview, runArchiveSearch, runSearch, runSearchPreview } from '../services/verbs/search.js'
 import { filterBodyOf, runFilterPreview } from '../services/verbs/filter-preview.js'
@@ -269,6 +270,14 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
       const fields = body
       return readTrashDetail({ fs: deps.fs, rows: () => read.rows(), home: deps.home })(fields.entryId, fields.before)
     },
+  }),
+  entry: defineRoute('entry', {
+    slice: 'core',
+    purity: 'pure',
+    read: 'raw',
+    response: 'json',
+    // 清册行寻址只认 raw 索引：不读日志、不对账；找不到才是 trash-empty，读盘失败不许折成「没有」。
+    run: async (_deps, body, read) => entryWire(trashEntryOf(await read.rows(), body.entryId)),
   }),
   archiveList: defineRoute('archiveList', {
     slice: 'core',

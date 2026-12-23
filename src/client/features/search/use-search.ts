@@ -5,7 +5,7 @@
  * 三条口径：
  * ① **latest-wins = 序号 + abort**：新请求起跑即中止上一趟传输（`remote.search` 的 `signal`），旧响应落地时再按
  *    请求序号丢弃；这样改词、切档、写后重跑都走同一条路径，不必给每个调用点各配一个控制器。
- * ② **结果只追加不重排**：标题区首页给全、之后不再变；正文区按游标追加。分页期间不重排是刻意的——行跳动比慢一点更糟。
+ * ② **结果只追加不重排**：标题 / 会话 id 区首页给全、之后不再变；正文区按游标追加。分页期间不重排是刻意的——行跳动比慢一点更糟。
  * ③ **写后必须重跑**：恢复 / 彻底删除 / 清空成功后在飞结果立即作废并从头再问一次，否则用户会看到已经恢复掉的会话还在结果里。
  *    这条由 `refresh()` 承担，视图在清单换版（写成功后的重读）时调它——写与检索之间唯一的信号是清单身份。
  *
@@ -49,7 +49,7 @@ export interface SearchController {
   readonly refresh: () => void
 }
 
-/** 把一页合并进已有结果：标题区只认第一页，正文区追加，跳过的会话按 `rowId`（会话单位）累积。 */
+/** 把一页合并进已有结果：标题 / 会话 id 区只认第一页，正文区追加，跳过的会话按 `rowId`（会话单位）累积。 */
 function mergePage(previous: SearchPageLike | null, next: SearchPageLike): SearchPageLike {
   if (previous === null) return next
   const skipped = [...previous.skipped]
@@ -61,6 +61,7 @@ function mergePage(previous: SearchPageLike | null, next: SearchPageLike): Searc
   }
   return {
     titleHits: previous.titleHits,
+    sessionIdHits: previous.sessionIdHits,
     bodyHits: [...previous.bodyHits, ...next.bodyHits],
     cursor: next.cursor,
     // `scanned` 服务端按「这一场检索已扫会话」累计（游标点之前那段由服务端补上），这里只接最新读数。

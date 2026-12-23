@@ -63,6 +63,7 @@ const hit = (groupId: string, messageIndex: number, over: Record<string, unknown
 
 const page = (over: Partial<SearchPageWire> = {}): SearchPageWire => ({
   titleHits: [],
+  sessionIdHits: [],
   bodyHits: [],
   cursor: null,
   scanned: 0,

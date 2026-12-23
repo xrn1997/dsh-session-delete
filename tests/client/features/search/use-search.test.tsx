@@ -14,6 +14,7 @@ import type {
 
 const page = (over: Partial<SearchPageLike> = {}): SearchPageLike => ({
   titleHits: [],
+  sessionIdHits: [],
   bodyHits: [],
   cursor: null,
   scanned: 0,
@@ -40,6 +41,15 @@ const titleHit = (groupId: string) => ({
   kind: 'title' as const,
   snippet: '…附件…',
   ranges: [[1, 3]] as const,
+  isChild: false,
+})
+
+const sessionIdHit = (groupId: string) => ({
+  rowId: groupId,
+  groupId,
+  kind: 'sessionId' as const,
+  snippet: 'session-b8aa2680',
+  ranges: [[8, 16]] as const,
   isChild: false,
 })
 
@@ -185,7 +195,7 @@ describe('useSearch', () => {
     }
   })
 
-  it('续页把正文命中追加到同一页，标题区不重排', async () => {
+  it('续页把正文命中追加到同一页，标题与会话 id 区不重排', async () => {
     vi.useFakeTimers()
     try {
       const search = vi.fn<Search>()
@@ -193,6 +203,7 @@ describe('useSearch', () => {
         ok(
           page({
             titleHits: [titleHit('r1')],
+            sessionIdHits: [sessionIdHit('r1')],
             bodyHits: [hit(0)],
             cursor: 'c1',
             total: 2,
@@ -215,6 +226,7 @@ describe('useSearch', () => {
       const state = view.result.current.state
       expect(state.status === 'ready' ? bodyIndexes(state.page.bodyHits) : []).toEqual([0, 1])
       expect(state.status === 'ready' ? state.page.titleHits.length : 0).toBe(1)
+      expect(state.status === 'ready' ? state.page.sessionIdHits.length : 0).toBe(1)
       expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'c1' }), expect.any(AbortSignal))
     } finally {
       vi.useRealTimers()

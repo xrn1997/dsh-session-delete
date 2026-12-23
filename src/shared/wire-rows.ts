@@ -26,6 +26,7 @@ import {
   SEARCH_PAGE_SCHEMA,
   SEARCH_PREVIEW_MESSAGE_SCHEMA,
   SEARCH_PREVIEW_SCHEMA,
+  SEARCH_SESSION_ID_HIT_SCHEMA,
   SEARCH_SKIPPED_SCHEMA,
   SEARCH_TITLE_HIT_SCHEMA,
   SESSION_DETAIL_BASE_SCHEMA,
@@ -131,16 +132,17 @@ type ReadonlyDeep<T> = T extends readonly [infer A, infer B]
       ? { readonly [K in keyof T]: ReadonlyDeep<T[K]> }
       : T
 
-/** 一处命中 = 一条**命中消息**（同一消息里出现多次算一处）。标题命中**没有消息位置**，不产生预览。 */
+/** 一处命中 = 一条**命中消息**（同一消息里出现多次算一处）。标题 / 会话 id 命中**没有消息位置**，不产生预览。 */
 export type SearchTitleHitWire = ReadonlyDeep<z.infer<typeof SEARCH_TITLE_HIT_SCHEMA>>
+export type SearchSessionIdHitWire = ReadonlyDeep<z.infer<typeof SEARCH_SESSION_ID_HIT_SCHEMA>>
 export type SearchBodyHitWire = ReadonlyDeep<z.infer<typeof SEARCH_BODY_HIT_SCHEMA>>
-/** 判别式联合：标题命中没有 `role/time/messageIndex`（用哨兵值冒充会误导读取方——类型层就不给）。 */
-export type SearchHitWire = SearchTitleHitWire | SearchBodyHitWire
+/** 判别式联合：标题 / 会话 id 命中没有 `role/time/messageIndex`（用哨兵值冒充会误导读取方——类型层就不给）。 */
+export type SearchHitWire = SearchTitleHitWire | SearchSessionIdHitWire | SearchBodyHitWire
 
 /** 被跳过的会话：单位是**会话**（与 `scanned/total` 同单位），读不出或超上限——不算命中、也不算失败。 */
 export type SearchSkippedWire = ReadonlyDeep<z.infer<typeof SEARCH_SKIPPED_SCHEMA>>
 
-/** 检索的一页：标题命中只出首页；正文命中按游标续扫——游标为空即扫完。 */
+/** 检索的一页：标题与会话 id 命中只出首页；正文命中按游标续扫——游标为空即扫完。 */
 export type SearchPageWire = ReadonlyDeep<z.infer<typeof SEARCH_PAGE_SCHEMA>>
 
 /** 预览里的一条消息：命中消息是开窗文本，邻句是截断文本。 */

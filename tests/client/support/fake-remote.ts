@@ -85,9 +85,10 @@ const ARCHIVE_DETAIL_FIXTURE: ArchiveDetailLike = {
   olderCursor: null,
 }
 
-/** 检索缺省：空标题区、空正文页、已扫完（用例自己覆盖命中）。 */
+/** 检索缺省：空元数据命中区、空正文页、已扫完（用例自己覆盖命中）。 */
 const SEARCH_PAGE_FIXTURE: SearchPageLike = {
   titleHits: [],
+  sessionIdHits: [],
   bodyHits: [],
   cursor: null,
   scanned: 0,
@@ -125,6 +126,8 @@ const DEFAULTS: SessionDeleteRemote = {
   cleanAttachmentOrphans: async () => remoteOk({ removed: 0, freedBytes: 0, failed: 0 }),
   scanProjectionCacheOrphans: async () => remoteOk({ count: 0 }),
   cleanProjectionCacheOrphans: async () => remoteOk({ removed: 0, failed: 0 }),
+  // 缺省按「条目不在清册」：用例要打开摘要外的孩子时自己覆盖成具体行。
+  entry: async () => remoteFail({ code: 'sessiondelete/trash-empty', message: '回收站里没有这一条' }),
   detail: async () => remoteOk(DETAIL_FIXTURE),
   archiveList: async () => remoteOk({ available: true, rows: [], totalBytes: 0, missingSizeCount: 0 }),
   archiveDetail: async () => remoteOk(ARCHIVE_DETAIL_FIXTURE),
@@ -171,6 +174,7 @@ export function createFakeRemote(over: Partial<FakeRemote> = {}): FakeRemote {
     cleanAttachmentOrphans: vi.fn(async () => DEFAULTS.cleanAttachmentOrphans()),
     scanProjectionCacheOrphans: vi.fn(async () => DEFAULTS.scanProjectionCacheOrphans()),
     cleanProjectionCacheOrphans: vi.fn(async () => DEFAULTS.cleanProjectionCacheOrphans()),
+    entry: vi.fn(async (entryId: string, signal?: AbortSignal) => DEFAULTS.entry(entryId, signal)),
     detail: vi.fn(async (entryId: string, before?: number) => DEFAULTS.detail(entryId, before)),
     archiveList: vi.fn(async () => DEFAULTS.archiveList()),
     archiveDetail: vi.fn(async (sessionId: string, before?: number, rootSessionId?: string) =>

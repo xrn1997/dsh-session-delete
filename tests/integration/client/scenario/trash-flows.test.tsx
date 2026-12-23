@@ -61,6 +61,7 @@ function renderWide(deps: FakeRemote): void {
 /** 检索命中的一页：只有一条正文命中（标题命中区不出现，检索框输入后落的就是这页）。 */
 const HIT_PAGE: SearchPageWire = {
   titleHits: [],
+  sessionIdHits: [],
   bodyHits: [
     {
       rowId: 'a',

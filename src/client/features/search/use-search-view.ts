@@ -2,7 +2,7 @@
  * 检索态的**选中与预览状态机**（两档共用）：结果行选中、预览目标、自动选中、清空还原、写后重跑、跳转落点解析。
  *
  * 为什么抽出来：这段逻辑原先在两档各写一份（约百行×2），改一处忘另一处就长出「同一个 bug 修两遍」。
- * 差异全部走回调注入——行→条目查找、真正选中哪一条、标题行自动喂右栏、清空时还原哪一份选中；
+ * 差异全部走回调注入——行→条目查找、真正选中哪一条、标题 / 会话 id 行自动喂右栏、清空时还原哪一份选中；
  * 状态机本身不认识回收站还是归档。
  *
  * 四条口径：
@@ -19,7 +19,7 @@ import { useSearchPreview, type SearchPreviewState } from './use-search.js'
 import { useLatest } from '../../state/value-store.js'
 import type { SessionDeleteRemote } from '../../api/remote.js'
 import type { SearchBodyHitWire, SearchPreviewWire, SearchScopeWire } from '../../../shared/wire.js'
-import type { BodyResultRow, ResultRow, TitleResultRow } from './search-results.js'
+import type { BodyResultRow, ResultRow, SessionIdResultRow, TitleResultRow } from './search-results.js'
 
 /** 预览目标：结果行 key + 实际命中行 + 会话内消息下标 + 所属页版本。 */
 interface PreviewTarget {
@@ -29,10 +29,10 @@ interface PreviewTarget {
   readonly version: number
 }
 
-/** 「在完整详情中打开」要用的落点：命中会话 + 消息下标 + 命中消息时间（拿不到时间时为 `null`）。 */
+/** 「在完整详情中打开」要用的落点：命中会话 + 消息下标（非消息命中为 `null`）+ 命中消息时间（拿不到时间时为 `null`）。 */
 export interface OpenTarget {
   readonly rowId: string
-  readonly messageIndex: number
+  readonly messageIndex: number | null
   readonly time: number | null
 }
 
@@ -69,8 +69,8 @@ export interface SearchViewStateInput<TSelection> {
    * 原先这里还私存一份 `savedPickRef`，与面板壳的 ref、视图的 capture 回调各存一份，三处都能写。
    */
   readonly restorePoint: SearchRestorePoint<TSelection>
-  /** 自动选中标题命中行时，把右栏喂成那条的正常详情。 */
-  readonly selectTitleRow: (row: TitleResultRow) => void
+  /** 自动选中标题 / 会话 id 命中行时，把右栏喂成那条的正常详情。 */
+  readonly selectTitleRow: (row: TitleResultRow | SessionIdResultRow) => void
 }
 
 /** 进入检索前的那一层视图态：谁捕获、存哪、怎么还原都归调用方；这里只留三个动作。 */
@@ -163,7 +163,9 @@ export function useSearchViewState<TSelection>(input: SearchViewStateInput<TSele
       )
       // 右栏在眼前（宽档或已下钻）才喂它；窄档清单里自动选中不许改控制器选中——那会把检索的临时
       // 选中写进跨挂载快照（检索期间右栏跟着结果走是临时的）。
-      if (first?.kind === 'title' && latest.current.previewMounted !== false) latest.current.selectTitleRow(first)
+      if ((first?.kind === 'title' || first?.kind === 'sessionId') && latest.current.previewMounted !== false) {
+        latest.current.selectTitleRow(first)
+      }
       return
     }
     // 选中行还在、但预览目标属于旧页版本（首页重跑 / 写后重跑）：换到本行第一处，别停在失效目标上。
@@ -212,7 +214,7 @@ export function useSearchViewState<TSelection>(input: SearchViewStateInput<TSele
     [latest],
   )
 
-  /** 方向键：只移选中/预览目标；窄档清单不下钻、不取看不见的预览。标题行在宽档仍喂右栏详情。 */
+  /** 方向键：只移选中/预览目标；窄档清单不下钻、不取看不见的预览。标题 / 会话 id 行在宽档仍喂右栏详情。 */
   const moveRow = useCallback(
     (row: ResultRow): void => {
       setSelectedKey(row.key)
@@ -221,7 +223,9 @@ export function useSearchViewState<TSelection>(input: SearchViewStateInput<TSele
           ? targetOfRow(row, latest.current.pageVersion)
           : null,
       )
-      if (row.kind === 'title' && latest.current.previewMounted !== false) latest.current.selectTitleRow(row)
+      if ((row.kind === 'title' || row.kind === 'sessionId') && latest.current.previewMounted !== false) {
+        latest.current.selectTitleRow(row)
+      }
     },
     [latest],
   )

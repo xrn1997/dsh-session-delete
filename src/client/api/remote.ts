@@ -45,6 +45,7 @@ import {
   type SearchPreviewWire,
   type SearchScopeWire,
   type TrashDetailWire,
+  type TrashEntryWire,
   type TrashRowWire,
   type WireValueGuard,
   type WriteProgressWire,
@@ -58,7 +59,8 @@ export type PurgeResultLike = PurgeStatsWire
 export type ApplyGuard = FilterMoveGuard | { readonly selectionCode: string }
 
 /** 回收站单条详情：线上只有日志里读出来的那几件，清册已有字段不过线（组件按 `entryId` 与手上清单配对）；
- *  例外是 `subagents`——孩子不在客户端清单里，只能随详情过线（单级随详情带出）。 */
+ *  例外是 `subagents`——孩子不在客户端清单里，只能随详情过线（单级随详情带出）；摘要只供展示，
+ *  打开摘要外的孩子走 `entry` 按 id 取清册行。 */
 export type TrashDetailLike = TrashDetailWire
 
 export type ArchiveListLike = ArchiveListWire
@@ -102,6 +104,8 @@ export interface SessionDeleteRemote {
   scanProjectionCacheOrphans(signal?: AbortSignal): Promise<RemoteOutcome<ProjectionCacheOrphanReportWire>>
   /** 聚合写：现扫一遍，只删这一刻仍找不到会话痕迹的投影缓存记录，回 `ProjectionCacheCleanupWire`。 */
   cleanProjectionCacheOrphans(): Promise<RemoteOutcome<ProjectionCacheCleanupWire>>
+  /** 纯读：按条目 id 从清册取一行（不读日志）；打开摘要外的原会话 / 子会话时用。 */
+  entry(entryId: string, signal?: AbortSignal): Promise<RemoteOutcome<TrashEntryWire>>
   detail(entryId: string, before?: number, signal?: AbortSignal): Promise<RemoteOutcome<TrashDetailLike>>
   /** 纯读：归档清单。`{ available: false }` 是成功信封里的显式「语料不可见」，不是失败。 */
   archiveList(signal?: AbortSignal): Promise<RemoteOutcome<ArchiveListLike>>
@@ -235,6 +239,16 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         {},
         WIRE_VALUE_GUARDS.projectionClean,
         slowTimeoutMs,
+      ),
+    entry: (entryId, signal) =>
+      requestOutcome<TrashEntryWire>(
+        ROUTES.entry,
+        {
+          [PARAMS.entryId]: entryId,
+        },
+        WIRE_VALUE_GUARDS.entry,
+        timeoutMs,
+        signal,
       ),
     detail: (entryId, before, signal) =>
       requestOutcome<TrashDetailLike>(

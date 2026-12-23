@@ -9,6 +9,7 @@
  */
 /** 检索范围唯一名单住无 zod 依赖的叶子（worker 入口也吃这一格，不把整层契约拖进线程）。 */
 import { SEARCH_SCOPES, type SearchScopeWire } from '../../../shared/search-scope.js'
+import { bareSessionId } from '../domain/closure.js'
 
 /** 一处命中：`[start, end)`，UTF-16 码元下标（JS 字符串下标，客户端可直接 `slice`）。 */
 export type SearchRange = readonly [start: number, end: number]
@@ -24,6 +25,28 @@ export interface SlicedText {
 export function normalizeQuery(raw: string): string | undefined {
   const normalized = raw.trim().toLowerCase()
   return normalized === '' ? undefined : normalized
+}
+
+/** 会话 id 片段检索的有效长度下限（按 bare 形状）：1 个十六进制字符会横扫整个回收站。 */
+const SESSION_ID_QUERY_MIN = 4
+
+/**
+ * 会话 id 的命中判定：返回要在 id 上高亮的针（不一定等于查询串），无命中回 `undefined`。
+ *
+ * 宿主会话 id 有两种写法（普通会话的 `session-<uuid>`、子代理的裸 `<uuid>`）：直接在整串上做子串匹配
+ * 会让 `session`、`s` 命中每一条会话，检索结果被 id 命中淹没。所以两边都按 `bareSessionId` 归一后再比，
+ * 并要求有效针不少于 {@link SESSION_ID_QUERY_MIN} 个字符；完整 id 相等（归一等后）不受下限约束。
+ */
+export function sessionIdNeedleOf(sessionId: string, query: string): string | undefined {
+  const normalized = query.toLowerCase()
+  const needle = bareSessionId(normalized)
+  if (needle === '') return undefined
+  const haystack = sessionId.toLowerCase()
+  const core = bareSessionId(haystack)
+  if (!core.includes(needle)) return undefined
+  if (needle !== core && needle.length < SESSION_ID_QUERY_MIN) return undefined
+  // 原文里能直接找到查询串就高亮整串；否则（查询带 `session-`、id 没有）只高亮有效针。
+  return haystack.includes(normalized) ? normalized : needle
 }
 
 function isHighSurrogate(code: number): boolean {

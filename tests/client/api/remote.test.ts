@@ -87,6 +87,7 @@ describe('createHttpRemote · 文档挂载点', () => {
     await remote.scanProjectionCacheOrphans()
     await remote.cleanProjectionCacheOrphans()
     await remote.detail('e1')
+    await remote.entry('e1')
     await remote.archiveList()
     await remote.archiveDetail('session-a')
     await remote.filterPreview({ unownedOnly: true })
@@ -103,6 +104,7 @@ describe('createHttpRemote · 文档挂载点', () => {
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.projectionOrphans.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.projectionClean.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.detail.path}`,
+      `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.entry.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.archiveList.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.archiveDetail.path}`,
       `/dsh${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.filterPreview.path}`,
@@ -154,6 +156,26 @@ describe('createHttpRemote · detail 那一趟（各段里的 `POST /detail`）'
       ok: false,
       failure: { code: 'sessiondelete/io', message: '读会话日志失败：第 2 帧解压失败' },
     })
+    vi.unstubAllGlobals()
+  })
+})
+
+describe('createHttpRemote · entry 那一趟（`POST /entry`）', () => {
+  const envelope = (value: unknown) =>
+    new Response(JSON.stringify({ ok: true, value }), { headers: { 'content-type': 'application/json' } })
+
+  it('POST 到 /entry，请求体是 { entryId }，成功值是清册行', async () => {
+    const calls: Array<{ path: string; init?: RequestInit }> = []
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      calls.push({ path, init })
+      return envelope(RESTORED_ROW)
+    })
+    await expect(createHttpRemote().entry('e1')).resolves.toEqual({ ok: true, value: RESTORED_ROW })
+    expect(pick(calls, 0).path).toBe(`${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.entry.path}`)
+    expect(pick(calls, 0).init?.method).toBe('POST')
+    const body = pick(calls, 0).init?.body
+    if (typeof body !== 'string') throw new Error(`期望请求体是字符串，实得 ${typeof body}`)
+    expect(JSON.parse(body)).toEqual({ [PARAMS.entryId]: 'e1' })
     vi.unstubAllGlobals()
   })
 })

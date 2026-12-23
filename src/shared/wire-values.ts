@@ -237,6 +237,12 @@ export const SEARCH_TITLE_HIT_SCHEMA = z.object({
   kind: z.literal('title'),
 })
 
+/** 会话 id 命中：与标题命中同为元数据命中（没有消息位置，不读日志），`snippet` 是 id 本身。 */
+export const SEARCH_SESSION_ID_HIT_SCHEMA = z.object({
+  ...SEARCH_HIT_BASE_FIELDS,
+  kind: z.literal('sessionId'),
+})
+
 export const SEARCH_BODY_HIT_SCHEMA = z.object({
   ...SEARCH_HIT_BASE_FIELDS,
   kind: z.literal('body'),
@@ -252,9 +258,10 @@ export const SEARCH_SKIPPED_SCHEMA = z.object({
   reason: z.union([z.literal('unreadable'), z.literal('too-large')]),
 })
 
-/** 检索的一页：标题命中只出首页；正文命中按游标续扫——游标为空即扫完。 */
+/** 检索的一页：标题与会话 id 命中只出首页；正文命中按游标续扫——游标为空即扫完。 */
 export const SEARCH_PAGE_SCHEMA = z.object({
   titleHits: z.array(SEARCH_TITLE_HIT_SCHEMA),
+  sessionIdHits: z.array(SEARCH_SESSION_ID_HIT_SCHEMA),
   bodyHits: z.array(SEARCH_BODY_HIT_SCHEMA),
   cursor: z.string().nullable(),
   scanned: FINITE,

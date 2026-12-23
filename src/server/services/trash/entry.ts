@@ -1,5 +1,6 @@
 import { TRASH_DIR_NAME, type TrashEntryWire } from '../../../shared/wire.js'
 import { decodeSessionSegment, encodeSessionSegment } from '../../../shared/session-path.js'
+import { trashEmpty } from '../../errors.js'
 
 /** 回收站的一条记录。`id` 由 `makeEntryId` 生成（`<删除时刻>-<宿主编码后的会话目录段>`）——**不是随手起的键**：回收站目录名就是它，
  *  恢复也按它把原目录段原地放回（`ARCHITECTURE.md` §7 的「条目」条），所以 id 的形状有契约意义。原目录段是宿主 `encodeSegment` 的产物
@@ -38,6 +39,13 @@ export const REQUIRED_ENTRY_FIELDS = {
   title: 'string',
   sizeBytes: 'number',
 } as const
+
+/** 按 id 从一份清册快照取行；不在快照里就是「回收站里没有这一条」。详情 / 子会话打开共用这一裁决。 */
+export function trashEntryOf(rows: readonly TrashEntry[], entryId: string): TrashEntry {
+  const record = rows.find((entry) => entry.id === entryId)
+  if (record === undefined) throw trashEmpty(entryId)
+  return record
+}
 
 /** 清册行 → 线上清册行形状（ADR-0003）。**显式字面量、不用 `...row`**：线上多一格必填时这里编译不过；`/list` 与详情的子会话摘要共用这一份（否则会有两份会漂移的投影）。 */
 export function entryWire(row: TrashEntry): TrashEntryWire {

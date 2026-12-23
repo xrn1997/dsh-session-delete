@@ -6,6 +6,7 @@ import {
   findRanges,
   hashQuery,
   normalizeQuery,
+  sessionIdNeedleOf,
   snippetOf,
   windowOf,
 } from '../../../../src/server/services/trash/search-text.js'
@@ -53,6 +54,34 @@ describe('findRanges', () => {
       const slow = findRanges(`İ${base}`, query).map(([s, e]) => [s - 1, e - 1])
       expect(fast).toEqual(slow)
     })
+  })
+})
+
+describe('sessionIdNeedleOf', () => {
+  const id = 'session-b8aa2680-a54b-4f54-9383-5dd847db4772'
+
+  it('完整 id 与去公共前缀的片段都命中，交回的针能直接用于高亮', () => {
+    expect(sessionIdNeedleOf(id, id)).toBe(id)
+    expect(sessionIdNeedleOf(id, 'b8aa2680')).toBe('b8aa2680')
+    expect(sessionIdNeedleOf(id, 'session-b8aa2680')).toBe('session-b8aa2680')
+    expect(sessionIdNeedleOf(id, 'SESSION-B8AA')).toBe('session-b8aa')
+  })
+
+  it('公共前缀与短于 4 个字符的片段不横扫回收站', () => {
+    expect(sessionIdNeedleOf(id, 'session')).toBeUndefined()
+    expect(sessionIdNeedleOf(id, 'session-')).toBeUndefined()
+    expect(sessionIdNeedleOf(id, 'b8a')).toBeUndefined()
+    expect(sessionIdNeedleOf(id, 'b8aa')).toBe('b8aa')
+  })
+
+  it('完整 id 相等不受片段下限影响（去掉前缀后的短 id 也能查）', () => {
+    expect(sessionIdNeedleOf('session-ab', 'session-ab')).toBe('session-ab')
+    expect(sessionIdNeedleOf('ab', 'ab')).toBe('ab')
+    expect(sessionIdNeedleOf('ab', 'session-ab')).toBe('ab')
+  })
+
+  it('查询带前缀、id 没有前缀时只高亮 id 里真实存在的那一段', () => {
+    expect(sessionIdNeedleOf('b8aa2680-a54b', 'session-b8aa')).toBe('b8aa')
   })
 })
 

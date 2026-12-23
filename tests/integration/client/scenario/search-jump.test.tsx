@@ -8,8 +8,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
-import type { TrashDetailLike } from '../../../../src/client/api/remote.js'
-import type { SearchPageWire, SearchPreviewWire, SearchSkippedWire, TrashRowWire } from '../../../../src/shared/wire.js'
+import type { RemoteOutcome, TrashDetailLike } from '../../../../src/client/api/remote.js'
+import type {
+  SearchPageWire,
+  SearchPreviewWire,
+  SearchSkippedWire,
+  TrashEntryWire,
+  TrashRowWire,
+} from '../../../../src/shared/wire.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
 import { createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
 import { trashRow } from '../../../client/support/outcomes.js'
@@ -48,6 +54,7 @@ function promptBlock(id: string, time: number, text: string) {
 function hitPage(hit: { rowId: string; time: number; snippet: string; skipped?: SearchSkippedWire[] }): SearchPageWire {
   return {
     titleHits: [],
+    sessionIdHits: [],
     bodyHits: [
       {
         rowId: hit.rowId,
@@ -69,7 +76,15 @@ function hitPage(hit: { rowId: string; time: number; snippet: string; skipped?: 
 }
 
 /** 空命中页：扫完了但一处都没命中。 */
-const EMPTY_PAGE: SearchPageWire = { titleHits: [], bodyHits: [], cursor: null, scanned: 2, total: 2, skipped: [] }
+const EMPTY_PAGE: SearchPageWire = {
+  titleHits: [],
+  sessionIdHits: [],
+  bodyHits: [],
+  cursor: null,
+  scanned: 2,
+  total: 2,
+  skipped: [],
+}
 
 /** 命中预览：一条命中消息（右栏预览要显示的那一段）。 */
 function previewOf(input: { readonly rowId: string; readonly messageIndex: number }): SearchPreviewWire {
@@ -256,5 +271,443 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     expect(await screen.findByText('正文命中')).toBeInTheDocument()
     expect(search.mock.calls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('会话 id 命中单列一区：行显示 id 与所在会话标题，点击选中该会话', async () => {
+    const id = 'session-b8aa2680-a54b-4f54-9383-5dd847db4772'
+    const detail = vi.fn(async (entryId: string) =>
+      remoteOk(
+        detailOf(
+          entryId === 'a'
+            ? { entryId: 'a', blocks: [promptBlock('a-1', 5000, '这里提到附件')] }
+            : { entryId: 'b', blocks: [] },
+        ),
+      ),
+    )
+    const deps = makeDeps({
+      list: vi.fn(async () => remoteOk([{ ...trashRow('a', id), title: '竞品调研' }, row('b', '基线')])),
+      detail,
+      search: vi.fn(async () =>
+        remoteOk({
+          titleHits: [],
+          sessionIdHits: [
+            {
+              rowId: 'a',
+              groupId: 'a',
+              kind: 'sessionId' as const,
+              snippet: id,
+              ranges: [[8, 16]] as const,
+              isChild: false,
+            },
+          ],
+          bodyHits: [],
+          cursor: null,
+          scanned: 2,
+          total: 2,
+          skipped: [],
+        }),
+      ),
+    })
+    renderWide(deps)
+    await screen.findAllByText('竞品调研')
+
+    await searchFor('b8aa2680')
+    expect(await screen.findByText('会话 id 命中')).toBeInTheDocument()
+    const resultRow = await screen.findByRole('row', { name: new RegExp(id) })
+    expect(within(resultRow).getByText('竞品调研')).toBeInTheDocument()
+    fireEvent.click(resultRow)
+    await waitFor(() => {
+      expect(resultRow).toHaveAttribute('aria-selected', 'true')
+      expect(detail.mock.calls.some(([entryId]) => entryId === 'a')).toBe(true)
+    })
+  })
+
+  it('会话 id 命中子会话：Enter 在完整详情中打开那条孩子', async () => {
+    const rootId = 'session-aaaa0000-0000-4000-8000-000000000000'
+    const childId = 'session-b8aa2680-a54b-4f54-9383-5dd847db4772'
+    const childEntry = {
+      id: 'kid',
+      sessionId: childId,
+      projectDir: '--p--',
+      workspaceId: 'ws',
+      wasArchived: false,
+      deletedAt: 1,
+      title: '孩子会话',
+      sizeBytes: 0,
+      parentEntryId: 'a',
+    }
+    const detail = vi.fn(async (entryId: string) =>
+      remoteOk(
+        entryId === 'kid'
+          ? detailOf({
+              entryId: 'kid',
+              blocks: [promptBlock('kid-1', 1000, '孩子的正文')],
+            })
+          : detailOf({ entryId: 'a', subagents: [childEntry] }),
+      ),
+    )
+    const deps = makeDeps({
+      list: vi.fn(async () =>
+        remoteOk([
+          { ...trashRow('a', rootId), title: '竞品调研' },
+          { ...trashRow('kid', childId), title: '孩子会话', parentEntryId: 'a' },
+        ]),
+      ),
+      detail,
+      search: vi.fn(async () =>
+        remoteOk({
+          titleHits: [],
+          sessionIdHits: [
+            {
+              rowId: 'kid',
+              groupId: 'a',
+              kind: 'sessionId' as const,
+              snippet: childId,
+              ranges: [[8, 16]] as const,
+              isChild: true,
+            },
+          ],
+          bodyHits: [],
+          cursor: null,
+          scanned: 2,
+          total: 2,
+          skipped: [],
+        }),
+      ),
+    })
+    renderWide(deps)
+    await screen.findAllByText('竞品调研')
+
+    await searchFor('b8aa2680')
+    const resultRow = await screen.findByRole('row', { name: new RegExp(childId) })
+    fireEvent.click(resultRow)
+    await waitFor(() => {
+      expect(resultRow).toHaveAttribute('aria-selected', 'true')
+    })
+    fireEvent.keyDown(resultRow, { key: 'Enter' })
+    expect(await screen.findByText('孩子的正文')).toBeInTheDocument()
+    expect(detail.mock.calls.some(([entryId]) => entryId === 'kid')).toBe(true)
+  })
+
+  it('会话 id 命中子会话（摘要外）：单击结果行即打开孩子', async () => {
+    const rootId = 'session-aaaa0000-0000-4000-8000-000000000000'
+    const childId = 'session-b8aa2680-a54b-4f54-9383-5dd847db4772'
+    const childEntry = {
+      id: 'kid',
+      sessionId: childId,
+      projectDir: '--p--',
+      workspaceId: 'ws',
+      wasArchived: false,
+      deletedAt: 1,
+      title: '孩子会话',
+      sizeBytes: 0,
+      parentEntryId: 'a',
+    }
+    const detail = vi.fn(async (entryId: string) =>
+      remoteOk(
+        entryId === 'kid'
+          ? detailOf({ entryId: 'kid', blocks: [promptBlock('kid-1', 1000, '孩子的正文')] })
+          : detailOf({ entryId: 'a', blocks: [promptBlock('a-1', 5000, '父会话正文')] }),
+      ),
+    )
+    const entry = vi.fn(async (entryId: string) =>
+      entryId === 'kid'
+        ? remoteOk(childEntry)
+        : remoteFail({ code: 'sessiondelete/trash-empty', message: '回收站里没有这一条' }),
+    )
+    const deps = makeDeps({
+      list: vi.fn(async () =>
+        remoteOk([
+          { ...trashRow('a', rootId), title: '竞品调研' },
+          { ...trashRow('kid', childId), title: '孩子会话', parentEntryId: 'a' },
+        ]),
+      ),
+      detail,
+      entry,
+      search: vi.fn(async () =>
+        remoteOk({
+          titleHits: [],
+          sessionIdHits: [
+            {
+              rowId: 'a',
+              groupId: 'a',
+              kind: 'sessionId' as const,
+              snippet: rootId,
+              ranges: [[8, 16]] as const,
+              isChild: false,
+            },
+            {
+              rowId: 'kid',
+              groupId: 'a',
+              kind: 'sessionId' as const,
+              snippet: childId,
+              ranges: [[8, 16]] as const,
+              isChild: true,
+            },
+          ],
+          bodyHits: [],
+          cursor: null,
+          scanned: 2,
+          total: 2,
+          skipped: [],
+        }),
+      ),
+    })
+    renderWide(deps)
+    await screen.findAllByText('竞品调研')
+
+    await searchFor('b8aa2680')
+    const resultRow = await screen.findByRole('row', { name: new RegExp(childId) })
+    fireEvent.click(resultRow)
+    expect(await screen.findByText('孩子的正文')).toBeInTheDocument()
+    expect(entry).toHaveBeenCalledWith('kid', expect.anything())
+    expect(detail.mock.calls.some(([entryId]) => entryId === 'kid')).toBe(true)
+  })
+
+  it('会话 id 命中首条是子会话（摘要外）：自动选中即打开孩子', async () => {
+    const childId = 'session-b8aa2680-a54b-4f54-9383-5dd847db4772'
+    const childEntry = {
+      id: 'kid',
+      sessionId: childId,
+      projectDir: '--p--',
+      workspaceId: 'ws',
+      wasArchived: false,
+      deletedAt: 1,
+      title: '孩子会话',
+      sizeBytes: 0,
+      parentEntryId: 'a',
+    }
+    const detail = vi.fn(async (entryId: string) =>
+      remoteOk(
+        entryId === 'kid'
+          ? detailOf({ entryId: 'kid', blocks: [promptBlock('kid-1', 1000, '孩子的正文')] })
+          : detailOf({ entryId: 'a', blocks: [promptBlock('a-1', 5000, '父会话正文')] }),
+      ),
+    )
+    const entry = vi.fn(async (entryId: string) =>
+      entryId === 'kid'
+        ? remoteOk(childEntry)
+        : remoteFail({ code: 'sessiondelete/trash-empty', message: '回收站里没有这一条' }),
+    )
+    const deps = makeDeps({
+      list: vi.fn(async () =>
+        remoteOk([
+          { ...trashRow('a', 'session-aaaa0000-0000-4000-8000-000000000000'), title: '竞品调研' },
+          { ...trashRow('kid', childId), title: '孩子会话', parentEntryId: 'a' },
+        ]),
+      ),
+      detail,
+      entry,
+      search: vi.fn(async () =>
+        remoteOk({
+          titleHits: [],
+          sessionIdHits: [
+            {
+              rowId: 'kid',
+              groupId: 'a',
+              kind: 'sessionId' as const,
+              snippet: childId,
+              ranges: [[8, 16]] as const,
+              isChild: true,
+            },
+          ],
+          bodyHits: [],
+          cursor: null,
+          scanned: 2,
+          total: 2,
+          skipped: [],
+        }),
+      ),
+    })
+    renderWide(deps)
+    await screen.findAllByText('竞品调研')
+
+    await searchFor('b8aa2680')
+    expect(await screen.findByText('孩子的正文')).toBeInTheDocument()
+    expect(entry).toHaveBeenCalledWith('kid', expect.anything())
+  })
+
+  it('子会话命中但清册里已没有：明说打不开，不静默停在父详情', async () => {
+    const childId = 'session-b8aa2680-a54b-4f54-9383-5dd847db4772'
+    const detail = vi.fn(async (entryId: string) =>
+      remoteOk(detailOf({ entryId, blocks: [promptBlock('a-1', 5000, '父会话正文')] })),
+    )
+    const entry = vi.fn(async () => remoteFail({ code: 'sessiondelete/trash-empty', message: '回收站里没有这一条' }))
+    const deps = makeDeps({
+      list: vi.fn(async () =>
+        remoteOk([{ ...trashRow('a', 'session-aaaa0000-0000-4000-8000-000000000000'), title: '竞品调研' }]),
+      ),
+      detail,
+      entry,
+      search: vi.fn(async () =>
+        remoteOk({
+          titleHits: [],
+          sessionIdHits: [
+            {
+              rowId: 'kid',
+              groupId: 'a',
+              kind: 'sessionId' as const,
+              snippet: childId,
+              ranges: [[8, 16]] as const,
+              isChild: true,
+            },
+          ],
+          bodyHits: [],
+          cursor: null,
+          scanned: 2,
+          total: 2,
+          skipped: [],
+        }),
+      ),
+    })
+    renderWide(deps)
+    await screen.findAllByText('竞品调研')
+
+    await searchFor('b8aa2680')
+    expect(await screen.findByText('这条命中所在的子会话已经找不到了（可能已被移走或恢复）。')).toBeInTheDocument()
+    expect(entry).toHaveBeenCalledWith('kid', expect.anything())
+  })
+
+  it('正文命中子会话（摘要外）：Enter 走清册补行打开孩子并跳到命中块', async () => {
+    const childId = 'session-b8aa2680-a54b-4f54-9383-5dd847db4772'
+    const childEntry = {
+      id: 'kid',
+      sessionId: childId,
+      projectDir: '--p--',
+      workspaceId: 'ws',
+      wasArchived: false,
+      deletedAt: 1,
+      title: '孩子会话',
+      sizeBytes: 0,
+      parentEntryId: 'a',
+    }
+    const detail = vi.fn(async (entryId: string) =>
+      remoteOk(
+        entryId === 'kid'
+          ? detailOf({ entryId: 'kid', blocks: [promptBlock('kid-1', 1000, '孩子的正文')] })
+          : detailOf({ entryId: 'a', blocks: [promptBlock('a-1', 5000, '父会话正文')] }),
+      ),
+    )
+    const entry = vi.fn(async (entryId: string) =>
+      entryId === 'kid'
+        ? remoteOk(childEntry)
+        : remoteFail({ code: 'sessiondelete/trash-empty', message: '回收站里没有这一条' }),
+    )
+    const deps = makeDeps({
+      list: vi.fn(async () =>
+        remoteOk([
+          { ...trashRow('a', 'session-aaaa0000-0000-4000-8000-000000000000'), title: '竞品调研' },
+          { ...trashRow('kid', childId), title: '孩子会话', parentEntryId: 'a' },
+        ]),
+      ),
+      detail,
+      entry,
+      search: vi.fn(async () =>
+        remoteOk({
+          titleHits: [],
+          sessionIdHits: [],
+          bodyHits: [
+            {
+              rowId: 'kid',
+              groupId: 'a',
+              kind: 'body' as const,
+              role: 'user' as const,
+              time: 1000,
+              messageIndex: 0,
+              snippet: '孩子的正文',
+              ranges: [[0, 5]] as const,
+              isChild: true,
+            },
+          ],
+          cursor: null,
+          scanned: 2,
+          total: 2,
+          skipped: [],
+        }),
+      ),
+    })
+    renderWide(deps)
+    await screen.findAllByText('竞品调研')
+
+    await searchFor('b8aa2680')
+    const resultRow = await screen.findByRole('row', { name: /孩子的正文/ })
+    fireEvent.keyDown(resultRow, { key: 'Enter' })
+    expect(await screen.findByText('孩子的正文')).toBeInTheDocument()
+    expect(entry).toHaveBeenCalledWith('kid', expect.anything())
+    expect(detail.mock.calls.some(([entryId]) => entryId === 'kid')).toBe(true)
+  })
+
+  it('查询词变化：在飞的子会话打开请求作废，不把旧孩子写进右栏', async () => {
+    const childId = 'session-b8aa2680-a54b-4f54-9383-5dd847db4772'
+    const childEntry: TrashEntryWire = {
+      id: 'kid',
+      sessionId: childId,
+      projectDir: '--p--',
+      workspaceId: 'ws',
+      wasArchived: false,
+      deletedAt: 1,
+      title: '孩子会话',
+      sizeBytes: 0,
+      parentEntryId: 'a',
+    }
+    let resolveEntry!: (value: RemoteOutcome<TrashEntryWire>) => void
+    const entry = vi.fn(
+      () =>
+        new Promise<RemoteOutcome<TrashEntryWire>>((resolve) => {
+          resolveEntry = resolve
+        }),
+    )
+    const detail = vi.fn(async (entryId: string) =>
+      remoteOk(
+        entryId === 'kid'
+          ? detailOf({ entryId: 'kid', blocks: [promptBlock('kid-1', 1000, '孩子的正文')] })
+          : detailOf({ entryId: 'a', blocks: [promptBlock('a-1', 5000, '父会话正文')] }),
+      ),
+    )
+    const childPage: SearchPageWire = {
+      titleHits: [],
+      sessionIdHits: [
+        {
+          rowId: 'kid',
+          groupId: 'a',
+          kind: 'sessionId',
+          snippet: childId,
+          ranges: [[8, 16]],
+          isChild: true,
+        },
+      ],
+      bodyHits: [],
+      cursor: null,
+      scanned: 2,
+      total: 2,
+      skipped: [],
+    }
+    const deps = makeDeps({
+      list: vi.fn(async () =>
+        remoteOk([
+          { ...trashRow('a', 'session-aaaa0000-0000-4000-8000-000000000000'), title: '竞品调研' },
+          { ...trashRow('kid', childId), title: '孩子会话', parentEntryId: 'a' },
+        ]),
+      ),
+      detail,
+      entry,
+      search: vi.fn(async (input: { readonly query: string }) =>
+        input.query === 'b8aa2680' ? remoteOk(childPage) : remoteOk(EMPTY_PAGE),
+      ),
+    })
+    renderWide(deps)
+    await screen.findAllByText('竞品调研')
+
+    await searchFor('b8aa2680')
+    await waitFor(() => {
+      expect(entry).toHaveBeenCalled()
+    })
+    await searchFor('nomatch')
+    expect(await screen.findByText(/没有找到/)).toBeInTheDocument()
+    act(() => {
+      resolveEntry(remoteOk(childEntry))
+    })
+    await act(async () => {})
+    expect(screen.queryByText('孩子的正文')).not.toBeInTheDocument()
   })
 })

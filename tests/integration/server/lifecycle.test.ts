@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { makeEntryId, sessionDirSegmentOf, trashDirOf } from '../../../src/server/services/trash/entry.js'
 import { NO_CWD_PROJECT_DIR } from '../../../src/shared/project-key.js'
 import { ROUTES } from '../../../src/shared/routes.js'
-import type { ReleasePreviewWire, TrashDetailWire } from '../../../src/shared/wire.js'
+import type { ReleasePreviewWire, TrashDetailWire, TrashEntryWire } from '../../../src/shared/wire.js'
 import type { FakeHostOptions } from '../../support/fake-deps.js'
 import { pick } from '../../support/fixture.js'
 import { createWorld, entryOutcomeOf, okValue, purgeOutcomeOf, type IntegrationWorld } from './support/api.js'
@@ -256,6 +256,25 @@ describe('集成 · 路由边界的失败面（真盘零副作用）', () => {
     expect(detail.entryId).toBe(entry.id)
     expect(detail.blocks.length).toBeGreaterThan(0)
     expect(JSON.stringify(detail.blocks)).toContain('这条会话里的正文')
+  })
+
+  it('/entry 按条目 id 取清册行；不在清册时回 trash-empty', async () => {
+    const w = await world({ host: hostOptions([sessionA()]) })
+    await seedSession(w.home, sessionA())
+    const entry = entryOutcomeOf(pick(await w.apply('delete', ['session-a']), 0))
+
+    const row = okValue(
+      await w.request(ROUTES.entry.path, { method: 'POST', body: { entryId: entry.id } }),
+    ) as TrashEntryWire
+    expect(row).toMatchObject({
+      id: entry.id,
+      sessionId: 'session-a',
+      projectDir: PROJECT_DIR,
+      title: TITLE,
+    })
+
+    const missing = await w.request(ROUTES.entry.path, { method: 'POST', body: { entryId: 'missing-entry' } })
+    expect(missing).toMatchObject({ status: 200, body: { ok: false, error: { code: 'sessiondelete/trash-empty' } } })
   })
 
   it('父子已同组移入，只有在册孩子能找到的盘上孙会话也进入清单提示和永久删除预览', async () => {

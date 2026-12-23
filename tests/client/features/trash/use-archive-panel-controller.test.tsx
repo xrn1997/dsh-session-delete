@@ -182,6 +182,21 @@ describe('归档档控制器', () => {
     expect(m.archiveDetail).toHaveBeenCalledTimes(2)
   })
 
+  it('openChild：父详情读失败回 failed，不冒充孩子不存在', async () => {
+    const m = mountController([row('session-a')], { detailFails: 'session-a' })
+    await act(async () => {
+      await m.result.current.select(row('session-a'))
+    })
+    await waitFor(() => {
+      expect(m.result.current.detail.kind).toBe('failed')
+    })
+    let outcome: Awaited<ReturnType<typeof m.result.current.openChild>> | undefined
+    await act(async () => {
+      outcome = await m.result.current.openChild('kid-1')
+    })
+    expect(outcome).toEqual({ kind: 'failed', message: '读归档日志失败：帧坏了' })
+  })
+
   it('未归档孩子：openChild 带父 id 做只读根；back 两程；父行消失即关', async () => {
     const m = mountController([row('session-a')], {
       detailFor: (sessionId) =>

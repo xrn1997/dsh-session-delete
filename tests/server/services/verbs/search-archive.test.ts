@@ -104,6 +104,21 @@ describe('runSearch · 归档档', () => {
     expect(host.subagentMembersOf).not.toHaveBeenCalled()
   })
 
+  it('会话 id 命中：归档成员按 id 找回，摘录是 id 本身', async () => {
+    const id = 'session-b8aa2680-a54b-4f54-9383-5dd847db4772'
+    const { deps } = worldOf({
+      archived: [id],
+      corpus: [identity(id)],
+      titles: { [id]: '没有命中的标题' },
+      logs: { [id]: logOf([]) },
+    })
+    const page = await runArchiveSearch(deps, request({ query: 'b8aa2680' }))
+    expect(page.sessionIdHits).toMatchObject([
+      { rowId: id, groupId: id, kind: 'sessionId', snippet: id, isChild: false },
+    ])
+    expect(page.titleHits).toEqual([])
+  })
+
   it('批量标题缺席时逐条回退 titleOf（旧宿主不是「没有标题」）', async () => {
     const { deps, host } = worldOf({
       archived: ['s1'],

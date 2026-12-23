@@ -9,7 +9,7 @@ import type { DetailBody, DetailNav, DetailReader, DetailState, OutlineDetailLik
 import { useLatest } from '../../state/value-store.js'
 import type { PanelSelection } from './use-panel-selection.js'
 import { usePanelChildView } from './use-panel-child-view.js'
-import { useGuardedLoadOlder, type PanelTabNavFace } from './use-panel-tab.js'
+import { useGuardedLoadOlder, type ChildOpenOutcome, type PanelTabNavFace } from './use-panel-tab.js'
 
 /** 档交进来的导航事实：预取由 core 从「读路 + 行身份」投影，别让每档再抄一遍。 */
 export type PanelNavFacts<Row> = Omit<PanelTabNavFace<Row>, 'prefetch'>
@@ -28,7 +28,7 @@ export interface PanelDetailCoreInput<Row, Child, S, D extends OutlineDetailLike
   /** 返回键上的父行标题（两档口径不同：原文 / 显示名）。 */
   readonly parentTitle: (row: Row) => string
   /** 开孩子：怎么找、要不要先选清单行归各档，装配线只接这一面。 */
-  readonly openChild: (childId: string) => Promise<void>
+  readonly openChild: (childId: string, signal?: AbortSignal) => Promise<ChildOpenOutcome>
   readonly prefetchChild: (childId: string) => void
   /** 收孩子视图时要作的废（回收站丢分页失败，归档丢孩子账本）。 */
   readonly onClose?: (child: Child) => void
@@ -48,7 +48,7 @@ export interface PanelDetailCore<Row, Child, S, D extends OutlineDetailLike & De
   readonly loadingOlder: boolean
   readonly olderFailure: string | null
   readonly detailNav: DetailNav
-  readonly openChild: (childId: string) => Promise<void>
+  readonly openChild: (childId: string, signal?: AbortSignal) => Promise<ChildOpenOutcome>
   readonly closeChild: () => void
   readonly back: () => void
   readonly loadOlder: () => Promise<void>

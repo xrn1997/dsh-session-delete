@@ -395,6 +395,66 @@ describe('面板控制器 · 孩子视图', () => {
     expect(m.deps.detail).toHaveBeenCalledWith('kid', undefined, expect.anything())
   })
 
+  it('openChild：父详情摘要外（超过条数闸）也按 id 从清册取行打开', async () => {
+    const m = mount({ entries: [A] })
+    m.deps.detail.mockImplementation(async (id: string) => remoteOk(detailOf(id)))
+    m.deps.entry.mockResolvedValueOnce(remoteOk(KID))
+    await act(async () => {
+      await m.result.current.select(A)
+    })
+    let outcome: Awaited<ReturnType<typeof m.result.current.openChild>> | undefined
+    await act(async () => {
+      outcome = await m.result.current.openChild(KID.id)
+    })
+    expect(outcome).toEqual({ kind: 'opened' })
+    expect(m.deps.entry).toHaveBeenCalledWith(KID.id)
+    expect(m.result.current.selectedId).toBe('a')
+    expect(m.result.current.childView).toEqual(KID)
+    expect(m.result.current.detail).toMatchObject({ kind: 'ready', subject: KID })
+  })
+
+  it('openChild：清册回包晚到但选中已换行 ⇒ blocked，不切孩子视图', async () => {
+    const m = mount({ entries: [A, B] })
+    m.deps.detail.mockImplementation(async (id: string) => remoteOk(detailOf(id)))
+    const pending = deferred<RemoteOutcome<TrashEntryWire>>()
+    m.deps.entry.mockReturnValueOnce(pending.promise)
+    await act(async () => {
+      await m.result.current.select(A)
+    })
+    let running: Promise<unknown> | undefined
+    act(() => {
+      running = m.result.current.openChild(KID.id)
+    })
+    await waitFor(() => {
+      expect(m.deps.entry).toHaveBeenCalledWith(KID.id)
+    })
+    await act(async () => {
+      await m.result.current.select(B)
+    })
+    pending.resolve(remoteOk(KID))
+    await act(async () => {
+      await expect(running).resolves.toEqual({ kind: 'blocked' })
+    })
+    expect(m.result.current.childView).toBeNull()
+  })
+
+  it('openChild：清册里没有这一条回 missing，读清册失败回 failed（不冒充「不存在」）', async () => {
+    const m = mount({ entries: [A] })
+    m.deps.detail.mockImplementation(async (id: string) => remoteOk(detailOf(id)))
+    await act(async () => {
+      await m.result.current.select(A)
+    })
+    await expect(m.result.current.openChild(KID.id)).resolves.toEqual({ kind: 'missing' })
+    expect(m.result.current.childView).toBeNull()
+
+    m.deps.entry.mockResolvedValueOnce(remoteFail({ code: 'sessiondelete/io', message: '清册暂时读不出' }))
+    await expect(m.result.current.openChild(KID.id)).resolves.toEqual({
+      kind: 'failed',
+      message: '清册暂时读不出',
+    })
+    expect(m.result.current.childView).toBeNull()
+  })
+
   // 「看不见≠没有」落到孩子视图这一侧：清场只跟着**选中父行真的没了**这一条判据。
   // 清单读不到那一拍控制器不动 childView 与选中（那一拍界面按「清单为空或失败时不分栏」整栏退场，
   // 主体是谁这件事得留到重读回来），否则一次读失败就把用户正在核对的那个孩子冲掉。

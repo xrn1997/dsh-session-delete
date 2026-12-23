@@ -435,7 +435,7 @@ export function ArchiveTabView({
       row: controller.selected,
       childSessionId: controller.childView?.child.sessionId ?? null,
     }),
-    /** 还原进入检索前的视图（选中 + 孩子视图）；孩子交给接线在父详情就绪后打开。 */
+    /** 还原进入检索前的视图（选中 + 孩子视图）；孩子交给接线在父行选中后按 id 打开。 */
     restore: (saved) => {
       if (controller.childView !== null) controller.closeChild()
       const row = saved.row === null ? undefined : rowsById.get(saved.row.sessionId)
@@ -448,7 +448,7 @@ export function ArchiveTabView({
       void controller.selectRow(row, { drill: !tab.split })
       return saved.childSessionId === null
         ? null
-        : { parentId: row.sessionId, childId: saved.childSessionId, time: null, query: '' }
+        : { parentId: row.sessionId, childId: saved.childSessionId, time: null, query: '', expectedQuery: '' }
     },
     persist,
     // 先退回清单，结果才在眼前。
@@ -458,10 +458,8 @@ export function ArchiveTabView({
     },
     // 归档检索平铺、只有会话一级（ADR-0074 决定 6）：命中不开孩子视图。
     childOfTarget: () => null,
-    childExists: (childId) =>
-      rowsById.has(childId) ||
-      (controller.detail.kind === 'ready' &&
-        (controller.detail.detail.subagents?.some((kid) => kid.sessionId === childId) ?? false)),
+    // 归档档未归档孩子的行只随父详情摘要过线：等父详情就绪后再打开。
+    childNeedsParentDetail: true,
     detailSubjectId: controller.detail.kind === 'ready' ? controller.detail.subject.sessionId : null,
     detailFailed: controller.detail.kind === 'failed',
     canNavigate: controller.canNavigate,

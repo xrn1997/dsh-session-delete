@@ -1,7 +1,7 @@
 /**
  * 回收站单条详情的读路：寻址只认清册，整本读日志并交给折叠核心。
  */
-import { entryWire, trashDirOf, type TrashEntry } from './entry.js'
+import { entryWire, trashDirOf, trashEntryOf, type TrashEntry } from './entry.js'
 import {
   MAX_SESSION_LOG_BYTES,
   pickSessionLog,
@@ -11,7 +11,7 @@ import {
 } from '../log/session-log.js'
 import { bareSessionId } from '../domain/closure.js'
 import { visibleGroups } from './groups.js'
-import { failureText, trashEmpty, verbErrorText } from '../../errors.js'
+import { failureText, verbErrorText } from '../../errors.js'
 import { childDisplayNameOf, createDetailFold } from './detail-fold.js'
 import { DEFAULT_LIMITS, type DetailDeps, type DetailLimits, type TrashDetail } from './detail-blocks.js'
 import { summarizeSubagents } from './detail-summary.js'
@@ -20,8 +20,7 @@ import type { TrashEntryWire } from '../../../shared/wire.js'
 export function readTrashDetail(deps: DetailDeps, limits: DetailLimits = DEFAULT_LIMITS) {
   return async function readTrashDetail(entryId: string, before?: number): Promise<TrashDetail> {
     const all = await deps.rows()
-    const record: TrashEntry | undefined = all.find((e) => e.id === entryId)
-    if (record === undefined) throw trashEmpty(entryId)
+    const record = trashEntryOf(all, entryId)
 
     const dir = trashDirOf(record.id, deps.home)
     if (!(await deps.fs.exists(dir))) {

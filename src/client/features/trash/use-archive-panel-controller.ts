@@ -21,7 +21,7 @@ import { useClientScene } from '../../scene.js'
 import { childSubjectOf, useArchiveDetailReader, type ArchiveDetailSubject } from '../detail/index.js'
 import type { ArchiveQuery } from './use-archive-query.js'
 import { usePanelSelection } from './use-panel-selection.js'
-import type { PanelTabController } from './use-panel-tab.js'
+import type { ChildOpenOutcome, PanelTabController } from './use-panel-tab.js'
 import { usePanelDetailCore, type PanelNavFacts } from './use-panel-detail-core.js'
 
 /** 归档档离清单的孩子视图：父仍是清单选中那条已归档行，看的却是它的一个子会话。 */
@@ -142,21 +142,26 @@ export function useArchivePanelController(input: {
   }, [rows, childView, forgetDetail, resetDetail])
 
   const openChild = useCallback(
-    async (sessionId: string): Promise<void> => {
+    async (sessionId: string, signal?: AbortSignal): Promise<ChildOpenOutcome> => {
       // 保持期这一支整个不接受导航（判据问 `canNavigate`，与回收站同一条）；孩子视图里也不再开下一层。
-      if (!canNavigate || childView !== null) return
+      if (!canNavigate || signal?.aborted || childView !== null) return { kind: 'blocked' }
       // ADR-0061 寻址：这个 id 若就是清单里的一行，选那一行看详情，不开第二条导航道。
       const rowInList = rows?.find((row) => row.sessionId === sessionId)
       if (rowInList !== undefined) {
+        if (signal?.aborted) return { kind: 'blocked' }
         await pick(rowInList)
-        return
+        return { kind: 'opened' }
       }
-      if (selected === null) return
-      const kids = detailState.kind === 'ready' ? detailState.detail.subagents : undefined
-      const child = kids?.find((candidate) => candidate.sessionId === sessionId)
-      if (child === undefined) return
+      if (selected === null) return { kind: 'missing' }
+      // 未归档孩子的行只随父详情摘要过线：详情没就绪/读失败不是「孩子不存在」。
+      if (detailState.kind === 'failed') return { kind: 'failed', message: detailState.message }
+      if (detailState.kind !== 'ready') return { kind: 'blocked' }
+      const child = detailState.detail.subagents?.find((candidate) => candidate.sessionId === sessionId)
+      if (child === undefined) return { kind: 'missing' }
+      if (signal?.aborted) return { kind: 'blocked' }
       setChildView({ parentSessionId: selected.sessionId, child })
       await ensure(child.sessionId)
+      return { kind: 'opened' }
     },
     [canNavigate, rows, pick, selected, childView, detailState, ensure],
   )

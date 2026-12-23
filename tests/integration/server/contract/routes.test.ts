@@ -50,6 +50,7 @@ const PREFIX = OFFICIAL_SESSION_DELETE_API_PREFIX
 /** 每段的**合法最小请求**：只满足字段闸，不保证业务成功（业务结果归各自的用例）。 */
 const SAMPLES: Readonly<Record<string, unknown>> = {
   detail: { entryId: 'missing-entry' },
+  entry: { entryId: 'missing-entry' },
   apply: { action: 'count', ids: ['missing-id'] },
   releasePreview: { ids: ['missing-id'] },
   purgeSelection: { selectionCode: 'K7M9-X2PF' },
@@ -283,6 +284,7 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
     const jsonSegments = new Set<string>([
       ROUTES.apply.path,
       ROUTES.detail.path,
+      ROUTES.entry.path,
       ROUTES.archiveDetail.path,
       ROUTES.search.path,
       ROUTES.archiveSearch.path,
@@ -315,6 +317,7 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
       ROUTES.ping.path,
       ROUTES.orphans.path,
       ROUTES.detail.path,
+      ROUTES.entry.path,
       ROUTES.attachment.path,
       ROUTES.attachmentOrphans.path,
       ROUTES.projectionOrphans.path,
@@ -342,6 +345,7 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
     expect(routeOf(ROUTES.empty.path)?.read).toBe('list')
     expect(routeOf(ROUTES.orphans.path)?.read).toBe('raw')
     expect(routeOf(ROUTES.detail.path)?.read).toBe('raw')
+    expect(routeOf(ROUTES.entry.path)?.read).toBe('raw')
     for (const segment of Object.values(ROUTES)) {
       const spec = routeOf(segment.path)
       if (spec?.purity === 'pure') expect(spec.read).not.toBe('list')

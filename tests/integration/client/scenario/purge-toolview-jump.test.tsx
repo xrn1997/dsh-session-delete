@@ -61,7 +61,9 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
     renderWide(deps)
     await screen.findByRole('row', { name: /原来的会话/ })
 
-    fireEvent.change(screen.getByRole('searchbox', { name: '搜索标题与正文' }), { target: { value: '原来' } })
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索标题、正文与会话 id' }), {
+      target: { value: '原来' },
+    })
     fireEvent.click(screen.getByRole('button', { name: '归档' }))
     expect(screen.getByRole('button', { name: '归档' })).toHaveAttribute('aria-pressed', 'true')
 
@@ -75,7 +77,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
     expect(screen.getByRole('checkbox', { name: /待删除的会话/ })).toBeChecked()
     expect(screen.queryByRole('checkbox', { name: /原来的会话/ })).toBeNull()
     expect(screen.getByRole('button', { name: '回收站' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('searchbox', { name: '搜索标题与正文' })).toHaveValue('')
+    expect(screen.getByRole('searchbox', { name: '搜索标题、正文与会话 id' })).toHaveValue('')
     expect(getDefaultClientScene().pendingPurgeImport.get()).toBeNull()
     expect(deps.applyOutcomes).not.toHaveBeenCalled()
   })
@@ -89,7 +91,9 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
     })
     renderWide(deps)
     await screen.findByRole('row', { name: /待删除的会话/ })
-    fireEvent.change(screen.getByRole('searchbox', { name: '搜索标题与正文' }), { target: { value: '待删除' } })
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索标题、正文与会话 id' }), {
+      target: { value: '待删除' },
+    })
     fireEvent.click(screen.getByRole('button', { name: '收起会话列表' }))
     expect(screen.getByRole('button', { name: '展开会话列表' })).toHaveAttribute('aria-expanded', 'false')
 
@@ -99,7 +103,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
 
     expect(await screen.findByRole('button', { name: '显示全部' })).toBeVisible()
     expect(screen.getByRole('checkbox', { name: /待删除的会话/ })).toBeChecked()
-    expect(screen.getByRole('searchbox', { name: '搜索标题与正文' })).toHaveValue('')
+    expect(screen.getByRole('searchbox', { name: '搜索标题、正文与会话 id' })).toHaveValue('')
     fireEvent.click(screen.getByRole('button', { name: '退出多选' }))
     expect(screen.getByRole('button', { name: '收起会话列表' })).toHaveAttribute('aria-expanded', 'true')
   })

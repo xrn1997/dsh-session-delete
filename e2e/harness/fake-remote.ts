@@ -173,6 +173,12 @@ export const fakeRemote: SessionDeleteRemote = {
   cleanAttachmentOrphans: async () => ok(zeroCleanup),
   scanProjectionCacheOrphans: async () => ok({ count: 0 }),
   cleanProjectionCacheOrphans: async () => ok({ removed: 0, failed: 0 }),
+  entry: async (entryId) => {
+    const row = [...trash, ...subagents].find((item) => item.id === entryId)
+    return row === undefined
+      ? { ok: false, failure: { code: 'sessiondelete/trash-empty', message: '回收站里没有这一条' } }
+      : ok(row)
+  },
   detail: async (entryId, before) => ok(detailOf(entryId, before)),
   archiveList: async () =>
     ok({
@@ -219,6 +225,7 @@ export const fakeRemote: SessionDeleteRemote = {
     })
     return ok({
       titleHits,
+      sessionIdHits: [],
       bodyHits: [],
       cursor: null,
       scanned: source.length,

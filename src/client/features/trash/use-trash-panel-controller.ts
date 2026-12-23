@@ -4,18 +4,18 @@
  * 关键判据：失效通告与挂载都只触发 reload()（节奏归 `use-gated-refresh.ts`）；动作成功必须在同一趟里
  * 丢详情账本；back() 先收孩子视图、再收下钻，不碰焦点；失败原文不翻译。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useClientScene } from '../../scene.js'
 import { assertNever } from '../../../shared/assert-never.js'
 import { purgeFromPanel, restoreFromPanel, type BusyGate, type WriteOutcome } from '../write/index.js'
 import { type SessionDeleteRemote, type TrashDetailLike, type TrashEntryLike } from '../../api/remote.js'
-import type { TrashEntryWire } from '../../../shared/wire.js'
+import { SESSION_DELETE_CODES, type TrashEntryWire } from '../../../shared/wire.js'
 import { useTrashDetailReader } from '../detail/index.js'
 import { useTrashRevision } from '../../state/trash-store.js'
 import { useGatedRefresh } from '../../state/use-gated-refresh.js'
 import { useLatest } from '../../state/value-store.js'
 import { usePanelSelection } from './use-panel-selection.js'
-import type { PanelTabController } from './use-panel-tab.js'
+import type { ChildOpenOutcome, PanelTabController } from './use-panel-tab.js'
 import { usePanelDetailCore, type PanelNavFacts } from './use-panel-detail-core.js'
 import { rowsOf, type TrashQuery } from './use-trash-query.js'
 
@@ -31,7 +31,7 @@ export type PendingAction =
  */
 export interface TrashPanelControllerInput {
   /** `progress` 不在这里读：slice 按「自己读或向下转发的」收——座位吃 `OneShotDeps`（含认领轮询那一格）。 */
-  deps: Pick<SessionDeleteRemote, 'detail' | 'applyOutcomes' | 'progress'>
+  deps: Pick<SessionDeleteRemote, 'detail' | 'entry' | 'applyOutcomes' | 'progress'>
   gate: BusyGate
   query: Pick<TrashQuery, 'list' | 'reload' | 'emptyTrash' | 'noteAttachmentCleanup'>
   ordered: readonly TrashEntryLike[]
@@ -79,6 +79,10 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
   const readOnPick = input.readOnPick ?? true
   const { list, reload, emptyTrash, noteAttachmentCleanup } = query
   const entries = rowsOf(list)
+  const readEntry = deps.entry
+  /** 孩子打开请求的代次与它发起时的选中行：换行 / 收孩子后晚到的结果不许回写。 */
+  const childOpenRef = useRef(0)
+  const selectedIdRef = useRef<string | null>(null)
 
   /** 首帧快照只在挂载时读一次：选中从它起步，之后由成功读数写回。 */
   const [initialSnapshot] = useState(() => scene.snapshot.read())
@@ -99,6 +103,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
     },
     // 那一行被清单收走：丢掉详情账本、作废在飞读数，孩子视图与下钻跟着让位（父让位就没有第二道门）。
     onGone: (entryId) => {
+      childOpenRef.current += 1
       scene.snapshot.rowGone(entryId)
       setChildView(null)
       resetReader(entryId)
@@ -106,12 +111,14 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
     },
   })
   const { selectedId, selected, pick, clearRowFailures, setRowFailures } = selection
+  selectedIdRef.current = selectedId
   /** 详情主体可以离清单：孩子视图开着时画的是孩子，`selectedId` 仍指着父行（ADR-0029）。 */
   const [childView, setChildView] = useState<TrashEntryWire | null>(null)
   const [drilled, setDrilled] = useState(false)
   const [snapshotPaused, setSnapshotPaused] = useState(false)
   /** 只收视图态（孩子视图 + 下钻），选中交给 `select` / `drop`：清空检索的两条还原路径各用一半。 */
   const clearDrill = useCallback((): void => {
+    childOpenRef.current += 1
     setChildView(null)
     setDrilled(false)
   }, [])
@@ -173,6 +180,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
    */
   const select = useCallback(
     async (entry: TrashEntryLike, options: { drill?: boolean } = {}): Promise<void> => {
+      childOpenRef.current += 1
       setChildView(null)
       if (options.drill === true) setDrilled(true)
       await pick(entry, { read: options.drill === true || readOnPick })
@@ -181,18 +189,37 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
   )
 
   const openChild = useCallback(
-    async (childId: string): Promise<void> => {
+    async (childId: string, signal?: AbortSignal): Promise<ChildOpenOutcome> => {
       // 保持期的上屏槽属于上一条：键盘/合成事件仍可能到这里，放进来的话孩子导航面会把
       // A 的分页读到 B 上，所以这一帧不接受导航（判据问 `canNavigate`）。
-      if (!canNavigate) return
-      // 孩子的清册行只存在于父详情那一份 `subagents` 里：id 在这里补回成行，视图侧不必先查行。
+      if (!canNavigate || signal?.aborted) return { kind: 'blocked' }
+      const request = childOpenRef.current + 1
+      childOpenRef.current = request
+      const parentId = selectedIdRef.current
+      // 父详情摘要只是快路径：摘要被条数闸裁掉的孩子 / 父详情还没读完时，按 id 从清册补行。
       const kids = detail.kind === 'ready' ? detail.detail.subagents : undefined
-      const child = kids?.find((candidate) => candidate.id === childId)
-      if (child === undefined) return
+      let child = kids?.find((candidate) => candidate.id === childId)
+      if (child === undefined) {
+        const outcome = await (signal === undefined ? readEntry(childId) : readEntry(childId, signal))
+        if (signal?.aborted) return { kind: 'blocked' }
+        if (childOpenRef.current !== request || selectedIdRef.current !== parentId) return { kind: 'blocked' }
+        if (!outcome.ok) {
+          return outcome.failure.code === SESSION_DELETE_CODES['trash-empty']
+            ? { kind: 'missing' }
+            : { kind: 'failed', message: outcome.failure.message }
+        }
+        child = outcome.value
+      }
+      if (signal?.aborted || childOpenRef.current !== request || selectedIdRef.current !== parentId) {
+        return { kind: 'blocked' }
+      }
+      // 搜索结果可能已经过期：清册行不属于当前父组时不冒充它的孩子。
+      if (child.parentEntryId !== parentId) return { kind: 'missing' }
       setChildView(child)
       await ensureDetail(child.id)
+      return { kind: 'opened' }
     },
-    [canNavigate, detail, ensureDetail, setChildView],
+    [canNavigate, detail, ensureDetail, readEntry, setChildView],
   )
 
   // 清单换版清场与宽档自动选中住 `use-panel-selection.ts`（layout 阶段）；本地只接 `onGone`。
@@ -226,6 +253,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
     openChild,
     prefetchChild: prefetchDetail,
     onClose: () => {
+      childOpenRef.current += 1
       clearOlderFailure()
     },
     backWithoutChild: () => {

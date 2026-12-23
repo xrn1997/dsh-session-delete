@@ -55,6 +55,7 @@ const LOG_NAME = 'session.v4.jsonl.zstd'
 function worldOf(
   entries: {
     id: string
+    sessionId?: string
     title: string
     projectDir?: string
     log?: Buffer
@@ -65,6 +66,7 @@ function worldOf(
 ) {
   const seed = entries.map((entry) =>
     trashEntry(entry.id, {
+      sessionId: entry.sessionId ?? entry.id,
       title: entry.title,
       projectDir: entry.projectDir ?? '--p--',
       ...(entry.parentEntryId === undefined ? {} : { parentEntryId: entry.parentEntryId }),
@@ -107,6 +109,54 @@ describe('runSearch · 标题命中', () => {
     const page = await runSearch(deps, body(), rows)
     expect(page.titleHits.map((hit) => hit.groupId)).toEqual(['r1', 'r3'])
     expect(page.titleHits.every((hit) => hit.snippet.includes('附件'))).toBe(true)
+  })
+})
+
+describe('runSearch · 会话 id 命中', () => {
+  const rootId = 'session-b8aa2680-a54b-4f54-9383-5dd847db4772'
+  const otherId = 'session-fc045b71-a6cb-4e9f-836c-37e399eabfe0'
+
+  it('完整 id 与去公共前缀的片段都命中；命中摘录是 id 本身，不带标题命中', async () => {
+    const { deps, rows } = worldOf([
+      { id: 'r1', sessionId: rootId, title: '基线' },
+      { id: 'r2', sessionId: otherId, title: '另一条' },
+    ])
+    for (const query of [rootId, 'b8aa2680']) {
+      const page = await runSearch(deps, body({ query }), rows)
+      expect(page.sessionIdHits).toHaveLength(1)
+      expect(page.sessionIdHits[0]).toMatchObject({
+        rowId: 'r1',
+        groupId: 'r1',
+        kind: 'sessionId',
+        snippet: rootId,
+        isChild: false,
+      })
+      expect(page.sessionIdHits[0]?.ranges).toEqual([query === rootId ? [0, rootId.length] : [8, 16]])
+      expect(page.titleHits).toEqual([])
+    }
+  })
+
+  it('组内孩子的 id 也命中，groupId 归组根且标 isChild', async () => {
+    const { deps, rows } = worldOf([
+      { id: 'root', sessionId: rootId, title: '父' },
+      { id: 'kid', sessionId: otherId, title: '', parentEntryId: 'root' },
+    ])
+    const page = await runSearch(deps, body({ query: 'fc045b71' }), rows)
+    expect(page.sessionIdHits).toMatchObject([
+      { rowId: 'kid', groupId: 'root', kind: 'sessionId', isChild: true, snippet: otherId },
+    ])
+    // 孩子不单独进标题区；id 命中也不冒充标题命中。
+    expect(page.titleHits).toEqual([])
+  })
+
+  it('公共前缀与不足 4 个字符的片段不命中 id；足够长的片段才命中', async () => {
+    const { deps, rows } = worldOf([{ id: 'r1', sessionId: rootId, title: '基线' }])
+    for (const query of ['session', 'session-', 'b8a']) {
+      const page = await runSearch(deps, body({ query }), rows)
+      expect(page.sessionIdHits).toEqual([])
+    }
+    const page = await runSearch(deps, body({ query: 'b8aa' }), rows)
+    expect(page.sessionIdHits.map((hit) => hit.rowId)).toEqual(['r1'])
   })
 })
 

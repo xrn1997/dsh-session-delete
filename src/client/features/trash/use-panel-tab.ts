@@ -27,6 +27,7 @@ export type PanelTabDeps = Pick<
   | 'list'
   | 'purgeSelection'
   | 'detail'
+  | 'entry'
   | 'applyOutcomes'
   | 'emptyTrash'
   | 'archiveList'
@@ -68,6 +69,13 @@ export interface PanelTabNavFace<R> {
   }) => boolean
 }
 
+/** 打开子会话的结果：opened = 已切到孩子视图；missing = 清册里没有；failed = 读清册失败；blocked = 当前导航被锁。 */
+export type ChildOpenOutcome =
+  | { readonly kind: 'opened' }
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'failed'; readonly message: string }
+  | { readonly kind: 'blocked' }
+
 /** 一档控制器的**共有面**：详情主体 + 写闸 + 行失败落点；本档差异不进这里。 */
 export interface PanelTabController<R, S, D extends OutlineDetailLike> {
   readonly busy: boolean
@@ -78,8 +86,8 @@ export interface PanelTabController<R, S, D extends OutlineDetailLike> {
   readonly loadingOlder: boolean
   readonly olderFailure: string | null
   readonly detailNav: DetailNav
-  /** 打开父详情里的一个孩子（按 id 交接，两档同一面）；孩子视图的槽位与「单级」判据差异住各自控制器。 */
-  readonly openChild: (childId: string) => Promise<void>
+  /** 按 id 打开一个子会话（摘要快路径 / 清册寻址归各档）；孩子视图的槽位与「单级」判据差异住各自控制器。 */
+  readonly openChild: (childId: string, signal?: AbortSignal) => Promise<ChildOpenOutcome>
   /** 回到父详情（详情顶部那颗「返回父会话」）。 */
   readonly closeChild: () => void
   readonly actionFailure: Readonly<Record<string, string>>
@@ -284,7 +292,7 @@ export interface PanelDetailNavInput<R> {
   readonly selected: R | null
   /** 返回键的标题：两档口径不同（原文 / 显示名），判据仍住各自视图词汇。 */
   readonly parentTitle: (row: R) => string
-  readonly openChild: (childId: string) => void | Promise<void>
+  readonly openChild: (childId: string) => Promise<ChildOpenOutcome>
   readonly prefetchChild: (childId: string) => void
   readonly closeChild: () => void
 }
