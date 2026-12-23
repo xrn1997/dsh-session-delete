@@ -11,6 +11,7 @@ import {
   projectionCacheTableOf,
   warnPresence,
   subagentLabelOf,
+  workspaceMainDirectoryOf,
   type HostCtxLike,
   type SessionHandleLike,
   type SessionPersistenceLike,
@@ -20,6 +21,7 @@ import { projectDirOfCwd, type SessionIdentity } from './host-identity-port.js'
 import {
   collectSessionHeaders,
   controllerItems,
+  independentBranchesFor,
   isCorpusEvent,
   membersFor,
   membersFromCollected,
@@ -61,10 +63,14 @@ export function createHostPort(ctx: unknown): HostPort {
       return projectDirOfCwd(header.cwd)
     },
 
-    /** 宿主工作区显示顺序 → 项目目录名。`registry.list()` 的顺序就是宿主持久的显示顺序，照抄、不排序。 */
+    /** 宿主工作区显示顺序 → 项目目录名。`registry.list()` 的顺序就是宿主持久的显示顺序，照抄、不排序。
+     *  0.4.0 起目录在默认环境里（`workspaceMainDirectoryOf` 读），旧宿主仍读 `Workspace.path`。 */
     // eslint-disable-next-line @typescript-eslint/require-await -- registry.list() 是同步账本投影，Promise 只来自成员面的统一形状。
     async projectOrder() {
-      return registry.list().map((workspace) => projectDirOfCwd(workspace.path))
+      return registry.list().flatMap((workspace) => {
+        const directory = workspaceMainDirectoryOf(registry, workspace)
+        return directory === undefined ? [] : [projectDirOfCwd(directory)]
+      })
     },
 
     /** 显示名走宿主投影读面（与工作中同名）：子会话取 `subagent` 投影的 label，其余取 `title` 行的**视图值**（整条未命中才回落 predecessor）。
@@ -334,6 +340,12 @@ export function createHostPort(ctx: unknown): HostPort {
       const sessionQuery = host.get('sessionQuery') as SessionQueryLike | undefined
       if (typeof sessionQuery?.filterSessions !== 'function') return { available: false }
       return { available: true, value: await membersFor(sessionQuery, parentIds) }
+    },
+
+    async independentBranchesOf(parentIds) {
+      const sessionQuery = host.get('sessionQuery') as SessionQueryLike | undefined
+      if (typeof sessionQuery?.filterSessions !== 'function') return { available: false }
+      return { available: true, value: await independentBranchesFor(sessionQuery, parentIds) }
     },
 
     /** 批量折日志标题：无标题与 rejected 同落「不在 map」；方法缺席或整次读抛错 ⇒ `{available:false}`——调用方逐条回退 `titleOf`，标题问题永不失败整档。 */

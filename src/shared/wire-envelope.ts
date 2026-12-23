@@ -8,16 +8,20 @@ import type { ApplyAction } from './routes.js'
 import { APPLY_VALUE_SCHEMAS } from './apply-values.js'
 
 export const AGENT_ACCESS = ['deny', 'ask', 'allow'] as const
-/** manual 只生成供用户勾选的清单码；ask 走宿主审批；confirm 在会话问题卡中确认。 */
-export const PURGE_ACCESS = ['deny', 'manual', 'ask', 'confirm'] as const
+/** 彻底删除只提供三档：禁止、会话问题卡确认（推荐）、仅在回收站核对。
+ *  0.23.0 保存过的旧值 `ask` 只作为输入别名，读回时归一为会话确认。 */
+export const PURGE_ACCESS = ['deny', 'confirm', 'manual'] as const
 const access = z.enum(AGENT_ACCESS)
+const purgeAccess = z
+  .enum([...PURGE_ACCESS, 'ask'])
+  .transform((value): (typeof PURGE_ACCESS)[number] => (value === 'ask' ? 'confirm' : value))
 export const AGENT_PERMISSIONS = z.object({
   enabled: z.boolean(),
   list: access,
   preview: access,
   trash: access,
   restore: access,
-  purge: z.enum(PURGE_ACCESS),
+  purge: purgeAccess,
 })
 export type AgentPermissions = z.infer<typeof AGENT_PERMISSIONS>
 export type AgentAction = Exclude<keyof AgentPermissions, 'enabled'>

@@ -3,7 +3,7 @@
  * 缺席写成显式的 `CorpusRead`；缺席之后怎么办归调用方（ADR-0007）。
  */
 import type { OwnershipNode } from '../../services/domain/closure.js'
-import type { SessionIdentity, SubagentMember } from './host-identity-port.js'
+import type { IndependentBranch, SessionIdentity, SubagentMember } from './host-identity-port.js'
 
 /**
  * 一次语料读的结果：**缺席显式化**——`available: false` 说的是"这一趟看不见语料"（服务没挂或读面方法缺席），
@@ -78,6 +78,8 @@ export interface HostCorpusPort {
   /** 一次 BFS 点出多个父的全部后代（传递闭包）。**缺席是显式的，且优先于空入参**：不拿空表冒充"盘上没有后代"。
    *  服务在场时，空入参 ⇒ `{ available: true, value: {} }`，一次宿主调用都不发；键按调用方传进来的写法回。 */
   subagentMembersOf(parentIds: readonly string[]): Promise<CorpusRead<Record<string, readonly SubagentMember[]>>>
+  /** 查出宿主通过 `parentSession` 记录的非依赖分支（排除 `subagent` / `side`）；只供预览展示关系，不进入删除/移入闭包。 */
+  independentBranchesOf(parentIds: readonly string[]): Promise<CorpusRead<Record<string, readonly IndependentBranch[]>>>
   /** 批量读日志标题：id → 标题；无标题 / 单条 rejected ⇒ **该 id 不在 map**（不失败整张表）。方法缺席或整次读抛错 ⇒ `{ available: false }`。 */
   titleSnapshots(ids: readonly string[]): Promise<CorpusRead<ReadonlyMap<string, string>>>
   /** 提问时间表（`sessionController.list()` 的 `updatedAt`）：id → 最后提问时间；服务缺席 / 抛错 ⇒ `{ available: false }`（调用方回退 `createdAt`）。 */

@@ -15,7 +15,6 @@ import { isFailureTextCode } from '../../../shared/failure-text.js'
 import {
   PURGE_MANUAL_RESULT_SCHEMA,
   PURGE_TOOL_ROWS_SCHEMA,
-  type PurgeManualReason,
   type PurgeManualResult,
   type PurgeToolRow,
   type PurgeToolRows,
@@ -139,7 +138,7 @@ function viewOfBlock(phase: unknown, block: unknown): PurgeToolViewState {
   return { kind: 'unknown', text: raw }
 }
 
-const REASON_KEYS: Readonly<Record<PurgeManualReason, Parameters<Translate>[0]>> = {
+const REASON_KEYS: Readonly<Record<NonNullable<PurgeManualResult['reason']>, Parameters<Translate>[0]>> = {
   'manual-policy': 'agent.tool.reason.manualPolicy',
   'policy-never': 'agent.tool.reason.policyNever',
   'scope-too-large': 'agent.tool.reason.scopeTooLarge',

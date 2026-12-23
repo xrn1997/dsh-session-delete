@@ -76,11 +76,11 @@ export function requireApproval(answer: unknown, policy: string | undefined): vo
 }
 
 const purgeConfirmLabels = { approve: '批准彻底删除', reject: '取消' } as const
-const purgeConfirmTimeoutMs = 90 * 1000
-/** 确认卡必须完整展示全部目标；超出任一上限就短路转清单码，绝不隐藏目标却仍允许批准。 */
+const purgeConfirmTimeoutMs = 5 * 60 * 1000
+/** 确认卡必须完整展示全部目标；超出任一上限就短路转回收站核对，绝不隐藏目标却仍允许批准。 */
 const maxConfirmGroups = 5
 const maxConfirmMembers = 15
-const maxConfirmDetailChars = 2400
+const maxConfirmDetailChars = 4000
 const contractErrorCodes: ReadonlySet<string> = new Set([
   'BAD_INTENT',
   'BAD_TIMEOUT',
@@ -116,8 +116,29 @@ export function approvalLines(targets: Awaited<ReturnType<typeof agentScope>>['t
     .join('')
 }
 
+export interface BranchApprovalItem {
+  readonly sessionId: string
+  readonly title: string
+}
+
+export function branchApprovalLines(
+  branches: ReadonlyMap<string, { readonly total: number; readonly items: readonly BranchApprovalItem[] }>,
+  titles: boolean,
+): string {
+  const lines: string[] = []
+  for (const [id, group] of branches) {
+    if (group.items.length === 0) continue
+    const entries = group.items.map(({ sessionId, title }) => {
+      const name = titles && title ? ' ' + approvalText(title, 100) : ''
+      return approvalText(sessionId) + name
+    })
+    lines.push('\n' + approvalText(id) + ' (independent branches, not moved) → ' + entries.join(', '))
+  }
+  return lines.join('')
+}
+
 type PurgeTargets = Awaited<ReturnType<typeof agentScope>>['targets']
-type ConfirmMemberKind = 'root' | 'ledger-child' | 'stranded'
+type ConfirmMemberKind = 'ledger-child' | 'stranded'
 interface ConfirmMemberView {
   readonly sessionId: string
   readonly title: string
@@ -125,10 +146,12 @@ interface ConfirmMemberView {
 }
 interface ConfirmGroupView {
   readonly id: string
+  readonly rootSessionId: string
   readonly rootTitle: string
   readonly project: string | null
   readonly deletedAt: number | undefined
-  readonly members: readonly ConfirmMemberView[]
+  readonly ledgerBytes: number
+  readonly children: readonly ConfirmMemberView[]
 }
 interface ConfirmScopeView {
   readonly groups: readonly ConfirmGroupView[]
@@ -155,33 +178,50 @@ function bytesText(bytes: number): string {
   return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)}GB`
 }
 
+/** 固定格式的本地时间 + 明确 UTC 偏移：既避免 UTC 原始串产生时差误读，也不受系统 locale 差异影响。 */
+export function formatLocalTime(ms: number): string {
+  const date = new Date(ms)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const offsetMinutes = -date.getTimezoneOffset()
+  const sign = offsetMinutes >= 0 ? '+' : '-'
+  const abs = Math.abs(offsetMinutes)
+  const offset = `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())} (UTC${offset})`
+}
+
 function scopeViewOf(targets: PurgeTargets): ConfirmScopeView {
   let inLedgerChildren = 0
   let strandedChildren = 0
   let ledgerBytes = 0
   const groups = targets.map(({ id, members }) => {
-    const viewMembers = members.map((member, index): ConfirmMemberView => {
-      const kind: ConfirmMemberKind = index === 0 ? 'root' : member.entryId === undefined ? 'stranded' : 'ledger-child'
-      if (kind === 'ledger-child') inLedgerChildren += 1
-      else if (kind === 'stranded') strandedChildren += 1
+    let groupBytes = 0
+    const children: ConfirmMemberView[] = []
+    for (const [index, member] of members.entries()) {
       if (member.entryId !== undefined && typeof member.sizeBytes === 'number' && Number.isFinite(member.sizeBytes)) {
+        groupBytes += member.sizeBytes
         ledgerBytes += member.sizeBytes
       }
-      return { sessionId: member.sessionId, title: member.title, kind }
-    })
+      if (index === 0) continue
+      const kind: ConfirmMemberKind = member.entryId === undefined ? 'stranded' : 'ledger-child'
+      if (kind === 'ledger-child') inLedgerChildren += 1
+      else strandedChildren += 1
+      children.push({ sessionId: member.sessionId, title: member.title, kind })
+    }
     const root = members[0]
     return {
       id,
+      rootSessionId: root?.sessionId ?? '',
       rootTitle: root?.title ?? '',
       project: root === undefined ? null : projectNameOf(root.projectDir),
       deletedAt: root?.deletedAt,
-      members: viewMembers,
+      ledgerBytes: groupBytes,
+      children,
     }
   })
   return {
     groups,
     groupCount: groups.length,
-    sessionCount: groups.reduce((sum, group) => sum + group.members.length, 0),
+    sessionCount: groups.reduce((sum, group) => sum + 1 + group.children.length, 0),
     inLedgerChildren,
     strandedChildren,
     ledgerBytes,
@@ -194,9 +234,9 @@ function displayTitle(title: string, lang: 'en' | 'zh'): string {
   return quoted(title.trim() === '' ? untitledTitle[lang] : title, 100)
 }
 
-function memberLabel(kind: ConfirmMemberKind, lang: 'en' | 'zh'): string {
-  if (lang === 'zh') return kind === 'root' ? '根会话' : kind === 'ledger-child' ? '在册子会话' : '盘上残留后代'
-  return kind === 'root' ? 'root session' : kind === 'ledger-child' ? 'in-ledger child' : 'stranded child'
+function childLabel(kind: ConfirmMemberKind, lang: 'en' | 'zh'): string {
+  if (lang === 'zh') return kind === 'ledger-child' ? '在册子会话' : '盘上残留后代'
+  return kind === 'ledger-child' ? 'in-ledger child' : 'stranded child'
 }
 
 function purgeBody(view: ConfirmScopeView, lang: 'en' | 'zh'): string {
@@ -218,25 +258,41 @@ function purgeBody(view: ConfirmScopeView, lang: 'en' | 'zh'): string {
       `Ledger total at move time: about ${bytesText(view.ledgerBytes)} (excludes stranded children; not the actual freed bytes).`,
     )
   }
-  for (const group of view.groups) {
+  for (const [index, group] of view.groups.entries()) {
     lines.push('')
     const movedAt =
-      group.deletedAt === undefined ? (lang === 'zh' ? '未知' : 'unknown') : new Date(group.deletedAt).toISOString()
+      group.deletedAt === undefined ? (lang === 'zh' ? '未知' : 'unknown') : formatLocalTime(group.deletedAt)
+    const size = bytesText(group.ledgerBytes)
     if (lang === 'zh') {
-      lines.push(`组 ${quoted(group.id, 512)} · ${displayTitle(group.rootTitle, 'zh')}`)
-      lines.push(`  项目：${group.project === null ? '未分组' : quoted(group.project)}`)
-      lines.push(`  移入时间：${movedAt}`)
-      lines.push(`  成员（${group.members.length} 条）：`)
-    } else {
-      lines.push(`Group ${quoted(group.id, 512)} · ${displayTitle(group.rootTitle, 'en')}`)
-      lines.push(`  Project: ${group.project === null ? 'ungrouped' : quoted(group.project)}`)
-      lines.push(`  Moved to trash: ${movedAt}`)
-      lines.push(`  Members (${group.members.length}):`)
-    }
-    for (const member of group.members) {
+      const project = group.project === null ? '未分组' : quoted(group.project)
       lines.push(
-        `    - ${memberLabel(member.kind, lang)} ${quoted(member.sessionId, 512)} ${displayTitle(member.title, lang)}`,
+        `${index + 1}. ${displayTitle(group.rootTitle, 'zh')}（项目：${project} · 移入 ${movedAt} · 约 ${size}）`,
       )
+      const rootRole = group.children.length > 0 ? '根会话' : '会话'
+      lines.push(`   条目 ${quoted(group.id, 512)} · ${rootRole} ${quoted(group.rootSessionId, 512)}`)
+      if (group.children.length > 0) {
+        lines.push(`   关联子会话（${group.children.length} 条）：`)
+        for (const child of group.children) {
+          lines.push(
+            `   - ${childLabel(child.kind, 'zh')} ${quoted(child.sessionId, 512)} ${displayTitle(child.title, 'zh')}`,
+          )
+        }
+      }
+    } else {
+      const project = group.project === null ? 'ungrouped' : quoted(group.project)
+      lines.push(
+        `${index + 1}. ${displayTitle(group.rootTitle, 'en')} (Project: ${project} · Moved ${movedAt} · ~${size})`,
+      )
+      const rootRole = group.children.length > 0 ? 'root session' : 'session'
+      lines.push(`   Entry ${quoted(group.id, 512)} · ${rootRole} ${quoted(group.rootSessionId, 512)}`)
+      if (group.children.length > 0) {
+        lines.push(`   Dependent children (${group.children.length}):`)
+        for (const child of group.children) {
+          lines.push(
+            `   - ${childLabel(child.kind, 'en')} ${quoted(child.sessionId, 512)} ${displayTitle(child.title, 'en')}`,
+          )
+        }
+      }
     }
   }
   return lines.join('\n')
@@ -252,15 +308,15 @@ function purgeConfirmDetails(view: ConfirmScopeView): { readonly en: string; rea
     en:
       `The following trash groups and their members will be permanently deleted and cannot be recovered. ${purgeAttachmentNotice.en}` +
       fenced.en +
-      'Closing this card, timing out, or lacking a question UI returns only a selection code; nothing is deleted.',
+      'Choose "Permanently delete" to delete now, or "Cancel" to stop. Closing this card, timing out, or lacking a question UI deletes nothing and offers one-click review in Trash.',
     zh:
       `以下回收站组及其成员将被彻底删除，且无法恢复。${purgeAttachmentNotice.zh}` +
       fenced.zh +
-      '关闭问题卡、超时或无法显示问题时，只返回清单码，不会删除。',
+      '点「批准彻底删除」立即永久删除；点「取消」直接终止；关闭此卡片、超时或无界面时不会删除，并在回执中提供「在回收站核对」入口。',
   }
 }
 
-/** 宿主 `userQuestions.ask()` 可能忽略 `signal` / `timeoutMs` 的旧代次兜底：插件侧自建 90 秒定时器与中止竞速。 */
+/** 宿主 `userQuestions.ask()` 可能忽略 `signal` / `timeoutMs` 的旧代次兜底：插件侧自建 5 分钟定时器与中止竞速。 */
 type ConfirmationOutcome =
   | { readonly kind: 'answer'; readonly value: unknown }
   | { readonly kind: 'error'; readonly error: unknown }

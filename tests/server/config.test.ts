@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apply } from '../../src/server/index.js'
 import { Config, DEFAULT_CONFIG, normalizeConfig } from '../../src/server/config.js'
 import { OFFICIAL_SESSION_DELETE_API_PREFIX } from '../../src/shared/routes.js'
+import { AGENT_OFF, AGENT_PERMISSIONS, PURGE_ACCESS } from '../../src/shared/wire.js'
 
 /** `apply` 的最小假 ctx（窄镜像）：`effect` 当场执行回调，与真 Cordis 同形，路由注册才看得见；
  *  注册来的路由整条留住，激活用例才能真正打一次读支；其余服务缺席即可——激活路径不读它们。 */
@@ -64,7 +65,7 @@ describe('Config · 可调项（ADR-0110 / 0111）', () => {
     expect(normalizeConfig({})).toEqual(DEFAULT_CONFIG)
   })
 
-  it('Agent 总开关与各工具默认关闭，旧彻底删除权限原样读回，新增的仅发码只适用于彻底删除', () => {
+  it('Agent 总开关与各工具默认关闭，彻底删除仅支持禁止 / 会话确认 / 仅在回收站核对三档', () => {
     const agent = { enabled: false, list: 'deny', preview: 'deny', trash: 'deny', restore: 'deny', purge: 'deny' }
     expect(normalizeConfig({}).agent).toEqual(agent)
     expect(normalizeConfig({ agent: { enabled: true, list: 'allow' } }).agent).toEqual({
@@ -72,13 +73,23 @@ describe('Config · 可调项（ADR-0110 / 0111）', () => {
       enabled: true,
       list: 'allow',
     })
-    for (const purge of ['deny', 'ask', 'manual', 'confirm']) {
+    for (const purge of ['deny', 'confirm', 'manual']) {
       expect(normalizeConfig({ agent: { enabled: true, purge } }).agent).toEqual({ ...agent, enabled: true, purge })
     }
+    expect(normalizeConfig({ agent: { purge: 'ask' } }).agent).toEqual({ ...agent, purge: 'confirm' })
     expect(() => normalizeConfig({ agent: { purge: 'allow' } })).toThrow()
     expect(() => normalizeConfig({ agent: { purge: 'unknown' } })).toThrow()
     expect(() => normalizeConfig({ agent: { trash: 'manual' } })).toThrow()
     expect(() => normalizeConfig({ agent: { enabled: 'true' } })).toThrow()
+  })
+
+  it('旧的彻底删除 ask 在宿主 Config 与共享配置读面都按 confirm 读回', () => {
+    const validated = Config['~standard'].validate({ agent: { purge: 'ask' } })
+    expect('value' in validated).toBe(true)
+    if ('value' in validated) expect(normalizeConfig(validated.value).agent?.purge).toBe('confirm')
+    expect(normalizeConfig(Config({ agent: { purge: 'ask' } })).agent?.purge).toBe('confirm')
+    expect(AGENT_PERMISSIONS.parse({ ...AGENT_OFF, purge: 'ask' }).purge).toBe('confirm')
+    expect(PURGE_ACCESS).not.toContain('ask')
   })
 
   it('Agent 权限内的未知子键跟随未知键策略：默认拒收，激活期剥离并告警', () => {

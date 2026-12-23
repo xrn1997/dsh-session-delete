@@ -25,7 +25,12 @@ import {
   sessionIdShapes,
   type OwnershipNode,
 } from '../../services/domain/closure.js'
-import { normalizeParentIds, projectDirOfCwd, type SubagentMember } from './host-identity-port.js'
+import {
+  normalizeParentIds,
+  projectDirOfCwd,
+  type IndependentBranch,
+  type SubagentMember,
+} from './host-identity-port.js'
 import type { CachedSessionRow, CachedSessionRowsPolicy, CorpusEvent } from './host-corpus-port.js'
 
 /**
@@ -87,6 +92,52 @@ export async function membersFor(
   if (wanted.length === 0) return {}
   const children = await descendantsByParent(sessionQuery, wanted)
   const out: Record<string, readonly SubagentMember[]> = {}
+  for (const id of wanted) out[id] = closureOf(children, id)
+  return out
+}
+
+/** 沿 `parentSession` 查出非依赖分支（排除 `subagent` / `side`，防环去重）；只供预览辨识，不进入写路径闭包。 */
+export async function independentBranchesFor(
+  sessionQuery: SessionQueryLike,
+  parentIds: readonly string[],
+): Promise<Record<string, readonly IndependentBranch[]>> {
+  const wanted = normalizeParentIds(parentIds)
+  if (wanted.length === 0) return {}
+  const children = new Map<string, IndependentBranch[]>()
+  const seen = new Set<string>()
+  let frontier = [...new Set(wanted.map(bareSessionId))]
+  while (frontier.length > 0) {
+    const valueSet = new Set<string>()
+    for (const bare of frontier) {
+      for (const shape of sessionIdShapes(bare)) valueSet.add(shape)
+    }
+    const next: string[] = []
+    for (const record of await filterChildrenOf(sessionQuery, [...valueSet])) {
+      const header = record.header
+      if (header === undefined) continue
+      const id = header.id
+      const parent = header.parentSession
+      if (typeof id !== 'string' || id.length === 0) continue
+      if (typeof parent !== 'string' || parent.length === 0) continue
+      if (isDependentOrigin(header.origin)) continue
+      const bare = bareSessionId(id)
+      if (seen.has(bare)) continue
+      seen.add(bare)
+      const branch: IndependentBranch = {
+        sessionId: id,
+        parentSessionId: parent,
+        projectDir: projectDirOfCwd(header.cwd),
+        ...(typeof header.origin === 'string' && header.origin !== '' ? { origin: header.origin } : {}),
+      }
+      const parentBare = bareSessionId(parent)
+      const siblings = children.get(parentBare)
+      if (siblings === undefined) children.set(parentBare, [branch])
+      else siblings.push(branch)
+      next.push(bare)
+    }
+    frontier = next
+  }
+  const out: Record<string, readonly IndependentBranch[]> = {}
   for (const id of wanted) out[id] = closureOf(children, id)
   return out
 }

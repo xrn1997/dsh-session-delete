@@ -29,6 +29,14 @@ function configField(key: keyof typeof CONFIG_LIMITS) {
 
 const permission = () => Schema.union([...AGENT_ACCESS]).default('deny')
 
+/** 0.23.0 的彻底删除 `ask` 档已移除；存量配置里读到它时按会话确认处理，宿主校验与激活归一都走这一处。 */
+const purgePermission = () =>
+  Schema.transform(
+    Schema.union([...PURGE_ACCESS, 'ask']),
+    (value) => (value === 'ask' ? 'confirm' : value),
+    true,
+  ).default('deny')
+
 /** 插件 Config：宿主在激活前按它校验，`Config.listConfigs` 与 `--dump-config-schema` 也按它投影。 */
 function configSchema(live: boolean) {
   function field<T extends object>(schema: T): T {
@@ -43,7 +51,7 @@ function configSchema(live: boolean) {
       preview: field(permission()),
       trash: field(permission()),
       restore: field(permission()),
-      purge: field(Schema.union([...PURGE_ACCESS]).default('deny')),
+      purge: field(purgePermission()),
     }).default(AGENT_OFF),
     orphanPreviewLimit: field(configField('orphanPreviewLimit')),
     maxAttachmentBytes: field(configField('maxAttachmentBytes')),

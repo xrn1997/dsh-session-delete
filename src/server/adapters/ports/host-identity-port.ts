@@ -78,6 +78,13 @@ export interface SubagentMember {
   readonly sessionId: string
   readonly projectDir: string
 }
+/** 宿主通过 `parentSession` 记录的非依赖分支（如 `rewind` 或记录了 `parentSession` 的 fork）：仅用于预览展示关系，不跟随移入或删除。 */
+export interface IndependentBranch {
+  readonly sessionId: string
+  readonly parentSessionId: string
+  readonly projectDir: string
+  readonly origin?: string
+}
 /**
  * 语料读面的父 id 清单归一：**丢空 id、重复只算第一次、保序**，返回新数组（不改入参）。**为什么导出**：`subagentMembersOf` 的键集
  * 与 `tests/support/fake-deps.ts` 的假 adapter 是同一件事——两边调同一个函数，改口径时生产与假件一起红。

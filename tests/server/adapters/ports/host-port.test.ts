@@ -37,9 +37,11 @@ function makeCtx(
     readonly unpinSession?: (sessionId: string) => Promise<void>
     readonly workspaces?: readonly {
       readonly id: string
-      readonly path: string
+      readonly path?: string
+      readonly defaultEnvironmentId?: string
       readonly sessionIds?: readonly string[]
     }[]
+    readonly environments?: { mainDirectory(id: string): string }
   } = {},
 ): unknown {
   const services: Record<string, unknown> = {
@@ -56,11 +58,15 @@ function makeCtx(
       list: () =>
         (options.workspaces ?? []).map((workspace) => ({
           id: workspace.id,
-          path: workspace.path,
+          ...(workspace.path === undefined ? {} : { path: workspace.path }),
+          ...(workspace.defaultEnvironmentId === undefined
+            ? {}
+            : { defaultEnvironmentId: workspace.defaultEnvironmentId }),
           sessionIds: workspace.sessionIds ?? [],
           detachSession: async () => {},
           attachSession: async () => {},
         })),
+      ...(options.environments === undefined ? {} : { environments: options.environments }),
       get: () => undefined,
       archivedSessionIds: options.archived ?? [],
       unarchiveSession: async () => {},
@@ -121,7 +127,7 @@ describe('宿主端口的角色接口', () => {
     expect(rebuilt).toEqual(port)
   })
 
-  it('projectOrder：registry 的顺序原样成项目目录名（不排序、不去重）', async () => {
+  it('projectOrder（旧宿主）：没有环境表时按 registry 顺序读 Workspace.path（不排序、不去重）', async () => {
     const port = createHostPort(
       makeCtx({
         workspaces: [
@@ -131,6 +137,36 @@ describe('宿主端口的角色接口', () => {
       }),
     )
     await expect(port.projectOrder()).resolves.toEqual([projectDirOfCwd('C:/b'), projectDirOfCwd('C:/a')])
+  })
+
+  it('projectOrder（0.4.0 起）：从默认环境读主目录，Workspace.path 已删也不受影响', async () => {
+    const asked: string[] = []
+    const port = createHostPort(
+      makeCtx({
+        environments: {
+          mainDirectory: (id) => {
+            asked.push(id)
+            return id === 'env-b' ? 'C:/b' : 'C:/a'
+          },
+        },
+        workspaces: [
+          { id: 'ws-b', defaultEnvironmentId: 'env-b' },
+          { id: 'ws-a', defaultEnvironmentId: 'env-a' },
+        ],
+      }),
+    )
+    await expect(port.projectOrder()).resolves.toEqual([projectDirOfCwd('C:/b'), projectDirOfCwd('C:/a')])
+    expect(asked).toEqual(['env-b', 'env-a'])
+  })
+
+  it('projectOrder（0.4.0 起）：环境主目录优先于残留的 path；两边都没有的实体不冒充 _no-cwd 项目', async () => {
+    const port = createHostPort(
+      makeCtx({
+        environments: { mainDirectory: () => 'C:/environment' },
+        workspaces: [{ id: 'ws-new', defaultEnvironmentId: 'env-1', path: 'C:/old' }, { id: 'ws-unknown' }],
+      }),
+    )
+    await expect(port.projectOrder()).resolves.toEqual([projectDirOfCwd('C:/environment')])
   })
 
   it('workspaceSessionIds：汇总所有工作区认领的会话 id', async () => {
@@ -236,6 +272,47 @@ describe('HostCorpusPort.subagentMembersOf（缺席显式化）', () => {
         'session-x': [
           { sessionId: 'session-side', projectDir: '--C-p--' },
           { sessionId: 'session-side-kid', projectDir: '--C-p--' },
+        ],
+      },
+    })
+  })
+
+  it('independentBranchesOf：收出经 parentSession 记录的非依赖分支（fork / rewind），排除 subagent 与 side，服务缺席显式返回 available:false', async () => {
+    await expect(createHostPort(makeCtx()).independentBranchesOf(['session-x'])).resolves.toEqual({ available: false })
+    const records: readonly { id: string; parentSession: string; cwd: string; origin?: string }[] = [
+      { id: 'session-side', parentSession: 'session-x', cwd: 'C:/p', origin: 'side' },
+      { id: 'session-sub', parentSession: 'session-x', cwd: 'C:/p', origin: 'subagent' },
+      { id: 'session-fork', parentSession: 'session-x', cwd: 'C:/p' },
+      { id: 'session-fork-child', parentSession: 'session-fork', cwd: 'C:/p', origin: 'rewind' },
+      { id: 'session-fork-sub', parentSession: 'session-fork', cwd: 'C:/p', origin: 'subagent' },
+      { id: 'session-rewind', parentSession: 'session-x', cwd: 'C:/p', origin: 'rewind' },
+    ]
+    const port = createHostPort(
+      makeCtx({
+        sessionQuery: {
+          filterSessions: async (filters: readonly { readonly kind: string; readonly values: readonly string[] }[]) => {
+            const values = new Set(filters[0]?.values ?? [])
+            return records
+              .filter((r) => values.has(r.parentSession))
+              .map((r) => ({
+                header: { ...r, ...(r.origin === undefined ? {} : { origin: r.origin }) },
+              }))
+          },
+        },
+      }),
+    )
+    await expect(port.independentBranchesOf(['session-x'])).resolves.toEqual({
+      available: true,
+      value: {
+        'session-x': [
+          { sessionId: 'session-fork', parentSessionId: 'session-x', projectDir: '--C-p--' },
+          { sessionId: 'session-rewind', parentSessionId: 'session-x', projectDir: '--C-p--', origin: 'rewind' },
+          {
+            sessionId: 'session-fork-child',
+            parentSessionId: 'session-fork',
+            projectDir: '--C-p--',
+            origin: 'rewind',
+          },
         ],
       },
     })

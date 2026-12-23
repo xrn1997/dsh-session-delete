@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { confirmPurge, type UserQuestionsService } from '../../../src/server/routes/agent-approval.js'
+import { confirmPurge, formatLocalTime, type UserQuestionsService } from '../../../src/server/routes/agent-approval.js'
 
 type Targets = Parameters<typeof confirmPurge>[2]
 type Member = Targets[number]['members'][number]
@@ -71,7 +71,7 @@ describe('彻底删除确认卡', () => {
     await expect(confirmPurge(service, 'agent', targets, signal())).resolves.toEqual({ status: 'approved' })
     expect(ask).toHaveBeenCalledTimes(1)
     const request = ask.mock.calls[0]?.[0] as QuestionRequest
-    expect(request.timeoutMs).toBe(90_000)
+    expect(request.timeoutMs).toBe(300_000)
     const question = request.questions[0]
     expect(question?.options).toEqual([{ label: '批准彻底删除' }, { label: '取消' }])
     expect(question?.intent).toMatchObject({
@@ -85,27 +85,30 @@ describe('彻底删除确认卡', () => {
     const en = question?.intent?.display?.detail?.en ?? ''
     expect(zh).toContain('共 2 组 / 4 条会话（含 1 条在册子会话、1 条盘上残留后代）。')
     expect(zh).toContain('移入时清册合计约 3.5KB（不含盘上残留后代，不等于实际释放量）。')
-    expect(zh).toContain('组 "root-entry-1" · "根 \'标题\' 伪造"')
+    expect(zh).toContain(
+      `1. "根 '标题' 伪造"（项目："C-dev-p" · 移入 ${formatLocalTime(1_700_000_000_000)} · 约 1.5KB）`,
+    )
+    expect(zh).toContain('条目 "root-entry-1" · 根会话 "root-1"')
     expect(zh).not.toContain('`标题`')
-    expect(zh).toContain('项目："C-dev-p"')
-    expect(zh).toContain(`移入时间：${new Date(1_700_000_000_000).toISOString()}`)
-    expect(zh).toContain('成员（3 条）：')
-    expect(zh).toContain('根会话 "root-1"')
+    // 根标题在每组只出现一次，不再在根会话行重复
+    expect(zh.match(/根 '标题' 伪造/gu)).toHaveLength(1)
+    expect(zh).toContain('关联子会话（2 条）：')
     expect(zh).toContain('在册子会话 "kid-1" "子会话"')
     expect(zh).toContain('盘上残留后代 "stranded-1" "残留"')
-    expect(zh).toContain('项目：未分组')
-    expect(zh).toContain('无标题会话')
-    expect(zh).toContain(`移入时间：${new Date(1_700_000_123_000).toISOString()}`)
+    expect(zh).toContain(`2. "无标题会话"（项目：未分组 · 移入 ${formatLocalTime(1_700_000_123_000)} · 约 2.0KB）`)
+    expect(zh).toContain('条目 "root-entry-2" · 会话 "root-2"')
+    expect(zh).toContain('点「批准彻底删除」立即永久删除；点「取消」直接终止；关闭此卡片、超时或无界面时不会删除')
     expect(en).toContain('2 trash groups / 4 sessions (1 in-ledger child session, 1 stranded child).')
     expect(en).toContain(
       'Ledger total at move time: about 3.5KB (excludes stranded children; not the actual freed bytes).',
     )
-    expect(en).toContain('Project: "C-dev-p"')
+    expect(en).toContain(`Project: "C-dev-p" · Moved ${formatLocalTime(1_700_000_000_000)} · ~1.5KB`)
     expect(en).toContain('Project: ungrouped')
-    expect(en).toContain('Members (3):')
+    expect(en).toContain('Dependent children (2):')
     expect(en).toContain('in-ledger child "kid-1"')
     expect(en).toContain('stranded child "stranded-1"')
     expect(en).toContain('untitled session')
+    expect(en).toContain('Choose "Permanently delete" to delete now, or "Cancel" to stop.')
   })
 
   it('超过组数、成员数或详情字数上限都短路转 manual-required（scope-too-large），不调用问题卡', async () => {
@@ -125,18 +128,18 @@ describe('彻底删除确认卡', () => {
       reason: 'scope-too-large',
     })
 
-    const longId = (prefix: string): string => prefix + 'x'.repeat(180)
+    const longId = (prefix: string): string => prefix + 'x'.repeat(240)
     const longTargets: Targets = Array.from({ length: 5 }, (_, index) => ({
       id: `g-${index}`,
       members: [
-        member(longId(`r${index}-`), 't'.repeat(80), {
+        member(longId(`r${index}-`), 't'.repeat(90), {
           entryId: `g-${index}`,
           groupId: `g-${index}`,
           deletedAt: 1,
           sizeBytes: 1,
         }),
-        member(longId(`a${index}-`), 't'.repeat(80), { entryId: `e-${index}-a`, groupId: `g-${index}` }),
-        member(longId(`b${index}-`), 't'.repeat(80), { entryId: `e-${index}-b`, groupId: `g-${index}` }),
+        member(longId(`a${index}-`), 't'.repeat(90), { entryId: `e-${index}-a`, groupId: `g-${index}` }),
+        member(longId(`b${index}-`), 't'.repeat(90), { entryId: `e-${index}-b`, groupId: `g-${index}` }),
       ],
     }))
     await expect(confirmPurge(service, 'agent', longTargets, signal())).resolves.toEqual({
@@ -162,7 +165,7 @@ describe('彻底删除确认卡', () => {
     expect(fifteen.ask).toHaveBeenCalledTimes(1)
   })
 
-  it('插件侧 90 秒兜底：旧宿主忽略 timeoutMs/signal 时按时返回 confirm-timeout，迟到批准不生效', async () => {
+  it('插件侧 5 分钟兜底：旧宿主忽略 timeoutMs/signal 时按时返回 confirm-timeout，迟到批准不生效', async () => {
     vi.useFakeTimers()
     try {
       let resolveAsk!: (value: unknown) => void
@@ -174,7 +177,7 @@ describe('彻底删除确认卡', () => {
         })
       })
       const pending = confirmPurge({ ask }, 'agent', [target('group-0', member('root-0', '根'))], signal())
-      await vi.advanceTimersByTimeAsync(90_000)
+      await vi.advanceTimersByTimeAsync(300_000)
       await expect(pending).resolves.toEqual({ status: 'manual-required', reason: 'confirm-timeout' })
       expect(seenSignal?.aborted).toBe(true)
       resolveAsk({ answers: [{ id: 'purge', selected: ['批准彻底删除'] }] })

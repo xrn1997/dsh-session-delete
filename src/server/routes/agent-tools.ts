@@ -12,12 +12,13 @@ import {
   type PurgeManualReason,
 } from '../../shared/wire.js'
 import type { DeleteDeps } from '../deps.js'
-import type { SessionIdentity } from '../adapters/ports/host-port.js'
+import type { IndependentBranch, SessionIdentity } from '../adapters/ports/host-port.js'
 import { AgentScopeError, agentScope, type AgentCall } from '../services/verbs/agent-scope.js'
 import type { AgentDispatcher, Dispatch } from './dispatch.js'
 import {
   approvalLines,
   approvalPolicy,
+  branchApprovalLines,
   confirmPurge,
   requireApproval,
   type ApprovalService,
@@ -88,14 +89,32 @@ interface PreviewTargetMeta {
   readonly sizeBytes?: number
   readonly isSeeded?: boolean
   readonly parentSessionId?: string
+  readonly archived?: boolean
 }
+
+interface PreviewBranchEntry {
+  readonly sessionId: string
+  readonly parentSessionId: string
+  readonly title: string
+  readonly origin?: string
+  readonly createdAt?: number
+  readonly lastPromptAt?: number
+  readonly sizeBytes?: number
+}
+
+interface PreviewBranchGroup {
+  readonly total: number
+  readonly items: readonly PreviewBranchEntry[]
+}
+
+const maxPreviewBranches = 20
 
 /** 预览回执的辨识元数据：优先单趟缓存投影读；旧宿主没有缓存时退回身份表与提问/大小读数。全程尽力，缺席就省略。 */
 async function previewMetaOf(deps: DeleteDeps, ids: readonly string[]): Promise<Map<string, PreviewTargetMeta>> {
   const out = new Map<string, PreviewTargetMeta>()
   if (ids.length === 0) return out
   const wanted = new Set(ids)
-  const [cached, workspaceEntries] = await Promise.all([
+  const [cached, workspaceEntries, archivedEntries] = await Promise.all([
     deps.host.cachedSessionRows(ids, { sizeFailure: 'absent' }).catch(() => undefined),
     Promise.all(
       ids.map(async (id): Promise<readonly [string, string] | null> => {
@@ -107,8 +126,18 @@ async function previewMetaOf(deps: DeleteDeps, ids: readonly string[]): Promise<
         }
       }),
     ),
+    Promise.all(
+      ids.map(async (id): Promise<readonly [string, boolean]> => {
+        try {
+          return [id, await deps.host.isArchived(id)]
+        } catch {
+          return [id, false]
+        }
+      }),
+    ),
   ])
   const workspaces = new Map(workspaceEntries.filter((entry): entry is readonly [string, string] => entry !== null))
+  const archived = new Map(archivedEntries)
   if (cached?.status === 'ready') {
     for (const row of cached.rows) {
       if (!wanted.has(row.sessionId)) continue
@@ -121,6 +150,7 @@ async function previewMetaOf(deps: DeleteDeps, ids: readonly string[]): Promise<
         ...(row.sizeBytes === undefined ? {} : { sizeBytes: row.sizeBytes }),
         ...(row.isSeeded === undefined ? {} : { isSeeded: row.isSeeded }),
         ...(row.parentSessionId === undefined ? {} : { parentSessionId: row.parentSessionId }),
+        ...(archived.get(row.sessionId) === true ? { archived: true } : {}),
       })
     }
     return out
@@ -158,7 +188,95 @@ async function previewMetaOf(deps: DeleteDeps, ids: readonly string[]): Promise<
       ...(sizeBytes === undefined ? {} : { sizeBytes }),
       ...(identity?.isSeeded === undefined ? {} : { isSeeded: identity.isSeeded }),
       ...(identity?.parentSessionId === undefined ? {} : { parentSessionId: identity.parentSessionId }),
+      ...(archived.get(id) === true ? { archived: true } : {}),
     })
+  }
+  return out
+}
+
+/** 查出目标会话名下宿主记录的非依赖分支（如 rewind 或记录了 `parentSession` 的 fork），补齐标题与轻量元数据。 */
+async function previewBranchesOf(deps: DeleteDeps, ids: readonly string[]): Promise<Map<string, PreviewBranchGroup>> {
+  const out = new Map<string, PreviewBranchGroup>()
+  if (ids.length === 0) return out
+  const read = await deps.host.independentBranchesOf(ids).catch(() => ({ available: false as const }))
+  if (!read.available) return out
+  const sliced = new Map<string, { readonly total: number; readonly raw: readonly IndependentBranch[] }>()
+  const branchIds: string[] = []
+  const seen = new Set<string>()
+  for (const id of ids) {
+    const list = read.value[id] ?? []
+    if (list.length === 0) continue
+    const raw = list.slice(0, maxPreviewBranches)
+    sliced.set(id, { total: list.length, raw })
+    for (const item of raw) {
+      if (seen.has(item.sessionId)) continue
+      seen.add(item.sessionId)
+      branchIds.push(item.sessionId)
+    }
+  }
+  if (branchIds.length === 0) return out
+  const cached = await deps.host.cachedSessionRows(branchIds, { sizeFailure: 'absent' }).catch(() => undefined)
+  const meta = new Map<
+    string,
+    { readonly title: string; readonly createdAt?: number; readonly lastPromptAt?: number; readonly sizeBytes?: number }
+  >()
+  if (cached?.status === 'ready') {
+    for (const row of cached.rows) {
+      if (!seen.has(row.sessionId)) continue
+      meta.set(row.sessionId, {
+        title: row.title,
+        ...(row.createdAt === undefined ? {} : { createdAt: row.createdAt }),
+        ...(row.lastPromptAt === undefined ? {} : { lastPromptAt: row.lastPromptAt }),
+        ...(row.sizeBytes === undefined ? {} : { sizeBytes: row.sizeBytes }),
+      })
+    }
+  }
+  await Promise.all(
+    branchIds.map(async (sessionId) => {
+      if (meta.has(sessionId)) return
+      const title = await deps.host.titleOf(sessionId).catch(() => '')
+      meta.set(sessionId, { title })
+    }),
+  )
+  for (const [id, group] of sliced) {
+    out.set(id, {
+      total: group.total,
+      items: group.raw.map((branch) => {
+        const info = meta.get(branch.sessionId)
+        return {
+          sessionId: branch.sessionId,
+          parentSessionId: branch.parentSessionId,
+          title: info?.title ?? '',
+          ...(branch.origin === undefined ? {} : { origin: branch.origin }),
+          ...(info?.createdAt === undefined ? {} : { createdAt: info.createdAt }),
+          ...(info?.lastPromptAt === undefined ? {} : { lastPromptAt: info.lastPromptAt }),
+          ...(info?.sizeBytes === undefined ? {} : { sizeBytes: info.sizeBytes }),
+        }
+      }),
+    })
+  }
+  return out
+}
+
+async function liveTargetsOf(
+  deps: DeleteDeps,
+  targets: Awaited<ReturnType<typeof agentScope>>['targets'],
+): Promise<Set<string>> {
+  const memberIds = [...new Set(targets.flatMap((target) => target.members.map((member) => member.sessionId)))]
+  if (memberIds.length === 0) return new Set()
+  const checks = await Promise.all(
+    memberIds.map(async (id): Promise<readonly [string, boolean]> => {
+      try {
+        return [id, await deps.host.isLive(id)]
+      } catch {
+        return [id, false]
+      }
+    }),
+  )
+  const liveMembers = new Set(checks.filter(([, isLive]) => isLive).map(([id]) => id))
+  const out = new Set<string>()
+  for (const target of targets) {
+    if (target.members.some((member) => liveMembers.has(member.sessionId))) out.add(target.id)
   }
   return out
 }
@@ -254,15 +372,7 @@ async function executeTool(
       displayReason: { en: description + display, zh: label + display },
     })
     check()
-    // 唯一能转交人工选择的结果。策略不明、途中切换及人工拒绝都不能发码。
-    if (action === 'purge') {
-      const current = approvalPolicy(service, agent)
-      if (policy === 'never' && current === 'never' && answer === 'rejected') return 'manual-required'
-      if (answer === 'allowed-once' && (policy === 'never' || current === 'never'))
-        throw new AgentScopeError('审批结果与当前策略不一致，未执行彻底删除')
-    }
     requireApproval(answer, policy)
-    return 'approved'
   }
   if (action === 'list') {
     const page = parseArgs(listArgs, args)
@@ -276,18 +386,29 @@ async function executeTool(
   const call = { action, ids, caller: agent.id, signal }
   if (action === 'preview') {
     const { targets } = await agentScope(deps, call, false)
+    const foundIds = targets.filter((target) => target.members.length > 0).map((target) => target.id)
+    let branches = await previewBranchesOf(deps, foundIds)
     if (access === 'ask') {
-      const approved = JSON.stringify(targets)
-      await ask(approvalLines(targets, false), approvalLines(targets, true))
-      // 预览不经过写队列。交付标题前在此复核调用者及整组范围。
+      const branchSnap = (map: ReadonlyMap<string, PreviewBranchGroup>) =>
+        [...map.entries()].map(([id, group]) => [
+          id,
+          group.total,
+          group.items.map(({ sessionId, title }) => [sessionId, title]),
+        ])
+      const approved = JSON.stringify({ targets, branches: branchSnap(branches) })
+      await ask(
+        approvalLines(targets, false) + branchApprovalLines(branches, false),
+        approvalLines(targets, true) + branchApprovalLines(branches, true),
+      )
+      // 预览不经过写队列。交付标题前在此复核调用者、整组范围与独立分支。
       const current = await agentScope(deps, call, false)
-      if (JSON.stringify(current.targets) !== approved) throw new AgentScopeError('操作范围已变化，请重新请求批准')
+      const currentFoundIds = current.targets.filter((target) => target.members.length > 0).map((target) => target.id)
+      branches = await previewBranchesOf(deps, currentFoundIds)
+      if (JSON.stringify({ targets: current.targets, branches: branchSnap(branches) }) !== approved)
+        throw new AgentScopeError('操作范围已变化，请重新请求批准')
     }
     check()
-    const meta = await previewMetaOf(
-      deps,
-      targets.filter((target) => target.members.length > 0).map((target) => target.id),
-    )
+    const [meta, liveTargets] = await Promise.all([previewMetaOf(deps, foundIds), liveTargetsOf(deps, targets)])
     // 元数据补读是异步窗口：返回标题与元数据前再核一次权限与信号，撤权途中不交付。
     check()
     return targets.map(({ id, members }) => {
@@ -295,6 +416,7 @@ async function executeTool(
         return { id, ok: false, error: { code: SESSION_DELETE_CODES['not-found'], reason: 'session-missing' } }
       const item = meta.get(id)
       const projectDir = item?.projectDir ?? members[0]?.projectDir
+      const branchGroup = branches.get(id)
       return {
         id,
         ok: true,
@@ -306,6 +428,14 @@ async function executeTool(
         ...(item?.sizeBytes === undefined ? {} : { sizeBytes: item.sizeBytes }),
         ...(item?.isSeeded === undefined ? {} : { isSeeded: item.isSeeded }),
         ...(item?.parentSessionId === undefined ? {} : { parentSessionId: item.parentSessionId }),
+        ...(item?.archived ? { archived: true } : {}),
+        ...(liveTargets.has(id) ? { live: true } : {}),
+        ...(branchGroup === undefined
+          ? {}
+          : {
+              independentBranches: branchGroup.items,
+              ...(branchGroup.total > branchGroup.items.length ? { independentBranchCount: branchGroup.total } : {}),
+            }),
       }
     })
   }
@@ -332,11 +462,11 @@ async function executeTool(
       let manualReason: PurgeManualReason | undefined
       if (access === 'manual') {
         manualReason = 'manual-policy'
-      } else if (action === 'purge' && access === 'confirm') {
+      } else if (action === 'purge') {
         const outcome = await confirmPurge(questions(), agent, targets, signal)
         if (outcome.status === 'manual-required') manualReason = outcome.reason
-      } else if ((await ask(approvalLines(targets, false), approvalLines(targets, true))) === 'manual-required') {
-        manualReason = 'policy-never'
+      } else {
+        await ask(approvalLines(targets, false), approvalLines(targets, true))
       }
       if (manualReason !== undefined) {
         check()

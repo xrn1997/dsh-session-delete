@@ -31,6 +31,7 @@ import {
   type CorpusRead,
   type EvictionOutcome,
   type HostPort,
+  type IndependentBranch,
   type ProjectionCacheDropResult,
   type SessionIdentity,
   type SubagentMember,
@@ -87,6 +88,8 @@ export interface FakeHostOptions extends CallLog {
   workspaceExists?: boolean | undefined
   /** 父 → 盘上后代（`subagentMembersOf` 的值；缺席的父回空表，与真实 adapter 同形）。 */
   members?: Record<string, readonly SubagentMember[] | undefined> | undefined
+  /** 父 → 非依赖分支（`independentBranchesOf` 的值；缺席的父回空表）。 */
+  independentBranches?: Record<string, readonly IndependentBranch[] | undefined> | undefined
   /** 父 → 后代条数：给了就**造等长的合成盘上成员**（`sessionId` 是 `${父}-member-${i}`、项目目录 `--p--`），
    *  **优先于 `members`**（同一个父两处都写时以这一格为准）。 */
   counts?: Record<string, number> | undefined
@@ -226,6 +229,14 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
     subagentMembersOf: vi.fn(
       async (parentIds: readonly string[]): Promise<CorpusRead<Record<string, readonly SubagentMember[]>>> =>
         over.membersAvailable === false ? { available: false } : { available: true, value: membersOf(parentIds) },
+    ),
+    independentBranchesOf: vi.fn(
+      async (parentIds: readonly string[]): Promise<CorpusRead<Record<string, readonly IndependentBranch[]>>> => {
+        if (over.membersAvailable === false) return { available: false }
+        const out: Record<string, readonly IndependentBranch[]> = {}
+        for (const id of normalizeParentIds(parentIds)) out[id] = over.independentBranches?.[id] ?? []
+        return { available: true, value: out }
+      },
     ),
     titleSnapshots: vi.fn(
       async (): Promise<CorpusRead<ReadonlyMap<string, string>>> =>

@@ -1,5 +1,11 @@
 import { useId, useState, type ReactElement } from 'react'
-import { AGENT_ACCESS, AGENT_PERMISSIONS, AGENT_TOOL_NAMES, type AgentPermissions } from '../../../shared/wire.js'
+import {
+  AGENT_ACCESS,
+  AGENT_PERMISSIONS,
+  AGENT_TOOL_NAMES,
+  PURGE_ACCESS,
+  type AgentPermissions,
+} from '../../../shared/wire.js'
 import type { Translate } from '../../lib/copy.js'
 import { Button } from '../../ui/Button.js'
 import { ConfirmDialog } from '../../ui/confirm-dialog.js'
@@ -18,8 +24,6 @@ const labels = {
   restore: 'trash.row.restore',
   purge: 'trash.row.purge',
 } as const
-/** 配置契约仍保留四档原值；界面把推荐档排在禁止之后。 */
-const PURGE_ORDER = ['deny', 'confirm', 'manual', 'ask'] as const
 const tools = [
   ['list', IconListOutlineRegular],
   ['preview', IconSearchOutlineRegular],
@@ -31,9 +35,8 @@ const tools = [
 function modeLabel(
   action: string,
   mode: string,
-): 'agent.deny' | 'agent.ask' | 'agent.allow' | 'agent.manual' | 'agent.purge.ask' | 'agent.purge.confirm' {
+): 'agent.deny' | 'agent.ask' | 'agent.allow' | 'agent.manual' | 'agent.purge.confirm' {
   if (action === 'purge') {
-    if (mode === 'ask') return 'agent.purge.ask'
     if (mode === 'confirm') return 'agent.purge.confirm'
     if (mode === 'manual') return 'agent.manual'
   }
@@ -153,7 +156,7 @@ export function AgentSettings({ value, saving, onChange, t, user, inherited, rev
                 value={value[action]}
                 onChange={(event) => choose(action, AGENT_PERMISSIONS.shape[action].parse(event.target.value))}
               >
-                {(action === 'purge' ? PURGE_ORDER : AGENT_ACCESS).map((mode) => (
+                {(action === 'purge' ? PURGE_ACCESS : AGENT_ACCESS).map((mode) => (
                   <option key={mode} value={mode}>
                     {t(modeLabel(action, mode))}
                   </option>

@@ -66,6 +66,15 @@ describe('dsd_purge 工具回执卡', () => {
     expect(scene.pendingPurgeImport.get()).toEqual({ token: 2, code: 'K7M9-X2PF' })
   })
 
+  it('旧回执的 policy-never 原因仍按人工核对卡渲染，不落入未识别回执', () => {
+    bindLayout(vi.fn())
+    render(<PurgeToolview {...resultBlock({ ...MANUAL, reason: 'policy-never' })} />)
+    expect(screen.getByText('尚未删除任何会话')).toBeInTheDocument()
+    expect(screen.getByText(/当前 DSH 会话的审批策略为 never/)).toBeInTheDocument()
+    expect(screen.getByText('K7M9-X2PF')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /在回收站核对/ })).toBeInTheDocument()
+  })
+
   it('layout 缺席或抛错时隐藏直达按钮，保留复制清单码与手动导入提示', () => {
     const selectPanel = vi.fn(() => {
       throw new Error('layout.selectPanel: main panel is not registered')

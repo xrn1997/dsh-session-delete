@@ -5,10 +5,10 @@
  */
 import { z } from 'zod'
 
-/** `manual-required` 的分流原因；toolview 与模型提示据此解释为何未直接弹窗或未删除。 */
+/** `manual-required` 的分流原因；toolview 与模型提示据此解释为何未直接弹窗或未删除。
+ *  0.23.0 的 `policy-never` 只在读取旧工具回执时兼容，不属于当前工具的原因枚举。 */
 export const PURGE_MANUAL_REASONS = [
   'manual-policy',
-  'policy-never',
   'scope-too-large',
   'confirm-unavailable',
   'confirm-timeout',
@@ -16,6 +16,8 @@ export const PURGE_MANUAL_REASONS = [
 ] as const
 const PURGE_MANUAL_REASON_SCHEMA = z.enum(PURGE_MANUAL_REASONS)
 export type PurgeManualReason = z.infer<typeof PURGE_MANUAL_REASON_SCHEMA>
+/** 0.23.0 在宿主审批 `never` 时写入旧回执的原因；只读兼容，当前工具不再生成它。 */
+const LEGACY_PURGE_MANUAL_REASON = 'policy-never' as const
 
 /** 仅生成清单码的回执；后加的 `reason` 缺席时按旧回执兼容处理。 */
 export const PURGE_MANUAL_RESULT_SCHEMA = z.object({
@@ -24,7 +26,7 @@ export const PURGE_MANUAL_RESULT_SCHEMA = z.object({
   groupCount: z.int().nonnegative(),
   expiresIn: z.int().nonnegative(),
   deleted: z.literal(false),
-  reason: PURGE_MANUAL_REASON_SCHEMA.optional(),
+  reason: z.union([PURGE_MANUAL_REASON_SCHEMA, z.literal(LEGACY_PURGE_MANUAL_REASON)]).optional(),
 })
 export type PurgeManualResult = z.infer<typeof PURGE_MANUAL_RESULT_SCHEMA>
 

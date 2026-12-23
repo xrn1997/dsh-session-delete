@@ -7,11 +7,19 @@
  */
 import type { AgentHandleStore } from './agent-handles.js'
 
-/** Workspace 实体的最小面：按方法面判，不按 constructor.name 判。出处：asar `dsh-workspace/lib/index.js` 的 `Workspace` 声明（运行时实体名 `WorkspaceEntity`）。 */
+/** `ctx.workspaceRegistry.environments` 的最小面（0.4.0 起）：默认环境的主目录由这里读。 */
+export interface EnvironmentStoreLike {
+  mainDirectory(id: string): string
+}
+
+/** Workspace 实体的最小面：按方法面判，不按 constructor.name 判。0.4.0 起工作区只带默认环境 id，
+ *  `path` 已随环境迁移删除；更早的宿主仍带 `path`，两个读法由 {@link workspaceMainDirectoryOf} 收口。 */
 export interface WorkspaceEntityLike {
   readonly id: string
-  /** 规范目录路径（`fs.realpath`）；与 `Workspace.path` 同一格，`projectOrder` 的原料。 */
-  readonly path: string
+  /** 0.4.0 前的规范目录路径；新宿主没有这一格。 */
+  readonly path?: string
+  /** 0.4.0 起的默认环境 id；旧宿主没有这一格。 */
+  readonly defaultEnvironmentId?: string
   readonly sessionIds: readonly string[]
   detachSession(sessionId: string): Promise<void>
   attachSession(sessionId: string): Promise<void>
@@ -22,11 +30,35 @@ export interface WorkspaceEntityLike {
 export interface WorkspaceRegistryLike {
   list(): WorkspaceEntityLike[]
   get(id: string): WorkspaceEntityLike | undefined
+  /** 0.4.0 起的环境读面；旧宿主没有 ⇒ 回退实体的 `path`。 */
+  readonly environments?: EnvironmentStoreLike | null
   readonly archivedSessionIds: readonly string[]
   unarchiveSession(sessionId: string): Promise<void>
   archiveSession(sessionId: string, options?: { readonly stopActivity?: boolean }): Promise<void>
   /** 置顶写面（旧宿主可能没有；调用方按缺席 no-op 处理）。出处同 `archiveSession`。 */
   unpinSession?(sessionId: string): Promise<void>
+}
+
+/**
+ * 工作区主目录的跨代读法（`projectOrder` 的原料）：0.4.0 起改向默认环境要主目录，
+ * 更早的宿主没有环境表，仍读实体自带的 `path`。两代都没有才回 `undefined`，调用方不得拿 `_no-cwd` 顶替。
+ */
+export function workspaceMainDirectoryOf(
+  registry: WorkspaceRegistryLike,
+  workspace: WorkspaceEntityLike,
+): string | undefined {
+  const environments = registry.environments
+  const environmentId = workspace.defaultEnvironmentId
+  if (
+    environments !== undefined &&
+    environments !== null &&
+    typeof environments.mainDirectory === 'function' &&
+    typeof environmentId === 'string' &&
+    environmentId !== ''
+  ) {
+    return environments.mainDirectory(environmentId)
+  }
+  return workspace.path
 }
 
 /** 会话 header 的窄镜像（保留原始对象传给缓存生命周期比对）。 */

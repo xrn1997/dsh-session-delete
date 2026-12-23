@@ -583,19 +583,13 @@ describe('面板维护与设置 · 用户场景', () => {
     expect(within(purge).queryByRole('option', { name: '始终允许' })).toBeNull()
     expect(within(trash).queryByRole('option', { name: '仅在回收站核对' })).toBeNull()
     expect(within(trash).getByRole('option', { name: '每次询问' })).toHaveValue('ask')
-    expect([...purge.querySelectorAll('option')].map((option) => option.value)).toEqual([
-      'deny',
-      'confirm',
-      'manual',
-      'ask',
-    ])
+    expect([...purge.querySelectorAll('option')].map((option) => option.value)).toEqual(['deny', 'confirm', 'manual'])
     expect([...purge.querySelectorAll('option')].map((option) => option.textContent)).toEqual([
       '禁止',
       '在会话中确认（推荐）',
       '仅在回收站核对',
-      '使用宿主审批',
     ])
-    fireEvent.change(purge, { target: { value: 'ask' } })
+    fireEvent.change(purge, { target: { value: 'confirm' } })
     fireEvent.change(trash, { target: { value: 'allow' } })
     fireEvent.click(screen.getByRole('button', { name: '取消' }))
     expect(trash).toHaveValue('deny')
@@ -608,7 +602,7 @@ describe('面板维护与设置 · 用户场景', () => {
         [
           { op: 'set', path: ['agent', 'enabled'], value: true },
           { op: 'set', path: ['agent', 'trash'], value: 'allow' },
-          { op: 'set', path: ['agent', 'purge'], value: 'ask' },
+          { op: 'set', path: ['agent', 'purge'], value: 'confirm' },
         ],
         0,
       ),
@@ -622,7 +616,7 @@ describe('面板维护与设置 · 用户场景', () => {
     )
   })
 
-  it('读取已有 ask 权限不改配置，切换仅发码即时解释手动勾选，保存只修改彻底删除一项，并刷新导入清单入口', async () => {
+  it('读取已有 confirm 权限不改配置，切换仅发码即时解释核对，保存只修改彻底删除一项，并刷新导入清单入口', async () => {
     const deps = makeDeps()
     let purgeEnabled = false
     deps.capabilities.mockImplementation(async () => remoteOk({ warm: true, purgeSelection: purgeEnabled }))
@@ -632,7 +626,7 @@ describe('面板维护与设置 · 用户场景', () => {
       if (ok) purgeEnabled = true
       return ok
     })
-    const existing = { ...DEFAULT_CONFIG, agent: { ...AGENT_OFF, enabled: true, purge: 'ask' } }
+    const existing = { ...DEFAULT_CONFIG, agent: { ...AGENT_OFF, enabled: true, purge: 'confirm' } }
     deps.publish({ value: existing, base: existing, revision: 4 })
     getDefaultClientScene().capabilities.setPurgeSelection(false)
     renderWide(deps)
@@ -640,14 +634,14 @@ describe('面板维护与设置 · 用户场景', () => {
     fireEvent.click(await screen.findByRole('button', { name: '维护' }))
     clickMaintNav('Agent 权限')
     const purge = await screen.findByRole('combobox', { name: '彻底删除' })
-    expect(purge).toHaveValue('ask')
-    expect(within(purge).getByRole('option', { name: '使用宿主审批' })).toHaveValue('ask')
+    expect(purge).toHaveValue('confirm')
+    expect(within(purge).queryByRole('option', { name: /宿主审批/ })).toBeNull()
     expect(within(purge).getByRole('option', { name: '在会话中确认（推荐）' })).toHaveValue('confirm')
-    expect(purge).toHaveAccessibleDescription(/ask.*never.*清单码.*拒绝/)
+    expect(purge).toHaveAccessibleDescription(/确认卡.*never.*回收站核对/)
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled()
     expect(within(purge).getByRole('option', { name: '仅在回收站核对' })).toHaveValue('manual')
     fireEvent.change(purge, { target: { value: 'manual' } })
-    expect(purge).toHaveAccessibleDescription(/导入清单.*勾选.*确认/)
+    expect(purge).toHaveAccessibleDescription(/回收站.*勾选.*确认/)
     expect(purge).not.toHaveAccessibleDescription(/never/)
     expect(deps.mutate).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
@@ -660,8 +654,8 @@ describe('面板维护与设置 · 用户场景', () => {
     clickMaintNav('Agent 权限')
     const purgeAgain = await screen.findByRole('combobox', { name: '彻底删除' })
     fireEvent.click(screen.getByRole('button', { name: '恢复继承「彻底删除」' }))
-    expect(purgeAgain).toHaveValue('ask')
-    expect(purgeAgain).toHaveAccessibleDescription(/ask.*never/)
+    expect(purgeAgain).toHaveValue('confirm')
+    expect(purgeAgain).toHaveAccessibleDescription(/确认卡.*never/)
     expect(deps.mutate).toHaveBeenCalledTimes(1)
   })
 
