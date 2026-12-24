@@ -13,7 +13,7 @@ import type { ArchiveDetailSubject } from '../../../../src/client/features/detai
 import type { ArchiveRowWire } from '../../../../src/shared/wire.js'
 import type { DetailState } from '../../../../src/client/features/detail/use-detail-reader.js'
 import type { DetailFrame, DetailPager } from '../../../../src/client/features/detail/use-detail-frame.js'
-import type { DetailOutline } from '../../../../src/client/features/detail/use-detail-outline.js'
+import type { DetailOutline } from '../../../../src/client/features/detail/use-detail-frame.js'
 import { createStore } from '../../../../src/client/state/value-store.js'
 
 const row = (over: Partial<ArchiveRowWire> = {}): ArchiveRowWire => ({

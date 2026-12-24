@@ -9,8 +9,13 @@
 export { outlineIsNarrow, QuestionOutline, type OutlineControlHandle } from './question-outline.js'
 export { CopyAction } from './copy-action.js'
 export { DetailChromeContext, type DetailChrome, type OutlineControl } from './detail-chrome.js'
-export { type DetailInfoRow, type DetailJump, type DetailNav } from './session-detail.js'
-export { DetailProjection, type DetailShellProps } from './detail-projection.js'
+export {
+  SessionDetail,
+  type DetailInfoRow,
+  type DetailJump,
+  type DetailNav,
+  type DetailShellProps,
+} from './session-detail.js'
 export { timeText } from './detail-text.js'
 export { rowName } from './subagent-section.js'
 export {
@@ -18,7 +23,12 @@ export {
   useArchiveDetailReader,
   type ArchiveDetailSubject,
 } from './use-archive-detail-reader.js'
-export { useDetailFrame, type DetailFrame } from './use-detail-frame.js'
-export { NO_DETAIL_OUTLINE, type DetailOutline, type OutlineDetailLike } from './use-detail-outline.js'
+export {
+  NO_DETAIL_OUTLINE,
+  useDetailFrame,
+  type DetailFrame,
+  type DetailOutline,
+  type OutlineDetailLike,
+} from './use-detail-frame.js'
 export { type DetailBody, type DetailReader, type DetailState } from './use-detail-reader.js'
 export { useTrashDetailReader } from './use-trash-detail-reader.js'

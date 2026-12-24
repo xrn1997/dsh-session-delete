@@ -13,14 +13,14 @@ import { foldCoveredRoots } from '../../../shared/filter-roots.js'
 import type { FilterMoveScopeWire } from '../../../shared/wire.js'
 import { routeError } from '../../errors.js'
 import { preferredNameOf } from '../../../shared/display-name.js'
-import type { CachedSessionRow, CorpusRead, CachedSessionRowsRead } from '../../adapters/ports/host-port.js'
+import type { BatchSessionSnapshot, CachedSessionRow } from '../../adapters/ports/host-port.js'
 import type { FilterPreviewGroupWire, FilterPreviewItemWire, FilterPreviewWire } from '../../../shared/wire.js'
 import type { FilterPreviewBodyFields } from '../../../shared/routes.js'
 import {
   activityOf,
-  cachedRowOf,
   coldFillProjectionRows,
   projectSessionRows,
+  querySessionRows,
   type RowTarget,
   type SessionRowFact,
 } from '../trash/session-rows.js'
@@ -35,10 +35,10 @@ async function moveScopeOf(
   deps: CoreDeps,
   ids: readonly string[],
   ownedBares: ReadonlySet<string>,
-  cached: CachedSessionRowsRead,
+  membersOf?: (ids: readonly string[]) => BatchSessionSnapshot['members'],
 ): Promise<FilterMoveScopeWire | undefined> {
   if (ids.length === 0) return { kind: 'selection', followers: [] }
-  let members = cached.status === 'ready' ? cached.membersOf?.(ids) : undefined
+  let members = membersOf?.(ids)
   if (members === undefined) {
     const read = await deps.host.subagentMembersOf(ids)
     if (!read.available) return undefined
@@ -211,78 +211,31 @@ async function warmColdRows(
 
 /** 执行一次纯读筛选预览，返回完整待处理 id 列表、聚合读数与前 `FILTER_PREVIEW_LIMIT` 条预览样本。 */
 export async function runFilterPreview(deps: CoreDeps, request: FilterPreviewRequest): Promise<FilterPreviewWire> {
-  const [archivedIds, ownedIds, cached] = await Promise.all([
-    deps.host.archivedSessionIds(),
-    deps.host.workspaceSessionIds(),
-    deps.host.cachedSessionRows(undefined, { sizeFailure: 'absent', withMembers: true }),
-  ])
-  if (cached.status === 'corpus-missing') return { available: false }
-
+  const [archivedIds, ownedIds] = await Promise.all([deps.host.archivedSessionIds(), deps.host.workspaceSessionIds()])
   const archivedSet = new Set(archivedIds)
   const directOwned = new Set(ownedIds)
-  let ownedBares: Set<string>
+  let fallbackOwned: Set<string> | undefined
 
-  let sourceRows: readonly CachedSessionRow[]
-  if (cached.status === 'ready') {
-    sourceRows = cached.rows
-    ownedBares = ownedBaresOf(directOwned, sourceRows)
-    // 冷判据只认服务端派生的 `cold` 格（`isColdRow`），不按「空标题」猜——暖而空标题的行会被每次重读；
-    // 旧宿主整支走 `cache-missing` 回退。标题筛选不能把「没缓存标题」当成「没有这个标题」。
-    // 暖行一次都不付钱；前缀 / 来源维度完全不走这里。
-    if (request.titleQuery !== undefined) {
-      // 先按范围 / 前缀收窄再补暖：范围外冷行即使补出标题也不会进最终匹配，补暖就是白付宿主读。
-      // 与旧宿主回退分支（先 `prefiltered` 再读标题）同一口径；匹配结果不变。
-      const cold = sourceRows.filter(
-        (row) => isColdRow(row) && matchesScopeAndPrefix(row.sessionId, request, archivedSet, ownedBares),
-      )
-      if (cold.length > 0) sourceRows = await warmColdRows(deps, sourceRows, cold)
-    }
-  } else {
-    const corpus = await deps.host.listSessions()
-    if (!corpus.available) return { available: false }
-    ownedBares = ownedBaresOf(directOwned, corpus.value)
-    // 旧宿主无缓存时先按范围与前缀收窄候选，避免为不需要的会话白跑标题与 label 读取。
-    const prefiltered = corpus.value.filter((identity) =>
-      matchesScopeAndPrefix(identity.sessionId, request, archivedSet, ownedBares),
+  const queried = await querySessionRows(deps, {
+    sizeFailure: 'absent',
+    withMembers: true,
+    includeTitles: request.titleQuery !== undefined,
+    selectFallback: (corpus) => {
+      const owned = ownedBaresOf(directOwned, corpus)
+      fallbackOwned = owned
+      return corpus.filter((identity) => matchesScopeAndPrefix(identity.sessionId, request, archivedSet, owned))
+    },
+  })
+  if (queried.status === 'corpus-missing') return { available: false }
+
+  let sourceRows: readonly CachedSessionRow[] = queried.rows
+  const ownedBares = fallbackOwned ?? ownedBaresOf(directOwned, sourceRows)
+  if (queried.source === 'cache' && request.titleQuery !== undefined) {
+    // 先按范围 / 前缀收窄再补暖：范围外冷行即使补出标题也不会进最终匹配，补暖就是白付宿主读。
+    const cold = sourceRows.filter(
+      (row) => isColdRow(row) && matchesScopeAndPrefix(row.sessionId, request, archivedSet, ownedBares),
     )
-    let sizes: CorpusRead<ReadonlyMap<string, number | undefined>>
-    try {
-      sizes = await deps.host.persistedSizes()
-    } catch {
-      sizes = { available: false }
-    }
-    // 旧宿主也读一次最后提问时间：预览的「最后活动」与快路径同口径（服务缺席时自然回落 createdAt）。
-    const activity = await deps.host.sessionActivity()
-    const lastPromptAtOf = (sessionId: string): number | undefined =>
-      activity.available ? activity.value.get(sessionId) : undefined
-    if (request.titleQuery === undefined) {
-      sourceRows = prefiltered.map((identity): CachedSessionRow => {
-        const sizeBytes = sizes.available ? sizes.value.get(identity.sessionId) : undefined
-        const activity = activityOf(lastPromptAtOf(identity.sessionId), identity.createdAt)
-        return cachedRowOf(identity, {
-          sessionId: identity.sessionId,
-          title: '',
-          ...(activity.updatedAt === undefined ? {} : { updatedAt: activity.updatedAt }),
-          ...(activity.updatedAtSource === undefined ? {} : { updatedAtSource: activity.updatedAtSource }),
-          ...(sizeBytes === undefined ? {} : { sizeBytes }),
-        })
-      })
-    } else {
-      // 标题筛选必须有标题：批量面一次（`projectSessionRows` 自有旧宿主回退），行形装配仍走 `cachedRowOf`。
-      const facts = await projectSessionRows(
-        deps,
-        prefiltered.map((identity) => ({
-          sessionId: identity.sessionId,
-          ...(identity.createdAt === undefined ? {} : { createdAt: identity.createdAt }),
-          wantsLabel: identity.subagent,
-        })),
-        { sizeFailure: 'absent' },
-      )
-      sourceRows = prefiltered.map(
-        (identity, index): CachedSessionRow =>
-          cachedRowOf(identity, facts[index] ?? { sessionId: identity.sessionId, title: '' }),
-      )
-    }
+    if (cold.length > 0) sourceRows = await warmColdRows(deps, sourceRows, cold)
   }
 
   const matched: CachedSessionRow[] = []
@@ -342,7 +295,7 @@ export async function runFilterPreview(deps: CoreDeps, request: FilterPreviewReq
   })
 
   const sessionIds = matched.map((row) => row.sessionId)
-  const moveScope = await moveScopeOf(deps, sessionIds, ownedBares, cached)
+  const moveScope = await moveScopeOf(deps, sessionIds, ownedBares, queried.membersOf)
   if (moveScope === undefined) return { available: false }
   return {
     available: true,

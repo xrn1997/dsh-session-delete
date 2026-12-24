@@ -1,7 +1,8 @@
 /**
  * 线上值的轻量运行期判形（浏览器半落地前问一次）。键集与段名表逐段对齐；
- * 字段表本身住 `wire-values.ts` / `apply-values.ts`，这里不抄第二遍。
+ * zod 字段表与派生类型住 `wire-values.ts` / `apply-values.ts`，带跨分支排除的手写联合与其判形同住此处。
  */
+import type { z } from 'zod'
 import type { ApplyAction, ROUTES } from './routes.js'
 import { isValueOf } from './schema.js'
 import {
@@ -28,40 +29,30 @@ import {
   SEARCH_PREVIEW_SCHEMA,
   TRASH_DETAIL_SCHEMA,
   TRASH_ROWS_VALUE,
+  type CapabilitiesWire,
+  type FilterMoveScopeWire,
+  type FilterPreviewGroupWire,
+  type FilterPreviewItemWire,
+  type ReadonlyDeep,
+  type RowTitleWire,
 } from './wire-values.js'
 import { isRemoteFailure, WRITE_PROGRESS_STEPS } from './wire-envelope.js'
 import type { ApplyOutcome, WriteProgressAction, WriteProgressStep, WriteProgressWire } from './wire-envelope.js'
-import type {
-  ArchiveDetailWire,
-  ArchiveListWire,
-  AttachmentCleanupWire,
-  AttachmentOrphanReportWire,
-  FilterPreviewWire,
-  OrphanReportWire,
-  ProjectionCacheCleanupWire,
-  ProjectionCacheOrphanReportWire,
-  PurgeStatsWire,
-  PurgeSelectionWire,
-  ReleasePreviewWire,
-  SearchPageWire,
-  SearchPreviewWire,
-  TrashDetailWire,
-  TrashEntryWire,
-  TrashRowWire,
-  CapabilitiesWire,
-  ProjectionWarmWire,
-  RowTitlesWire,
-} from './wire-rows.js'
 
 /* ── 线上值的轻量运行期判形（浏览器半落地前问一次） ────────────────────────────────
- * 只校到「数组 / 对象 / 判别键 / 渲染必读的那几格」，不复制完整类型；形状漂移在界面上是静默
- * `undefined` 上屏，运行期只有取数通道能当场折成固定诊断。
- *
  * 键集与段名表逐段对齐：加一段 JSON 段就必须在这里补一格（`Record` 闸编译不过）。 */
 export type WireValueGuard<T> = (value: unknown) => value is T
 
 /** 走 JSON 信封的段名（段名表的键；二进制段以后若改走 JSON，这里与表一起改）。 */
 type JsonRouteName = Exclude<keyof typeof ROUTES, 'attachment'>
+
+function guardOf<S extends z.ZodType>(schema: S): WireValueGuard<z.infer<S>> {
+  return (value): value is z.infer<S> => isValueOf(schema, value)
+}
+
+function readonlyGuardOf<S extends z.ZodType>(schema: S): WireValueGuard<ReadonlyDeep<z.infer<S>>> {
+  return (value): value is ReadonlyDeep<z.infer<S>> => isValueOf(schema, value)
+}
 
 function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -82,6 +73,23 @@ function isBooleanValue(value: unknown): value is boolean {
 function isStringArrayValue(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(isStringValue)
 }
+
+/** 按条件筛选预览的返回值：命中项与随组移入的影响范围分别表达；与下方的手写判形同源维护。 */
+export type FilterPreviewWire =
+  | {
+      readonly available: true
+      readonly sessionIds: readonly string[]
+      readonly totalSessions: number
+      readonly totalBytes: number
+      readonly missingSizeCount: number
+      readonly archivedCount: number
+      readonly unownedCount: number
+      readonly subagentCount: number
+      readonly groups: readonly FilterPreviewGroupWire[]
+      readonly moveScope: FilterMoveScopeWire
+      readonly preview: readonly FilterPreviewItemWire[]
+    }
+  | { readonly available: false }
 
 function isFilterPreviewValue(value: unknown): value is FilterPreviewWire {
   if (!isRecordValue(value)) return false
@@ -107,16 +115,6 @@ function isFilterPreviewValue(value: unknown): value is FilterPreviewWire {
       : value.preview.length === value.totalSessions) &&
     value.preview.every((item) => isValueOf(FILTER_PREVIEW_ITEM_SCHEMA, item))
   )
-}
-
-/** 附件与请求图片缓存清理读数（`AttachmentCleanupWire`）：字段清单住 `ATTACHMENT_CLEANUP_SCHEMA`。 */
-function isAttachmentCleanupValue(value: unknown): value is AttachmentCleanupWire {
-  return isValueOf(ATTACHMENT_CLEANUP_SCHEMA, value)
-}
-
-/** 永久删除 / 清空的聚合回执（`PurgeStatsWire`）：字段清单住 `PURGE_STATS_SCHEMA`。 */
-function isPurgeStatsValue(value: unknown): value is PurgeStatsWire {
-  return isValueOf(PURGE_STATS_SCHEMA, value)
 }
 
 /** 动作是否在册：判形与成功值查表共用这一句，不在调用点各写一份名单。 */
@@ -180,6 +178,9 @@ export function isColdRow(row: { readonly cold?: true | undefined }): boolean {
   return row.cold === true
 }
 
+/** 窗口补读的回包：宿主没有 `coldSnapshot` 这一面时 `{available:false}`（旧宿主降级），不是空表。 */
+export type RowTitlesWire = { available: true; rows: RowTitleWire[] } | { available: false }
+
 /** `/row-titles` 回包判形：`available:false` 不带行集；就绪态只要那两格（label 可选）。 */
 export function isRowTitlesValue(value: unknown): value is RowTitlesWire {
   if (!isRecordValue(value)) return false
@@ -192,6 +193,16 @@ export function isRowTitlesValue(value: unknown): value is RowTitlesWire {
 export function isCapabilitiesValue(value: unknown): value is CapabilitiesWire {
   return isValueOf(CAPABILITIES_SCHEMA, value)
 }
+
+/** 补暖不可用的两种原因，**不并成一个布尔**：`unsupported` = 宿主没有补暖面（升级才有）；
+ *  `unreadable` = 语料读面当前不可用（重试才有）。两者给用户的动作不同。 */
+export type ProjectionWarmUnavailableReason = 'unsupported' | 'unreadable'
+
+/** 维护卡补暖一趟的结果：`filled` = 折出并把写回交给宿主（fail-soft）；`failed` = 打不开或折不出的条数；
+ *  `nextCursor` 缺席 = 扫完了。`available:false` 必带 `reason`、不许带计数。 */
+export type ProjectionWarmWire =
+  | { available: false; reason: ProjectionWarmUnavailableReason }
+  | { available: true; filled: number; failed: number; nextCursor?: string }
 
 /** `/projection-warm` 回包判形：两个计数都是安全非负整数；游标可缺席；缺席面必带在册原因、不许带计数。 */
 export function isProjectionWarmValue(value: unknown): value is ProjectionWarmWire {
@@ -214,28 +225,27 @@ export function isProjectionWarmValue(value: unknown): value is ProjectionWarmWi
 
 /** 段名表逐段的 JSON 值判形（`src/client/api/remote.ts` 的成功支只在这里问一次）。 */
 export const WIRE_VALUE_GUARDS = {
-  list: (value): value is TrashRowWire[] => isValueOf(TRASH_ROWS_VALUE, value),
+  list: guardOf(TRASH_ROWS_VALUE),
   ping: isStringValue,
   capabilities: isCapabilitiesValue,
-  detail: (value): value is TrashDetailWire => isValueOf(TRASH_DETAIL_SCHEMA, value),
-  entry: (value): value is TrashEntryWire => isValueOf(TRASH_ENTRY_SCHEMA, value),
+  detail: guardOf(TRASH_DETAIL_SCHEMA),
+  entry: guardOf(TRASH_ENTRY_SCHEMA),
   apply: (value): value is ApplyOutcome[] => Array.isArray(value) && value.every(isApplyOutcomeValue),
-  releasePreview: (value): value is ReleasePreviewWire => isValueOf(RELEASE_PREVIEW_VALUE, value),
-  purgeSelection: (value): value is PurgeSelectionWire => isValueOf(PURGE_SELECTION_VALUE, value),
-  empty: isPurgeStatsValue,
-  orphans: (value): value is OrphanReportWire => isValueOf(ORPHAN_REPORT_SCHEMA, value),
-  attachmentOrphans: (value): value is AttachmentOrphanReportWire => isValueOf(ATTACHMENT_ORPHAN_REPORT_SCHEMA, value),
-  attachmentClean: isAttachmentCleanupValue,
-  projectionOrphans: (value): value is ProjectionCacheOrphanReportWire =>
-    isValueOf(PROJECTION_CACHE_ORPHAN_REPORT_SCHEMA, value),
-  projectionClean: (value): value is ProjectionCacheCleanupWire => isValueOf(PROJECTION_CACHE_CLEANUP_SCHEMA, value),
-  archiveList: (value): value is ArchiveListWire => isValueOf(ARCHIVE_LIST_VALUE, value),
-  archiveDetail: (value): value is ArchiveDetailWire => isValueOf(ARCHIVE_DETAIL_SCHEMA, value),
+  releasePreview: guardOf(RELEASE_PREVIEW_VALUE),
+  purgeSelection: guardOf(PURGE_SELECTION_VALUE),
+  empty: guardOf(PURGE_STATS_SCHEMA),
+  orphans: readonlyGuardOf(ORPHAN_REPORT_SCHEMA),
+  attachmentOrphans: guardOf(ATTACHMENT_ORPHAN_REPORT_SCHEMA),
+  attachmentClean: guardOf(ATTACHMENT_CLEANUP_SCHEMA),
+  projectionOrphans: guardOf(PROJECTION_CACHE_ORPHAN_REPORT_SCHEMA),
+  projectionClean: guardOf(PROJECTION_CACHE_CLEANUP_SCHEMA),
+  archiveList: guardOf(ARCHIVE_LIST_VALUE),
+  archiveDetail: guardOf(ARCHIVE_DETAIL_SCHEMA),
   progress: isWriteProgressWire,
-  search: (value): value is SearchPageWire => isValueOf(SEARCH_PAGE_SCHEMA, value),
-  archiveSearch: (value): value is SearchPageWire => isValueOf(SEARCH_PAGE_SCHEMA, value),
-  searchPreview: (value): value is SearchPreviewWire => isValueOf(SEARCH_PREVIEW_SCHEMA, value),
-  archiveSearchPreview: (value): value is SearchPreviewWire => isValueOf(SEARCH_PREVIEW_SCHEMA, value),
+  search: readonlyGuardOf(SEARCH_PAGE_SCHEMA),
+  archiveSearch: readonlyGuardOf(SEARCH_PAGE_SCHEMA),
+  searchPreview: readonlyGuardOf(SEARCH_PREVIEW_SCHEMA),
+  archiveSearchPreview: readonlyGuardOf(SEARCH_PREVIEW_SCHEMA),
   filterPreview: isFilterPreviewValue,
   rowTitles: isRowTitlesValue,
   projectionWarm: isProjectionWarmValue,

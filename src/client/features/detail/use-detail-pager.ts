@@ -1,5 +1,5 @@
 /**
- * 详情分页的读侧编排：手动补页、简洁档自动连翻、prepend 后的滚动锚点。
+ * 详情分页的读侧编排：手动补页、简洁档自动连翻、prepend 后的滚动锚点，以及与提问目录共用的有界串行补页步进器。
  * 取数只由**显式动作**发起（工具栏按钮、切进简洁档、提问目录点格）；滚动只管阅读，不挂 scroll 监听——
  * 「滚到顶就补一页」会让新页一页页顶在读者头上。
  */
@@ -11,6 +11,46 @@ import { hasDialogue } from './detail-blocks.js'
  *  出现。自动往前翻直到出现对话块、翻完或到上限——上限防"几乎全是工具调用的巨型会话"把一次点击
  *  变成几十个串行请求。 */
 export const AUTO_OLDER_PAGE_LIMIT = 10
+
+/** 有界串行补页的共享账本（简洁档连翻与提问目录跳转共用，不维护两套 `sawLoading` 终止机）。 */
+export interface BackfillProgress {
+  blocks: number
+  pages: number
+  sawLoading: boolean
+}
+
+export type BackfillStep =
+  | { readonly kind: 'wait' }
+  | { readonly kind: 'stop'; readonly reason: 'done' | 'exhausted' | 'limit' }
+  | { readonly kind: 'continue'; readonly previousBlocks: number }
+
+/** 单步推进有界补页循环：块数未涨时按 `loadingOlder`/`sawLoading`/`olderFailure`/`olderCursor` 判等待或收手，
+ *  块数涨后按游标与上限判继续或结束。 */
+export function stepBackfill(
+  pending: BackfillProgress,
+  state: {
+    readonly blocks: number
+    readonly olderCursor: number | null
+    readonly loadingOlder: boolean
+    readonly olderFailure: string | null
+    readonly limit: number
+  },
+): BackfillStep {
+  if (state.loadingOlder) pending.sawLoading = true
+  if (state.blocks === pending.blocks) {
+    if (!state.loadingOlder && (state.olderFailure !== null || pending.sawLoading || state.olderCursor === null)) {
+      return { kind: 'stop', reason: 'exhausted' }
+    }
+    return { kind: 'wait' }
+  }
+  const previousBlocks = pending.blocks
+  pending.blocks = state.blocks
+  pending.sawLoading = false
+  if (state.olderCursor === null) return { kind: 'stop', reason: 'done' }
+  if (pending.pages >= state.limit) return { kind: 'stop', reason: 'limit' }
+  pending.pages += 1
+  return { kind: 'continue', previousBlocks }
+}
 
 interface DetailPagerOptions {
   blocks: readonly TrashDetailBlockWire[]
@@ -39,8 +79,7 @@ export function useDetailPager({
   onLoadOlder,
   scrollRef,
 }: DetailPagerOptions): DetailPagerHandle {
-  /** 简洁档自动连翻的账：起点块数 + 已经连翻了几页 + 是否观察过一次 loadingOlder=true（防 0 新块返回后无限悬空）。 */
-  const autoOlder = useRef<{ blocks: number; pages: number; sawLoading: boolean } | null>(null)
+  const autoOlder = useRef<BackfillProgress | null>(null)
   /** 上一次布局后的滚动高度：算真正插进来的高度，不把在飞期间的滚动或折叠变化算进去。 */
   const lastHeight = useRef<number | null>(null)
   /** 上一拍的块数：只有块数**变多**才是 prepend 落地（首挂与换主体由 `key` 重挂，ref 是新的）。 */
@@ -73,21 +112,23 @@ export function useDetailPager({
   useEffect(() => {
     const pending = autoOlder.current
     if (pending === null) return
-    if (loadingOlder) pending.sawLoading = true
-    if (blocks.length === pending.blocks) {
-      // 块数没长：请求还在飞，或落地但没带来新块（sawLoading 已归 false / 游标耗尽 / 失败）。
-      if (!loadingOlder && (olderFailure !== null || pending.sawLoading || olderCursor === null)) {
-        autoOlder.current = null
-      }
-      return
-    }
-    const added = blocks.slice(0, blocks.length - pending.blocks)
-    const done = !compact || hasDialogue(added) || olderCursor === null || pending.pages >= AUTO_OLDER_PAGE_LIMIT
-    if (done) {
+    const step = stepBackfill(pending, {
+      blocks: blocks.length,
+      olderCursor,
+      loadingOlder,
+      olderFailure,
+      limit: AUTO_OLDER_PAGE_LIMIT,
+    })
+    if (step.kind === 'wait') return
+    if (step.kind === 'stop') {
       autoOlder.current = null
       return
     }
-    autoOlder.current = { blocks: blocks.length, pages: pending.pages + 1, sawLoading: false }
+    const added = blocks.slice(0, blocks.length - step.previousBlocks)
+    if (!compact || hasDialogue(added)) {
+      autoOlder.current = null
+      return
+    }
     onLoadOlder()
     // 触发信号只认块数：同长度的新数组不该重跑这一趟。
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `blocks` 以长度作信号；`scrollRef` 是 ref 的容器，已按约定列入。

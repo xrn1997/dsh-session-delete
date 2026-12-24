@@ -4,18 +4,40 @@
  * 两栏成立时清单可拖定宽、详情吃余下，否则铺满。工具行**不是常驻格**：清单没有行时整条不画
  * （{@link toolbarVisible}），视图交 `null`，本组件连容器一起不渲染。
  */
-import { useEffect, useRef, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type CSSProperties,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import type { SearchPreviewWire } from '../../../shared/wire.js'
 import type { Translate } from '../../lib/copy.js'
 import { Checkbox } from '../../ui/Checkbox.js'
+import { IconSearchOutlineRegular } from '../../ui/icons.js'
 import { Tooltip } from '../../ui/Tooltip.js'
 import { isEditableTarget, keyHint, selectionKeyIntent } from '../../ui/selection-keys.js'
 import { hasTopLayer } from '../../ui/top-layer.js'
+import { filterGroups, groupsCollapsible, type ProjectGroup } from '../../ui/trash-view.js'
 import { DetailPane } from './detail-pane.js'
-import type { ListDom } from './session-list.js'
+import { ListEmpty, ListLoading, ListNotice, type ListDom } from './session-list.js'
 import type { ListSelection } from './use-list-selection.js'
 import { isPanelKeyTarget } from './trash-nav.js'
 import type { ColumnResizeHandleProps } from './use-column-resize.js'
-import type { DetailOutline } from '../detail/index.js'
+import { NO_DETAIL_OUTLINE, type DetailJump, type DetailOutline, type OutlineDetailLike } from '../detail/index.js'
+import {
+  SearchPageFooter,
+  SearchResults,
+  type BodyResultRow,
+  type SearchInputRef,
+  type SearchPreviewState,
+} from '../search/index.js'
+import { PanelToolbar } from './panel-toolbar.js'
+import type { PanelTab, PanelTabController, PanelTabDeps } from './use-panel-tab.js'
+import { useTabSearch, type TabSearch, type TabSearchSpec } from './use-tab-search.js'
 
 /** 页脚条的唯一版式：住清单货架底部，两档的清空/合计都落在这一条上。 */
 export const PANEL_FOOTER_STYLE: CSSProperties = {
@@ -310,5 +332,271 @@ export function PanelTabFrame({
         shelf
       )}
     </div>
+  )
+}
+
+/** 命中预览的右栏状态壳：ready 画预览、failed 画原文、其余画加载。两档共用。 */
+function SearchPreviewDetail({
+  status,
+  message,
+  loading,
+  children,
+}: {
+  status: SearchPreviewState['status']
+  message: string | null
+  loading: string
+  children: ReactNode
+}): ReactElement {
+  if (status === 'ready' && children !== null) return <>{children}</>
+  const failed = status === 'failed'
+  return (
+    <p
+      className="sd-search-preview"
+      style={{
+        margin: 0,
+        fontSize: 12,
+        lineHeight: '17px',
+        color: failed ? 'var(--dsw-alias-state-error-primary)' : 'var(--sd-label-tertiary)',
+      }}
+      role="status"
+    >
+      {failed ? message : loading}
+    </p>
+  )
+}
+
+export interface PanelTabShellProps<
+  Row,
+  Saved,
+  Q,
+  S,
+  D extends OutlineDetailLike,
+  C extends PanelTabController<Row, S, D>,
+> {
+  readonly tab: PanelTab<Q, Row, S, D, C>
+  readonly deps: Pick<PanelTabDeps, 'search' | 'searchPreview'>
+  readonly layout: PanelTabFrameLayout
+  readonly kind: ListDom['kind']
+  readonly toolbarAttr: string
+  readonly searchQuery: string
+  readonly onSearchQuery: (next: string) => void
+  readonly searchInputRef: SearchInputRef
+  readonly idOf: (row: Row) => string
+  readonly listRows: readonly Row[] | null
+  readonly hasRows: boolean
+  readonly onReloadList: () => void
+  readonly searchSpec: TabSearchSpec<Row, Saved>
+  readonly importAction?: ReactNode
+  readonly reviewAction?: ReactNode
+  /** 清单为空时工具栏退场后的替代条（如回收站空表的「导入清单」入口）。 */
+  readonly emptyToolbar?: ReactNode
+  readonly onShortcutRun: () => void
+  readonly onShortcutAlt: () => void
+  readonly renderList: (args: {
+    readonly groups: readonly ProjectGroup<Row>[]
+    readonly multiSearch: boolean
+    readonly searchNotice: ReactNode
+  }) => ReactNode
+  readonly renderDetail: (args: {
+    readonly jump: DetailJump | null
+    readonly onJumpDone: () => void
+    readonly notice: string | null
+  }) => ReactNode
+  readonly renderPreview: (
+    row: BodyResultRow,
+    value: SearchPreviewWire,
+    root: Row,
+    search: TabSearch<Row>,
+  ) => ReactElement
+  readonly footer: ReactNode
+  readonly t: Translate
+}
+
+/**
+ * 面板一档的**深壳**（回收站与归档共用）：收口挂载期检索接线、多选+检索过滤与范围同步、
+ * 四分支 `searchNotice`、结果/清单切换与续页页脚、预览/详情切换、工具栏出场判据与多选快捷键。
+ * 两档视图只交各自的行/详情/预览/页脚投影，不再各写一套 160 行编排。
+ */
+export function PanelTabShell<Row, Saved, Q, S, D extends OutlineDetailLike, C extends PanelTabController<Row, S, D>>({
+  tab,
+  deps,
+  layout,
+  kind,
+  toolbarAttr,
+  searchQuery,
+  onSearchQuery,
+  searchInputRef,
+  idOf,
+  listRows,
+  hasRows,
+  onReloadList,
+  searchSpec,
+  importAction,
+  reviewAction,
+  emptyToolbar,
+  onShortcutRun,
+  onShortcutAlt,
+  renderList,
+  renderDetail,
+  renderPreview,
+  footer,
+  t,
+}: PanelTabShellProps<Row, Saved, Q, S, D, C>): ReactElement {
+  const { selection, controller } = tab
+  const search = useTabSearch<Row, Saved>({
+    ...searchSpec,
+    deps,
+    query: searchQuery,
+    onQuery: onSearchQuery,
+    selectMode: selection.selectMode,
+    split: tab.split,
+    previewMounted: tab.detailMounted,
+    listVersion: listRows,
+    detailFailed: controller.detail.kind === 'failed',
+    canNavigate: controller.canNavigate,
+    openChild: controller.openChild,
+    t,
+  })
+
+  const multiSearch = selection.selectMode && searchQuery.trim() !== ''
+  const searchState = search.controller.state
+  const searchReady = multiSearch && searchState.status === 'ready'
+  const searchMatchIds = useMemo(() => new Set(search.rows.map((row) => row.groupId)), [search.rows])
+  const selectedGroups = useMemo(
+    () => (selection.selectedOnly ? filterGroups(tab.groups, idOf, selection.checked) : tab.groups),
+    [selection.selectedOnly, tab.groups, idOf, selection.checked],
+  )
+  const listGroups = useMemo(
+    () => (searchReady ? filterGroups(selectedGroups, idOf, searchMatchIds) : selectedGroups),
+    [searchReady, selectedGroups, idOf, searchMatchIds],
+  )
+
+  const setScopeGroups = selection.setScopeGroups
+  useLayoutEffect(() => {
+    setScopeGroups(!multiSearch && !selection.selectedOnly ? null : multiSearch && !searchReady ? [] : listGroups)
+    return () => {
+      setScopeGroups(null)
+    }
+  }, [setScopeGroups, multiSearch, searchReady, listGroups, selection.selectedOnly])
+
+  const searchNotice: ReactNode = !multiSearch ? null : searchState.status === 'loading' ||
+    searchState.status === 'idle' ? (
+    <ListLoading label={t('search.loading')} />
+  ) : searchState.status === 'failed' ? (
+    <ListNotice
+      title={t('search.failed')}
+      detail={searchState.message}
+      tone="error"
+      onRetry={() => {
+        search.controller.refresh()
+      }}
+      retryLabel={t('common.retry')}
+    />
+  ) : listRows === null ? (
+    <ListNotice
+      title={t('search.failed')}
+      detail={t('search.listNotReady')}
+      tone="muted"
+      onRetry={onReloadList}
+      retryLabel={t('common.retry')}
+    />
+  ) : listGroups.length === 0 && searchState.page.cursor === null && searchState.page.incomplete !== true ? (
+    <ListEmpty
+      icon={<IconSearchOutlineRegular size={20} />}
+      title={t('search.empty.title', { query: searchState.query })}
+      hint={t('search.empty.hint')}
+    />
+  ) : null
+
+  usePanelSelectionShortcuts({
+    selection,
+    scope: tab.scope,
+    busy: controller.busy,
+    searchQuery,
+    onSearchQuery,
+    onRun: onShortcutRun,
+    onAlt: onShortcutAlt,
+    previewOpen: tab.previewOpen,
+  })
+
+  const list = search.active ? (
+    <SearchResults
+      controller={search.controller}
+      rows={search.rows}
+      selectedKey={search.selectedKey}
+      onSelect={search.onSelectRow}
+      onMove={search.moveRow}
+      onSelectHit={search.onSelectHit}
+      onOpenDetail={search.onOpenDetail}
+      onClearQuery={() => {
+        onSearchQuery('')
+      }}
+      listReady={listRows !== null}
+      t={t}
+    />
+  ) : (
+    renderList({ groups: listGroups, multiSearch, searchNotice })
+  )
+
+  const detail: PanelTabDetail =
+    search.active && search.selectedRow?.kind === 'body' && search.rootRow !== null
+      ? {
+          kind,
+          scrollRef: search.previewScrollRef,
+          outline: NO_DETAIL_OUTLINE,
+          children: (
+            <SearchPreviewDetail
+              status={search.preview.status}
+              message={search.preview.message}
+              loading={t('search.loading')}
+            >
+              {search.preview.preview === null
+                ? null
+                : renderPreview(search.selectedRow, search.preview.preview, search.rootRow, search)}
+            </SearchPreviewDetail>
+          ),
+        }
+      : {
+          kind,
+          scrollRef: tab.scrollRef,
+          outline: tab.frame.outline,
+          children: renderDetail({ jump: search.jump, onJumpDone: search.onJumpDone, notice: search.childNotice }),
+        }
+
+  const toolbar = toolbarVisible({ hasRows, selectMode: selection.selectMode, searchQuery }) ? (
+    <PanelToolbar
+      importAction={importAction}
+      reviewAction={reviewAction}
+      selection={selection}
+      sortMode={tab.sortMode}
+      onSelectSort={tab.setSortMode}
+      searchQuery={searchQuery}
+      onSearchQuery={onSearchQuery}
+      searchInputRef={searchInputRef}
+      collapseDisabled={!hasRows || !groupsCollapsible(tab.sortMode)}
+      selectDisabled={!hasRows && !selection.selectMode}
+      t={t}
+    />
+  ) : (
+    (emptyToolbar ?? null)
+  )
+
+  return (
+    <PanelTabFrame
+      split={tab.split}
+      detailMounted={tab.detailMounted}
+      {...layout}
+      toolbarAttr={toolbarAttr}
+      toolbar={toolbar}
+      list={
+        <>
+          {list}
+          {searchReady && listRows !== null ? <SearchPageFooter controller={search.controller} t={t} /> : null}
+        </>
+      }
+      detail={detail}
+      footer={footer}
+      t={t}
+    />
   )
 }

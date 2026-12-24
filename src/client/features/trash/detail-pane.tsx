@@ -110,7 +110,7 @@ export interface DetailPaneProps {
   kind: ListDom['kind']
   /** 详情栏的滚动容器：分页 prepend 后按高度差补偿滚动位置，提问目录也按它算当前那句。 */
   scrollRef: RefObject<HTMLDivElement | null>
-  /** 这一档的提问目录接线（`useDetailOutline`）：没有提问那一拍只画正文。 */
+  /** 这一档的提问目录接线（`useDetailFrame`）：没有提问那一拍只画正文。 */
   outline: DetailOutline
   children: ReactNode
   t: Translate

@@ -7,7 +7,6 @@ import type { z } from 'zod'
 import type { AttachmentScopeOption, CoreDeps, DeleteDeps, ScopedRemovalDeps } from '../deps.js'
 import type { AttachmentsPort } from '../adapters/ports/attachments-port.js'
 import type { TrashEntry } from '../services/trash/entry.js'
-import type { VerifiedDeleteScope } from '../services/verbs/delete-groups.js'
 import { routeError } from '../errors.js'
 import type { PurgeSelections } from './purge-selections.js'
 
@@ -33,20 +32,12 @@ export interface BinaryResponse {
   readonly filename?: string
 }
 
-/** 进程内工具在写队列内复核后的交接形：对回收站动作固定清册/成员，对移入动作直接交出已核对的成员、目录与标题。 */
-export interface PreparedApply {
-  readonly deps: DeleteDeps
-  readonly deleteScope?: VerifiedDeleteScope
-}
-
 /** 不带清册读面的段也可读取请求的取消信号。 */
 export interface RouteContext {
   readonly signal: AbortSignal
   readonly selections: Pick<PurgeSelections, 'find' | 'invalidate'>
   /** 仅装配层传入：真实 `dsd_purge` 工具注册状态（含宿主 `tools` 服务在场）。 */
   readonly purgeSelectionAvailable?: () => boolean
-  /** 仅进程内的工具适配器提供。在写队列内复核授权，交出本批固定的成员与清册读面。 */
-  readonly prepareApply?: (deps: DeleteDeps) => Promise<PreparedApply>
 }
 
 /** 路由交给处理函数的读能力：读段与 `/empty` 只能从这一面取行，不能自己挑 `list()` / `raw()`（`/apply` 的写动词读面归动词自己）。 */

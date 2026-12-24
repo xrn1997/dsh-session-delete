@@ -18,22 +18,20 @@ import {
   type TrashEntry,
 } from '../../../../src/server/services/trash/entry.js'
 import {
-  attachmentKeyOf,
   attachmentPathOf,
+  beginBatchAttachmentCleanup,
   planBatchAttachmentRemoval,
 } from '../../../../src/server/services/trash/attachments.js'
 import { unreadableCandidatesReason } from '../../../../src/server/services/trash/attachment-removal.js'
 import { visibleGroups } from '../../../../src/server/services/trash/groups.js'
 import { verbError } from '../../../../src/server/errors.js'
 import {
-  executeAttachmentTail,
   executeRemoval,
   measureGroups,
   planOrphanRemoval,
   planGroups,
   plannedAttachmentDirs,
   planTrashRemoval,
-  planVisibleTrash,
   type RemovalPlan,
 } from '../../../../src/server/services/verbs/permanent-removal.js'
 import {
@@ -156,13 +154,13 @@ describe('planGroups：/list 的默认读（O(行)、零递归测量）', () => 
   })
 })
 
-describe('planVisibleTrash：释放量预览的全量测量', () => {
+describe('measureGroups：释放量预览的全量测量', () => {
   it('releaseBytes 用回收站目录的实测字节，不用清册里记的 sizeBytes', async () => {
     const root = entry('session-a', { sizeBytes: 1 })
     const dir = trashDirOf(root.id, HOME)
     const { deps, groups } = world({ rows: [root], sizes: { [dir]: 4096 } })
 
-    const [group] = await planVisibleTrash(deps, [root], groups)
+    const [group] = await measureGroups(deps, [root], groups)
 
     expect(group?.releaseBytes).toBe(4096)
     expect(group?.trash).toEqual([{ entry: root, dir, present: true, bytes: 4096 }])
@@ -182,7 +180,7 @@ describe('planVisibleTrash：释放量预览的全量测量', () => {
     const rows = [root, kidA, kidB]
     const { deps, groups } = world({ rows, sizes, members: { 'session-p': [stranded] } })
 
-    const [group] = await planVisibleTrash(deps, rows, groups)
+    const [group] = await measureGroups(deps, rows, groups)
 
     // 孩子折进父那一行、不单独露面：界面上数的是 kids 的长度，字节是实测的孩子目录。
     expect(groups).toHaveLength(1)
@@ -212,7 +210,7 @@ describe('planVisibleTrash：释放量预览的全量测量', () => {
       },
     })
 
-    const planned = await planVisibleTrash(deps, rows, groups)
+    const planned = await measureGroups(deps, rows, groups)
     const p = planned.find((group) => group.root.id === root.id)
 
     expect(p?.members.map((member) => member.sessionId)).toEqual(['session-x'])
@@ -236,7 +234,7 @@ describe('planVisibleTrash：释放量预览的全量测量', () => {
       },
     })
 
-    const [group] = await planVisibleTrash(deps, [root], groups)
+    const [group] = await measureGroups(deps, [root], groups)
 
     expect(group?.members).toHaveLength(1)
     expect(group?.members[0]?.sessionId).toBe('session-x')
@@ -263,7 +261,7 @@ describe('planVisibleTrash：释放量预览的全量测量', () => {
       members: { 'session-p': [present, gone] },
     })
 
-    const [group] = await planVisibleTrash(deps, rows, groups)
+    const [group] = await measureGroups(deps, rows, groups)
 
     // 成员是**测量读数**（含 projectDir）：账本归属格不随释放量预览走，
     // 对照用例在 purge 那一组——那里 executor 摘账本还要 workspaceId。
@@ -302,7 +300,7 @@ describe('planVisibleTrash：释放量预览的全量测量', () => {
       },
     })
 
-    const planned = await planVisibleTrash(deps, [a, b], groups)
+    const planned = await measureGroups(deps, [a, b], groups)
 
     expect(planned[0]?.members.map((item) => item.sessionId)).toEqual(['session-x'])
     expect(planned[1]?.members).toEqual([])
@@ -335,7 +333,7 @@ describe('测量：exists 之后目录消失当"不在"，别的失败照旧响�
       return p === rootDir ? 100 : 0
     })
 
-    const [group] = await planVisibleTrash(deps, [root, kid], groups)
+    const [group] = await measureGroups(deps, [root, kid], groups)
 
     expect(group?.trash.find((row) => row.entry.id === kid.id)).toEqual({
       entry: kid,
@@ -365,7 +363,7 @@ describe('测量：exists 之后目录消失当"不在"，别的失败照旧响�
       return p === rootDir ? 100 : 0
     })
 
-    const [group] = await planVisibleTrash(deps, [root], groups)
+    const [group] = await measureGroups(deps, [root], groups)
 
     expect(group?.members).toEqual([])
     expect(group?.strandedBytes).toBe(0)
@@ -433,7 +431,7 @@ describe('测量：exists 之后目录消失当"不在"，别的失败照旧响�
       throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
     })
 
-    await expect(planVisibleTrash(deps, [root], groups)).rejects.toThrow('EACCES: permission denied')
+    await expect(measureGroups(deps, [root], groups)).rejects.toThrow('EACCES: permission denied')
   })
 
   // 目录读不出不是"目录不在"：`probeDir` 的第一问若把它折成 present:false，执行器就会跳过删目录、
@@ -587,15 +585,15 @@ describe('附件连带清理：独占图片', () => {
     })
 
     const plan = await planTrashRemoval(made.deps, [root], [root])
-    const batch = await planBatchAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
+    const attachments = await beginBatchAttachmentCleanup(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
     const stats = await executeRemoval(made.deps, plan)
-    const tail = await executeAttachmentTail(made.deps, batch)
+    const settled = await attachments.settle([{ id: root.id, verdict: 'ok' }])
 
-    expect(batch.plan.entries.map((item) => item.id)).toEqual([IMAGE])
+    expect(attachments.plan.entries.map((item) => item.id)).toEqual([IMAGE])
     expect(calls).toEqual([`removeDir:${dir}`, `removeFile:${imagePath(IMAGE)}`])
     // 附件字节不进 freedBytes：那是会话目录的释放量，附件读数单独走批尾的回执。
     expect(stats).toEqual({ removed: 1, freedBytes: 100 })
-    expect(tail.run).toEqual({ removed: 1, freedBytes: 7, failed: 0 })
+    expect(settled.total).toEqual({ removed: 1, freedBytes: 7, failed: 0 })
   })
 
   it('共享图片被剩余会话引用 ⇒ 批计划为空', async () => {
@@ -636,16 +634,16 @@ describe('附件连带清理：独占图片', () => {
     made.fs.statFile.mockImplementation(async (p: string) => ({ size: p === imagePath(IMAGE) ? 7 : 0 }))
 
     const plan = await planTrashRemoval(made.deps, [root], [root])
-    const batch = await planBatchAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
-    expect(batch.plan.entries.map((item) => item.id)).toEqual([IMAGE])
+    const attachments = await beginBatchAttachmentCleanup(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
+    expect(attachments.plan.entries.map((item) => item.id)).toEqual([IMAGE])
 
     const stats = await executeRemoval(made.deps, plan)
-    const tail = await executeAttachmentTail(made.deps, batch)
+    const settled = await attachments.settle([{ id: root.id, verdict: 'ok' }])
 
     expect(made.fs.removeFile).toHaveBeenCalledWith(imagePath(IMAGE))
     expect(stats).toEqual({ removed: 1, freedBytes: 100 })
-    expect(tail.run).toEqual({ removed: 1, freedBytes: 7, failed: 0 })
-    expect(tail.byGroupRun.get(root.id)).toEqual({ removed: 1, freedBytes: 7, failed: 0 })
+    expect(settled.total).toEqual({ removed: 1, freedBytes: 7, failed: 0 })
+    expect(settled.byGroup.get(root.id)).toEqual({ removed: 1, freedBytes: 7, failed: 0 })
   })
 
   it('剩余引用源读不出 ⇒ 空批计划 + skipped，会话删除仍然成功', async () => {
@@ -666,18 +664,18 @@ describe('附件连带清理：独占图片', () => {
     })
 
     const plan = await planTrashRemoval(made.deps, [root], [root])
-    const batch = await planBatchAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
+    const attachments = await beginBatchAttachmentCleanup(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
     const stats = await executeRemoval(made.deps, plan)
-    const tail = await executeAttachmentTail(made.deps, batch)
+    const settled = await attachments.settle([{ id: root.id, verdict: 'ok' }])
 
-    expect(batch.plan).toMatchObject({ entries: [], bytes: 0 })
-    expect(batch.plan.skipped).toMatch(/无法证明独占/)
+    expect(attachments.plan).toMatchObject({ entries: [], bytes: 0 })
+    expect(attachments.plan.skipped).toMatch(/无法证明独占/)
     expect(stats).toMatchObject({ removed: 1, freedBytes: 100 })
     // skipped 原文从计划一路带到尾的回执（fail-closed 的用户可见落点）。
-    expect(tail.run).toMatchObject({ removed: 0, freedBytes: 0, failed: 0 })
-    expect(tail.run.skipped).toBe(batch.plan.skipped)
+    expect(settled.total).toMatchObject({ removed: 0, freedBytes: 0, failed: 0 })
+    expect(settled.total.skipped).toBe(attachments.plan.skipped)
     // 合计句之外还带码：客户端只按「raw 拼回去等于 skipped」对齐后按语言重拼（ADR-0107）。
-    expect(tail.run.skipReasons).toEqual([{ raw: batch.plan.skipped, text: { code: 'cleanup-proof' } }])
+    expect(settled.total.skipReasons).toEqual([{ raw: attachments.plan.skipped, text: { code: 'cleanup-proof' } }])
     expect(made.fs.removeDir).toHaveBeenCalledWith(dir)
     expect(await made.manifest.list()).toEqual([])
   })
@@ -694,12 +692,12 @@ describe('附件连带清理：独占图片', () => {
     })
 
     const plan = await planTrashRemoval(made.deps, [root], [root])
-    const batch = await planBatchAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
-    const tail = await executeAttachmentTail(made.deps, batch)
+    const attachments = await beginBatchAttachmentCleanup(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
+    const settled = await attachments.settle([{ id: root.id, verdict: 'ok' }])
 
     const raw = unreadableCandidatesReason(1)
-    expect(tail.run.skipReasons).toEqual([{ raw, text: { code: 'cleanup-logs', params: { count: 1 } } }])
-    expect(tail.run.skipped).toBe(raw)
+    expect(settled.total.skipReasons).toEqual([{ raw, text: { code: 'cleanup-logs', params: { count: 1 } } }])
+    expect(settled.total.skipped).toBe(raw)
   })
 
   it('orphan 计划的剩余引用源扫全部 session-trash：那里没有引用 ⇒ 进计划；目录里引用它 ⇒ 保留', async () => {
@@ -785,18 +783,19 @@ describe('批级附件尾：只带走真删掉的目录的独占副本', () => {
 
     const planA = await planTrashRemoval(made.deps, [rowA, rowB], [rowA])
     const planB = await planTrashRemoval(made.deps, [rowA, rowB], [rowB])
-    const batch = await planBatchAttachmentRemoval(made.deps, [
+    const attachments = await beginBatchAttachmentCleanup(made.deps, [
       { id: rowA.id, dirs: planA.attachmentDirs },
       { id: rowB.id, dirs: planB.attachmentDirs },
     ])
     // 一次扫描：两组的独占图都进了同一份批计划（候选 → 组的映射各归各组）。
-    expect(batch.plan.entries.map((e) => e.id)).toEqual([IMAGE, IMAGE_B])
-    expect(batch.byGroup.get(rowA.id)).toEqual(new Set([attachmentKeyOf('image', IMAGE)]))
-    expect(batch.byGroup.get(rowB.id)).toEqual(new Set([attachmentKeyOf('image', IMAGE_B)]))
+    expect(attachments.plan.entries.map((e) => e.id)).toEqual([IMAGE, IMAGE_B])
 
     await expect(executeRemoval(made.deps, planA)).rejects.toMatchObject({ code: 'sessiondelete/io' })
     const statsB = await executeRemoval(made.deps, planB)
-    const tail = await executeAttachmentTail(made.deps, batch)
+    const settled = await attachments.settle([
+      { id: rowA.id, verdict: 'failed' },
+      { id: rowB.id, verdict: 'ok' },
+    ])
 
     // executeRemoval 的回执不再带 attachments（成功回执就这两格）。
     expect(statsB).toEqual({ removed: 1, freedBytes: 40 })
@@ -804,11 +803,11 @@ describe('批级附件尾：只带走真删掉的目录的独占副本', () => {
     expect(made.fs.removeFile).not.toHaveBeenCalledWith(imagePath(IMAGE))
     expect(made.fs.removeFile).toHaveBeenCalledWith(imagePath(IMAGE_B))
     // 复核保留的对象压根没删：它不进任何组读数，也不算失败。
-    expect(tail.byGroupRun.has(rowA.id)).toBe(false)
-    expect(tail.byGroupRun.get(rowB.id)).toEqual({ removed: 1, freedBytes: 8, failed: 0 })
+    expect(settled.byGroup.has(rowA.id)).toBe(false)
+    expect(settled.byGroup.get(rowB.id)).toEqual({ removed: 1, freedBytes: 8, failed: 0 })
   })
 
-  it('删失败的对象按组计入 byGroupRun.failed（读数照对象实况归组）', async () => {
+  it('删失败的对象按组计入 byGroup.failed（读数照对象实况归组）', async () => {
     const row = entry('session-a')
     const dir = trashDirOf(row.id, HOME)
     const made = world({ rows: [row], sizes: { [dir]: 100 }, logMethods: [] })
@@ -822,12 +821,12 @@ describe('批级附件尾：只带走真删掉的目录的独占副本', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       const plan = await planTrashRemoval(made.deps, [row], [row])
-      const batch = await planBatchAttachmentRemoval(made.deps, [{ id: row.id, dirs: plan.attachmentDirs }])
+      const attachments = await beginBatchAttachmentCleanup(made.deps, [{ id: row.id, dirs: plan.attachmentDirs }])
       await executeRemoval(made.deps, plan)
-      const tail = await executeAttachmentTail(made.deps, batch)
+      const settled = await attachments.settle([{ id: row.id, verdict: 'ok' }])
 
-      expect(tail.byGroupRun.get(row.id)).toEqual({ removed: 0, freedBytes: 0, failed: 1 })
-      expect(tail.run).toMatchObject({ removed: 0, freedBytes: 0, failed: 1 })
+      expect(settled.byGroup.get(row.id)).toEqual({ removed: 0, freedBytes: 0, failed: 1 })
+      expect(settled.total).toMatchObject({ removed: 0, freedBytes: 0, failed: 1 })
     } finally {
       warn.mockRestore()
     }
@@ -845,18 +844,20 @@ describe('批级附件尾：只带走真删掉的目录的独占副本', () => {
     made.fs.readFile.mockImplementation(async () => logWith(IMAGE))
     made.fs.statFile.mockImplementation(async (p: string) => ({ size: p === imagePath(IMAGE) ? 7 : 0 }))
     const plan = await planTrashRemoval(made.deps, [row], [row])
-    const batch = await planBatchAttachmentRemoval(made.deps, [{ id: row.id, dirs: plan.attachmentDirs }])
+    const attachments = await beginBatchAttachmentCleanup(made.deps, [{ id: row.id, dirs: plan.attachmentDirs }], {
+      onStart: () => writeProgress.step('attachments'),
+    })
     await executeRemoval(made.deps, plan)
 
     writeProgress.begin('purge', [row.id], 1)
     const held = holdCalls(made.fs.removeFile)
-    const tail = executeAttachmentTail(made.deps, batch)
+    const settling = attachments.settle([{ id: row.id, verdict: 'ok' }])
     await vi.waitFor(() => {
       expect(held.waiting).toBe(1)
     })
     expect(readWriteProgress()).toMatchObject({ status: 'running', step: 'attachments' })
     held.release()
-    await tail
+    await settling
     writeProgress.finish()
   })
 })
@@ -980,8 +981,10 @@ describe('executeRemoval：执行器', () => {
     await at(heldCache) // 成员的清缓存：finishing
     await run
     // 附件尾提到批级：尾进门 tick 一次，空计划也进这一步（唯一映射，执行器里不再有这一步）。
-    const batch = await planBatchAttachmentRemoval(deps, [{ id: root.id, dirs: plan.attachmentDirs }])
-    await executeAttachmentTail(deps, batch)
+    const attachments = await beginBatchAttachmentCleanup(deps, [{ id: root.id, dirs: plan.attachmentDirs }], {
+      onStart: () => writeProgress.step('attachments'),
+    })
+    await attachments.settle([{ id: root.id, verdict: 'ok' }])
     const settled = readWriteProgress()
     observed.push(settled.status === 'running' ? settled.step : 'idle')
     writeProgress.finish()

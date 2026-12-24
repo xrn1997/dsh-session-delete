@@ -1,20 +1,18 @@
 /** DSH tools / approval 的编排与注册（契约投影在 `agent-contracts.ts`，审批与确认卡在 `agent-approval.ts`）。 */
 import { FAILURE_TEXT_DETAILS_KEY, isFailureText } from '../../shared/failure-text.js'
 import type { z } from 'zod'
-import { ROUTES } from '../../shared/routes.js'
 import {
   AGENT_TOOL_NAMES,
   SESSION_DELETE_CODES,
   isAgentActionEnabled,
-  isRemoteResult,
-  WIRE_VALUE_GUARDS,
   type AgentAction,
   type PurgeManualReason,
 } from '../../shared/wire.js'
 import type { DeleteDeps } from '../deps.js'
-import type { IndependentBranch, SessionIdentity } from '../adapters/ports/host-port.js'
+import type { IndependentBranch } from '../adapters/ports/host-port.js'
+import { querySessionRows } from '../services/trash/session-rows.js'
 import { AgentScopeError, agentScope, trashedSessionIdsOf, type AgentCall } from '../services/verbs/agent-scope.js'
-import type { AgentDispatcher, Dispatch } from './dispatch.js'
+import type { AgentDispatcher } from './dispatch.js'
 import {
   approvalLines,
   approvalPolicy,
@@ -47,23 +45,9 @@ export type {
   UserQuestionsService,
 } from './agent-approval.js'
 
-async function listTrash(dispatch: Dispatch, signal: AbortSignal, { cursor, limit }: z.infer<typeof listArgs>) {
-  const result = await dispatch({
-    method: ROUTES.list.method,
-    rest: ROUTES.list.path,
-    search: new URLSearchParams(),
-    body: null,
-    signal,
-  })
+async function listTrash(dispatch: AgentDispatcher, signal: AbortSignal, { cursor, limit }: z.infer<typeof listArgs>) {
+  const rows = await dispatch.listTrash(signal)
   signal.throwIfAborted()
-  if (
-    result.kind !== 'json' ||
-    !isRemoteResult(result.body) ||
-    !result.body.ok ||
-    !WIRE_VALUE_GUARDS.list(result.body.value)
-  )
-    throw new AgentScopeError('回收站清单无效，请在回收站界面核对结果')
-  const rows = result.body.value
   const start = cursor === undefined ? 0 : rows.findIndex((row) => row.id === cursor) + 1
   if (cursor !== undefined && start === 0) throw new AgentScopeError('清单游标已失效，请从第一页重新查询')
   const items = rows
@@ -109,13 +93,19 @@ interface PreviewBranchGroup {
 
 const maxPreviewBranches = 20
 
-/** 预览回执的辨识元数据：优先单趟缓存投影读；旧宿主没有缓存时退回身份表与提问/大小读数。全程尽力，缺席就省略。 */
+/** 预览回执的辨识元数据：统一走 `querySessionRows`（单趟缓存优先、旧宿主自动回退）。全程尽力，缺席就省略。 */
 async function previewMetaOf(deps: DeleteDeps, ids: readonly string[]): Promise<Map<string, PreviewTargetMeta>> {
   const out = new Map<string, PreviewTargetMeta>()
   if (ids.length === 0) return out
   const wanted = new Set(ids)
-  const [cached, workspaceEntries, archivedEntries] = await Promise.all([
-    deps.host.cachedSessionRows(ids, { sizeFailure: 'absent' }).catch(() => undefined),
+  const [queried, workspaceEntries, archivedEntries] = await Promise.all([
+    querySessionRows(deps, {
+      ids,
+      sizeFailure: 'absent',
+      includeTitles: false,
+      strictPromptOnly: true,
+      bestEffort: true,
+    }),
     Promise.all(
       ids.map(async (id): Promise<readonly [string, string] | null> => {
         try {
@@ -138,56 +128,32 @@ async function previewMetaOf(deps: DeleteDeps, ids: readonly string[]): Promise<
   ])
   const workspaces = new Map(workspaceEntries.filter((entry): entry is readonly [string, string] => entry !== null))
   const archived = new Map(archivedEntries)
-  if (cached?.status === 'ready') {
-    for (const row of cached.rows) {
-      if (!wanted.has(row.sessionId)) continue
-      const workspaceId = workspaces.get(row.sessionId)
-      out.set(row.sessionId, {
-        projectDir: row.projectDir,
-        ...(workspaceId === undefined ? {} : { workspaceId }),
-        ...(row.createdAt === undefined ? {} : { createdAt: row.createdAt }),
-        ...(row.lastPromptAt === undefined ? {} : { lastPromptAt: row.lastPromptAt }),
-        ...(row.sizeBytes === undefined ? {} : { sizeBytes: row.sizeBytes }),
-        ...(row.isSeeded === undefined ? {} : { isSeeded: row.isSeeded }),
-        ...(row.parentSessionId === undefined ? {} : { parentSessionId: row.parentSessionId }),
-        ...(archived.get(row.sessionId) === true ? { archived: true } : {}),
-      })
-    }
-    return out
-  }
-  const [corpus, sizes, activity] = await Promise.all([
-    deps.host.listSessions().catch(() => ({ available: false as const })),
-    deps.host.persistedSizes().catch(() => ({ available: false as const })),
-    deps.host.sessionActivity().catch(() => ({ available: false as const })),
-  ])
-  const identities = new Map<string, SessionIdentity>()
-  if (corpus.available) {
-    for (const identity of corpus.value) identities.set(identity.sessionId, identity)
-  }
+  const rowsById = new Map(
+    queried.status === 'ready'
+      ? queried.rows.filter((row) => wanted.has(row.sessionId)).map((row) => [row.sessionId, row])
+      : [],
+  )
+  // 语料缺席或回退未命中某条时，仍尽力从 `persistedSizes` 补齐 `sizeBytes`（与改前独立三路读一致）。
+  const needsFallbackSizes =
+    queried.status === 'corpus-missing' || (queried.source === 'fallback' && ids.some((id) => !rowsById.has(id)))
+  const fallbackSizes = needsFallbackSizes
+    ? await deps.host.persistedSizes().catch(() => ({ available: false as const }))
+    : undefined
   for (const id of ids) {
-    const identity = identities.get(id)
+    const row = rowsById.get(id)
+    if (queried.status === 'ready' && queried.source === 'cache' && row === undefined) continue
     const workspaceId = workspaces.get(id)
-    const createdAt = identity?.createdAt
-    // sessionActivity 给的是 updatedAt = max(createdAt, lastPromptAt)：只有严格大于 createdAt 才等于提问时间，
-    // 相等时可能是从未提问或 fork 继承的旧提问，省略 lastPromptAt 而不拿创建时间冒充。
-    const rawPromptAt = activity.available ? activity.value.get(id) : undefined
-    const promptAt =
-      createdAt !== undefined &&
-      typeof rawPromptAt === 'number' &&
-      Number.isFinite(rawPromptAt) &&
-      rawPromptAt > createdAt
-        ? rawPromptAt
-        : undefined
-    const rawSize = sizes.available ? sizes.value.get(id) : undefined
+    const rawSize =
+      row !== undefined ? row.sizeBytes : fallbackSizes?.available ? fallbackSizes.value.get(id) : undefined
     const sizeBytes = typeof rawSize === 'number' && Number.isFinite(rawSize) ? rawSize : undefined
     out.set(id, {
-      ...(identity?.projectDir === undefined ? {} : { projectDir: identity.projectDir }),
+      ...(row?.projectDir === undefined ? {} : { projectDir: row.projectDir }),
       ...(workspaceId === undefined ? {} : { workspaceId }),
-      ...(createdAt === undefined ? {} : { createdAt }),
-      ...(promptAt === undefined ? {} : { lastPromptAt: promptAt }),
+      ...(row?.createdAt === undefined ? {} : { createdAt: row.createdAt }),
+      ...(row?.lastPromptAt === undefined ? {} : { lastPromptAt: row.lastPromptAt }),
       ...(sizeBytes === undefined ? {} : { sizeBytes }),
-      ...(identity?.isSeeded === undefined ? {} : { isSeeded: identity.isSeeded }),
-      ...(identity?.parentSessionId === undefined ? {} : { parentSessionId: identity.parentSessionId }),
+      ...(row?.isSeeded === undefined ? {} : { isSeeded: row.isSeeded }),
+      ...(row?.parentSessionId === undefined ? {} : { parentSessionId: row.parentSessionId }),
       ...(archived.get(id) === true ? { archived: true } : {}),
     })
   }
@@ -215,6 +181,7 @@ async function previewBranchesOf(deps: DeleteDeps, ids: readonly string[]): Prom
     }
   }
   if (branchIds.length === 0) return out
+  // 分支只读单趟缓存；缺席 / 旧宿主不造身份行，逐条只读标题（不夹带 createdAt 等元数据）。
   const cached = await deps.host.cachedSessionRows(branchIds, { sizeFailure: 'absent' }).catch(() => undefined)
   const meta = new Map<
     string,
@@ -223,19 +190,13 @@ async function previewBranchesOf(deps: DeleteDeps, ids: readonly string[]): Prom
   if (cached?.status === 'ready') {
     for (const row of cached.rows) {
       if (!seen.has(row.sessionId)) continue
-      meta.set(row.sessionId, {
-        title: row.title,
-        ...(row.createdAt === undefined ? {} : { createdAt: row.createdAt }),
-        ...(row.lastPromptAt === undefined ? {} : { lastPromptAt: row.lastPromptAt }),
-        ...(row.sizeBytes === undefined ? {} : { sizeBytes: row.sizeBytes }),
-      })
+      meta.set(row.sessionId, row)
     }
   }
   await Promise.all(
     branchIds.map(async (sessionId) => {
       if (meta.has(sessionId)) return
-      const title = await deps.host.titleOf(sessionId).catch(() => '')
-      meta.set(sessionId, { title })
+      meta.set(sessionId, { title: await deps.host.titleOf(sessionId).catch(() => '') })
     }),
   )
   for (const [id, group] of sliced) {
@@ -281,30 +242,23 @@ async function liveTargetsOf(
   return out
 }
 
-async function write(dispatch: Dispatch, call: AgentCall, approved: string | undefined, check: () => void) {
-  const result = await dispatch({
-    method: ROUTES.apply.method,
-    rest: ROUTES.apply.path,
-    search: new URLSearchParams(),
-    body: { action: call.action === 'trash' ? 'delete' : call.action, ids: call.ids },
-    signal: call.signal,
-    async prepareApply(deps) {
+type AgentWriteCall = Omit<AgentCall, 'action'> & { readonly action: 'trash' | 'restore' | 'purge' }
+
+async function write(dispatch: AgentDispatcher, call: AgentWriteCall, approved: string | undefined, check: () => void) {
+  const outcomes = await dispatch.applyVerified(
+    call.action === 'trash' ? 'delete' : call.action,
+    call.ids,
+    async (deps) => {
       const { targets, scoped, deleteScope } = await agentScope(deps, call, true)
       if (approved !== undefined && JSON.stringify(targets) !== approved)
         throw new AgentScopeError('操作范围已变化，请重新请求批准')
       check()
       return { deps: scoped, ...(deleteScope === undefined ? {} : { deleteScope }) }
     },
-  })
-  if (
-    result.kind !== 'json' ||
-    !isRemoteResult(result.body) ||
-    !result.body.ok ||
-    !WIRE_VALUE_GUARDS.apply(result.body.value)
+    call.signal,
   )
-    throw new AgentScopeError('操作回执无效，请在回收站界面核对结果')
   // 不把清册的路径、内部异常详情或诊断堆栈送给模型。
-  return result.body.value.map((row) => {
+  return outcomes.map((row) => {
     const { id, action, ok } = row
     if (!row.ok) {
       const code = safeToolCode(row.error.code)
@@ -451,13 +405,14 @@ async function executeTool(
       }
     })
   }
+  const writeCall: AgentWriteCall = { action, ids, caller: agent.id, signal }
   let approved: string | undefined
   // 仅发码也会异步读取组成员，离场监听须覆盖从读清册到签发清单码的整个窗口。
   const watcher =
     action === 'purge' || (action === 'restore' && access === 'ask') ? dispatch.watchEntries(ids) : undefined
   try {
     if (access === 'ask' || action === 'purge') {
-      const { targets } = await agentScope(deps, call, false)
+      const { targets } = await agentScope(deps, writeCall, false)
       // 确认 / 批准前先把目标合法性校验完：缺失或非组根条目直接拒绝，不先弹窗再降级发码才报错。
       if (action === 'purge') {
         for (const target of targets) {
@@ -483,13 +438,13 @@ async function executeTool(
       if (manualReason !== undefined) {
         check()
         if (watcher?.departed()) throw new AgentScopeError('操作范围已变化，请重新请求批准')
-        const issued = dispatch.issueSelection(call, targets, lifetime)
+        const issued = dispatch.issueSelection(writeCall, targets, lifetime)
         return { ...issued, reason: manualReason }
       }
       approved = JSON.stringify(targets)
     }
     check()
-    return await write(dispatch, call, approved, () => {
+    return await write(dispatch, writeCall, approved, () => {
       check()
       if (watcher?.departed()) throw new AgentScopeError('操作范围已变化，请重新请求批准')
     })

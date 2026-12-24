@@ -928,6 +928,65 @@ it('预览返回归档/运行状态与独立分支（不混入依赖成员），
   await expect(w.run('preview', { ids: ['main'] })).rejects.toThrow('变化')
 })
 
+it('语料缺席或回退缺行时预览仍保留独立分支标题与持久化大小读数', async () => {
+  const w = await setup({ enabled: true, preview: 'allow' })
+  w.host.projectDirOf.mockResolvedValue(PROJECT_DIR)
+  w.host.workspaceOf.mockResolvedValue(undefined)
+  w.host.subagentMembersOf.mockResolvedValue({ available: true, value: { main: [] } })
+  w.host.independentBranchesOf.mockResolvedValue({
+    available: true,
+    value: { main: [{ sessionId: 'fork-1', parentSessionId: 'main', projectDir: PROJECT_DIR }] },
+  })
+  w.host.titleOf.mockImplementation(async (id) => `标题-${id}`)
+  w.host.cachedSessionRows.mockResolvedValue({ status: 'corpus-missing' })
+  w.host.persistedSizes.mockResolvedValue({ available: true, value: new Map([['main', 777]]) })
+
+  const corpusMissing = await w.run('preview', { ids: ['main'] })
+  expect(corpusMissing).toStrictEqual([
+    {
+      id: 'main',
+      ok: true,
+      members: [{ sessionId: 'main', title: '标题-main' }],
+      projectDir: PROJECT_DIR,
+      sizeBytes: 777,
+      independentBranches: [{ sessionId: 'fork-1', parentSessionId: 'main', title: '标题-fork-1' }],
+    },
+  ])
+
+  // cache-missing 且 listSessions 漏掉目标时，仍保留 persistedSizes 里的 sizeBytes
+  w.host.cachedSessionRows.mockResolvedValue({ status: 'cache-missing' })
+  w.host.listSessions.mockResolvedValue({ available: true, value: [] })
+  const missingInCorpus = await w.run('preview', { ids: ['main'] })
+  expect(missingInCorpus).toStrictEqual([
+    {
+      id: 'main',
+      ok: true,
+      members: [{ sessionId: 'main', title: '标题-main' }],
+      projectDir: PROJECT_DIR,
+      sizeBytes: 777,
+      independentBranches: [{ sessionId: 'fork-1', parentSessionId: 'main', title: '标题-fork-1' }],
+    },
+  ])
+
+  // cache-missing 且语料里有分支行、标题快照漏了它：仍按 titleOf 出标题，不把身份行的 createdAt 带进分支读数
+  w.host.listSessions.mockResolvedValue({
+    available: true,
+    value: [{ sessionId: 'fork-1', projectDir: PROJECT_DIR, subagent: false, createdAt: 123 }],
+  })
+  w.host.titleSnapshots.mockResolvedValue({ available: true, value: new Map([['other', '别的标题']]) })
+  const branchWithoutSnapshot = await w.run('preview', { ids: ['main'] })
+  expect(branchWithoutSnapshot).toStrictEqual([
+    {
+      id: 'main',
+      ok: true,
+      members: [{ sessionId: 'main', title: '标题-main' }],
+      projectDir: PROJECT_DIR,
+      sizeBytes: 777,
+      independentBranches: [{ sessionId: 'fork-1', parentSessionId: 'main', title: '标题-fork-1' }],
+    },
+  ])
+})
+
 it('manual 档工具输出 JSON Schema 与实发回执（含 reason 枚举）一致', async () => {
   const w = await setup({ enabled: true, purge: 'manual' })
   await seedSession(w.home, { sessionId: 'one' })

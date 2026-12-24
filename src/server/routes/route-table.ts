@@ -178,14 +178,18 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // 写动词的读面归动词自己（谁写谁读），路由只在读动作上选面。
     run: async (deps, body, context) => {
       const fields = body
-      const prepared = context.prepareApply ? await context.prepareApply(deps) : { deps }
-      let scoped = prepared.deps
+      let scoped = deps
       if (fields.selectionCode !== undefined) {
         if (fields.action !== 'purge' && fields.action !== 'restore')
           throw routeError('bad-request', 400, '该动作不接受清单码')
         scoped = await guardSelection(scoped, context.selections.find, fields.selectionCode, fields.ids, context.signal)
       }
-      const results = await applyActions(scoped, fields.action, fields.ids, fields.filterGuard, prepared.deleteScope)
+      const results = await applyActions(
+        scoped,
+        fields.action,
+        fields.ids,
+        fields.filterGuard === undefined ? {} : { filterGuard: fields.filterGuard },
+      )
       // 清册实现默认在摘行落盘时自动广播离场；保留兜底以兼容未提供 onRemoved 的自定义替身。
       if (deps.ledger.onRemoved === undefined && (fields.action === 'restore' || fields.action === 'purge'))
         context.selections.invalidate(results.filter((row) => row.ok).map((row) => row.id))

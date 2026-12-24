@@ -1,6 +1,6 @@
 /**
  * 跨半信封契约：配置、`/apply` 回执、写入进度、失败信封与失败码、回收站目录名。
- * 值形状（行 / 详情 / 检索）在 `wire-rows.ts`；运行期判形在 `wire-guards.ts`。
+ * 值形状与派生类型住 `wire-values.ts` / `apply-values.ts`；运行期判形与手写联合住 `wire-guards.ts`。
  * `wire.ts` 是两半共同入口，只做 re-export。
  */
 import { z } from 'zod'

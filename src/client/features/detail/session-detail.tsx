@@ -40,8 +40,7 @@ import {
 import { Button } from '../../ui/Button.js'
 import { PopupMenu } from '../../ui/PopupMenu.js'
 import type { DetailFrame } from './use-detail-frame.js'
-import { ReadyBody } from './ready-body.js'
-import { initialReading, type ReadingState } from './reading-state.js'
+import { initialReading, ReadyBody, type ReadingState } from './ready-body.js'
 import { SessionInfoModal, type DetailInfoRow } from './session-info-modal.js'
 export type { DetailInfoRow } from './session-info-modal.js'
 import { SubagentSection, type SubagentList } from './subagent-section.js'
@@ -69,7 +68,22 @@ export interface DetailJump {
   readonly subjectId?: string
 }
 
-export interface SessionDetailProps<S, D extends SessionDetailWire> {
+/** 两档详情共用的 shell 面：帧之外的那十格，`TrashDetailProps` / `ArchiveDetailProps` 都从这里长。 */
+export interface DetailShellProps {
+  readonly busy: boolean
+  readonly wide: boolean
+  readonly onRetry: () => void
+  readonly onBack: () => void
+  readonly detailNav: DetailNav
+  readonly jump?: DetailJump | undefined
+  readonly onJumpDone?: (() => void) | undefined
+  readonly notice?: string | null
+  /** 多选态下的阅读页：标题旁挂一颗「多选预览」pill。 */
+  readonly previewing?: boolean | undefined
+  readonly t: Translate
+}
+
+export interface SessionDetailProps<S, D extends SessionDetailWire> extends DetailShellProps {
   /** 详情帧：正文读路、分页读面与提问索引（目录槽由栏外壳另管）。 */
   frame: DetailFrame<S, D>
   /** 主体身份（换条复位滚动、body 重挂载的 key、保持提示的判据都按它）。 */
@@ -81,20 +95,6 @@ export interface SessionDetailProps<S, D extends SessionDetailWire> {
   /** 完整属性表（七行 / 五行），在「会话信息」弹层里渲染；首屏只保留元信息行。 */
   infoRows: readonly DetailInfoRow[]
   subagents?: SubagentList
-  busy: boolean
-  wide: boolean
-  onRetry: () => void
-  onBack: () => void
-  detailNav: DetailNav
-  /** 检索跳转目标：给了就在这一帧就绪后对齐到命中块（只对齐、不画落地框）；`undefined` = 普通打开。 */
-  jump?: DetailJump | undefined
-  /** 跳转落地（滚到了或确认找不到）后回调：调用方据此清掉目标，后续重读不再滚。 */
-  onJumpDone?: (() => void) | undefined
-  /** 详情头的一条明确提示（例：命中所在的子会话不在摘要里）：不静默把失败当成功。 */
-  notice?: string | null
-  /** 多选态下的阅读页：标题旁挂一颗「多选预览」pill。 */
-  previewing?: boolean | undefined
-  t: Translate
 }
 
 export function SessionDetail<S, D extends SessionDetailWire>({

@@ -8,10 +8,10 @@
  *  - restore（`restore-session.ts` + `batch.ts` 批尾）：搬回目录前 `moving`、挂账本前 `ledger`、
  *    旧条目取消归档前 `ledger`、摘清册行前 `ledger`、批尾通告前 `finishing`（元数据三步同码：都是「元数据写」）。
  *  - purge / orphan-clean（`removal-plan.ts` / `removal-execute.ts`）：写路径计划函数进门 `measuring`（只在 `planTrashRemoval`
- *    / `planOrphanRemoval` 进门处；`planVisibleTrash` / `loadOrphanGroups` 是读路径共用面，**不许 tick**
+ *    / `planOrphanRemoval` 进门处；`measureGroups` / `loadOrphanGroups` 是读路径共用面，**不许 tick**
  *    ——纯读跑到别人的在飞写记录上乱 tick 就是假进度）、首笔写前复查后 `checking`、退归档集段 `deleting`
  *    （归档摘除属于删除准备，不单设码）、摘账本 `ledger`、删目录 `deleting`、摘清册行 `ledger`、
- *    清缓存 `finishing`、批级附件尾 `attachments`（`executeAttachmentTail` 进门 tick 一次——唯一映射，
+ *    清缓存 `finishing`、批级附件尾 `attachments`（`beginBatchAttachmentCleanup` 的 `onStart` 进门 tick 一次——唯一映射，
  *    执行器里不再有这一步）。
  *  - unarchive（`batch.ts` 的 `applyUnarchive`）：**没有动作点**，记录停在 `begin` 的初值 `checking`；
  *    界面也还没有认领面（归档档不走确认框），这一格只为 `/apply` 的写动作统一报进度而存在。

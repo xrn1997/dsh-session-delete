@@ -8,6 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { TrashDetailBlockWire, TrashDetailPromptWire } from '../../../shared/wire.js'
 import { createStore, type ClientStore } from '../../state/value-store.js'
 import { cssEscape } from '../../ui/css-escape.js'
+import { stepBackfill, type BackfillProgress } from './use-detail-pager.js'
 
 /** 一次跳转最多连续补多少页（每页 30 块）：防「点最老那句」把一次点击变成几十个串行请求。 */
 export const JUMP_PAGE_LIMIT = 20
@@ -46,11 +47,8 @@ interface QuestionOutlineInput {
   readonly disabled?: boolean
 }
 
-interface JumpState {
+interface JumpState extends BackfillProgress {
   id: string
-  blocks: number
-  pages: number
-  sawLoading: boolean
   /** 起跳那一刻的 `prompts` 身份：换主体时它先于本 effect 变掉（清场的 passive effect 跑在 layout 之后）。 */
   prompts: readonly TrashDetailPromptWire[] | null
 }
@@ -125,29 +123,20 @@ export function useQuestionOutline({
       reveal(pending.id)
       return
     }
-    if (loadingOlder) pending.sawLoading = true
-    if (blocks.length === pending.blocks) {
-      // 块数没长：这一页还在飞，或落地但没带来新块（失败、游标到顶、或整页为 0 新块结束）：必须收手避免 busyId 永挂。
-      if (!loadingOlder && (olderFailure !== null || pending.sawLoading || olderCursor === null)) {
-        jumpState.current = null
-        setBusyId(null)
-      }
-      return
-    }
-    pending.blocks = blocks.length
-    pending.sawLoading = false
-    if (olderCursor === null) {
+    const step = stepBackfill(pending, {
+      blocks: blocks.length,
+      olderCursor,
+      loadingOlder,
+      olderFailure,
+      limit: JUMP_PAGE_LIMIT,
+    })
+    if (step.kind === 'wait') return
+    if (step.kind === 'stop') {
       jumpState.current = null
       setBusyId(null)
+      if (step.reason === 'limit') setNotice('tooFar')
       return
     }
-    if (pending.pages >= JUMP_PAGE_LIMIT) {
-      jumpState.current = null
-      setBusyId(null)
-      setNotice('tooFar')
-      return
-    }
-    pending.pages += 1
     onLoadOlder()
   }, [blocks, olderCursor, loadingOlder, olderFailure, onLoadOlder, prompts, reveal])
 

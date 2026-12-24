@@ -335,15 +335,6 @@ function selectGroupsByIds(groups: readonly TrashGroupView[], ids: readonly stri
   return groups.filter((group) => wanted.has(group.root.id))
 }
 
-/** 保留全量实测入口供既有测例使用。`/list` 走 {@link planGroups}，预览按选中组调用 {@link measureGroups}。 */
-export async function planVisibleTrash(
-  deps: CoreDeps,
-  rows: readonly TrashEntry[],
-  groups: readonly TrashGroupView[],
-): Promise<VisibleTrashGroup[]> {
-  return measureGroups(deps, rows, groups)
-}
-
 /** 一次永久删除的只读计划：哪些目录要删、各自实测多少字节、哪些会话要先摘归档集。`kind` 同时决定执行器在**删目录阶段**
  *  失败时交不交部分回执：`trash` 不带、`orphan` 带 `{removed, freedBytes, failedSessionId}`——回执与 `kind` 在生产里 1:1，
  *  所以由它派生，不另存一份会跟它漂移的字段。 */
@@ -354,7 +345,7 @@ export interface RemovalPlan {
   readonly unarchive: readonly string[]
   /** 计划量到的合计；成功回执的 freedBytes 只念它。 */
   readonly bytes: number
-  /** 本组被删目录（附件候选来源）：批驱动拿它喂 `planBatchAttachmentRemoval`（一次批一扫）。
+  /** 本组被删目录（附件候选来源）：批驱动交给 `beginBatchAttachmentCleanup`（一次批一扫）。
    *  附件字节**不进** `bytes`（那是会话目录的释放量）；附件读数单独走批尾的回执。 */
   readonly attachmentDirs: readonly string[]
 }
@@ -385,7 +376,7 @@ export async function planTrashRemoval(
   candidates?: readonly SubagentMember[],
 ): Promise<RemovalPlan> {
   // 步骤 tick（只加观测）：计划期量目录进门报 measuring。**只在写路径计划函数进门处报**——
-  // `planVisibleTrash` 与 `loadOrphanGroups` 是读路径共用面，读也在别人的在飞写记录上 tick 就是假进度。
+  // `measureGroups` 与 `loadOrphanGroups` 是读路径共用面，读也在别人的在飞写记录上 tick 就是假进度。
   writeProgress.step('measuring')
   const stranded =
     candidates ??

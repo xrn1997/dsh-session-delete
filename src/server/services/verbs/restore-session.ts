@@ -1,14 +1,24 @@
-import { restoreTargetDir, sessionDirOf, trashDirOf, type TrashEntry } from '../trash/entry.js'
+import { parseEntryId, restoreTargetDir, sessionDirOf, trashDirOf, type TrashEntry } from '../trash/entry.js'
+import { createShrinkingView, type GroupClaim } from '../trash/groups.js'
 import { isWorkspaceMissingError, type HostIdentityPort } from '../../adapters/ports/host-port.js'
 import type { CoreDeps } from '../../deps.js'
 import { failureText, trashEmpty, verbErrorText } from '../../errors.js'
-import { createJournal, stepUndo, type Journal, type JournalStep, type StepUndo } from './member-move.js'
-import { withPresenceTail } from './member-move.js'
+import {
+  createJournal,
+  moveDirectoryWithRetry,
+  moveGroup,
+  stepUndo,
+  withPresenceTail,
+  type Journal,
+  type JournalStep,
+  type StepUndo,
+} from './member-move.js'
 import type { PresenceCapability } from '../../adapters/ports/presence-port.js'
-import { moveDirectoryWithRetry } from './member-move.js'
-import { moveGroup } from './member-move.js'
 import { writeProgress } from './write-progress.js'
 import type { ManifestBatch } from '../trash/manifest.js'
+import { SERIAL_CHAIN_KEY } from './delete-groups.js'
+import { chainsOf, entryReceipts, runWave, unique, type EntrySlot } from './batch-shared.js'
+import type { ApplyOutcome } from '../../../shared/wire.js'
 
 /**
  * 恢复：把移入回收站那次按原路退回，并按组走。预检整组（不写盘）：回收站目录与原项目目录必须在，账本缺席不算硬失败（归「未分组」）。
@@ -207,4 +217,73 @@ async function memberRestore(
       onUndone: (undo) => ({ kind: 'leave', backInTrash: undo.restored('dir') }),
     }),
   }
+}
+
+/** 批量恢复：整批只读一次清册，收缩视图与批内清册缓冲收在本模块内部。 */
+export async function applyRestore(deps: CoreDeps, ids: readonly string[]): Promise<ApplyOutcome[]> {
+  const wanted = unique(ids)
+  const carried = createShrinkingView(await deps.ledger.list())
+  const table = carried.claimAll(wanted)
+  const manifestBatch = wanted.length > 1 ? deps.ledger.beginBatch() : undefined
+  const run = restoreSession(deps, manifestBatch)
+  const slots = new Map<number, EntrySlot>()
+  const flushBatch = async (): Promise<void> => {
+    if (manifestBatch === undefined) return
+    await manifestBatch.flush()
+    manifestBatch.takeCommittedRemoves()
+  }
+  const settle = async (index: number, id: string, claim: GroupClaim) => {
+    try {
+      if (claim.verdict === 'carried') {
+        slots.set(index, { kind: 'carried' })
+        return
+      }
+      const group = claim.verdict === 'fresh' ? claim.group : []
+      const entry = await run(id, group)
+      carried.takeRows(group.map((row) => row.id))
+      slots.set(index, { kind: 'done', entry, sessionIds: group.map((row) => row.sessionId) })
+    } catch (error) {
+      slots.set(index, { kind: 'failed', error })
+    } finally {
+      writeProgress.advance()
+    }
+  }
+  for (const [index, id] of wanted.entries()) {
+    const claim = table[index]
+    if (claim?.verdict === 'absent') await settle(index, id, claim)
+  }
+  const wave1 = wanted.flatMap((id, index) => {
+    const claim = table[index]
+    return claim?.verdict === 'fresh' ? [{ id, index, claim }] : []
+  })
+  try {
+    await runWave(
+      chainsOf(wave1, ({ claim }) => {
+        try {
+          return claim.group.map((row) => parseEntryId(row.id).sessionDirName)
+        } catch {
+          return [SERIAL_CHAIN_KEY]
+        }
+      }),
+      (item) => settle(item.index, item.id, item.claim),
+    )
+    for (const [index, id] of wanted.entries()) {
+      const claim = table[index]
+      if (claim?.verdict === 'carried') await settle(index, id, carried.claim(id))
+    }
+  } catch (error) {
+    await flushBatch().catch(() => undefined)
+    throw error
+  }
+  await flushBatch()
+  const restored: string[] = []
+  for (const [index] of wanted.entries()) {
+    const slot = slots.get(index)
+    if (slot?.kind === 'done') restored.push(...slot.sessionIds)
+  }
+  if (restored.length > 0) {
+    writeProgress.step('finishing')
+    await deps.presence.announceRestored(restored)
+  }
+  return entryReceipts('restore', wanted, slots)
 }

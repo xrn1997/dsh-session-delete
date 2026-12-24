@@ -7,11 +7,8 @@
  * 不抄第二遍）；session 适配没有原始清册视图，只记 take 过的会话 id。
  */
 import { describe, expect, it } from 'vitest'
-import {
-  createEntryCarried,
-  createSessionCarried,
-  preAdjudicateSession,
-} from '../../../../src/server/services/verbs/batch.js'
+import { createShrinkingView } from '../../../../src/server/services/trash/groups.js'
+import { createSessionCarried, preAdjudicateSession } from '../../../../src/server/services/verbs/batch.js'
 import { makeEntryId, type TrashEntry } from '../../../../src/server/services/trash/entry.js'
 import { trashEntry } from '../../../support/world.js'
 
@@ -32,7 +29,7 @@ const kid: TrashEntry = {
 
 describe('entry 适配', () => {
   it('fresh → take → carried；原始快照里没有的是 absent', () => {
-    const carried = createEntryCarried([parent, kid])
+    const carried = createShrinkingView([parent, kid])
     const first = carried.claim(parent.id)
     expect(first.verdict).toBe('fresh')
     if (first.verdict !== 'fresh') return
@@ -43,7 +40,7 @@ describe('entry 适配', () => {
   })
 
   it('takeRows 只摘本次实际执行的行，不二次整组收缩误抹未删子', () => {
-    const carried = createEntryCarried([parent, kid])
+    const carried = createShrinkingView([parent, kid])
     carried.takeRows([parent.id])
     expect(carried.claim(kid.id)).toMatchObject({ verdict: 'fresh', group: [kid] })
   })
@@ -103,9 +100,9 @@ describe('session 域预裁决表（输入序）', () => {
 // 载体失败 / 没搬它 ⇒ 转 fresh 补跑。两域的判据都是「视图有没有收缩 / 带走集有没有收它」。
 describe('第二波判定（载体成功 ⇒ carried，载体失败 ⇒ 转 fresh）', () => {
   it('entry 域：载体没 take（失败）⇒ claim 转 fresh 且带自己的组；take 后 ⇒ carried', () => {
-    const failed = createEntryCarried([parent, kid])
+    const failed = createShrinkingView([parent, kid])
     expect(failed.claim(kid.id)).toMatchObject({ verdict: 'fresh', group: [kid] })
-    const taken = createEntryCarried([parent, kid])
+    const taken = createShrinkingView([parent, kid])
     taken.take(parent.id)
     expect(taken.claim(kid.id)).toEqual({ verdict: 'carried' })
   })

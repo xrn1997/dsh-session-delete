@@ -7,7 +7,7 @@ import type { TrashDetailLike } from '../../api/remote.js'
 import { fileSizeText } from '../../lib/format.js'
 import {
   timeText,
-  DetailProjection,
+  SessionDetail,
   rowName,
   type DetailInfoRow,
   type DetailFrame,
@@ -75,14 +75,14 @@ export function TrashDetail({ frame, ...shell }: TrashDetailProps) {
     note: t('detail.subagents.note'),
   }
   return (
-    <DetailProjection
+    <SessionDetail
       frame={frame}
       subjectId={shownId ?? ''}
       head={{ displayName: title, sizeText: entry === null ? null : fileSizeText(entry.sizeBytes) }}
       {...(facts === undefined ? {} : { facts })}
       infoRows={entry === null || detail === undefined ? [] : trashInfoRows(entry, detail, t)}
       subagents={subagents}
-      shell={shell}
+      {...shell}
     />
   )
 }

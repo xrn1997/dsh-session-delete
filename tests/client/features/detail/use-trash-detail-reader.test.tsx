@@ -6,10 +6,13 @@
  * 更早一页的合并/晚到丢弃/失败只坏分页。机制层的在飞去重与 holding 正例钉在
  * `use-detail-reader.test.tsx`（薄实例不重复钉）。
  */
+import { createElement, type ReactNode } from 'react'
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { RemoteOutcome, TrashDetailLike } from '../../../../src/client/api/remote.js'
 import type { TrashDetailBlockWire, TrashEntryWire } from '../../../../src/shared/wire.js'
+import { createClientScene } from '../../../../src/client/scene.js'
+import { ClientSceneProvider } from '../../../../src/client/state/scene-context.js'
 import { readCachedTrashDetail, writeTrashDetail } from '../../../../src/client/state/trash-snapshot.js'
 import {
   useTrashDetailReader,
@@ -443,5 +446,29 @@ describe('详情读路 · 更早一页', () => {
     })
     expect(detail).toHaveBeenCalledTimes(1)
     expect(readCachedTrashDetail('a')).toBeUndefined()
+  })
+
+  it('挂载在自定义 ClientSceneProvider 下时只读写该场景的快照账本，不串默认场景（ADR-0067）', async () => {
+    const customScene = createClientScene()
+    customScene.snapshot.writeDetail('a', detailOf('a', { logTitle: 'from-custom-scene' }))
+    const detail = vi.fn(async (id: string) => remoteOk(detailOf(id, { logTitle: 'from-remote' })))
+    const deps = createFakeRemote({ detail })
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(ClientSceneProvider, { scene: customScene }, children)
+
+    const { result } = renderHook(
+      () => useTrashDetailReader({ deps, subject: A, topLevel: true, present: () => true }),
+      { wrapper },
+    )
+
+    expect(result.current.detail).toMatchObject({ kind: 'ready', detail: { logTitle: 'from-custom-scene' } })
+    expect(detail).not.toHaveBeenCalled()
+    expect(readCachedTrashDetail('a')).toBeUndefined()
+
+    await act(async () => {
+      await result.current.ensure('b')
+    })
+    expect(customScene.snapshot.readDetail('b')?.logTitle).toBe('from-remote')
+    expect(readCachedTrashDetail('b')).toBeUndefined()
   })
 })

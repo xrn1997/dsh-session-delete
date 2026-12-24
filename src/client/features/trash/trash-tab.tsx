@@ -1,17 +1,8 @@
 /**
- * 回收站档：adapter（两档差异的回收站那一半）+ 本档四个视图件（清单行读数 / 详情投影 / 工具行 / 页脚）。
- * 装配线住 `use-panel-tab.ts`，四格版面住 `panel-tab.tsx`；判据与 DOM 身份不变。
+ * 回收站档：adapter（两档差异的回收站那一半）+ 本档视图件（清单行读数 / 详情投影 / 页脚）；工具行与检索接线
+ * 由 `PanelTabShell` 统一。装配线住 `use-panel-tab.ts`，四格版面住 `panel-tab.tsx`；判据与 DOM 身份不变。
  */
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  type ReactElement,
-  type ReactNode,
-  type RefObject,
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { TRASH_DIR_LABEL, type SearchPreviewWire, type TrashEntryWire } from '../../../shared/wire.js'
 import { useClientScene } from '../../scene.js'
 import type { Translate } from '../../lib/copy.js'
@@ -21,7 +12,6 @@ import {
   IconDriveOutlineRegular,
   IconImportOutlineRegular,
   IconRestoreOutlineRegular,
-  IconSearchOutlineRegular,
   IconTrashOutlineRegular,
 } from '../../ui/icons.js'
 import { Button } from '../../ui/Button.js'
@@ -31,7 +21,7 @@ import type { TrashDetailLike } from '../../api/remote.js'
 import type { TrashEntryLike } from '../../api/remote.js'
 import { rowsOf, useTrashQuery, type TrashQuery } from './use-trash-query.js'
 import { useTrashPanelController, type TrashPanelController } from './use-trash-panel-controller.js'
-import { filterGroups, groupRows, groupsCollapsible, type GroupKeys } from '../../ui/trash-view.js'
+import { groupRows, type GroupKeys } from '../../ui/trash-view.js'
 import { QUIET_DANGER } from '../../ui/recipe.js'
 import { ListEmpty, ListLoading, ListNotice, SessionList, type ListDom, type SessionRowView } from './session-list.js'
 import {
@@ -43,20 +33,15 @@ import {
 } from './use-panel-tab.js'
 import {
   PANEL_FOOTER_STYLE,
-  PanelTabFrame,
+  PanelTabShell,
   SELECTION_BAR_STYLE,
   SelectionFooterLead,
-  toolbarVisible,
-  usePanelSelectionShortcuts,
   type PanelTabFrameLayout,
 } from './panel-tab.js'
 import { withKeyHint } from '../../ui/selection-keys.js'
-import { SearchPageFooter, SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
-import { NO_DETAIL_OUTLINE } from '../detail/index.js'
+import { SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
-import { restorePersistOf, useTabSearch } from './use-tab-search.js'
-import { PanelSearchResults, SearchPreviewDetail } from './panel-search-results.js'
-import { PanelToolbar } from './panel-toolbar.js'
+import { restorePersistOf, type TabSearch, type TabSearchSpec } from './use-tab-search.js'
 import { PurgeSelectionDialog } from './purge-selection-dialog.js'
 import { usePendingPurgeImport } from './use-pending-purge-import.js'
 
@@ -144,7 +129,7 @@ export interface TrashTabViewProps {
   readonly t: Translate
 }
 
-/** 回收站档的四格视图：清单、详情、工具行（折叠 / 多选）、页脚（「不自动过期」+ 清空 / 批量两颗）。 */
+/** 回收站档的四格视图：清单、详情、页脚（「不自动过期」+ 清空 / 批量两颗）住本文件；工具行（折叠 / 多选）与检索接线由 `PanelTabShell` 统一。 */
 export function TrashTabView({
   tab,
   layout,
@@ -175,21 +160,9 @@ export function TrashTabView({
   /** 还原点跨卸载持久在面板壳；值的主人只有 `use-tab-search.ts` 一个（壳只存不解释）。 */
   const persist = useMemo(() => restorePersistOf(searchRestoreRef), [searchRestoreRef])
 
-  /**
-   * 检索态：结果视图只在不选态时出现；多选态里同一份检索结果被用来过滤清单行（勾选与检索可以并存）。
-   * `query` 非空即把清单列换成结果视图，清空后回到原来的清单与选中（选中归控制器，检索不动它）。
-   * 接线本身两档共用。
-   */
-  const search = useTabSearch<TrashEntryLike, TrashSearchView>({
-    deps: { search: deps.search, searchPreview: deps.searchPreview },
+  /** 本档的检索特化：其余状态机、多选过滤、通知与快捷键全归 `PanelTabShell`。 */
+  const searchSpec: TabSearchSpec<TrashEntryLike, TrashSearchView> = {
     scope: TAB_SCOPE,
-    query: searchQuery,
-    onQuery: onSearchQuery,
-    selectMode: selection.selectMode,
-    // 窄档清单里右栏不在眼前：自动选中/方向键不取预览，也不改控制器选中。
-    split: tab.split,
-    previewMounted: tab.detailMounted,
-    listVersion: listRows,
     rowOfGroup: (groupId) => entriesById.get(groupId) ?? null,
     titleOfGroup: titleOf,
     select: (entry, drill) => controller.select(entry, { drill }),
@@ -198,52 +171,35 @@ export function TrashTabView({
       drilled: controller.drilled,
       childId: controller.childView?.id ?? null,
     }),
-    /** 还原进入检索前的视图（选中 + 窄档下钻位 + 孩子视图）；孩子交给接线在父行选中后按 id 打开。 */
     restore: (saved) => {
       const entry = saved.entry === null ? undefined : entriesById.get(saved.entry.id)
       if (entry === undefined) {
-        // 检索前没有选中（或那一行已被写走）：回到清单；孩子视图、下钻位与选中一并收掉。
         controller.clearDrill()
         controller.drop()
         return null
       }
       void controller.select(entry, { drill: saved.drilled })
-      // `select` 只会在 drill=true 时置位，复位这一半要显式做（`back` 在孩子视图里只退一层）。
       if (!saved.drilled) controller.clearDrill()
       return saved.childId === null
         ? null
         : { parentId: entry.id, childId: saved.childId, time: null, query: '', expectedQuery: '' }
     },
     persist,
-    // 先退回清单，结果才在眼前。
     enterNarrow: () => {
       controller.clearDrill()
     },
-    // 检索期间不写跨挂载快照：临时选中不该在面板重开后冒充「上次看的那条」。
     pauseSnapshot: (paused) => {
       controller.setSnapshotPaused(paused)
     },
-    // 子会话命中（正文或会话 id）打开的是那条孩子视图；标题命中与根会话上的 id 命中不开孩子。
     childOfTarget: (row, target, query) =>
       target !== null && target.rowId !== row.groupId
         ? { parentId: row.groupId, childId: target.rowId, time: target.time, query, expectedQuery: '' }
         : null,
-    // 回收站按 id 查清册就能开孩子；父详情只作摘要快路径。
     childNeedsParentDetail: false,
     detailSubjectId: controller.detail.kind === 'ready' ? controller.detail.subject.id : null,
-    detailFailed: controller.detail.kind === 'failed',
-    canNavigate: controller.canNavigate,
     selectedId: controller.selectedId,
-    openChild: controller.openChild,
-    t,
-  })
+  }
 
-  /** 恢复 / 彻底删除作用于**组根**（与清单行同一口径：命中在子会话时也是整组）。 */
-  const rootEntry = search.rootRow ?? undefined
-  /**
-   * 分桶在**每次渲染**时按当前时刻算，但本面板**没有计时器**：一条"59分钟"可以挂到下次重读或失效
-   * 通告为止（桶最细到分钟，而回收站不是盯着看的界面）。这是取舍，不是"不会停在旧读数"。
-   */
   /** 行读数的时刻桶：行是 memo 的，分钟粒度与 `relativeTime` 一致，别让每帧的 `Date.now()` 换掉整列读数。 */
   const nowMinute = minuteBucket()
   /** 清单页脚读数：清册快照合计（父 + 在册孩子，ADR-0094）；不递归量盘，文案标「移入时共」。 */
@@ -347,83 +303,6 @@ export function TrashTabView({
     },
     [t, nowMinute, rowFailures, rowBusy, selectEntry, restoreEntry, requestAction, tab.split, previewRow],
   )
-  /** 多选态 + 检索词：结果视图让位给清单，但检索结果里的 groupId 用来过滤清单行，勾选语义原样保留。 */
-  const multiSearch = selection.selectMode && searchQuery.trim() !== ''
-  const searchState = search.controller.state
-  const searchReady = multiSearch && searchState.status === 'ready'
-  const searchMatchIds = useMemo(() => new Set(search.rows.map((row) => row.groupId)), [search.rows])
-  const selectedGroups = useMemo(
-    () => (selection.selectedOnly ? filterGroups(tab.groups, entryIdOf, selection.checked) : tab.groups),
-    [selection.selectedOnly, tab.groups, selection.checked],
-  )
-  const listGroups = useMemo(
-    () => (searchReady ? filterGroups(selectedGroups, entryIdOf, searchMatchIds) : selectedGroups),
-    [searchReady, selectedGroups, searchMatchIds],
-  )
-  /** 多选态检索过滤后，键盘序与 Shift 范围也只走可见命中行；勾选集合与页脚仍读全量。 */
-  const setScopeGroups = selection.setScopeGroups
-  useLayoutEffect(() => {
-    setScopeGroups(!multiSearch && !selection.selectedOnly ? null : multiSearch && !searchReady ? [] : listGroups)
-    return () => {
-      setScopeGroups(null)
-    }
-  }, [setScopeGroups, multiSearch, searchReady, listGroups, selection.selectedOnly])
-  const searchNotice: ReactNode = !multiSearch ? null : searchState.status === 'loading' ||
-    searchState.status === 'idle' ? (
-    <ListLoading label={t('search.loading')} />
-  ) : searchState.status === 'failed' ? (
-    <ListNotice
-      title={t('search.failed')}
-      detail={searchState.message}
-      tone="error"
-      onRetry={() => {
-        search.controller.refresh()
-      }}
-      retryLabel={t('common.retry')}
-    />
-  ) : entries === null ? (
-    <ListNotice
-      title={t('search.failed')}
-      detail={t('search.listNotReady')}
-      tone="muted"
-      onRetry={() => {
-        void query.reload()
-      }}
-      retryLabel={t('common.retry')}
-    />
-  ) : listGroups.length === 0 && searchState.page.cursor === null && searchState.page.incomplete !== true ? (
-    <ListEmpty
-      icon={<IconSearchOutlineRegular size={20} />}
-      title={t('search.empty.title', { query: searchState.query })}
-      hint={t('search.empty.hint')}
-    />
-  ) : null
-
-  const list = search.active ? (
-    <PanelSearchResults
-      search={search}
-      listReady={entries !== null}
-      onClearQuery={() => {
-        onSearchQuery('')
-      }}
-      t={t}
-    />
-  ) : (
-    <SessionList
-      listRef={tab.listRef}
-      dom={TRASH_LIST_DOM}
-      gridLabel={t('detail.list.label')}
-      refreshing={view.refreshing}
-      notice={multiSearch ? searchNotice : notice}
-      groups={listGroups}
-      selection={selection}
-      nav={tab.nav}
-      prefetch={tab.prefetch}
-      activeId={tab.activeId}
-      rowOf={rowOf}
-      t={t}
-    />
-  )
 
   const canImportSelection = scene.capabilities.usePurgeSelection() === true
   const importHandle = usePendingPurgeImport({
@@ -481,38 +360,6 @@ export function TrashTabView({
         {selection.selectedOnly ? t('list.select.showAll') : t('list.select.onlySelected')}
       </button>
     ) : null
-  usePanelSelectionShortcuts({
-    selection,
-    scope: tab.scope,
-    busy: controller.busy,
-    searchQuery,
-    onSearchQuery,
-    onRun: purgeChecked,
-    onAlt: restoreChecked,
-    previewOpen: tab.previewOpen,
-  })
-  /**
-   * 视图开关住面板体顶端，不进滚动容器；空表仍可导入助手刚移入的清单。
-   * 检索框排最左（这一行里唯一可编辑的控件），多选态也留在原处；排序开关多选态退场。
-   * 不设「刷新」按钮：每次读清单都会先对账。
-   */
-  const toolbar = (
-    <PanelToolbar
-      importAction={importAction(true)}
-      reviewAction={reviewAction}
-      selection={selection}
-      sortMode={tab.sortMode}
-      onSelectSort={tab.setSortMode}
-      searchQuery={searchQuery}
-      onSearchQuery={onSearchQuery}
-      searchInputRef={searchInputRef}
-      // 平铺方式没有组可折叠：那颗开关置灰。判据住 `groupsCollapsible`。
-      collapseDisabled={!hasEntries || !groupsCollapsible(tab.sortMode)}
-      // 多选态永远留出口：清单被清空或读失败后 `hasEntries` 为假，退出按钮仍要能点。
-      selectDisabled={!hasEntries && !selection.selectMode}
-      t={t}
-    />
-  )
 
   /**
    * 页脚：非多选态「移入合计 + 清空回收站…」，多选态「三态全选 + 已选 N / M + 隐藏项清理」+ 恢复（主色）+ 彻底删除（红字钮）。
@@ -595,7 +442,12 @@ export function TrashTabView({
   )
 
   /** 命中预览节点：导航走服务端给的相邻命中下标（会话域事实），不拿「搜索页加载了几条」当边界。 */
-  const previewNode = (row: BodyResultRow, value: SearchPreviewWire): ReactElement => (
+  const renderPreview = (
+    row: BodyResultRow,
+    value: SearchPreviewWire,
+    _root: TrashEntryLike,
+    search: TabSearch<TrashEntryLike>,
+  ): ReactElement => (
     <SearchPreview
       preview={value}
       groupTitle={titleOf(row.groupId) ?? ''}
@@ -628,69 +480,66 @@ export function TrashTabView({
     />
   )
 
-  /**
-   * 右栏两种内容：检索态选中正文命中 ⇒ 命中预览（不进详情读路、不画提问目录）；其余照旧是详情投影
-   * （标题与会话 id 命中行选中时走的就是这条，打开它那条的正常详情）。
-   */
-  const detail =
-    search.active && search.selectedRow?.kind === 'body' && rootEntry !== undefined
-      ? {
-          kind: TRASH_LIST_DOM.kind,
-          scrollRef: search.previewScrollRef,
-          outline: NO_DETAIL_OUTLINE,
-          children: (
-            <SearchPreviewDetail
-              status={search.preview.status}
-              message={search.preview.message}
-              loading={t('search.loading')}
-            >
-              {search.preview.preview === null ? null : previewNode(search.selectedRow, search.preview.preview)}
-            </SearchPreviewDetail>
-          ),
-        }
-      : {
-          kind: TRASH_LIST_DOM.kind,
-          scrollRef: tab.scrollRef,
-          outline: tab.frame.outline,
-          children: (
-            <TrashDetail
-              frame={tab.frame}
-              busy={controller.busy}
-              wide={tab.split}
-              previewing={selection.selectMode}
-              onRetry={() => controller.retry()}
-              onBack={() => controller.back()}
-              detailNav={controller.detailNav}
-              {...(search.jump === null ? {} : { jump: search.jump })}
-              onJumpDone={search.onJumpDone}
-              notice={search.childNotice}
-              t={t}
-            />
-          ),
-        }
-
   const frame = (
-    <PanelTabFrame
-      split={tab.split}
-      detailMounted={tab.detailMounted}
-      {...layout}
+    <PanelTabShell
+      tab={tab}
+      deps={{ search: deps.search, searchPreview: deps.searchPreview }}
+      layout={layout}
+      kind={TRASH_LIST_DOM.kind}
       toolbarAttr="trash-toolbar"
-      toolbar={
-        toolbarVisible({ hasRows: hasEntries, selectMode: selection.selectMode, searchQuery }) ? (
-          toolbar
-        ) : canImportSelection && query.list.status === 'ready' ? (
+      searchQuery={searchQuery}
+      onSearchQuery={onSearchQuery}
+      searchInputRef={searchInputRef}
+      idOf={entryIdOf}
+      listRows={listRows}
+      hasRows={hasEntries}
+      onReloadList={() => {
+        void query.reload()
+      }}
+      searchSpec={searchSpec}
+      importAction={importAction(true)}
+      reviewAction={reviewAction}
+      emptyToolbar={
+        canImportSelection && query.list.status === 'ready' ? (
           <div className="sd-shelf-tools">
             <div className="sd-shelf-tools-end">{importAction(false)}</div>
           </div>
         ) : null
       }
-      list={
-        <>
-          {list}
-          {searchReady && entries !== null ? <SearchPageFooter controller={search.controller} t={t} /> : null}
-        </>
-      }
-      detail={detail}
+      onShortcutRun={purgeChecked}
+      onShortcutAlt={restoreChecked}
+      renderList={({ groups, multiSearch, searchNotice }) => (
+        <SessionList
+          listRef={tab.listRef}
+          dom={TRASH_LIST_DOM}
+          gridLabel={t('detail.list.label')}
+          refreshing={view.refreshing}
+          notice={multiSearch ? searchNotice : notice}
+          groups={groups}
+          selection={selection}
+          nav={tab.nav}
+          prefetch={tab.prefetch}
+          activeId={tab.activeId}
+          rowOf={rowOf}
+          t={t}
+        />
+      )}
+      renderDetail={({ jump, onJumpDone, notice: childNotice }) => (
+        <TrashDetail
+          frame={tab.frame}
+          busy={controller.busy}
+          wide={tab.split}
+          previewing={selection.selectMode}
+          onRetry={() => controller.retry()}
+          onBack={() => controller.back()}
+          detailNav={controller.detailNav}
+          {...(jump === null ? {} : { jump })}
+          onJumpDone={onJumpDone}
+          notice={childNotice}
+          t={t}
+        />
+      )}
+      renderPreview={renderPreview}
       footer={footer}
       t={t}
     />

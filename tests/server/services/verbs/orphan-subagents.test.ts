@@ -6,16 +6,13 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   loadOrphanGroups,
   orphanGroupsOf,
-  planOrphanGroup,
   reportOrphans,
-  runOrphanGroup,
   type OrphanGroup,
 } from '../../../../src/server/services/verbs/orphan-subagents.js'
 import type { SessionIdentity } from '../../../../src/server/adapters/ports/host-port.js'
 import { pick } from '../../../support/fixture.js'
-import { attachmentPathOf, planBatchAttachmentRemoval } from '../../../../src/server/services/trash/attachments.js'
-import { executeAttachmentTail } from '../../../../src/server/services/verbs/permanent-removal.js'
-import { synthesizeAttachmentReadings } from '../../../../src/server/services/verbs/batch.js'
+import { attachmentPathOf, beginBatchAttachmentCleanup } from '../../../../src/server/services/trash/attachments.js'
+import { executeRemoval, planOrphanRemoval } from '../../../../src/server/services/verbs/permanent-removal.js'
 import type { DeleteDeps } from '../../../../src/server/deps.js'
 import {
   makeEntryId,
@@ -78,15 +75,14 @@ function deps(corpus: readonly SessionIdentity[], seed: TrashEntry[] = []) {
 /** 一组的批驱动（与 `batch.ts` 的批驱动同构的单组版）：计划（`'measuring'` tick 的唯一落点）→ 一次批一扫
  *  → 执行 → 批尾 → 合成回执。回执形状照旧：`attachments` 随 ok 支带（单组时它就是尾的全批读数）。 */
 async function cleanGroup(d: DeleteDeps, group: OrphanGroup) {
-  const plan = await planOrphanGroup(d, group)
-  const batch = await planBatchAttachmentRemoval(d, [{ id: group.root.sessionId, dirs: plan.attachmentDirs }])
-  const stats = await runOrphanGroup(d, plan)
-  const tail = await executeAttachmentTail(d, batch)
-  const readings = synthesizeAttachmentReadings(batch, tail, [{ id: group.root.sessionId, verdict: 'ok' }])
+  const plan = await planOrphanRemoval(d, group.members)
+  const attachments = await beginBatchAttachmentCleanup(d, [{ id: group.root.sessionId, dirs: plan.attachmentDirs }])
+  const stats = await executeRemoval(d, plan)
+  const settled = await attachments.settle([{ id: group.root.sessionId, verdict: 'ok' }])
   return {
     removed: stats.removed,
     freedBytes: stats.freedBytes,
-    attachments: readings.get(group.root.sessionId) ?? NOTHING_CLEANED,
+    attachments: settled.byGroup.get(group.root.sessionId) ?? NOTHING_CLEANED,
   }
 }
 
@@ -346,11 +342,14 @@ const ROOT = resolve(fileURLToPath(import.meta.url), '../../../../..')
  */
 describe('orphan-clean 把删除顺序交给执行器', () => {
   it('扫出一组之后直接接上计划与执行器', () => {
-    const text = readFileSync(join(ROOT, 'src/server/services/verbs/orphan-subagents.ts'), 'utf8')
-    expect(text).not.toContain('deps.fs.removeDir')
-    expect(text).not.toContain('deps.host.unarchive')
-    expect(text).not.toContain('deps.host.detach')
-    expect(text).toContain('planOrphanRemoval(')
-    expect(text).toContain('executeRemoval(')
+    const scanText = readFileSync(join(ROOT, 'src/server/services/verbs/orphan-subagents.ts'), 'utf8')
+    const batchText = readFileSync(join(ROOT, 'src/server/services/verbs/batch-purge.ts'), 'utf8')
+    for (const text of [scanText, batchText]) {
+      expect(text).not.toContain('deps.fs.removeDir')
+      expect(text).not.toContain('deps.host.unarchive')
+      expect(text).not.toContain('deps.host.detach')
+    }
+    expect(batchText).toContain('planOrphanRemoval(')
+    expect(batchText).toContain('executeRemoval(')
   })
 })

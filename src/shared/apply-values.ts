@@ -26,6 +26,7 @@ export const TRASH_ENTRY_SCHEMA = z.object({
   /** 子会话显示名；只在详情 `subagents` 行过线，缺席 = 界面回落 `title`。 */
   label: z.string().optional(),
 })
+export type TrashEntryWire = z.infer<typeof TRASH_ENTRY_SCHEMA>
 
 /** 附件与请求图片缓存清理读数：`skipped` 有值 = 部分或整体没清，`removed` 仍可能 > 0（跳过不是失败）。 */
 export const ATTACHMENT_CLEANUP_SCHEMA = z.object({
@@ -39,6 +40,9 @@ export const ATTACHMENT_CLEANUP_SCHEMA = z.object({
   // 消费点自己 `isFailureText` 收窄，认不出就退回 `raw` 原文（ADR-0107 决定 5）。
   skipReasons: z.array(z.object({ raw: z.string(), text: z.unknown() })).optional(),
 })
+/** 一次永久删除顺带或孤儿附件清理的附件与请求图片缓存读数（字段清单住 `ATTACHMENT_CLEANUP_SCHEMA`）。
+ *  `skipped` 有值 = 部分或整体没清，`removed` 仍可能 > 0；`failed` 是逐文件真出错的那几件。 */
+export type AttachmentCleanupWire = z.infer<typeof ATTACHMENT_CLEANUP_SCHEMA>
 
 /** 清空 / 彻底删除 / 孤儿清理的聚合回执；`attachments` 缺席 = 没有附件清理读数（不拿零冒充）。 */
 export const PURGE_STATS_SCHEMA = z.object({
@@ -46,6 +50,8 @@ export const PURGE_STATS_SCHEMA = z.object({
   freedBytes: FINITE,
   attachments: ATTACHMENT_CLEANUP_SCHEMA.optional(),
 })
+/** 清空回收站的聚合回执（字段清单住 `PURGE_STATS_SCHEMA`）；`attachments` 缺席 = 这一轮没有读数。 */
+export type PurgeStatsWire = z.infer<typeof PURGE_STATS_SCHEMA>
 
 /** 清册行或 `null`：`null` = 这一条已被同批前一条带走（幂等 no-op），只有 delete / restore。 */
 export const TRASH_ENTRY_OR_NULL_SCHEMA = TRASH_ENTRY_SCHEMA.nullable()

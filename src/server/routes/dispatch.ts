@@ -2,11 +2,15 @@
  *  传输适配器只有 `connection-route.ts` 一个（ADR-0033）；这里收已解析的请求，做查表 → 按段注入窄面 → 跑处理。
  *  请求本身不对用 4xx；操作失败回 200 + 信封；`chained` 请求串行执行。 */
 import { createProgressScope } from '../services/verbs/write-progress.js'
+import { applyActions } from '../services/verbs/batch.js'
+import type { VerifiedDeleteScope } from '../services/verbs/delete-groups.js'
 import { SESSION_DELETE_API_PREFIX } from '../../shared/routes.js'
+import type { ApplyOutcome, TrashRowWire } from '../../shared/wire.js'
 import { FS_CORE_METHODS, FS_REMOVAL_METHODS, fsSlice } from '../adapters/ports/fs-port.js'
 import { routeError } from '../errors.js'
 import type { AttachmentScopeOption, CoreDeps, DeleteDeps } from '../deps.js'
 import { createPurgeSelections, type PurgeSelections } from './purge-selections.js'
+import { assembleTrashRows } from './read-models.js'
 import {
   routeOf,
   type BinaryResponse,
@@ -20,7 +24,7 @@ import {
 } from './route-table.js'
 
 /** 适配器归一后的一次请求：`rest` 是插件前缀之后的段名（如 `/list`）。 */
-export interface ApiInput extends Pick<RouteContext, 'prepareApply'>, AttachmentScopeOption {
+export interface ApiInput extends AttachmentScopeOption {
   readonly method: string
   readonly rest: string
   readonly search: URLSearchParams
@@ -96,9 +100,24 @@ function depsFor<S extends RouteSlice>(spec: { readonly slice: S }, slices: Slic
   return slices[spec.slice]
 }
 
+/** 进程内工具在写队列内复核后的交接形：对回收站动作固定清册/成员，对移入动作直接交出已核对的成员、目录与标题。 */
+export interface PreparedApply {
+  readonly deps: DeleteDeps
+  readonly deleteScope?: VerifiedDeleteScope
+}
+
+export type AgentWriteAction = 'delete' | 'restore' | 'purge'
+
 /** 分发函数：查段 → 方法闸 → 读面 → 处理。 */
 export type Dispatch = (input: ApiInput) => Promise<ApiResult>
 export type AgentDispatcher = Dispatch & {
+  readonly listTrash: (signal: AbortSignal) => Promise<TrashRowWire[]>
+  readonly applyVerified: (
+    action: AgentWriteAction,
+    ids: readonly string[],
+    prepare: (deps: DeleteDeps) => Promise<PreparedApply>,
+    signal: AbortSignal,
+  ) => Promise<ApplyOutcome[]>
   readonly issueSelection: PurgeSelections['issue']
   readonly watchEntries: PurgeSelections['watch']
 }
@@ -139,7 +158,6 @@ export function createDispatcher(
         signal,
         selections,
         ...(options?.purgeSelectionAvailable ? { purgeSelectionAvailable: options.purgeSelectionAvailable } : {}),
-        ...(input.prepareApply ? { prepareApply: input.prepareApply } : {}),
       }
       if (spec.read === 'none') return spec.run(rowDeps, body, context)
       let rowsPromise: ReturnType<RouteRead['rows']> | undefined
@@ -165,5 +183,38 @@ export function createDispatcher(
     if (spec.response === 'binary') return { kind: 'binary', body: result as BinaryResponse }
     return { kind: 'json', status: 200, body: { ok: true, value: result } }
   }
-  return Object.assign(dispatch, { issueSelection: issue, watchEntries: watch })
+  async function listTrash(signal: AbortSignal): Promise<TrashRowWire[]> {
+    return await withProgress(() =>
+      throughChain(async () => {
+        signal.throwIfAborted()
+        return await assembleTrashRows(slices.core, await deps.ledger.list())
+      }),
+    )
+  }
+
+  async function applyVerified(
+    action: AgentWriteAction,
+    ids: readonly string[],
+    prepare: (full: DeleteDeps) => Promise<PreparedApply>,
+    signal: AbortSignal,
+  ): Promise<ApplyOutcome[]> {
+    return await withProgress(() =>
+      throughChain(async () => {
+        signal.throwIfAborted()
+        const prepared = await prepare(slices.full)
+        const results = await applyActions(
+          prepared.deps,
+          action,
+          ids,
+          prepared.deleteScope === undefined ? {} : { verifiedDelete: prepared.deleteScope },
+        )
+        if (deps.ledger.onRemoved === undefined && (action === 'restore' || action === 'purge')) {
+          selections.invalidate(results.filter((row) => row.ok).map((row) => row.id))
+        }
+        return results
+      }),
+    )
+  }
+
+  return Object.assign(dispatch, { listTrash, applyVerified, issueSelection: issue, watchEntries: watch })
 }

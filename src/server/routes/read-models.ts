@@ -12,9 +12,8 @@ import { visibleGroups } from '../services/trash/groups.js'
 import {
   cachedRowToFact,
   coldFillProjectionRows,
-  projectSessionRows,
+  querySessionRows,
   sizeTotals,
-  type SessionRowFact,
 } from '../services/trash/session-rows.js'
 import { BODY_SCHEMAS } from '../../shared/routes.js'
 import type { z } from 'zod'
@@ -83,45 +82,18 @@ export async function assembleTrashRows(deps: CoreDeps, rows: readonly TrashEntr
 /* ---------------- GET /archive-list 行投影 ---------------- */
 export async function assembleArchiveRows(deps: CoreDeps): Promise<ArchiveListWire> {
   const archived = await deps.host.archivedSessionIds()
-  const [cached, ranks] = await Promise.all([
-    deps.host.cachedSessionRows(archived, { sizeFailure: 'throw' }),
+  const [queried, ranks] = await Promise.all([
+    querySessionRows(deps, { ids: archived, sizeFailure: 'throw' }),
     projectRankTableOf(deps.host),
   ])
-  if (cached.status === 'corpus-missing') return { available: false }
+  if (queried.status === 'corpus-missing') return { available: false }
 
-  let identities: readonly {
-    readonly sessionId: string
-    readonly projectDir: string
-    readonly subagent: boolean
-    readonly cold?: true
-  }[]
-  let facts: readonly SessionRowFact[]
-  if (cached.status === 'ready') {
-    identities = cached.rows
-    facts = cached.rows.map(cachedRowToFact)
-  } else {
-    const corpus = await deps.host.listSessions()
-    if (!corpus.available) return { available: false }
-    const archivedSet = new Set(archived)
-    const matched = corpus.value.filter((row) => archivedSet.has(row.sessionId))
-    identities = matched
-    // 创建时间是可选事实：缺席或非正数就不进目标，不拿 0 冒充「1970 年创建」。
-    facts = await projectSessionRows(
-      deps,
-      matched.map((identity) => ({
-        sessionId: identity.sessionId,
-        ...(identity.createdAt === undefined || identity.createdAt <= 0 ? {} : { createdAt: identity.createdAt }),
-        wantsLabel: identity.subagent,
-      })),
-      { sizeFailure: 'throw' },
-    )
-  }
-
+  const facts = queried.rows.map(cachedRowToFact)
   const { totalBytes, missingSizeCount } = sizeTotals(facts)
 
-  // 输出与 `identities` 同序同长；判空写出来只为让类型面说真话，不是第二种行为分支。
+  // 输出与 `queried.rows` 同序同长；判空写出来只为让类型面说真话，不是第二种行为分支。
   const rows: ArchiveRowWire[] = facts.flatMap((fact, index): ArchiveRowWire[] => {
-    const identity = identities[index]
+    const identity = queried.rows[index]
     if (identity === undefined) return []
     const projectRank = ranks.get(identity.projectDir)
     return [
@@ -129,7 +101,6 @@ export async function assembleArchiveRows(deps: CoreDeps): Promise<ArchiveListWi
         sessionId: identity.sessionId,
         projectDir: identity.projectDir,
         title: fact.title,
-        // 空串在 `projectSessionRows` 里就不落键了，这里只管「要不要落」。
         ...(fact.label === undefined ? {} : { label: fact.label }),
         ...(fact.updatedAt === undefined ? {} : { updatedAt: fact.updatedAt }),
         ...(fact.updatedAtSource === undefined ? {} : { updatedAtSource: fact.updatedAtSource }),

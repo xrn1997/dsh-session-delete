@@ -40,21 +40,9 @@ export interface TabSearchChild {
   readonly expectedQuery: string
 }
 
-/** 每档只回答**本档不同**的那几格；接线本身不认识回收站还是归档。 */
-export interface TabSearchFacts<Row, Saved> {
-  readonly deps: Pick<PanelTabDeps, 'search' | 'searchPreview'>
+/** 每档只回答**本档不同**的那几格；共享的面板/控制器现场由 `PanelTabShell` 统一补齐。 */
+export interface TabSearchSpec<Row, Saved> {
   readonly scope: SearchScopeWire
-  /** 受控查询串（归面板壳）。 */
-  readonly query: string
-  readonly onQuery: (next: string) => void
-  /** 多选态：检索结果视图暂时让位给清单；查询仍继续跑，供多选态按命中过滤清单。 */
-  readonly selectMode: boolean
-  /** 两栏成立（宽档）：结果行单击走右栏，窄档单击即下钻。 */
-  readonly split: boolean
-  /** 右栏在不在眼前：不在时自动选中与方向键不取预览、也不改控制器选中。 */
-  readonly previewMounted: boolean
-  /** 写后重跑认的清单身份（每帧新建的对象会让 effect 每帧重跑）；不可用 = null。 */
-  readonly listVersion: unknown
   /** 组根 id → 本档的行；`null` = 这一行不在手上（整条结果丢弃）。 */
   readonly rowOfGroup: (groupId: string) => Row | null
   /** 组根 id → 显示名（标题 / 会话 id 行 / 预览头）。 */
@@ -80,10 +68,26 @@ export interface TabSearchFacts<Row, Saved> {
   readonly childNeedsParentDetail: boolean
   /** 父详情当前主体的身份；未就绪 = null。 */
   readonly detailSubjectId: string | null
-  readonly detailFailed: boolean
-  readonly canNavigate: boolean
   /** 当前选中行身份（子会话命中要等父行选中才动）。 */
   readonly selectedId: string | null
+}
+
+/** 面板壳统一接上的共享现场 + 本档特化（单测仍可直接传平铺对象）。 */
+export interface TabSearchFacts<Row, Saved> extends TabSearchSpec<Row, Saved> {
+  readonly deps: Pick<PanelTabDeps, 'search' | 'searchPreview'>
+  /** 受控查询串（归面板壳）。 */
+  readonly query: string
+  readonly onQuery: (next: string) => void
+  /** 多选态：检索结果视图暂时让位给清单；查询仍继续跑，供多选态按命中过滤清单。 */
+  readonly selectMode: boolean
+  /** 两栏成立（宽档）：结果行单击走右栏，窄档单击即下钻。 */
+  readonly split: boolean
+  /** 右栏在不在眼前：不在时自动选中与方向键不取预览、也不改控制器选中。 */
+  readonly previewMounted: boolean
+  /** 写后重跑认的清单身份（每帧新建的对象会让 effect 每帧重跑）；不可用 = null。 */
+  readonly listVersion: unknown
+  readonly detailFailed: boolean
+  readonly canNavigate: boolean
   readonly openChild: (childId: string, signal?: AbortSignal) => Promise<ChildOpenOutcome>
   readonly t: Translate
 }

@@ -40,7 +40,7 @@ export interface DetailReaderInput<S, D extends DetailBody> {
 export interface DetailReader<S, D extends DetailBody> {
   readonly detail: DetailState<S, D>
   /** 「保持期拒绝导航/跳转」的唯一出口：holding ⇒ false，其余 true。两个控制器的守卫与
-   *  `use-detail-outline` 的 `disabled` 都只问它，不再各自重推保持。 */
+   *  `use-detail-frame` 的 `outline.disabled` 都只问它，不再各自重推保持。 */
   readonly canNavigate: boolean
   readonly loadingOlder: boolean
   readonly olderFailure: string | null

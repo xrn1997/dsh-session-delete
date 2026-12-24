@@ -1,12 +1,8 @@
 /**
- * 线上**行形状**的 zod 声明：清单行、归档行、归档列表、归档子会话。
+ * 线上值形状与类型（回收站 / 归档 / 检索 / 维护卡）的**同源声明**。
  *
- * 这些形状过去各写两遍（`wire.ts` 的 interface + 手写 guard），字段表一漂就得两处同步。
- * 现在一处声明：`z.infer` 出类型、`safeParse` 出判形——两半只认这一份。
- *
- * **不在这里的**：带跨分支排除的联合（`/row-titles`、`/projection-warm` 的 `available:false` 不许带
- * 计数）仍手写在 `wire.ts`：zod 默认剥掉未知键、判形也只看声明的格，这类「缺席与在场互斥」的判据
- * 用手写 guard 更直白，硬迁会把校验悄悄放宽。
+ * 每个 zod schema 与它派生的 `*Wire` 类型紧邻声明，`z.infer` 出类型、`safeParse` 出判形——两半只认这一份。
+ * 带跨分支排除的联合（`/row-titles`、`/projection-warm`、`/filter-preview`）及其手写判形同住 `wire-guards.ts`。
  */
 import { z } from 'zod'
 import { TRASH_ENTRY_SCHEMA } from './apply-values.js'
@@ -14,6 +10,21 @@ import { FILTER_MOVE_GUARD } from './routes.js'
 import { FILTER_DELETE_CHUNK_SIZE } from './apply-actions.js'
 
 const FINITE = z.number()
+
+/** 检索词上限（按**码点**）：请求面与检索框共用这一格，粘贴长文在输入框就收住，不把服务端 400 当提示。 */
+export const SEARCH_QUERY_MAX = 100
+
+/** 一段 `/row-titles` 最多问多少行：服务端上限，也是客户端一块的大小（超限回 400，不静默截断）。 */
+export const ROW_TITLES_MAX_IDS = 200
+
+/** 线上只读值的深层只读包装：类型从 zod 推导，保留既有调用面的 readonly 语义。 */
+export type ReadonlyDeep<T> = T extends readonly [infer A, infer B]
+  ? readonly [ReadonlyDeep<A>, ReadonlyDeep<B>]
+  : T extends readonly (infer U)[]
+    ? readonly ReadonlyDeep<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: ReadonlyDeep<T[K]> }
+      : T
 
 /** 可勾选时按实际闭包给出带走每个后代的命中项。截断时只能全选，先按已选祖先折叠重复后代再分块。 */
 export const FILTER_MOVE_SCOPE = z.discriminatedUnion('kind', [
@@ -41,6 +52,7 @@ export const FILTER_MOVE_SCOPE = z.discriminatedUnion('kind', [
       .min(1),
   }),
 ])
+export type FilterMoveScopeWire = z.infer<typeof FILTER_MOVE_SCOPE>
 
 /** `/list` 的一行：清册身份（`TRASH_ENTRY_SCHEMA` 那份字段表）+ 现算现给的只读数。
  *  只读数不落清册：它们随盘上状态随时变，「缺席」与「是 0」是两件事。 */
@@ -52,6 +64,8 @@ export const TRASH_ROW_VALUE = TRASH_ENTRY_SCHEMA.extend({
   workspaceMissing: z.boolean().optional(),
   projectRank: FINITE.optional(),
 })
+/** `GET /list` 真正发出去的那一行：清册身份 + 现算现给的只读数（只读数不落清册，「缺席」与「是 0」是两件事）。 */
+export type TrashRowWire = z.infer<typeof TRASH_ROW_VALUE>
 
 /** `GET /list` 的回包：一组 `TRASH_ROW_VALUE`。 */
 export const TRASH_ROWS_VALUE = z.array(TRASH_ROW_VALUE)
@@ -61,11 +75,14 @@ export const PURGE_SELECTION_VALUE = z.object({
   total: z.int().nonnegative(),
   entries: z.array(TRASH_ENTRY_SCHEMA.pick({ id: true, deletedAt: true })),
 })
+export type PurgeSelectionWire = z.infer<typeof PURGE_SELECTION_VALUE>
 
 /** `/release-preview` 的一行：组根 id + 这一组**现测**的将释放字节。缺席的 id 不出现（客户端按「无法测量」落）。 */
 export const RELEASE_PREVIEW_VALUE = z.object({
   groups: z.array(z.object({ id: z.string(), bytes: FINITE })),
 })
+/** `POST /release-preview` 的回包：只含**测量成功**的组；缺席的 id 由客户端落「无法测量」。 */
+export type ReleasePreviewWire = z.infer<typeof RELEASE_PREVIEW_VALUE>
 
 /** 归档清单的一行；大小与时间口径和回收站行不是一个数（ADR-0060 决定第 3 条）。 */
 export const ARCHIVE_ROW_VALUE = z.object({
@@ -80,6 +97,7 @@ export const ARCHIVE_ROW_VALUE = z.object({
   projectRank: FINITE.optional(),
   cold: z.literal(true).optional(),
 })
+export type ArchiveRowWire = z.infer<typeof ARCHIVE_ROW_VALUE>
 
 /** 归档清单：语料不可见是显式成功值（不是空列表），`totalBytes` 只加已知大小。 */
 export const ARCHIVE_LIST_VALUE = z.union([
@@ -91,6 +109,7 @@ export const ARCHIVE_LIST_VALUE = z.union([
   }),
   z.object({ available: z.literal(false) }),
 ])
+export type ArchiveListWire = z.infer<typeof ARCHIVE_LIST_VALUE>
 
 /** 归档详情里的只读子会话行（宿主闭包 + 投影）。 */
 export const ARCHIVE_CHILD_VALUE = z.object({
@@ -103,6 +122,7 @@ export const ARCHIVE_CHILD_VALUE = z.object({
   updatedAtSource: z.union([z.literal('prompt'), z.literal('created')]).optional(),
   sizeBytes: FINITE.optional(),
 })
+export type ArchiveSubagentWire = z.infer<typeof ARCHIVE_CHILD_VALUE>
 
 /* ── 详情 / 检索 / 维护卡：其余线上形状的 zod 声明（类型由 z.infer 派生，判形走 isValueOf） ── */
 
@@ -116,6 +136,7 @@ export const TRASH_DETAIL_ATTACHMENT_SCHEMA = z.object({
   width: FINITE.optional(),
   height: FINITE.optional(),
 })
+export type TrashDetailAttachmentWire = z.infer<typeof TRASH_DETAIL_ATTACHMENT_SCHEMA>
 
 const ATTACHMENTS_SCHEMA = z.array(TRASH_DETAIL_ATTACHMENT_SCHEMA)
 
@@ -128,6 +149,7 @@ export const TRASH_DETAIL_TEXT_BLOCK_SCHEMA = z.object({
   truncated: z.boolean(),
   attachments: ATTACHMENTS_SCHEMA,
 })
+export type TrashDetailTextBlockWire = z.infer<typeof TRASH_DETAIL_TEXT_BLOCK_SCHEMA>
 
 /** 宿主注入的上下文（`user/message` 里 `source.kind !== 'user'` 的那些）。 */
 export const TRASH_DETAIL_INJECTION_BLOCK_SCHEMA = z.object({
@@ -139,6 +161,7 @@ export const TRASH_DETAIL_INJECTION_BLOCK_SCHEMA = z.object({
   truncated: z.boolean(),
   attachments: ATTACHMENTS_SCHEMA,
 })
+export type TrashDetailInjectionBlockWire = z.infer<typeof TRASH_DETAIL_INJECTION_BLOCK_SCHEMA>
 
 /** 一次工具调用：`tool/call` 建块、`tool/result` 按 `callId` 回填；`unfinished` 不是失败。 */
 export const TRASH_DETAIL_TOOL_BLOCK_SCHEMA = z.object({
@@ -154,12 +177,14 @@ export const TRASH_DETAIL_TOOL_BLOCK_SCHEMA = z.object({
   resultTruncated: z.boolean(),
   attachments: ATTACHMENTS_SCHEMA,
 })
+export type TrashDetailToolBlockWire = z.infer<typeof TRASH_DETAIL_TOOL_BLOCK_SCHEMA>
 
 export const TRASH_DETAIL_BLOCK_SCHEMA = z.union([
   TRASH_DETAIL_TEXT_BLOCK_SCHEMA,
   TRASH_DETAIL_INJECTION_BLOCK_SCHEMA,
   TRASH_DETAIL_TOOL_BLOCK_SCHEMA,
 ])
+export type TrashDetailBlockWire = z.infer<typeof TRASH_DETAIL_BLOCK_SCHEMA>
 
 /** 提问目录的一行：`id` 与 `blocks[].id` 同一套；`preview` 有界，不是正文抄本。 */
 export const TRASH_DETAIL_PROMPT_SCHEMA = z.object({
@@ -167,6 +192,7 @@ export const TRASH_DETAIL_PROMPT_SCHEMA = z.object({
   at: FINITE,
   preview: z.string(),
 })
+export type TrashDetailPromptWire = z.infer<typeof TRASH_DETAIL_PROMPT_SCHEMA>
 
 /** 会话详情公共基座（回收站 / 归档两档共用）：块按页给，计数按整条日志。 */
 export const SESSION_DETAIL_BASE_SCHEMA = z.object({
@@ -190,6 +216,7 @@ export const SESSION_DETAIL_BASE_SCHEMA = z.object({
   /** 整条会话的提问索引；只在首次读（不带 `before`）时出线，翻页不重搬。 */
   prompts: z.array(TRASH_DETAIL_PROMPT_SCHEMA).optional(),
 })
+export type SessionDetailWire = z.infer<typeof SESSION_DETAIL_BASE_SCHEMA>
 
 export const TRASH_DETAIL_SCHEMA = SESSION_DETAIL_BASE_SCHEMA.extend({
   entryId: z.string(),
@@ -200,6 +227,7 @@ export const TRASH_DETAIL_SCHEMA = SESSION_DETAIL_BASE_SCHEMA.extend({
   /** 全部折进来孩子的清册 `sizeBytes` 合计；不要拿已列行求和。 */
   subagentsSizeBytes: FINITE.optional(),
 })
+export type TrashDetailWire = z.infer<typeof TRASH_DETAIL_SCHEMA>
 
 export const ARCHIVE_DETAIL_SCHEMA = SESSION_DETAIL_BASE_SCHEMA.extend({
   sessionId: z.string(),
@@ -212,11 +240,14 @@ export const ARCHIVE_DETAIL_SCHEMA = SESSION_DETAIL_BASE_SCHEMA.extend({
   /** 全部孩子里已知 `sizeBytes` 的合计；没有任何已知读数时缺席（不拿 0 冒充）。 */
   subagentsSizeBytes: FINITE.optional(),
 })
+export type ArchiveDetailWire = z.infer<typeof ARCHIVE_DETAIL_SCHEMA>
 
 export const CAPABILITIES_SCHEMA = z.object({
   warm: z.boolean(),
   purgeSelection: z.boolean().optional(),
 })
+/** `/capabilities` 回包：只报本插件用到的宿主能力，不报宿主版本（能力按方法面探测，不按版本猜）。 */
+export type CapabilitiesWire = z.infer<typeof CAPABILITIES_SCHEMA>
 
 /** 摘录内的高亮区间：坐标是 UTF-16 码元下标（客户端可直接 slice），start 非负且 end 大于 start。 */
 export const SEARCH_RANGE_SCHEMA = z.tuple([FINITE.nonnegative(), FINITE]).refine(([start, end]) => end > start)
@@ -236,12 +267,14 @@ export const SEARCH_TITLE_HIT_SCHEMA = z.object({
   ...SEARCH_HIT_BASE_FIELDS,
   kind: z.literal('title'),
 })
+export type SearchTitleHitWire = ReadonlyDeep<z.infer<typeof SEARCH_TITLE_HIT_SCHEMA>>
 
 /** 会话 id 命中：与标题命中同为元数据命中（没有消息位置，不读日志），`snippet` 是 id 本身。 */
 export const SEARCH_SESSION_ID_HIT_SCHEMA = z.object({
   ...SEARCH_HIT_BASE_FIELDS,
   kind: z.literal('sessionId'),
 })
+export type SearchSessionIdHitWire = ReadonlyDeep<z.infer<typeof SEARCH_SESSION_ID_HIT_SCHEMA>>
 
 export const SEARCH_BODY_HIT_SCHEMA = z.object({
   ...SEARCH_HIT_BASE_FIELDS,
@@ -250,6 +283,9 @@ export const SEARCH_BODY_HIT_SCHEMA = z.object({
   time: FINITE,
   messageIndex: z.int().nonnegative(),
 })
+export type SearchBodyHitWire = ReadonlyDeep<z.infer<typeof SEARCH_BODY_HIT_SCHEMA>>
+/** 判别式联合：标题 / 会话 id 命中没有 `role/time/messageIndex`（用哨兵值冒充会误导读取方——类型层就不给）。 */
+export type SearchHitWire = SearchTitleHitWire | SearchSessionIdHitWire | SearchBodyHitWire
 
 /** 被跳过的会话：单位是**会话**（与 `scanned/total` 同单位），读不出或超上限——不算命中、也不算失败。 */
 export const SEARCH_SKIPPED_SCHEMA = z.object({
@@ -257,6 +293,7 @@ export const SEARCH_SKIPPED_SCHEMA = z.object({
   groupId: z.string(),
   reason: z.union([z.literal('unreadable'), z.literal('too-large')]),
 })
+export type SearchSkippedWire = ReadonlyDeep<z.infer<typeof SEARCH_SKIPPED_SCHEMA>>
 
 /** 检索的一页：标题与会话 id 命中只出首页；正文命中按游标续扫——游标为空即扫完。 */
 export const SEARCH_PAGE_SCHEMA = z.object({
@@ -270,6 +307,7 @@ export const SEARCH_PAGE_SCHEMA = z.object({
   /** 游标锚点行在分页期间消失（被恢复 / 删除）：只证明这一场扫描被迫收尾，不是「搜完了」。 */
   incomplete: z.literal(true).optional(),
 })
+export type SearchPageWire = ReadonlyDeep<z.infer<typeof SEARCH_PAGE_SCHEMA>>
 
 export const SEARCH_PREVIEW_MESSAGE_SCHEMA = z.object({
   messageIndex: z.int().nonnegative(),
@@ -280,6 +318,7 @@ export const SEARCH_PREVIEW_MESSAGE_SCHEMA = z.object({
   isHit: z.boolean(),
   ranges: SEARCH_RANGES_SCHEMA,
 })
+export type SearchPreviewMessageWire = ReadonlyDeep<z.infer<typeof SEARCH_PREVIEW_MESSAGE_SCHEMA>>
 
 const HIT_INDEX_SCHEMA = z.int().nonnegative().nullable()
 
@@ -294,6 +333,7 @@ export const SEARCH_PREVIEW_SCHEMA = z.object({
   nextHitMessageIndex: HIT_INDEX_SCHEMA,
   messages: z.array(SEARCH_PREVIEW_MESSAGE_SCHEMA),
 })
+export type SearchPreviewWire = ReadonlyDeep<z.infer<typeof SEARCH_PREVIEW_SCHEMA>>
 
 export const ATTACHMENT_ORPHAN_ITEM_SCHEMA = z.object({
   attachmentId: z.string(),
@@ -303,6 +343,7 @@ export const ATTACHMENT_ORPHAN_ITEM_SCHEMA = z.object({
   name: z.string().optional(),
   bytes: FINITE,
 })
+export type AttachmentOrphanItemWire = z.infer<typeof ATTACHMENT_ORPHAN_ITEM_SCHEMA>
 
 /** 请求图片派生缓存的实测占用（可整体失效，见 `cache/attachments/request-images`）。 */
 export const REQUEST_IMAGE_CACHE_REPORT_SCHEMA = z.object({
@@ -318,16 +359,20 @@ export const ATTACHMENT_ORPHAN_REPORT_SCHEMA = z.object({
   /** 老服务端不带这一格；缺席 = 没读到缓存占用，不冒充 0。 */
   cache: REQUEST_IMAGE_CACHE_REPORT_SCHEMA.optional(),
 })
+export type AttachmentOrphanReportWire = z.infer<typeof ATTACHMENT_ORPHAN_REPORT_SCHEMA>
 
 export const PROJECTION_CACHE_ORPHAN_REPORT_SCHEMA = z.object({ count: FINITE })
+export type ProjectionCacheOrphanReportWire = z.infer<typeof PROJECTION_CACHE_ORPHAN_REPORT_SCHEMA>
 
 export const PROJECTION_CACHE_CLEANUP_SCHEMA = z.object({ removed: FINITE, failed: FINITE })
+export type ProjectionCacheCleanupWire = z.infer<typeof PROJECTION_CACHE_CLEANUP_SCHEMA>
 
 export const ORPHAN_PROJECT_GROUP_SCHEMA = z.object({
   projectDir: z.string(),
   sessions: FINITE,
   bytes: FINITE,
 })
+export type OrphanProjectGroupWire = z.infer<typeof ORPHAN_PROJECT_GROUP_SCHEMA>
 
 /** 一次孤儿扫描的报告；`missingParents` 按去前缀后的形状去重，同一个失踪父只算一个。 */
 export const ORPHAN_REPORT_SCHEMA = z.object({
@@ -337,18 +382,21 @@ export const ORPHAN_REPORT_SCHEMA = z.object({
   missingParents: FINITE,
   groups: z.array(ORPHAN_PROJECT_GROUP_SCHEMA),
 })
+export type OrphanReportWire = ReadonlyDeep<z.infer<typeof ORPHAN_REPORT_SCHEMA>>
 
 export const ROW_TITLE_SCHEMA = z.object({
   sessionId: z.string(),
   title: z.string(),
   label: z.string().optional(),
 })
+export type RowTitleWire = z.infer<typeof ROW_TITLE_SCHEMA>
 
 export const FILTER_PREVIEW_GROUP_SCHEMA = z.object({
   projectDir: z.string(),
   count: FINITE,
   bytes: FINITE,
 })
+export type FilterPreviewGroupWire = z.infer<typeof FILTER_PREVIEW_GROUP_SCHEMA>
 
 export const FILTER_PREVIEW_ITEM_SCHEMA = z.object({
   sessionId: z.string(),
@@ -362,3 +410,4 @@ export const FILTER_PREVIEW_ITEM_SCHEMA = z.object({
   owned: z.boolean(),
   subagent: z.boolean(),
 })
+export type FilterPreviewItemWire = z.infer<typeof FILTER_PREVIEW_ITEM_SCHEMA>

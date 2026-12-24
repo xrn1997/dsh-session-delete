@@ -2,7 +2,8 @@
  * 附件独占计划与执行：批级候选、剩余引用复核、逐对象删除。
  */
 import { failureText, type FailureText } from '../../../shared/failure-text.js'
-import { ATTACHMENT_SKIPPED_SEPARATOR } from '../../../shared/wire.js'
+import { ATTACHMENT_SKIPPED_SEPARATOR, type AttachmentCleanupWire } from '../../../shared/wire.js'
+import { clearRequestImageCache } from './attachment-cache.js'
 import {
   attachmentKeyOf,
   attachmentPathOf,
@@ -43,19 +44,19 @@ function skippedOf(reasons: SkipReasons): string | undefined {
   return reasons.length === 0 ? undefined : reasons.map((reason) => reason.raw).join(ATTACHMENT_SKIPPED_SEPARATOR)
 }
 
-/** 候选日志读不出的 skip 原因句：计划面的合计与批驱动的 per-group 拆分（`src/server/services/verbs/batch-shared.ts` 的读数合成）都念它——
+/** 候选日志读不出的 skip 原因句：计划面的合计与批级句柄的 per-group 拆分（本文件 `beginBatchAttachmentCleanup` 的 `settle`）都念它——
  *  同一句只许一个家，两处各写各的措辞会让同一批回执里长出两种说法。 */
 export function unreadableCandidatesReason(count: number): string {
   return `${count} 个被删会话日志读不出`
 }
 
-/** 附件对象 stat 读不出的 skip 原因句：同上，合计（计划面）与逐组（批驱动合成）共用这一家。 */
+/** 附件对象 stat 读不出的 skip 原因句：同上，合计（计划面）与逐组拆分（本文件 `beginBatchAttachmentCleanup`）共用这一家。 */
 export function unreadableObjectsReason(count: number): string {
   return `${count} 个附件对象读不出`
 }
 
 /** 执行期复核读不出剩余引用源的 fail-closed 原因：复核结果按 `recheckSkipped` 结构化交回，
- *  批驱动合成 per-id 读数**不拿原文子串当判据**（认不出就等于把 fail-closed 的用户可见落点丢了，ADR-0041）。 */
+ *  批级句柄合成 per-id 读数**不拿原文子串当判据**（认不出就等于把 fail-closed 的用户可见落点丢了，ADR-0041）。 */
 const RECHECK_SKIP_REASON = '读不到剩余引用源，无法复核独占'
 
 /** 批级附件计划的一组：`id` 是这一组在批里的身份（purge 按条目 id、orphan-clean 按根 id），`dirs` 是本组被删目录。 */
@@ -78,7 +79,7 @@ export interface BatchAttachmentPlan {
   /** 全批共享的 skip 原因：只有「剩余引用证明失败」这一种——候选与对象的读不出都逐组记。 */
   readonly sharedSkipped?: string
   /** 计划期确实发现过候选附件 id 的组（按 `group.id`；空集 = 没有任何组有候选）：`sharedSkipped` 提前
-   *  返回时 `byGroup` 为空，合成层用这格把全批证明失败只落到真正有候选的组，不误挂 `absent` 或无候选组。 */
+   *  返回时 `byGroup` 为空，批级句柄 `settle` 用这格把全批证明失败只落到真正有候选的组，不误挂 `absent` 或无候选组。 */
   readonly candidateGroupIds: ReadonlySet<string>
   /** 扫描时确认在场的目录；第二波只按路径 membership 放行不够，缺席时读成空集不算扫过。 */
   readonly presentDirs: ReadonlySet<string>
@@ -245,7 +246,7 @@ export async function planBatchAttachmentRemoval(
 }
 
 /** 复核结果：`plan` 是这一刻仍无引用的那一份；`recheckSkipped` 只在**复核读不出**剩余引用源时给——
- *  批驱动合成 per-id 读数按这格结构化地认领原因，不拿 `skipped` 原文子串当判据。 */
+ *  批级句柄合成 per-id 读数按这格结构化地认领原因，不拿 `skipped` 原文子串当判据。 */
 export interface RecheckedRemovalPlan {
   readonly plan: AttachmentRemovalPlan
   readonly recheckSkipped?: string
@@ -354,4 +355,151 @@ export async function removeUnreferencedAttachments(deps: AttachmentRemovalDeps,
   const rechecked = await recheckAttachmentRemovalExclusivity(deps, candidates)
   const run = await executeAttachmentRemoval(deps, rechecked.plan)
   return { ...rechecked, run }
+}
+
+export interface BatchAttachmentRun {
+  readonly id: string
+  readonly verdict: 'ok' | 'failed' | 'carried'
+}
+
+export interface BatchAttachmentSettlement {
+  readonly total: AttachmentCleanupWire
+  readonly byGroup: ReadonlyMap<string, AttachmentCleanupWire>
+}
+
+export interface BatchAttachmentSession {
+  readonly plan: AttachmentRemovalPlan
+  hasScannedDir(dir: string): boolean
+  settle(runs?: readonly BatchAttachmentRun[]): Promise<BatchAttachmentSettlement>
+}
+
+interface TallyGroupReading {
+  removed: number
+  freedBytes: number
+  failed: number
+}
+
+/**
+ * 批级附件清理的深句柄：把候选扫描、剩余引用复核（ADR-0041）、独占对象删除、请求图片缓存失效与
+ * 逐组归因全部收在附件模块内部；调用方只在第二波问 `hasScannedDir`、批尾调一次 `settle`。
+ */
+export async function beginBatchAttachmentCleanup(
+  deps: AttachmentRemovalDeps,
+  groups: readonly BatchAttachmentGroup[],
+  options?: { readonly onStart?: () => void },
+): Promise<BatchAttachmentSession> {
+  const batch = await planBatchAttachmentRemoval(deps, groups)
+  return {
+    plan: batch.plan,
+    hasScannedDir: (dir) => batch.presentDirs.has(dir),
+    async settle(runs): Promise<BatchAttachmentSettlement> {
+      options?.onStart?.()
+      const { plan: attachmentPlan, run, recheckSkipped } = await removeUnreferencedAttachments(deps, batch.plan)
+
+      const groupOf = new Map<string, string>()
+      for (const [groupId, ids] of batch.byGroup) {
+        for (const id of ids) if (!groupOf.has(id)) groupOf.set(id, groupId)
+      }
+      const failedKeys = new Set(run.failedKeys)
+      const byGroupRun = new Map<string, TallyGroupReading>()
+      let imageGroup: string | undefined
+      for (const entry of attachmentPlan.entries) {
+        const key = attachmentKeyOf(entry.kind, entry.id)
+        const groupId = groupOf.get(key)
+        if (groupId === undefined) continue
+        const slot = byGroupRun.get(groupId) ?? { removed: 0, freedBytes: 0, failed: 0 }
+        byGroupRun.set(groupId, slot)
+        if (failedKeys.has(key)) {
+          slot.failed += 1
+        } else {
+          if (entry.kind === 'image') imageGroup ??= groupId
+          slot.removed += 1
+          slot.freedBytes += entry.bytes
+        }
+      }
+
+      // 请求图片缓存没有反向索引，只要这一批真删掉了图片，就把最终缓存文件整体失效。
+      // 缓存可重建，失败不翻转删除；把残留提示归首个确实删掉图片的组，便于用户在维护档重试。
+      let cacheSkip: { readonly groupId: string; readonly reason: RemovalSkipReason } | undefined
+      if (imageGroup !== undefined && deps.attachmentScope !== 'images') {
+        let raw: string | undefined
+        try {
+          const cache = await clearRequestImageCache(deps)
+          if (cache.failed > 0) raw = `请求图片缓存有 ${cache.failed} 个文件未清理`
+        } catch (error) {
+          raw = `请求图片缓存清理失败：${String(error)}`
+        }
+        if (raw !== undefined) cacheSkip = { groupId: imageGroup, reason: { raw, text: failureText('orphan-cache') } }
+      }
+
+      const reasons = [...(attachmentPlan.skipReasons ?? []), ...(cacheSkip ? [cacheSkip.reason] : [])]
+      const skipped = [attachmentPlan.skipped, cacheSkip?.reason.raw].filter(Boolean).join(ATTACHMENT_SKIPPED_SEPARATOR)
+      const total: AttachmentCleanupWire = {
+        removed: run.removed,
+        freedBytes: run.freedBytes,
+        failed: run.failed,
+        ...(skipped ? { skipped } : {}),
+        ...(reasons.length > 0 ? { skipReasons: reasons } : {}),
+      }
+
+      const effectiveRuns: readonly BatchAttachmentRun[] =
+        runs ?? groups.map((group) => ({ id: group.id, verdict: 'ok' as const }))
+      const byGroup = new Map<string, AttachmentCleanupWire>()
+      const slotOf = (id: string): AttachmentCleanupWire => {
+        const found = byGroup.get(id)
+        if (found !== undefined) return found
+        const own = byGroupRun.get(id)
+        const slot: AttachmentCleanupWire = {
+          removed: own?.removed ?? 0,
+          freedBytes: own?.freedBytes ?? 0,
+          failed: own?.failed ?? 0,
+        }
+        byGroup.set(id, slot)
+        return slot
+      }
+      for (const item of effectiveRuns) {
+        if (item.verdict === 'ok' || (item.verdict === 'failed' && byGroupRun.has(item.id))) slotOf(item.id)
+      }
+      const withObjects = effectiveRuns.filter(
+        (item) => item.verdict !== 'carried' && (batch.byGroup.get(item.id)?.size ?? 0) > 0,
+      )
+      const withCandidates =
+        withObjects.length > 0
+          ? withObjects
+          : effectiveRuns.filter((item) => item.verdict !== 'carried' && batch.candidateGroupIds.has(item.id))
+      const sharedTarget = new Set(
+        (withCandidates.length > 0 ? withCandidates : effectiveRuns.filter((item) => item.verdict !== 'carried')).map(
+          (item) => item.id,
+        ),
+      )
+      for (const item of effectiveRuns) {
+        if (item.verdict === 'carried') continue
+        const parts: NonNullable<AttachmentCleanupWire['skipReasons']> = []
+        const ownCandidates = batch.unreadableCandidatesByGroup.get(item.id) ?? 0
+        if (ownCandidates > 0)
+          parts.push({
+            raw: unreadableCandidatesReason(ownCandidates),
+            text: failureText('cleanup-logs', { count: ownCandidates }),
+          })
+        const ownObjects = batch.unreadableObjectsByGroup.get(item.id) ?? 0
+        if (ownObjects > 0)
+          parts.push({
+            raw: unreadableObjectsReason(ownObjects),
+            text: failureText('cleanup-objects', { count: ownObjects }),
+          })
+        if (sharedTarget.has(item.id)) {
+          if (batch.sharedSkipped !== undefined)
+            parts.push({ raw: batch.sharedSkipped, text: failureText('cleanup-proof') })
+          if (recheckSkipped !== undefined) parts.push({ raw: recheckSkipped, text: failureText('cleanup-recheck') })
+        }
+        if (cacheSkip?.groupId === item.id) parts.push(cacheSkip.reason)
+        if (parts.length > 0) {
+          const slot = slotOf(item.id)
+          slot.skipped = parts.map((part) => part.raw).join(ATTACHMENT_SKIPPED_SEPARATOR)
+          slot.skipReasons = parts
+        }
+      }
+      return { total, byGroup }
+    },
+  }
 }

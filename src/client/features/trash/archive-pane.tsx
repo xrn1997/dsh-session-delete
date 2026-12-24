@@ -1,29 +1,14 @@
 /**
- * 归档档的三个纯视图件（清单列 / 工具行 / 页脚）与 adapter：状态面来自 `useArchiveQuery`，
- * 装配线住 `use-panel-tab.ts`、四格版面住 `panel-tab.tsx`；这里只回答归档档与回收站不同的那几格。
+ * 归档档的视图件（清单列 / 页脚）与 adapter：状态面来自 `useArchiveQuery`，工具行与检索接线由
+ * `PanelTabShell`（`panel-tab.tsx`）统一，装配线住 `use-panel-tab.ts`；这里只回答归档档与回收站不同的那几格。
  */
-import {
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useState,
-  type ReactElement,
-  type ReactNode,
-  type RefObject,
-} from 'react'
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { absoluteText, agoText, minuteBucket, type Translate } from '../../lib/copy.js'
 import type { ArchiveRowWire, SearchPreviewWire } from '../../../shared/wire.js'
-import {
-  displayNameOf,
-  filterGroups,
-  groupRows,
-  groupsCollapsible,
-  type GroupKeys,
-  type ProjectGroup,
-} from '../../ui/trash-view.js'
+import { displayNameOf, groupRows, type GroupKeys, type ProjectGroup } from '../../ui/trash-view.js'
 import { ListEmpty, ListLoading, ListNotice, SessionList, type ListDom, type SessionRowView } from './session-list.js'
 import type { ArchiveDetailLike } from '../../api/remote.js'
-import { NO_DETAIL_OUTLINE, type ArchiveDetailSubject } from '../detail/index.js'
+import type { ArchiveDetailSubject } from '../detail/index.js'
 import type { ArchiveQuery } from './use-archive-query.js'
 import { useArchiveQuery } from './use-archive-query.js'
 import { useArchiveFill } from './use-archive-fill.js'
@@ -34,11 +19,9 @@ import type { DelayedPrefetch } from '../../state/use-prefetch.js'
 import { ArchiveDetail } from './archive-detail.js'
 import {
   PANEL_FOOTER_STYLE,
-  PanelTabFrame,
+  PanelTabShell,
   SELECTION_BAR_STYLE,
   SelectionFooterLead,
-  toolbarVisible,
-  usePanelSelectionShortcuts,
   type PanelTabFrameLayout,
 } from './panel-tab.js'
 import { withKeyHint } from '../../ui/selection-keys.js'
@@ -50,17 +33,14 @@ import {
   type PanelTabControllerContext,
 } from './use-panel-tab.js'
 import { Button } from '../../ui/Button.js'
-import { SearchPageFooter, SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
+import { SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
-import { restorePersistOf, useTabSearch } from './use-tab-search.js'
-import { PanelSearchResults, SearchPreviewDetail } from './panel-search-results.js'
-import { PanelToolbar } from './panel-toolbar.js'
+import { restorePersistOf, type TabSearch, type TabSearchSpec } from './use-tab-search.js'
 import { Tooltip } from '../../ui/Tooltip.js'
 import { fileSizeText } from '../../lib/format.js'
 import {
   IconDriveOutlineRegular,
   IconFolderOpenRegular,
-  IconSearchOutlineRegular,
   IconTrashOutlineRegular,
   IconUnarchiveOutlineRegular,
 } from '../../ui/icons.js'
@@ -386,8 +366,8 @@ export interface ArchiveTabViewProps {
   readonly t: Translate
 }
 
-/** 归档档的四格视图：清单列 / 工具行 / 页脚三件住本文件，详情 `ArchiveDetail` 原样转交；
- *  四格容器与分栏/下钻分支由 `PanelTabFrame` 画（与回收站档同一份）。 */
+/** 归档档的四格视图：清单列 / 页脚住本文件，详情 `ArchiveDetail` 原样转交；
+ *  工具行、检索接线与四格容器由 `PanelTabShell` 统一画（与回收站档同一份）。 */
 export function ArchiveTabView({
   tab,
   layout,
@@ -398,7 +378,7 @@ export function ArchiveTabView({
   searchRestoreRef,
   t,
 }: ArchiveTabViewProps) {
-  const { query, selection, controller, groups, previewRow } = tab
+  const { query, selection, controller, previewRow } = tab
   const listRows = query.list.status === 'ready' ? query.list.rows : null
   // 行索引吃合并过补丁的那一份（检索结果标题 / 撤销提示都要看到补读回来的名字）；但 `listVersion` 与
   // `listReady` 仍认 `listRows`——补丁每次落地都换 `query.rows` 的身份，拿它当「清单换版」会重跑检索。
@@ -417,17 +397,9 @@ export function ArchiveTabView({
   /** 还原点跨卸载持久在面板壳；值的主人只有 `use-tab-search.ts` 一个（壳只存不解释）。 */
   const persist = useMemo(() => restorePersistOf(searchRestoreRef), [searchRestoreRef])
 
-  /** 检索接线两档共用（状态机 / 结果行 / 预览 / 跳转 / 还原点）；这里只交归档档的几格。 */
-  const search = useTabSearch<ArchiveRowWire, ArchiveSearchView>({
-    deps: { search: deps.search, searchPreview: deps.searchPreview },
+  /** 本档的检索特化：其余状态机、多选过滤、通知与快捷键全归 `PanelTabShell`。 */
+  const searchSpec: TabSearchSpec<ArchiveRowWire, ArchiveSearchView> = {
     scope: TAB_SCOPE,
-    query: searchQuery,
-    onQuery: onSearchQuery,
-    selectMode: selection.selectMode,
-    split: tab.split,
-    previewMounted: tab.detailMounted,
-    // 补丁每次落地都换 `query.rows` 的身份，拿它当「清单换版」会重跑检索：这里仍认 `listRows`。
-    listVersion: listRows,
     rowOfGroup: (sessionId) => rowsById.get(sessionId) ?? null,
     titleOfGroup: titleOf,
     select: (row, drill) => controller.selectRow(row, { drill }),
@@ -435,116 +407,36 @@ export function ArchiveTabView({
       row: controller.selected,
       childSessionId: controller.childView?.child.sessionId ?? null,
     }),
-    /** 还原进入检索前的视图（选中 + 孩子视图）；孩子交给接线在父行选中后按 id 打开。 */
     restore: (saved) => {
       if (controller.childView !== null) controller.closeChild()
       const row = saved.row === null ? undefined : rowsById.get(saved.row.sessionId)
       if (row === undefined) {
-        // 检索前没有选中（或那一行已被写走）：回到清单。
         controller.drop()
         return null
       }
-      // 窄档必须 drill=true 才会真正 pick；宽档 drill 不改变结果（split 本来就 pick）。
       void controller.selectRow(row, { drill: !tab.split })
       return saved.childSessionId === null
         ? null
         : { parentId: row.sessionId, childId: saved.childSessionId, time: null, query: '', expectedQuery: '' }
     },
     persist,
-    // 先退回清单，结果才在眼前。
     enterNarrow: () => {
       if (controller.childView !== null) controller.closeChild()
       controller.drop()
     },
-    // 归档检索平铺、只有会话一级（ADR-0074 决定 6）：命中不开孩子视图。
     childOfTarget: () => null,
-    // 归档档未归档孩子的行只随父详情摘要过线：等父详情就绪后再打开。
     childNeedsParentDetail: true,
     detailSubjectId: controller.detail.kind === 'ready' ? controller.detail.subject.sessionId : null,
-    detailFailed: controller.detail.kind === 'failed',
-    canNavigate: controller.canNavigate,
     selectedId: controller.selected?.sessionId ?? null,
-    openChild: controller.openChild,
-    t,
-  })
+  }
 
-  /** 多选态 + 检索词：结果视图让位给清单，用命中 groupId 过滤行；勾选与已选集合不动。 */
-  const multiSearch = selection.selectMode && searchQuery.trim() !== ''
-  const searchState = search.controller.state
-  const searchReady = multiSearch && searchState.status === 'ready'
-  const searchMatchIds = useMemo(() => new Set(search.rows.map((row) => row.groupId)), [search.rows])
-  const listGroups = useMemo(
-    () => (searchReady ? filterGroups(groups, archiveRowIdOf, searchMatchIds) : groups),
-    [searchReady, groups, searchMatchIds],
-  )
-  /** 多选态检索过滤后，键盘序与 Shift 范围也只走可见命中行；勾选集合与页脚仍读全量。 */
-  const setScopeGroups = selection.setScopeGroups
-  useLayoutEffect(() => {
-    setScopeGroups(multiSearch ? (searchReady ? listGroups : []) : null)
-    return () => {
-      setScopeGroups(null)
-    }
-  }, [setScopeGroups, multiSearch, searchReady, listGroups])
-  const searchNotice: ReactNode = !multiSearch ? null : searchState.status === 'loading' ||
-    searchState.status === 'idle' ? (
-    <ListLoading label={t('search.loading')} />
-  ) : searchState.status === 'failed' ? (
-    <ListNotice
-      title={t('search.failed')}
-      detail={searchState.message}
-      tone="error"
-      onRetry={() => {
-        search.controller.refresh()
-      }}
-      retryLabel={t('common.retry')}
-    />
-  ) : listRows === null ? (
-    <ListNotice
-      title={t('search.failed')}
-      detail={t('search.listNotReady')}
-      tone="muted"
-      onRetry={() => {
-        void query.reload()
-      }}
-      retryLabel={t('common.retry')}
-    />
-  ) : search.rows.length === 0 && searchState.page.cursor === null && searchState.page.incomplete !== true ? (
-    <ListEmpty
-      icon={<IconSearchOutlineRegular size={20} />}
-      title={t('search.empty.title', { query: searchState.query })}
-      hint={t('search.empty.hint')}
-    />
-  ) : null
-
-  const list = search.active ? (
-    <PanelSearchResults
-      search={search}
-      listReady={listRows !== null}
-      onClearQuery={() => {
-        onSearchQuery('')
-      }}
-      t={t}
-    />
-  ) : (
-    <ArchiveList
-      query={query}
-      selection={selection}
-      groups={listGroups}
-      noticeOverride={multiSearch ? searchNotice : undefined}
-      controller={controller}
-      previewRow={previewRow}
-      prefetch={tab.prefetch}
-      listRef={tab.listRef}
-      nav={tab.nav}
-      activeId={tab.activeId}
-      onRetry={() => {
-        void query.reload()
-      }}
-      t={t}
-    />
-  )
   /** 命中预览节点：导航走服务端给的相邻命中下标（会话域事实），不拿「搜索页加载了几条」当边界。 */
-  const previewNode = (row: BodyResultRow, value: SearchPreviewWire, root: ArchiveRowWire): ReactElement => (
+  const renderPreview = (
+    row: BodyResultRow,
+    value: SearchPreviewWire,
+    root: ArchiveRowWire,
+    search: TabSearch<ArchiveRowWire>,
+  ): ReactElement => (
     <SearchPreview
       preview={value}
       groupTitle={titleOf(row.groupId) ?? ''}
@@ -577,44 +469,6 @@ export function ArchiveTabView({
     />
   )
 
-  const detail =
-    search.active && search.selectedRow?.kind === 'body' && search.rootRow !== null
-      ? {
-          kind: ARCHIVE_LIST_DOM.kind,
-          scrollRef: search.previewScrollRef,
-          outline: NO_DETAIL_OUTLINE,
-          children: (
-            <SearchPreviewDetail
-              status={search.preview.status}
-              message={search.preview.message}
-              loading={t('search.loading')}
-            >
-              {search.preview.preview === null
-                ? null
-                : previewNode(search.selectedRow, search.preview.preview, search.rootRow)}
-            </SearchPreviewDetail>
-          ),
-        }
-      : {
-          kind: ARCHIVE_LIST_DOM.kind,
-          scrollRef: tab.scrollRef,
-          outline: tab.frame.outline,
-          children: (
-            <ArchiveDetail
-              frame={tab.frame}
-              busy={controller.busy}
-              wide={tab.split}
-              previewing={selection.selectMode}
-              detailNav={controller.detailNav}
-              onRetry={() => controller.retry()}
-              onBack={() => controller.back()}
-              {...(search.jump === null ? {} : { jump: search.jump })}
-              onJumpDone={search.onJumpDone}
-              notice={search.childNotice}
-              t={t}
-            />
-          ),
-        }
   const [moving, setMoving] = useState(false)
   const moveChecked = (): void => {
     setMoving(true)
@@ -626,45 +480,60 @@ export function ArchiveTabView({
   const unarchiveChecked = (): void => {
     void controller.unarchive(selection.checkedIds).catch(logSettledWriteError)
   }
-  usePanelSelectionShortcuts({
-    selection,
-    scope: tab.scope,
-    busy: controller.busy,
-    searchQuery,
-    onSearchQuery,
-    onRun: moveChecked,
-    onAlt: unarchiveChecked,
-    previewOpen: tab.previewOpen,
-  })
+
   return (
-    <PanelTabFrame
-      split={tab.split}
-      detailMounted={tab.detailMounted}
-      {...layout}
+    <PanelTabShell
+      tab={tab}
+      deps={{ search: deps.search, searchPreview: deps.searchPreview }}
+      layout={layout}
+      kind={ARCHIVE_LIST_DOM.kind}
       toolbarAttr="archive-toolbar"
-      // 工具行出场判据住 `panel-tab.tsx` 的 `toolbarVisible`（清单没有行时整条退场；多选态 / 检索词例外）。
-      toolbar={
-        toolbarVisible({ hasRows: archiveRows.length > 0, selectMode: selection.selectMode, searchQuery }) ? (
-          <PanelToolbar
-            selection={selection}
-            sortMode={tab.sortMode}
-            onSelectSort={tab.setSortMode}
-            searchQuery={searchQuery}
-            onSearchQuery={onSearchQuery}
-            searchInputRef={searchInputRef}
-            collapseDisabled={groups.length === 0 || !groupsCollapsible(tab.sortMode)}
-            selectDisabled={groups.length === 0 && !selection.selectMode}
-            t={t}
-          />
-        ) : null
-      }
-      list={
-        <>
-          {list}
-          {searchReady && listRows !== null ? <SearchPageFooter controller={search.controller} t={t} /> : null}
-        </>
-      }
-      detail={detail}
+      searchQuery={searchQuery}
+      onSearchQuery={onSearchQuery}
+      searchInputRef={searchInputRef}
+      idOf={archiveRowIdOf}
+      listRows={listRows}
+      hasRows={archiveRows.length > 0}
+      onReloadList={() => {
+        void query.reload()
+      }}
+      searchSpec={searchSpec}
+      onShortcutRun={moveChecked}
+      onShortcutAlt={unarchiveChecked}
+      renderList={({ groups: filteredGroups, multiSearch, searchNotice }) => (
+        <ArchiveList
+          query={query}
+          selection={selection}
+          groups={filteredGroups}
+          noticeOverride={multiSearch ? searchNotice : undefined}
+          controller={controller}
+          previewRow={previewRow}
+          prefetch={tab.prefetch}
+          listRef={tab.listRef}
+          nav={tab.nav}
+          activeId={tab.activeId}
+          onRetry={() => {
+            void query.reload()
+          }}
+          t={t}
+        />
+      )}
+      renderDetail={({ jump, onJumpDone, notice: childNotice }) => (
+        <ArchiveDetail
+          frame={tab.frame}
+          busy={controller.busy}
+          wide={tab.split}
+          previewing={selection.selectMode}
+          detailNav={controller.detailNav}
+          onRetry={() => controller.retry()}
+          onBack={() => controller.back()}
+          {...(jump === null ? {} : { jump })}
+          onJumpDone={onJumpDone}
+          notice={childNotice}
+          t={t}
+        />
+      )}
+      renderPreview={renderPreview}
       footer={
         <ArchiveFooter
           selection={selection}

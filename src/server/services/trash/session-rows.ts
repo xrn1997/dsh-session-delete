@@ -1,7 +1,8 @@
 /**
  * 一批会话的**行读数装配**（Node 半），三层拆开：**批量面**（{@link readRowSurfaces}：标题 / 最后活动 / 大小三个读面各预读一次）、
  * **逐行面**（{@link projectRowFacts}：旧宿主标题回退与 label 两种逐行读，共用一份有界并发预算）、**合计**（{@link sizeTotalsForIds} /
- * {@link sizeTotals}）。归档清单（`routes/read-models.ts`）与归档详情的子会话段（`trash/archive-detail.ts`）共用这一份。
+ * {@link sizeTotals}）。归档清单（`routes/read-models.ts`）、筛选预览、归档检索、预览元数据与归档详情的子会话段共用这一份；
+ * 缓存优先的统一查询入口是 {@link querySessionRows}，子会话摘要面是 {@link querySubagentRows}。
  *
  * 为什么逐行读要有界：孩子段一屏两百行、清单一档上千行，无界地把整批同时挂起是拿宿主的并发换自己的省事——`ROW_READ_CONCURRENCY` 是唯一旋钮。
  * 为什么按输出计划读：归档详情只画前 N 条，显示外的孩子一条逐行读都不该付；摘要条的合计另按全量 id 算（报的是全部孩子的和）。
@@ -13,7 +14,13 @@
  */
 import type { CoreDeps } from '../../deps.js'
 import { mapLimit } from '../domain/map-limit.js'
-import type { CachedSessionRow, ColdFillResult, CorpusRead } from '../../adapters/ports/host-port.js'
+import type {
+  BatchSessionSnapshot,
+  CachedSessionRow,
+  ColdFillResult,
+  CorpusRead,
+  SessionIdentity,
+} from '../../adapters/ports/host-port.js'
 
 /** 一行要读哪些格：`createdAt` 是「没有提问时间时回落什么」，`wantsLabel` 决定要不要读 label 那格。 */
 export interface RowTarget {
@@ -166,6 +173,7 @@ export interface RowIdentity {
   readonly subagent: boolean
   readonly side?: boolean
   readonly createdAt?: number
+  readonly isSeeded?: boolean
 }
 
 /** 身份 + 统一行事实 → 缓存行形：`prompt` 来源才落 `lastPromptAt`，其余格原样投影。
@@ -178,6 +186,7 @@ export function cachedRowOf(identity: RowIdentity, fact: SessionRowFact): Cached
     ...(identity.side === true ? { side: true } : {}),
     ...(identity.parentSessionId === undefined ? {} : { parentSessionId: identity.parentSessionId }),
     ...(identity.createdAt === undefined ? {} : { createdAt: identity.createdAt }),
+    ...(identity.isSeeded === undefined ? {} : { isSeeded: identity.isSeeded }),
     title: fact.title,
     ...(fact.label === undefined ? {} : { label: fact.label }),
     ...(fact.updatedAtSource !== 'prompt' || fact.updatedAt === undefined ? {} : { lastPromptAt: fact.updatedAt }),
@@ -249,4 +258,187 @@ async function sizesOf(
     if (policy.sizeFailure === 'throw') throw error
     return null
   }
+}
+
+/** 统一会话行查询的入参：把 `cachedSessionRows` 快路径与旧宿主 `cache-missing` 回退收进这一家。 */
+export interface SessionRowQuery {
+  readonly ids?: readonly string[]
+  readonly sizeFailure: 'throw' | 'absent'
+  readonly withMembers?: boolean
+  /** 回退路径是否读标题与 label（默认 true）。 */
+  readonly includeTitles?: boolean
+  /** 回退路径是否读持久化大小（默认 true）。 */
+  readonly includeSizes?: boolean
+  /** 回退路径是否读最后提问时间（默认 true）。 */
+  readonly includeActivity?: boolean
+  /** 回退路径对 `sessionActivity` 严格判 `promptAt > createdAt`（预览元数据不拿等于 createdAt 的值冒充提问时间）。 */
+  readonly strictPromptOnly?: boolean
+  /** 回退路径在逐行读前收窄语料（如按范围/前缀过滤），同时允许调用方观察完整语料。 */
+  readonly selectFallback?: (corpus: readonly SessionIdentity[]) => readonly SessionIdentity[]
+  /** 尽力读：缓存与回退读面抛错均折成缺席，不抛异常（预览元信息专用）。 */
+  readonly bestEffort?: boolean
+}
+
+export type SessionRowQueryResult =
+  | { readonly status: 'corpus-missing' }
+  | {
+      readonly status: 'ready'
+      readonly source: 'cache' | 'fallback'
+      readonly rows: readonly CachedSessionRow[]
+      readonly membersOf?: (ids: readonly string[]) => BatchSessionSnapshot['members']
+    }
+
+function strictPromptAt(rawPromptAt: number | undefined, createdAt: number | undefined): number | undefined {
+  return createdAt !== undefined &&
+    typeof rawPromptAt === 'number' &&
+    Number.isFinite(rawPromptAt) &&
+    rawPromptAt > createdAt
+    ? rawPromptAt
+    : undefined
+}
+
+/** 唯一会话行读入口：优先走 `cachedSessionRows` 单趟缓存，缺席时按同一份口径回退旧宿主读面。 */
+export async function querySessionRows(deps: CoreDeps, query: SessionRowQuery): Promise<SessionRowQueryResult> {
+  const bestEffort = query.bestEffort === true
+  const policy = {
+    sizeFailure: query.sizeFailure,
+    ...(query.withMembers ? { withMembers: true } : {}),
+  }
+  const cached = bestEffort
+    ? await deps.host.cachedSessionRows(query.ids, policy).catch(() => undefined)
+    : await deps.host.cachedSessionRows(query.ids, policy)
+  if (cached?.status === 'corpus-missing') return { status: 'corpus-missing' }
+  if (cached?.status === 'ready') {
+    return {
+      status: 'ready',
+      source: 'cache',
+      rows: cached.rows,
+      ...(cached.membersOf === undefined ? {} : { membersOf: cached.membersOf }),
+    }
+  }
+
+  const corpus = bestEffort
+    ? await deps.host.listSessions().catch(() => ({ available: false as const }))
+    : await deps.host.listSessions()
+  if (!corpus.available) return { status: 'corpus-missing' }
+
+  const matched =
+    query.selectFallback !== undefined
+      ? query.selectFallback(corpus.value)
+      : query.ids !== undefined
+        ? (() => {
+            const wanted = new Set(query.ids)
+            return corpus.value.filter((identity) => wanted.has(identity.sessionId))
+          })()
+        : corpus.value
+
+  const includeTitles = query.includeTitles !== false
+  const includeSizes = query.includeSizes !== false
+  const includeActivity = query.includeActivity !== false
+  const matchedIds = matched.map((identity) => identity.sessionId)
+
+  const [titles, activity, sizes] = await Promise.all([
+    includeTitles
+      ? bestEffort
+        ? deps.host.titleSnapshots(matchedIds).catch(() => ({ available: false as const }))
+        : deps.host.titleSnapshots(matchedIds)
+      : Promise.resolve<CorpusRead<ReadonlyMap<string, string>>>({ available: true, value: new Map() }),
+    includeActivity
+      ? bestEffort
+        ? deps.host.sessionActivity().catch(() => ({ available: false as const }))
+        : deps.host.sessionActivity()
+      : Promise.resolve<CorpusRead<ReadonlyMap<string, number>>>({ available: false }),
+    includeSizes
+      ? sizesOf(deps, { sizeFailure: bestEffort ? 'absent' : query.sizeFailure })
+      : Promise.resolve<RowSurfaces['sizes']>(null),
+  ])
+
+  const cells = includeTitles
+    ? await mapLimit(matched, ROW_READ_CONCURRENCY, async (identity) => {
+        const title = titles.available
+          ? (titles.value.get(identity.sessionId) ?? '')
+          : bestEffort
+            ? await deps.host.titleOf(identity.sessionId).catch(() => '')
+            : await deps.host.titleOf(identity.sessionId)
+        const label = identity.subagent
+          ? bestEffort
+            ? await deps.host.labelOf(identity.sessionId).catch(() => '')
+            : await deps.host.labelOf(identity.sessionId)
+          : ''
+        return { title, label }
+      })
+    : undefined
+
+  const rows: readonly CachedSessionRow[] = matched.map((identity, index): CachedSessionRow => {
+    const { sessionId } = identity
+    const rawPromptAt = activity.available ? activity.value.get(sessionId) : undefined
+    const promptAt = query.strictPromptOnly ? strictPromptAt(rawPromptAt, identity.createdAt) : rawPromptAt
+    const resolvedActivity = query.strictPromptOnly
+      ? promptAt === undefined
+        ? {}
+        : { updatedAt: promptAt, updatedAtSource: 'prompt' as const }
+      : activityOf(promptAt, identity.createdAt)
+    const rawSize = sizes === null || !sizes.available ? undefined : sizes.value.get(sessionId)
+    const sizeBytes = typeof rawSize === 'number' && Number.isFinite(rawSize) ? rawSize : undefined
+    const cell = cells?.[index]
+    const label = cell?.label ?? ''
+    return cachedRowOf(identity, {
+      sessionId,
+      title: cell?.title ?? '',
+      ...(label === '' ? {} : { label }),
+      ...(resolvedActivity.updatedAt === undefined ? {} : { updatedAt: resolvedActivity.updatedAt }),
+      ...(resolvedActivity.updatedAtSource === undefined ? {} : { updatedAtSource: resolvedActivity.updatedAtSource }),
+      ...(sizeBytes === undefined ? {} : { sizeBytes }),
+    })
+  })
+
+  return { status: 'ready', source: 'fallback', rows }
+}
+
+/** 归档详情子会话段专用查询（ADR-0064）：只为显示窗口 `displayedIds` 付标题 / label 读，摘要合计覆盖 `allIds`；
+ *  子会话不拿 `createdAt` 冒充最后活动，缓存与回退共用这一条口径。 */
+export async function querySubagentRows(
+  deps: CoreDeps,
+  allIds: readonly string[],
+  displayedIds: readonly string[],
+): Promise<{
+  readonly facts: readonly SessionRowFact[]
+  readonly totalBytes: number
+  readonly missingSizeCount: number
+}> {
+  const cached = await deps.host.cachedSessionRows(allIds, { sizeFailure: 'absent' })
+  if (cached.status === 'ready') {
+    const byId = new Map(cached.rows.map((row) => [row.sessionId, row]))
+    const facts = displayedIds.map((sessionId): SessionRowFact => {
+      const hit = byId.get(sessionId)
+      if (hit === undefined) return { sessionId, title: '' }
+      const promptAt = activityOf(hit.lastPromptAt, undefined)
+      return {
+        sessionId: hit.sessionId,
+        title: hit.title,
+        ...(hit.label === undefined ? {} : { label: hit.label }),
+        ...(promptAt.updatedAt === undefined
+          ? {}
+          : { updatedAt: promptAt.updatedAt, updatedAtSource: 'prompt' as const }),
+        ...(hit.sizeBytes === undefined ? {} : { sizeBytes: hit.sizeBytes }),
+      }
+    })
+    let totalBytes = 0
+    let missingSizeCount = 0
+    for (const sessionId of allIds) {
+      const sizeBytes = byId.get(sessionId)?.sizeBytes
+      if (sizeBytes === undefined) missingSizeCount += 1
+      else totalBytes += sizeBytes
+    }
+    return { facts, totalBytes, missingSizeCount }
+  }
+
+  const surfaces = await readRowSurfaces(deps, displayedIds, { sizeFailure: 'absent' })
+  const facts = await projectRowFacts(
+    deps,
+    surfaces,
+    displayedIds.map((sessionId) => ({ sessionId, wantsLabel: true })),
+  )
+  const { totalBytes, missingSizeCount } = sizeTotalsForIds(allIds, surfaces.sizes)
+  return { facts, totalBytes, missingSizeCount }
 }

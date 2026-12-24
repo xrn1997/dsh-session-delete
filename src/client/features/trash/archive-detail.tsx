@@ -4,7 +4,7 @@
  */
 import type { ArchiveDetailLike } from '../../api/remote.js'
 import {
-  DetailProjection,
+  SessionDetail,
   timeText,
   type ArchiveDetailSubject,
   type DetailInfoRow,
@@ -61,7 +61,7 @@ export function ArchiveDetail({ frame, ...shell }: ArchiveDetailProps) {
     note: t('archive.subagents.note'),
   }
   return (
-    <DetailProjection
+    <SessionDetail
       frame={frame}
       subjectId={row?.sessionId ?? ''}
       // 大小只住信息表那一行；标题排的 head 只交显示名（计量行不再重复同一个数）。
@@ -69,7 +69,7 @@ export function ArchiveDetail({ frame, ...shell }: ArchiveDetailProps) {
       {...(facts === undefined ? {} : { facts })}
       infoRows={infoRows}
       subagents={subagents}
-      shell={shell}
+      {...shell}
     />
   )
 }

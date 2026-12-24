@@ -10,9 +10,21 @@ import {
   IconListOutlineRegular,
 } from '../../ui/icons.js'
 import { Button } from '../../ui/Button.js'
-import { useDetailFramePager, type DetailFrameView } from './use-detail-frame.js'
-import type { ReadingState } from './reading-state.js'
+import type { DetailFrameView } from './use-detail-frame.js'
+import { useDetailPager } from './use-detail-pager.js'
 import type { SessionDetailWire, TrashDetailPromptWire } from '../../../shared/wire.js'
+
+/** 工作步骤的档位和展开项决定正文高度，返回父会话时须先还原它们，再恢复滚动位置。 */
+export interface ReadingState {
+  readonly subjectId: string
+  readonly mode: ViewMode
+  readonly openGroups: ReadonlySet<string>
+  readonly open: ReadonlySet<string>
+}
+
+export function initialReading(subjectId: string): ReadingState {
+  return { subjectId, mode: 'standard', openGroups: new Set(), open: new Set() }
+}
 
 interface ReadyBodyProps<S, D extends SessionDetailWire> {
   /** 详情帧：这里只消费 `pager` 那一格（翻页入口与分页失败面挂在它上面）；正文由上层拆成 `detail`。 */
@@ -38,7 +50,15 @@ function ReadyBodyInner<S, D extends SessionDetailWire>({
   const { loadingOlder, olderFailure } = frame.pager
   const { mode, openGroups, open } = reading
   /** 手动「加载更早」、简洁档自动连翻与 prepend 后的滚动锚点整块住在 hook 里。 */
-  const { loadOlder } = useDetailFramePager(frame, detail, mode === 'compact')
+  const { loadOlder } = useDetailPager({
+    blocks: detail.blocks,
+    olderCursor: detail.olderCursor,
+    loadingOlder: frame.pager.loadingOlder,
+    olderFailure: frame.pager.olderFailure,
+    compact: mode === 'compact',
+    onLoadOlder: frame.pager.onLoadOlder,
+    scrollRef: frame.pager.scrollRef,
+  })
 
   // memo 的语言探针：渲染时算好交给 MarkdownBody，切语言这一拍它跟着变（借哪句住 copy.ts 的 localeProbe）。
   const probe = localeProbe(t)

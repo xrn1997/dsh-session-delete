@@ -21,8 +21,7 @@ import { type TrashEntry } from '../trash/entry.js'
 import { readTrashLog } from '../trash/log-read.js'
 import { preferredNameOf } from '../../../shared/display-name.js'
 import { rootIdOf, visibleGroups } from '../trash/groups.js'
-import { mapLimit } from '../domain/map-limit.js'
-import { ROW_READ_CONCURRENCY } from '../trash/session-rows.js'
+import { querySessionRows } from '../trash/session-rows.js'
 import { readPreview } from '../search/preview.js'
 import { scanBody, SEARCH_MAX_LOG_BYTES, SEARCH_MAX_TEXT_CHARS } from '../search/scan.js'
 import {
@@ -223,43 +222,23 @@ interface ArchiveCell {
  *  归档服务缺席 ⇒ `io`（不拿「搜到零条」冒充「没有」）。
  *  元数据命中（标题 / 会话 id）只在首页产出（续页两者恒空）；续页不白付一次全量标题读。
  *
- *  标题口径与归档清单行**同一份显示名**（`src/server/services/trash/session-rows.ts` 的 `projectRowFacts`）：批量标题缺席
+ *  标题口径与归档清单行**同一份显示名**（`src/server/services/trash/session-rows.ts` 的 `querySessionRows`）：批量标题缺席
  *  ⇒ 逐条回退 `titleOf`（旧宿主不是「这一条读不出」）；子代理行 label 优先于日志标题。不拿空标题冒充
  *  「没有这条命中」——归档检索的标题区与正文区一样，读不出就是读不出。 */
 async function archiveCellsOf(deps: CoreDeps): Promise<ArchiveCell[]> {
   const archived = await deps.host.archivedSessionIds()
-  const cached = await deps.host.cachedSessionRows(archived, { sizeFailure: 'absent' })
-  if (cached.status === 'corpus-missing') {
+  const queried = await querySessionRows(deps, {
+    ids: archived,
+    sizeFailure: 'absent',
+    includeSizes: false,
+    includeActivity: false,
+  })
+  if (queried.status === 'corpus-missing') {
     throw verbErrorText('io', failureText('corpus-unavailable'), '归档语料不可见，检索无法进行')
   }
-  // 顺序只认 `archivedSessionIds()`：续页拿同一面做身份校验，两处顺序必须同源，否则翻页会跳行。
-  if (cached.status === 'ready') {
-    const titleById = new Map(cached.rows.map((row) => [row.sessionId, preferredNameOf(row)]))
-    return archived.map((sessionId) => ({ sessionId, title: titleById.get(sessionId) ?? '' }))
-  }
-  const corpus = await deps.host.listSessions()
-  if (!corpus.available) throw verbErrorText('io', failureText('corpus-unavailable'), '归档语料不可见，检索无法进行')
-  const byId = new Map(corpus.value.map((identity) => [identity.sessionId, identity]))
-  /** 语料里没有的归档 id（ghost）不参与标题读，但**仍占一格**：续页拿 `archivedSessionIds` 的规模验身份，
-   *  首页的成员集必须与它同源——「归档集有、语料已无」的一条会把翻页在第二页折断。 */
-  const identities = archived.flatMap((sessionId) => {
-    const identity = byId.get(sessionId)
-    return identity === undefined ? [] : [identity]
-  })
-  const titles = await deps.host.titleSnapshots(identities.map((identity) => identity.sessionId))
-  const cells = titles.available
-    ? await mapLimit(identities, ROW_READ_CONCURRENCY, async (identity) => {
-        const logTitle = titles.value.get(identity.sessionId) ?? ''
-        if (!identity.subagent) return { sessionId: identity.sessionId, title: logTitle }
-        // 子代理的显示名是 label；空 label 才回落日志标题（与 Node 半的显示名同序）。
-        const label = await deps.host.labelOf(identity.sessionId)
-        return { sessionId: identity.sessionId, title: preferredNameOf({ label, title: logTitle }) }
-      })
-    : await mapLimit(identities, ROW_READ_CONCURRENCY, async (identity) => ({
-        sessionId: identity.sessionId,
-        title: await deps.host.titleOf(identity.sessionId),
-      }))
-  const titleById = new Map(cells.map((cell) => [cell.sessionId, cell.title]))
+  // 顺序只认 `archivedSessionIds()`：续页拿同一面做身份校验，两处顺序必须同源，否则翻页会跳行；
+  // 语料里没有的归档 id（ghost）仍占一格。
+  const titleById = new Map(queried.rows.map((row) => [row.sessionId, preferredNameOf(row)]))
   return archived.map((sessionId) => ({ sessionId, title: titleById.get(sessionId) ?? '' }))
 }
 

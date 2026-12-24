@@ -7,16 +7,10 @@ import { createShrinkingView, type GroupClaim, type IdGroupClaim } from '../tras
 import type { ScopedRemovalDeps } from '../../deps.js'
 import type { AttachmentCleanupWire } from '../../../shared/wire.js'
 import { rollbackReason, withRollbackFailures } from '../../errors.js'
-import { planBatchAttachmentRemoval } from '../trash/attachments.js'
+import { beginBatchAttachmentCleanup, type BatchAttachmentSettlement } from '../trash/attachments.js'
 import { writeProgress } from './write-progress.js'
 import { planTrashRemoval, type RemovalPlan } from './removal-plan.js'
-import {
-  executeAttachmentTail,
-  executeRemoval,
-  type AttachmentTailResult,
-  type RemovalExecutor,
-  type RemovalStats,
-} from './removal-execute.js'
+import { executeRemoval, type RemovalExecutor, type RemovalStats } from './removal-execute.js'
 
 /**
  * **清册作用域**：purge 这条写路径的「拿目标」owner。调用方交进一份清册快照（报告与 orphan-clean 入口不经作用域），
@@ -31,7 +25,7 @@ import {
  * 作用域连 `removeDir` 都够不着）。量目录、筛盘上后代、活体准入与「先退归档集、再摘账本、最后删目录」的顺序都住
  * `removal-plan.ts` / `removal-execute.ts`，别在这里再长出一段手写步骤。
  * **不做回滚**：目录删掉就没有退回去这回事；带部分计数的 `details` 回执只属于 `orphan-clean`。
- * 附件读数不在这一层：那是批级尾（`executeAttachmentTail`）的读数，由批驱动合成进逐条回执——carried 幂等回执
+ * 附件读数不在这一层：那是批级附件句柄（`beginBatchAttachmentCleanup`）的读数，由批驱动合成进逐条回执——carried 幂等回执
  * **不带** `attachments`，那一趟没有读数，缺席与 0 是两件事。
  */
 export interface TrashScope {
@@ -89,19 +83,21 @@ export async function runEmptyBatch(deps: ScopedRemovalDeps, rows: readonly Tras
       executeRemoval(deps, plan, { onRowDone: () => writeProgress.advance() }),
     )
     const plan = await planTrashRemoval(deps, rows, rows)
-    const batch = await planBatchAttachmentRemoval(deps, [{ id: 'empty', dirs: plan.attachmentDirs }])
+    const attachments = await beginBatchAttachmentCleanup(deps, [{ id: 'empty', dirs: plan.attachmentDirs }], {
+      onStart: () => writeProgress.step('attachments'),
+    })
     const outcome = await scope.purgeAll(plan).then(
       (stats) => ({ ok: true as const, stats }),
       (error: unknown) => ({ ok: false as const, error }),
     )
-    let tail: AttachmentTailResult
+    let settled: BatchAttachmentSettlement
     try {
-      tail = await executeAttachmentTail(deps, batch)
+      settled = await attachments.settle([{ id: 'empty', verdict: outcome.ok ? 'ok' : 'failed' }])
     } catch (tailError) {
       throw outcome.ok ? tailError : withRollbackFailures(outcome.error, [rollbackReason('附件尾失败', tailError)])
     }
     if (!outcome.ok) throw outcome.error
-    return { removed: outcome.stats.removed, freedBytes: outcome.stats.freedBytes, attachments: tail.run }
+    return { removed: outcome.stats.removed, freedBytes: outcome.stats.freedBytes, attachments: settled.total }
   } finally {
     writeProgress.finish()
   }

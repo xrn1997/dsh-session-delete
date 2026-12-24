@@ -8,17 +8,44 @@ import {
   type TrashEntry,
 } from '../trash/entry.js'
 import type { CoreDeps, DeleteSessionDeps } from '../../deps.js'
-import { failureText, verbErrorText } from '../../errors.js'
-import { attempt, createJournal, rollbackJournals, stepUndo, type Journal, type JournalStep } from './member-move.js'
+import { failureText, verbErrorText, withRollbackFailures } from '../../errors.js'
+import { bareSessionId } from '../domain/closure.js'
+import { mapLimit } from '../domain/map-limit.js'
+import {
+  attempt,
+  createJournal,
+  moveDirectoryWithRetry,
+  moveGroup,
+  rollbackJournals,
+  stepUndo,
+  withPresenceTail,
+  type Journal,
+  type JournalStep,
+} from './member-move.js'
 import { assertNoLive } from './live-admission.js'
-import { withPresenceTail } from './member-move.js'
 import type { PresenceCapability } from '../../adapters/ports/presence-port.js'
 import type { SubagentMember } from '../../adapters/ports/host-port.js'
-import { moveDirectoryWithRetry } from './member-move.js'
-import { moveGroup } from './member-move.js'
 import { writeProgress } from './write-progress.js'
 import type { ManifestBatch } from '../trash/manifest.js'
-import type { FilterMoveChecks } from './delete-groups.js'
+import {
+  confirmedMove,
+  filterChanged,
+  prepareDeleteGroups,
+  type FilterMoveChecks,
+  type VerifiedDeleteScope,
+} from './delete-groups.js'
+import type { FilterMoveGuard } from '../../../shared/routes.js'
+import { verbCodeOf, type ApplyOutcome } from '../../../shared/wire.js'
+import {
+  BATCH_RUN_CONCURRENCY,
+  chainsOf,
+  createSessionCarried,
+  entryReceipts,
+  preAdjudicateSession,
+  runWave,
+  unique,
+  type EntrySlot,
+} from './batch-shared.js'
 
 export interface DeleteResult {
   readonly entry: TrashEntry
@@ -26,28 +53,24 @@ export interface DeleteResult {
   readonly movedSessionIds: readonly string[]
 }
 
-/** 批尾撤销时交回实际搬回去的清册 id。仍留在回收站的目录必须保留其登记。 */
-export type CommitRollback = (restored: string[]) => Promise<never>
+export interface ApplyDeleteOptions {
+  readonly filterGuard?: FilterMoveGuard
+  readonly verifiedScope?: VerifiedDeleteScope
+}
 
-/** 批量移入回收站传入的批级预取读数：存在时跳过逐条重复问宿主，不影响准入与回滚语义。
- *  `kids` 是批级语料读的成员枚举结果；批读之后才出现的子会话不在预取里，留给 `GET /orphans`（ADR-0083）。 */
-export interface DeleteSessionPrefetch {
+/** 批尾撤销时交回实际搬回去的清册 id。仍留在回收站的目录必须保留其登记（模块私有）。 */
+type CommitRollback = (restored: string[]) => Promise<never>
+
+/** 模块私有的批级搬移上下文：单条 `deleteSession` 传空对象，外部不再暴露 10 格双向事务包。 */
+interface MoveExecution {
   readonly kids?: readonly SubagentMember[]
-  readonly projectDir?: string
-  /** 已核对过组根目录：为 true 时即使 `projectDir` 缺席也不再回查宿主（缺失根不得重新查成存在）。 */
-  readonly projectDirVerified?: boolean
-  readonly title?: string
-  /** 本批已核对的成员标题表（覆盖根与子会话），存在对应键时跳过重复 `titleOf`。 */
+  /** 键存在即表示已核对（值为 `undefined` = 已核对为缺失，不再回查宿主）；消除 `projectDirVerified` 与重复标题字段。 */
+  readonly projects?: ReadonlyMap<string, string | undefined>
   readonly titles?: ReadonlyMap<string, string>
-  /** 批内共享的回收站根建目录闸：第一次真建、之后空转；失败不缓存（下一条会再试）。 */
   readonly ensureTrashRoot?: () => Promise<void>
-  /** 批内共享的清册缓冲（ADR-0087）：批量搬移把每条一次原子写收成一段一次写；单条调用传缺席。 */
   readonly manifestBatch?: ManifestBatch
-  /** 清册写入失败可能晚于整组搬完，批尾再按原组撤销。 */
   readonly onCommitFailure?: (rollback: CommitRollback) => void
-  /** 仅维护筛选带着确认范围。 */
   readonly confirm?: FilterMoveChecks
-  /** 批内只摘活体，批尾按实际归位和离场的成员分别通告。 */
   readonly deferred?: { gone: Set<string>; back: Set<string> }
 }
 
@@ -70,96 +93,243 @@ interface Member {
  * interface 只有**一个 id**：批量的性质与组语义都不在这里（`batch.ts` / `trash/groups.ts`）；
  * 结果带回这次真的搬走的整组（`movedSessionIds`）——内部数据，不靠回调借用动词的手。
  */
-export function deleteSession(deps: DeleteSessionDeps) {
+export function deleteSession(deps: DeleteSessionDeps): (sessionId: string) => Promise<DeleteResult> {
+  return (sessionId: string) => moveOneSession(deps, sessionId, {})
+}
+
+async function moveOneSession(deps: DeleteSessionDeps, sessionId: string, exec: MoveExecution): Promise<DeleteResult> {
   const presence = deps.presence
-  return async function deleteSession(sessionId: string, prefetched?: DeleteSessionPrefetch): Promise<DeleteResult> {
-    let kids: readonly SubagentMember[]
-    if (prefetched?.kids !== undefined) {
-      kids = prefetched.kids
-    } else {
-      // 语料看不见（`available: false`）⇒ 只删父：写侧只许降级，盘上残留留给 `GET /orphans` 兜底。
-      const read = await deps.host.subagentMembersOf([sessionId])
-      kids = read.available ? (read.value[sessionId] ?? []) : []
-    }
+  let kids: readonly SubagentMember[]
+  if (exec.kids !== undefined) {
+    kids = exec.kids
+  } else {
+    // 语料看不见（`available: false`）⇒ 只删父：写侧只许降级，盘上残留留给 `GET /orphans` 兜底。
+    const read = await deps.host.subagentMembersOf([sessionId])
+    kids = read.available ? (read.value[sessionId] ?? []) : []
+  }
 
-    const parentProjectDir = prefetched?.projectDirVerified
-      ? prefetched.projectDir
-      : (prefetched?.projectDir ?? (await deps.host.projectDirOf(sessionId)))
-    if (parentProjectDir === undefined) {
-      throw verbErrorText(
-        'not-found',
-        failureText('session-missing', { id: sessionId }),
-        `宿主的持久化里没有这个会话：${sessionId}`,
+  const parentProjectDir = exec.projects?.has(sessionId)
+    ? exec.projects.get(sessionId)
+    : await deps.host.projectDirOf(sessionId)
+  if (parentProjectDir === undefined) {
+    throw verbErrorText(
+      'not-found',
+      failureText('session-missing', { id: sessionId }),
+      `宿主的持久化里没有这个会话：${sessionId}`,
+    )
+  }
+
+  const groupIds = [sessionId, ...kids.map((kid) => kid.sessionId)]
+  await assertNoLive(deps.host, groupIds)
+
+  const parentDir = sessionDirForId(parentProjectDir, sessionId, deps.home)
+  if (!(await deps.fs.exists(parentDir))) {
+    throw verbErrorText(
+      'not-found',
+      failureText('session-dir-missing', { path: parentDir }),
+      `会话目录不存在：${parentDir}`,
+    )
+  }
+  const parent: Member = { sessionId, projectDir: parentProjectDir }
+  const members: Member[] = [parent]
+  for (const kid of kids) {
+    if (await deps.fs.exists(sessionDirForId(kid.projectDir, kid.sessionId, deps.home))) {
+      members.push({ sessionId: kid.sessionId, projectDir: kid.projectDir })
+    }
+  }
+
+  for (const member of members) exec.confirm?.admit(member.sessionId)
+  const deletedAt = deps.now()
+  const journals: Journal[] = []
+  const onCommitFailure = exec.onCommitFailure
+  const batch: MoveBatch = { ...exec }
+  if (onCommitFailure !== undefined) {
+    batch.onFailure = (cause) =>
+      onCommitFailure((restored) => {
+        batch.restored = restored
+        return rollbackJournals(journals, ledgerFailure(cause))
+      })
+  }
+  const rootEntry = await moveGroup<Member, TrashEntry>({
+    journals,
+    root: parent,
+    followers: members.slice(1),
+    move: async (member, rootResult) => {
+      const parentEntryId = rootResult?.id
+      const recheckIds = rootResult === undefined ? groupIds : [member.sessionId]
+      const prefetchedTitle = exec.titles?.get(member.sessionId)
+      const move = await memberMove(
+        deps,
+        presence,
+        {
+          member,
+          deletedAt,
+          recheckIds,
+          ...(parentEntryId === undefined ? {} : { parentEntryId }),
+          ...(prefetchedTitle === undefined ? {} : { prefetchedTitle }),
+        },
+        batch,
       )
-    }
+      return { journal: move.journal, result: move.entry }
+    },
+  })
+  return { entry: rootEntry, movedSessionIds: members.map((member) => member.sessionId) }
+}
 
-    // ① 准入：父与孩子逐个查活体（判据与原文住 `verbs/live-admission.ts`）；查的是宿主报的全部孩子，
-    //    **不是**后面按盘上目录筛过的 `members`——目录不在不代表它没在跑。`groupIds` 还要交给
-    //    每个成员的第一拍复查：查完到这里之间，任何一个成员都可能被 resume 起来。
-    const groupIds = [sessionId, ...kids.map((kid) => kid.sessionId)]
-    await assertNoLive(deps.host, groupIds)
-
-    // 父的目录必须在盘上（不在就是"账本说有、盘上没有"，按 not-found）；孩子的目录缺席**跳过它**：
-    // 宿主记录与磁盘不一致是孩子的问题，不该让父删不掉。路径先编成宿主目录段，不拿原始 id 拼。
-    const parentDir = sessionDirForId(parentProjectDir, sessionId, deps.home)
-    if (!(await deps.fs.exists(parentDir))) {
-      throw verbErrorText(
-        'not-found',
-        failureText('session-dir-missing', { path: parentDir }),
-        `会话目录不存在：${parentDir}`,
-      )
+/** 已搬成的组目录互斥。组间沿用批量并发上限，组内仍按日志倒序撤销。 */
+async function rollbackUncommitted(
+  deps: DeleteSessionDeps,
+  rollbacks: ReadonlyMap<number, CommitRollback>,
+  slots: Map<number, EntrySlot>,
+  wanted: readonly string[],
+): Promise<void> {
+  const groups = await mapLimit([...rollbacks], BATCH_RUN_CONCURRENCY, async ([index, rollback]) => {
+    const slot = slots.get(index)
+    if (slot?.kind !== 'done') return undefined
+    const restored: string[] = []
+    try {
+      return await rollback(restored)
+    } catch (error) {
+      return { index, error, restored, sessionIds: slot.sessionIds }
     }
-    const parent: Member = { sessionId, projectDir: parentProjectDir }
-    const members: Member[] = [parent]
-    for (const kid of kids) {
-      if (await deps.fs.exists(sessionDirForId(kid.projectDir, kid.sessionId, deps.home))) {
-        members.push({ sessionId: kid.sessionId, projectDir: kid.projectDir })
+  })
+  const ids = groups.flatMap((group) => group?.restored ?? [])
+  const failures = ids.length === 0 ? [] : await attempt('清册行摘除失败', () => deps.ledger.removeMany(ids))
+  const failedMembers = new Map<string, EntrySlot>()
+  for (const group of groups) {
+    if (group === undefined) continue
+    const error =
+      group.restored.length > 0 && failures.length > 0 ? withRollbackFailures(group.error, failures) : group.error
+    const failed = { kind: 'failed', error } as const
+    slots.set(group.index, failed)
+    for (const id of group.sessionIds) failedMembers.set(bareSessionId(id), failed)
+  }
+  for (const [index, id] of wanted.entries()) {
+    const failed = failedMembers.get(bareSessionId(id))
+    if (failed !== undefined && slots.get(index)?.kind === 'carried') slots.set(index, failed)
+  }
+}
+
+/** 批量移入回收站（批原生入口）：清册缓冲、延迟离场通告与批尾撤销全部收在本模块内部。 */
+export async function applyDelete(
+  deps: DeleteSessionDeps,
+  ids: readonly string[],
+  options: ApplyDeleteOptions = {},
+): Promise<ApplyOutcome[]> {
+  const { filterGuard, verifiedScope } = options
+  const wanted = unique(ids)
+  const { scan, prefetchedRows, ownership } = await prepareDeleteGroups(
+    deps,
+    wanted,
+    filterGuard !== undefined,
+    verifiedScope,
+  )
+  const confirm =
+    filterGuard === undefined
+      ? undefined
+      : confirmedMove(wanted, filterGuard, await deps.host.workspaceSessionIds(), ownership, deps.host)
+  const manifestBatch = wanted.length > 1 ? deps.ledger.beginBatch() : undefined
+  const deferred = wanted.length > 1 ? { gone: new Set<string>(), back: new Set<string>() } : undefined
+  let trashBareIds: Set<string> | undefined
+  let trashLoadAttempt: Promise<Set<string>> | undefined
+  const alreadyInTrash = async (sessionId: string): Promise<boolean> => {
+    if (wanted.length <= 1) return false
+    if (trashBareIds === undefined) {
+      trashLoadAttempt ??= deps.ledger.raw().then((rows) => new Set(rows.map((row) => bareSessionId(row.sessionId))))
+      try {
+        trashBareIds = await trashLoadAttempt
+      } finally {
+        trashLoadAttempt = undefined
       }
     }
-
-    for (const member of members) prefetched?.confirm?.admit(member.sessionId)
-    const deletedAt = deps.now()
-    // 相反顺序退回去（执行的最后一件先退）；某一步退不干净时**不能**让原错误独走——
-    // 客户端只看 code 会以为已经回到移入回收站前，实际半组还挂在回收站里。
-    const journals: Journal[] = []
-    const onCommitFailure = prefetched?.onCommitFailure
-    const batch: MoveBatch = { ...prefetched }
-    if (onCommitFailure !== undefined) {
-      batch.onFailure = (cause) =>
-        onCommitFailure((restored) => {
-          batch.restored = restored
-          return rollbackJournals(journals, ledgerFailure(cause))
-        })
-    }
-    const rootEntry = await moveGroup<Member, TrashEntry>({
-      journals,
-      root: parent,
-      followers: members.slice(1),
-      move: async (member, rootResult) => {
-        // 组根（父）由 interface 直接交回；跟随者拿到的根结果就是父条目，孩子用它记 `parentEntryId`。
-        const parentEntryId = rootResult?.id
-        // 根的第一拍复查整组（还没轮到搬的孩子也在名单里，这是提前闸）；跟随者只复查自己——
-        // 根搬完后孩子还在盘上，轮到它时再查一次就够。
-        const recheckIds = rootResult === undefined ? groupIds : [member.sessionId]
-        const prefetchedTitle =
-          prefetched?.titles?.get(member.sessionId) ?? (rootResult === undefined ? prefetched?.title : undefined)
-        const move = await memberMove(
-          deps,
-          presence,
-          {
-            member,
-            deletedAt,
-            recheckIds,
-            ...(parentEntryId === undefined ? {} : { parentEntryId }),
-            ...(prefetchedTitle === undefined ? {} : { prefetchedTitle }),
-          },
-          batch,
-        )
-        return { journal: move.journal, result: move.entry }
-      },
-    })
-    return { entry: rootEntry, movedSessionIds: members.map((member) => member.sessionId) }
+    return trashBareIds.has(bareSessionId(sessionId))
   }
+  const table = preAdjudicateSession(wanted, scan.moved)
+  const carried = createSessionCarried()
+  let trashRootAttempt: Promise<void> | undefined
+  const ensureTrashRoot = async (): Promise<void> => {
+    if (trashRootAttempt !== undefined) return await trashRootAttempt
+    const attemptDir = deps.fs.ensureDir(trashRootOf(deps.home))
+    trashRootAttempt = attemptDir
+    try {
+      await attemptDir
+    } catch (error) {
+      if (trashRootAttempt === attemptDir) trashRootAttempt = undefined
+      throw error
+    }
+  }
+  // 统一批内项目目录表与标题表：存在即视为已核对（无需 `projectDirVerified` 或双份标题格）。
+  const projects = new Map<string, string | undefined>()
+  const titles = new Map<string, string>()
+  if (prefetchedRows !== undefined) {
+    for (const [id, row] of prefetchedRows) {
+      projects.set(id, row.projectDir)
+      titles.set(id, row.title)
+    }
+  }
+  if (verifiedScope !== undefined) {
+    for (const [id, projectDir] of verifiedScope.projects) projects.set(id, projectDir)
+    for (const [id, title] of verifiedScope.titles) titles.set(id, title)
+  }
+  const slots = new Map<number, EntrySlot>()
+  const rollbacks = new Map<number, CommitRollback>()
+  const settle = async (index: number, id: string) => {
+    try {
+      if (carried.claim(id).verdict === 'carried') {
+        slots.set(index, { kind: 'carried' })
+        return
+      }
+      const kids = scan.kidsByParent?.get(id)
+      if (confirm !== undefined && kids === undefined) throw filterChanged(id)
+      const { entry, movedSessionIds } = await moveOneSession(deps, id, {
+        ensureTrashRoot,
+        projects,
+        titles,
+        ...(confirm === undefined ? {} : { confirm }),
+        ...(kids === undefined ? {} : { kids }),
+        ...(manifestBatch === undefined
+          ? {}
+          : {
+              manifestBatch,
+              onCommitFailure: (rollback) => rollbacks.set(index, rollback),
+            }),
+        ...(deferred === undefined ? {} : { deferred }),
+      })
+      for (const movedId of movedSessionIds) carried.take(movedId)
+      slots.set(index, { kind: 'done', entry, sessionIds: movedSessionIds })
+    } catch (error) {
+      if (verbCodeOf(error) === 'not-found' && (await alreadyInTrash(id))) {
+        slots.set(index, { kind: 'carried' })
+        return
+      }
+      slots.set(index, { kind: 'failed', error })
+    } finally {
+      writeProgress.advance()
+    }
+  }
+  const finish = async (): Promise<void> => {
+    await manifestBatch?.flush()
+    if (rollbacks.size > 0) await rollbackUncommitted(deps, rollbacks, slots, wanted)
+    if (deferred === undefined) return
+    if (deferred.gone.size > 0) await deps.presence.announceRemovedMany(deferred.gone)
+    if (deferred.back.size > 0) await deps.presence.announceRestored([...deferred.back])
+  }
+
+  const wave1 = wanted.flatMap((id, index) => (table[index]?.verdict === 'fresh' ? [{ id, index }] : []))
+  try {
+    await runWave(
+      chainsOf(wave1, ({ id }) => (scan.raw.get(id) ?? [id]).map(bareSessionId)),
+      (item) => settle(item.index, item.id),
+    )
+    for (const [index, id] of wanted.entries()) {
+      if (table[index]?.verdict === 'carried') await settle(index, id)
+    }
+  } catch (error) {
+    await finish().catch(() => undefined)
+    throw error
+  }
+  await finish()
+  return entryReceipts('delete', wanted, slots)
 }
 
 /** 一个成员的搬移现场：**每成员不同**的那几件（成员、时刻、归属、复查名单、组根预取标题）。 */
@@ -174,9 +344,8 @@ interface MemberMoveInput {
   readonly prefetchedTitle?: string
 }
 
-/** 批级共享现场：**一次批只建一次**的那几件（根目录闸、清册缓冲和待通告名单）。
- *  单条与组内跟随者都交 `{}`——接口从十个位置参数收到两个对象，调用点不再靠参数顺序对号。 */
-interface MoveBatch extends Pick<DeleteSessionPrefetch, 'ensureTrashRoot' | 'manifestBatch' | 'deferred' | 'confirm'> {
+/** 批级共享现场：**一次批只建一次**的那几件（根目录闸、清册缓冲和待通告名单）。 */
+interface MoveBatch extends Pick<MoveExecution, 'ensureTrashRoot' | 'manifestBatch' | 'deferred' | 'confirm'> {
   onFailure?: (cause: unknown) => void
   restored?: string[]
 }
