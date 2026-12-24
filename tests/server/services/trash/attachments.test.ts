@@ -1031,6 +1031,26 @@ describe('孤儿附件扫描与清理', () => {
     expect(plan.bytes).toBe(0)
     expect(plan.skipped).toMatch(/无法判定孤儿/)
     expect(plan.skipped).toMatch(/没有可读的会话日志/)
+    expect(plan.skipped).not.toMatch(/另有/)
+  })
+
+  it('多处引用源读不出 ⇒ 诊断原文带出其余失败计数（issue #20 附带建议）', async () => {
+    const SECOND = '/h/sessions/--p--/session-second'
+    const made = orphanWorld({
+      dirs: (p) => {
+        if (p === '/h/sessions/--p--') return ['session-active', 'session-second']
+        return worldDirs(p)
+      },
+      files: (p) => {
+        if (p === ACTIVE || p === SECOND) return ['deleted.json']
+        return worldFiles(p)
+      },
+    })
+    const plan = await scanOrphanAttachments(made.deps)
+    expect(plan.entries).toEqual([])
+    expect(plan.bytes).toBe(0)
+    expect(plan.skipped).toContain(ACTIVE)
+    expect(plan.skipped).toContain('（另有 1 处）')
   })
 
   it('对象前缀目录列不出 ⇒ 跳过；非 ENOENT 的 stat 失败同样整份跳过（fail closed）', async () => {

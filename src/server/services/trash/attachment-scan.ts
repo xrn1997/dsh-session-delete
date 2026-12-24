@@ -257,7 +257,7 @@ async function collectRemainingAttachmentRefs(
       }
     }
   }
-  // 清册是缓存不是真相：`session-trash` 下每个目录都是剩余引用源，包括没进清册的（手工拷贝/半途对账失败）。
+  // 清册是缓存不是真相：`session-trash` 下每个非隐藏目录都是剩余引用源，包括没进清册的（手工拷贝/半途对账失败）。
   // 只认这一层子目录——递归会把条目内部目录当成新引用源。
   const trashRoot = trashRootOf(deps.home)
   if (await deps.fs.exists(trashRoot)) {
@@ -363,7 +363,10 @@ export async function remainingRefsFailClosed(
 ): Promise<{ ok: true; refs: RemainingAttachmentRefs } | { ok: false; reason: string }> {
   try {
     const refs = await collectRemainingAttachmentRefs(deps, { sessionRoot: `${deps.home}/sessions`, excludeDirs })
-    if (refs.unreadable.length > 0) return { ok: false, reason: `${reasonLabel}：${refs.unreadable[0]}` }
+    if (refs.unreadable.length > 0) {
+      const more = refs.unreadable.length > 1 ? `（另有 ${refs.unreadable.length - 1} 处）` : ''
+      return { ok: false, reason: `${reasonLabel}：${refs.unreadable[0]}${more}` }
+    }
     return { ok: true, refs }
   } catch (error) {
     return { ok: false, reason: `${reasonLabel}：${String(error)}` }
