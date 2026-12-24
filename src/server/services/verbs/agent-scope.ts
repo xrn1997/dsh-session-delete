@@ -4,6 +4,7 @@ import type { SubagentMember } from '../../adapters/ports/host-port.js'
 import { bareSessionId } from '../domain/closure.js'
 import { groupOf, indexGroups, visibleRoot } from '../trash/groups.js'
 import type { TrashEntry } from '../trash/entry.js'
+import { listTrashDirSessionIds } from '../trash/ledger.js'
 import type { VerifiedDeleteScope } from './delete-groups.js'
 import { manifestSessionIds, strandedMembersFrom } from './permanent-removal.js'
 
@@ -40,6 +41,15 @@ export async function agentScope(deps: DeleteDeps, call: AgentCall, executing: b
   const fromTrash = call.action === 'restore' || call.action === 'purge'
   const rows = fromTrash ? await (executing ? deps.ledger.list() : deps.ledger.raw()) : []
   return scopeFromRows(deps, call, rows)
+}
+
+/** 调用方给的会话 ID 里哪些已在回收站；清册行与回收站目录都算，两边按 bareSessionId 归一（两代宿主写法通用）。 */
+export async function trashedSessionIdsOf(deps: CoreDeps, ids: readonly string[]): Promise<ReadonlySet<string>> {
+  if (ids.length === 0) return new Set()
+  const [rows, dirIds] = await Promise.all([deps.ledger.raw(), listTrashDirSessionIds(deps.fs, deps.home)])
+  const trashed = new Set(manifestSessionIds(rows))
+  for (const sessionId of dirIds) trashed.add(bareSessionId(sessionId))
+  return new Set(ids.filter((id) => trashed.has(bareSessionId(id))))
 }
 
 /** 查码只持有 core 读面；带清单的手动操作复核同一批成员，并把限定过的依赖交还给原写路径。 */

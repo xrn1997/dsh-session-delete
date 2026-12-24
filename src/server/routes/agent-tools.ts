@@ -13,7 +13,7 @@ import {
 } from '../../shared/wire.js'
 import type { DeleteDeps } from '../deps.js'
 import type { IndependentBranch, SessionIdentity } from '../adapters/ports/host-port.js'
-import { AgentScopeError, agentScope, type AgentCall } from '../services/verbs/agent-scope.js'
+import { AgentScopeError, agentScope, trashedSessionIdsOf, type AgentCall } from '../services/verbs/agent-scope.js'
 import type { AgentDispatcher, Dispatch } from './dispatch.js'
 import {
   approvalLines,
@@ -408,12 +408,24 @@ async function executeTool(
         throw new AgentScopeError('操作范围已变化，请重新请求批准')
     }
     check()
-    const [meta, liveTargets] = await Promise.all([previewMetaOf(deps, foundIds), liveTargetsOf(deps, targets)])
+    const missingIds = targets.filter((target) => target.members.length === 0).map((target) => target.id)
+    const [meta, liveTargets, trashedIds] = await Promise.all([
+      previewMetaOf(deps, foundIds),
+      liveTargetsOf(deps, targets),
+      trashedSessionIdsOf(deps, missingIds),
+    ])
     // 元数据补读是异步窗口：返回标题与元数据前再核一次权限与信号，撤权途中不交付。
     check()
     return targets.map(({ id, members }) => {
       if (!members.length)
-        return { id, ok: false, error: { code: SESSION_DELETE_CODES['not-found'], reason: 'session-missing' } }
+        return {
+          id,
+          ok: false,
+          error: {
+            code: SESSION_DELETE_CODES['not-found'],
+            reason: trashedIds.has(id) ? 'session-in-trash' : 'session-missing',
+          },
+        }
       const item = meta.get(id)
       const projectDir = item?.projectDir ?? members[0]?.projectDir
       const branchGroup = branches.get(id)

@@ -15,7 +15,7 @@ import { ROUTES } from '../../../src/shared/routes.js'
 import { DEFAULT_CONFIG } from '../../../src/server/config.js'
 import { pick } from '../../support/fixture.js'
 import { createWorld } from './support/api.js'
-import { PROJECT_DIR, WORKSPACE_ID, seedSession, pathExists } from './support/world.js'
+import { PROJECT_DIR, WORKSPACE_ID, seedSession, seedTrashDir, pathExists } from './support/world.js'
 
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -569,6 +569,47 @@ it('批量预览逐项报告缺失会话，残留的子会话不能冒充已不�
     { id: 'gone', ok: false, error },
   ])
   expect(pick(w.request.mock.calls, 0)[0].displayReason.zh).not.toContain('stranded')
+})
+
+it('预览把已在回收站的会话报为 session-in-trash，其余缺失仍是 session-missing', async () => {
+  const w = await setup({ enabled: true, preview: 'allow' })
+  await seedSession(w.home, { sessionId: 'trashed' })
+  await w.apply('delete', ['trashed'])
+  w.host.projectDirOf.mockResolvedValue(undefined)
+  await expect(w.run('preview', { ids: ['trashed', 'gone'] })).resolves.toMatchObject([
+    { id: 'trashed', ok: false, error: { code: 'sessiondelete/not-found', reason: 'session-in-trash' } },
+    { id: 'gone', ok: false, error: { code: 'sessiondelete/not-found', reason: 'session-missing' } },
+  ])
+})
+
+it('预览的回收站判据按 bareSessionId 归一（两代宿主写法）', async () => {
+  const w = await setup({ enabled: true, preview: 'allow' })
+  await seedSession(w.home, { sessionId: 'session-trashed' })
+  await w.apply('delete', ['session-trashed'])
+  await seedSession(w.home, { sessionId: 'plain-trashed' })
+  await w.apply('delete', ['plain-trashed'])
+  w.host.projectDirOf.mockResolvedValue(undefined)
+  await expect(w.run('preview', { ids: ['trashed', 'session-plain-trashed'] })).resolves.toMatchObject([
+    { id: 'trashed', ok: false, error: { code: 'sessiondelete/not-found', reason: 'session-in-trash' } },
+    { id: 'session-plain-trashed', ok: false, error: { code: 'sessiondelete/not-found', reason: 'session-in-trash' } },
+  ])
+})
+
+it('预览把只在回收站目录、尚未入清册的会话也报为 session-in-trash', async () => {
+  const w = await setup({ enabled: true, preview: 'allow' })
+  await seedTrashDir(w.home, { sessionId: 'dir-only' }, w.clock.value)
+  w.host.projectDirOf.mockResolvedValue(undefined)
+  await expect(w.run('preview', { ids: ['dir-only'] })).resolves.toMatchObject([
+    { id: 'dir-only', ok: false, error: { code: 'sessiondelete/not-found', reason: 'session-in-trash' } },
+  ])
+})
+
+it('清册读不出时预览响亮失败，不把读错误折成 session-missing', async () => {
+  const w = await setup({ enabled: true, preview: 'allow' })
+  w.host.projectDirOf.mockResolvedValue(undefined)
+  const raw = vi.spyOn(w.deps.ledger, 'raw').mockRejectedValue(new Error('EACCES: ledger'))
+  await expect(w.run('preview', { ids: ['gone'] })).rejects.toThrow(/工具调用未完成/)
+  expect(raw).toHaveBeenCalled()
 })
 
 it('预览与移入共用子会话闭包，不能借父会话删除自己', async () => {
