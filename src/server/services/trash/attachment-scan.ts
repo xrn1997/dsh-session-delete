@@ -222,6 +222,14 @@ async function liveSessionAttachmentRefs(
   return refs
 }
 
+/** 宿主项目目录名来自 `projectKey` / `_no-cwd`（`--<slug>--` / `_no-cwd`），插件回收站条目名从时间戳起头：
+ *  这两处根本不会出现 `.` 开头的目录。隐藏目录是别的程序放的（dsh-go 的会话删除日志 `.dsh-go-lifecycle`、
+ *  宿主的 Windows 建目录暂存 `.dsh-mkdir-*`），不是会话语料；把它们当项目 / 条目扫会把无日志的子目录读成
+ *  「读不出」，整份引用证明误报失败（issue #20）。会话目录本身**不过滤**：宿主 `encodeSegment` 允许会话 id 以 `.` 开头。 */
+function isHiddenDirName(name: string): boolean {
+  return name.startsWith('.')
+}
+
 /** 读全部剩余引用源；任何一处读不出都记进 `unreadable`。 */
 async function collectRemainingAttachmentRefs(
   deps: AttachmentReadDeps,
@@ -236,6 +244,7 @@ async function collectRemainingAttachmentRefs(
 
   if (await deps.fs.exists(input.sessionRoot)) {
     const projectDirs = (await deps.fs.listDirs(input.sessionRoot))
+      .filter((project) => !isHiddenDirName(project))
       .map((project) => `${input.sessionRoot}/${project}`)
       .filter((projectDir) => !exclude.has(projectDir))
     const projectSessions = await mapLimit(projectDirs, 16, async (projectDir) => {
@@ -253,6 +262,7 @@ async function collectRemainingAttachmentRefs(
   const trashRoot = trashRootOf(deps.home)
   if (await deps.fs.exists(trashRoot)) {
     for (const name of await deps.fs.listDirs(trashRoot)) {
+      if (isHiddenDirName(name)) continue
       const dir = `${trashRoot}/${name}`
       if (!exclude.has(dir)) dirs.push(dir)
     }

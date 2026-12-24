@@ -971,6 +971,57 @@ describe('孤儿附件扫描与清理', () => {
     expect(plan.bytes).toBe(30)
   })
 
+  // sessions/ 根下的项目目录只有宿主的 `--<slug>--` 与 `_no-cwd`；`.dsh-go-lifecycle` 这类隐藏目录是
+  // 其它程序的日志 / 暂存，不属于会话语料，其中的哈希子目录没有规范会话日志也不能让整份扫描失败（issue #20）。
+  it('sessions/ 根下的隐藏目录不是会话项目：不参与剩余引用扫描（issue #20）', async () => {
+    const GO = '/h/sessions/.dsh-go-lifecycle'
+    const made = orphanWorld({
+      dirs: (p) => {
+        if (p === '/h/sessions') return ['--p--', '.dsh-go-lifecycle']
+        if (p === GO) return ['0123abcd', 'deadbeef']
+        if (p === `${GO}/0123abcd`) return ['deletion']
+        return worldDirs(p)
+      },
+      files: (p) => {
+        if (p === `${GO}/0123abcd`) return ['deleted.json']
+        if (p === `${GO}/deadbeef`) return ['deleted.json', 'session.lock']
+        return worldFiles(p)
+      },
+    })
+    const plan = await scanOrphanAttachments(made.deps)
+    expect(plan.skipped).toBeUndefined()
+    expect(plan.entries.map((entry) => entry.id)).toEqual([ID3])
+    expect(plan.bytes).toBe(30)
+  })
+
+  // 回收站条目名从时间戳起头，根下的隐藏目录不是条目；里面的 `deleted.json` 也不能把检查拖失败。
+  it('session-trash 根下的隐藏目录不是条目：不参与剩余引用扫描', async () => {
+    const HIDDEN = '/h/session-trash/.probe'
+    const made = orphanWorld({
+      dirs: (p) => (p === '/h/session-trash' ? ['20260101T000000Z-session-trashed', '.probe'] : worldDirs(p)),
+      files: (p) => (p === HIDDEN ? ['deleted.json'] : worldFiles(p)),
+    })
+    const plan = await scanOrphanAttachments(made.deps)
+    expect(plan.skipped).toBeUndefined()
+    expect(plan.entries.map((entry) => entry.id)).toEqual([ID3])
+  })
+
+  // 隐藏过滤只落在这两处根目录：会话目录本身可以是 `.` 开头的合法 id（宿主 `encodeSegment` 不会转义 `.`）。
+  it('项目内的隐藏会话目录仍是引用源：日志里的引用照常保留对象', async () => {
+    const HIDDEN_SESSION = '/h/sessions/--p--/.session-hidden'
+    const made = orphanWorld({
+      dirs: (p) => {
+        if (p === '/h/sessions/--p--') return ['session-active', '.session-hidden']
+        return worldDirs(p)
+      },
+      files: (p) => (p === HIDDEN_SESSION ? [LOG] : worldFiles(p)),
+      logs: { ...worldLogs(), [`${HIDDEN_SESSION}/${LOG}`]: log(ID2) },
+    })
+    const plan = await scanOrphanAttachments(made.deps)
+    expect(plan.skipped).toBeUndefined()
+    expect(plan.entries.map((entry) => entry.id)).toEqual([ID3])
+  })
+
   it('引用源读不出 ⇒ 整份报告跳过（entries 为空，不拿 0 冒充"没有孤儿"）', async () => {
     const made = orphanWorld({
       files: (p) => (p === ACTIVE ? ['session.v4.jsonl'] : worldFiles(p)),
