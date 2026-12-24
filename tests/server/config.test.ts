@@ -1,3 +1,4 @@
+import Schema from '@deepseek-ai/schemastery'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apply } from '../../src/server/index.js'
 import { Config, DEFAULT_CONFIG, normalizeConfig } from '../../src/server/config.js'
@@ -57,6 +58,13 @@ describe('Config · 可调项（ADR-0110 / 0111）', () => {
     live.maxAttachmentBytes[write](1024 * 1024)
     expect(resolved.agent?.list).toBe('ask')
     expect(resolved.maxAttachmentBytes).toBe(1024 * 1024)
+  })
+
+  it('活 Config 经宿主 toJSON 往返后仍能校验当前值（表单解码依赖这一步）', () => {
+    const serialized = JSON.parse(JSON.stringify(Config.toJSON())) as Parameters<typeof Schema>[0]
+    const rebuilt = new Schema(serialized)
+    expect(() => rebuilt(DEFAULT_CONFIG)).not.toThrow()
+    expect(() => rebuilt({ ...DEFAULT_CONFIG, agent: { ...AGENT_OFF, purge: 'ask' } })).not.toThrow()
   })
 
   it('缺省 / 空对象回默认值', () => {

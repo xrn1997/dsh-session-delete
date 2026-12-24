@@ -52,7 +52,7 @@ src/shared/                        两端契约（零 Node / DOM 依赖）
 - **数据根**：`$DSH_HOME`（缺省 `~/.dsh`）；回收站目录与 `sessions/` 的卷约束见 I7。
 - **清册**：宿主 storage 域里的内部索引；外部真相是 `session-trash/` 目录，两者由对账拉平。
 - **失败语义**：`ENOENT` / `ENOTDIR` 才算缺席；`EACCES` / `EIO` 等读错误响亮失败、零写入。
-- **配置只有一个家**：`src/server/config.ts` 的默认值、归一与 native Schemastery；归一后作为 `CoreDeps.config` 注入；激活期剥离未知键并告警（ADR-0111），已知键非法仍响亮失败。
+- **配置只有一个家**：`src/server/config.ts` 的默认值、归一与 native Schemastery；归一后作为 `CoreDeps.config` 注入；激活期剥离未知键并告警（ADR-0111），已知键非法仍响亮失败。宿主把可调表单的 schema 经 JSON 往返给浏览器重建，volatile 叶子只能用可序列化节点（回调型 `transform` 会让表单停在读取中）。
 
 ## 3. 浏览器半
 

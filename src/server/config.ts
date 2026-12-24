@@ -29,13 +29,15 @@ function configField(key: keyof typeof CONFIG_LIMITS) {
 
 const permission = () => Schema.union([...AGENT_ACCESS]).default('deny')
 
-/** 0.23.0 的彻底删除 `ask` 档已移除；存量配置里读到它时按会话确认处理，宿主校验与激活归一都走这一处。 */
-const purgePermission = () =>
-  Schema.transform(
-    Schema.union([...PURGE_ACCESS, 'ask']),
-    (value) => (value === 'ask' ? 'confirm' : value),
-    true,
-  ).default('deny')
+/** 0.23.0 的彻底删除 `ask` 档已移除；存量配置按输入别名收下，归一（{@link normalizeConfig}）与共享 zod 读面都读成 confirm。
+ *  宿主把可调表单的 schema 经 `toJSON()` 发给浏览器再重建，`transform` 的回调过不了这趟 JSON，
+ *  重建后的解码会抛错、表单永远停在「正在读当前值」；这里只能写可序列化的联合。 */
+const purgePermission = () => Schema.union([...PURGE_ACCESS, 'ask']).default('deny')
+
+/** 旧 `ask` 只在读回时归一；持有活引用的路径也要经这里，不能让 getter 把原值透出去。 */
+function normalizePurge(value: unknown): unknown {
+  return value === 'ask' ? 'confirm' : value
+}
 
 /** 插件 Config：宿主在激活前按它校验，`Config.listConfigs` 与 `--dump-config-schema` 也按它投影。 */
 function configSchema(live: boolean) {
@@ -67,10 +69,16 @@ function liveRef(value: unknown): value is { get(): unknown } {
 function snapshot(value: unknown) {
   return liveRef(value) ? value.get() : value
 }
-function bindFields(target: object, raw: Record<string, unknown>) {
+function bindFields(
+  target: object,
+  raw: Record<string, unknown>,
+  normalize: (name: string, value: unknown) => unknown = (_name, value) => value,
+) {
   for (const name of Object.keys(target)) {
     const field = raw[name]
-    if (liveRef(field)) Object.defineProperty(target, name, { enumerable: true, get: () => field.get() })
+    if (liveRef(field)) {
+      Object.defineProperty(target, name, { enumerable: true, get: () => normalize(name, field.get()) })
+    }
   }
 }
 
@@ -132,8 +140,14 @@ export function normalizeConfig(value: unknown, options: NormalizeConfigOptions 
   // 值校验通过后才告警：坏值本身就是响亮失败，不再叠一条「忽略了某键」的噪声。
   if (unknownKeys.length > 0) options.onUnknownKeys?.(unknownKeys)
   const validated = result.value as SessionDeleteConfig
-  const resolved = { ...validated, agent: { ...AGENT_OFF, ...validated.agent } }
+  const permissions = { ...AGENT_OFF, ...validated.agent }
+  if ((permissions.purge as string) === 'ask') permissions.purge = 'confirm'
+  const resolved = { ...validated, agent: permissions }
   bindFields(resolved, input)
-  if (typeof agent === 'object' && agent !== null) bindFields(resolved.agent, agent as Record<string, unknown>)
+  if (typeof agent === 'object' && agent !== null) {
+    bindFields(resolved.agent, agent as Record<string, unknown>, (name, value) =>
+      name === 'purge' ? normalizePurge(value) : value,
+    )
+  }
   return resolved
 }
