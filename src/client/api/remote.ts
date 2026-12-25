@@ -32,6 +32,7 @@ import {
   type AttachmentCleanupWire,
   type AttachmentOrphanReportWire,
   type CapabilitiesWire,
+  type ExportMarkdownWire,
   type FilterPreviewWire,
   type OrphanReportWire,
   type ProjectionCacheCleanupWire,
@@ -50,7 +51,7 @@ import {
   type WireValueGuard,
   type WriteProgressWire,
 } from '../../shared/wire.js'
-import { PARAMS, ROUTES, type ApplyAction, type FilterMoveGuard } from '../../shared/routes.js'
+import { PARAMS, ROUTES, type ApplyAction, type ExportMode, type FilterMoveGuard } from '../../shared/routes.js'
 
 /** 下面这些只读面都是 `shared/wire.ts` 的别名：形状的家只在那边（`ADR-0003`）。 */
 export type TrashEntryLike = TrashRowWire
@@ -77,6 +78,11 @@ export type SearchPreviewLike = SearchPreviewWire
 export interface FilterPreviewInput {
   readonly idPrefix?: string
   readonly titleQuery?: string
+  readonly projectQuery?: string
+  readonly idleDays?: number
+  readonly activityAfter?: number
+  readonly activityBefore?: number
+  readonly minBytes?: number
   readonly unownedOnly?: boolean
   readonly archivedOnly?: boolean
 }
@@ -107,6 +113,8 @@ export interface SessionDeleteRemote {
   /** 纯读：按条目 id 从清册取一行（不读日志）；打开摘要外的原会话 / 子会话时用。 */
   entry(entryId: string, signal?: AbortSignal): Promise<RemoteOutcome<TrashEntryWire>>
   detail(entryId: string, before?: number, signal?: AbortSignal): Promise<RemoteOutcome<TrashDetailLike>>
+  /** 纯读：单条回收站会话整本导出为 Markdown。 */
+  exportTrash(entryId: string, mode?: ExportMode, signal?: AbortSignal): Promise<RemoteOutcome<ExportMarkdownWire>>
   /** 纯读：归档清单。`{ available: false }` 是成功信封里的显式「语料不可见」，不是失败。 */
   archiveList(signal?: AbortSignal): Promise<RemoteOutcome<ArchiveListLike>>
   /** 纯读：归档单条详情（依赖子会话闭包成员也行；寻址红线：只传 id）。 */
@@ -116,7 +124,14 @@ export interface SessionDeleteRemote {
     rootSessionId?: string,
     signal?: AbortSignal,
   ): Promise<RemoteOutcome<ArchiveDetailLike>>
-  /** 纯读：按 ID 前缀 / 标题关键字 / 来源范围筛选预览待移入回收站的会话。 */
+  /** 纯读：单条归档会话整本导出为 Markdown（与 `archiveDetail` 同寻址边界）。 */
+  exportArchive(
+    sessionId: string,
+    mode?: ExportMode,
+    rootSessionId?: string,
+    signal?: AbortSignal,
+  ): Promise<RemoteOutcome<ExportMarkdownWire>>
+  /** 纯读：按 ID 前缀 / 标题 / 项目 / 时间 / 体积 / 来源范围筛选预览待移入回收站的会话。 */
   filterPreview(input: FilterPreviewInput, signal?: AbortSignal): Promise<RemoteOutcome<FilterPreviewWire>>
   /** 纯读：按 id 补读窗口里冷行的标题 / label（服务端只为这些行开日志；`available:false` = 旧宿主没这一面）。 */
   rowTitles(ids: readonly string[], signal?: AbortSignal): Promise<RemoteOutcome<RowTitlesWire>>
@@ -263,6 +278,17 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         timeoutMs,
         signal,
       ),
+    exportTrash: (entryId, mode, signal) =>
+      requestOutcome<ExportMarkdownWire>(
+        ROUTES.export,
+        {
+          [PARAMS.entryId]: entryId,
+          ...(mode === undefined ? {} : { [PARAMS.exportMode]: mode }),
+        },
+        WIRE_VALUE_GUARDS.export,
+        slowTimeoutMs,
+        signal,
+      ),
     // 归档清单工作量随盘上全量会话数线性变长，归入慢请求档避免冷读撞 30s 超时。
     archiveList: (signal) =>
       requestOutcome<ArchiveListLike>(ROUTES.archiveList, {}, WIRE_VALUE_GUARDS.archiveList, slowTimeoutMs, signal),
@@ -306,14 +332,32 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         timeoutMs,
         signal,
       ),
+    exportArchive: (sessionId, mode, rootSessionId, signal) =>
+      requestOutcome<ExportMarkdownWire>(
+        ROUTES.archiveExport,
+        {
+          [PARAMS.sessionId]: sessionId,
+          ...(mode === undefined ? {} : { [PARAMS.exportMode]: mode }),
+          ...(rootSessionId === undefined ? {} : { [PARAMS.rootSessionId]: rootSessionId }),
+        },
+        WIRE_VALUE_GUARDS.archiveExport,
+        slowTimeoutMs,
+        signal,
+      ),
     filterPreview: (input, signal) => {
       const idPrefix = input.idPrefix?.trim()
       const titleQuery = input.titleQuery?.trim()
+      const projectQuery = input.projectQuery?.trim()
       return requestOutcome<FilterPreviewWire>(
         ROUTES.filterPreview,
         {
           ...(idPrefix === undefined || idPrefix === '' ? {} : { [PARAMS.idPrefix]: idPrefix }),
           ...(titleQuery === undefined || titleQuery === '' ? {} : { [PARAMS.titleQuery]: titleQuery }),
+          ...(projectQuery === undefined || projectQuery === '' ? {} : { [PARAMS.projectQuery]: projectQuery }),
+          ...(input.idleDays === undefined ? {} : { [PARAMS.idleDays]: input.idleDays }),
+          ...(input.activityAfter === undefined ? {} : { [PARAMS.activityAfter]: input.activityAfter }),
+          ...(input.activityBefore === undefined ? {} : { [PARAMS.activityBefore]: input.activityBefore }),
+          ...(input.minBytes === undefined ? {} : { [PARAMS.minBytes]: input.minBytes }),
           ...(input.unownedOnly === undefined ? {} : { [PARAMS.unownedOnly]: input.unownedOnly }),
           ...(input.archivedOnly === undefined ? {} : { [PARAMS.archivedOnly]: input.archivedOnly }),
         },

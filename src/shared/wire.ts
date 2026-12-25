@@ -15,6 +15,7 @@ export type {
   AttachmentOrphanItemWire,
   AttachmentOrphanReportWire,
   CapabilitiesWire,
+  ExportMarkdownWire,
   FilterMoveScopeWire,
   FilterPreviewGroupWire,
   FilterPreviewItemWire,

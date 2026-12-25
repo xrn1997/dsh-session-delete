@@ -1,6 +1,5 @@
 /**
- * 轻量下拉菜单（排序与对话显示模式共用）：触发钮 + `role="menu"` 选项列表。
- * 选中项带 `menuitemradio` / `aria-checked`；Escape 或点外面收起，焦点回到触发钮。
+ * 排序与显示模式是互斥选项，导出是一次性命令。两者共用定位和键盘导航。
  */
 import {
   useCallback,
@@ -20,7 +19,9 @@ import { IconCheckOutlineRegular } from './icons.js'
 export interface PopupMenuOption {
   readonly value: string
   readonly label: string
-  readonly selected: boolean
+  /** 只为有选中状态的选项传值。 */
+  readonly selected?: boolean
+  readonly icon?: ReactNode
   readonly onSelect: () => void
 }
 
@@ -31,6 +32,8 @@ export interface PopupMenuProps {
   readonly ariaLabel?: string | undefined
   readonly title?: string | undefined
   readonly disabled?: boolean | undefined
+  /** 软禁用：触发钮仍可聚焦（在飞动作保住键盘焦点），但不响应菜单展开。 */
+  readonly busy?: boolean | undefined
   readonly align?: 'start' | 'end' | undefined
   readonly children: ReactNode
 }
@@ -42,6 +45,7 @@ export function PopupMenu({
   ariaLabel,
   title,
   disabled = false,
+  busy = false,
   align = 'start',
   children,
 }: PopupMenuProps): ReactElement {
@@ -54,12 +58,18 @@ export function PopupMenu({
     setOpen(false)
     if (refocus) trigger.current?.focus()
   }, [])
+  const inactive = disabled || busy
+  const menuOpen = open && !inactive
 
   useEffect(() => {
-    if (!open) return
+    if (inactive) setOpen(false)
+  }, [inactive])
+
+  useEffect(() => {
+    if (!menuOpen) return
     const item =
       menu.current?.querySelector<HTMLElement>('[aria-checked="true"]') ??
-      menu.current?.querySelector<HTMLElement>('[role="menuitemradio"]')
+      menu.current?.querySelector<HTMLElement>('button')
     item?.focus()
     const onPointerDown = (event: PointerEvent): void => {
       if (
@@ -73,12 +83,12 @@ export function PopupMenu({
     return () => {
       document.removeEventListener('pointerdown', onPointerDown)
     }
-  }, [open, close])
+  }, [menuOpen, close])
 
   // Portal 到 body 后按锚点定位并夹进视口（下方放不下就翻到上方）；量完再显形，避免先闪一帧错位。
   // 菜单打开期间滚动 / 缩放页面也要跟着锚点重算，别把它留在旧位置。
   useLayoutEffect(() => {
-    if (!open) return
+    if (!menuOpen) return
     const menuEl = menu.current
     const anchorEl = anchor.current
     if (menuEl === null || anchorEl === null) return
@@ -110,10 +120,10 @@ export function PopupMenu({
       window.removeEventListener('resize', place)
       window.removeEventListener('scroll', place, true)
     }
-  }, [open, align])
+  }, [menuOpen, align])
 
   const onKeyDown = (event: KeyboardEvent<HTMLSpanElement | HTMLDivElement>): void => {
-    if (!open) return
+    if (!menuOpen) return
     if ((event.nativeEvent as { isComposing?: boolean }).isComposing === true) return
     if (event.key === 'Escape') {
       event.preventDefault()
@@ -122,7 +132,7 @@ export function PopupMenu({
       return
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return
-    const items = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])]
+    const items = [...(menu.current?.querySelectorAll<HTMLElement>('button') ?? [])]
     if (items.length === 0) return
     event.preventDefault()
     // Portal 的事件仍沿 React 树冒泡到锚点 span：收住已处理的键，否则方向键会被两处各移动一格。
@@ -161,18 +171,21 @@ export function PopupMenu({
         type="button"
         className={className}
         aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
+        aria-expanded={menuOpen}
+        aria-controls={menuOpen ? menuId : undefined}
         aria-label={ariaLabel}
         title={title}
         disabled={disabled}
+        aria-disabled={busy || undefined}
+        aria-busy={busy || undefined}
         onClick={() => {
+          if (inactive) return
           setOpen((current) => !current)
         }}
       >
         {children}
       </button>
-      {open
+      {menuOpen
         ? createPortal(
             <div
               ref={menu}
@@ -187,7 +200,7 @@ export function PopupMenu({
                 <button
                   key={option.value}
                   type="button"
-                  role="menuitemradio"
+                  role={option.selected === undefined ? 'menuitem' : 'menuitemradio'}
                   aria-checked={option.selected}
                   className="sd-menu-item"
                   onClick={() => {
@@ -195,6 +208,7 @@ export function PopupMenu({
                     close(true)
                   }}
                 >
+                  {option.icon}
                   <span className="sd-menu-item-label">{option.label}</span>
                   {option.selected ? <IconCheckOutlineRegular size={15} /> : null}
                 </button>

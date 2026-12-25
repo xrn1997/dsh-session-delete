@@ -12,6 +12,7 @@ import { readWriteProgress } from '../services/verbs/write-progress.js'
 import { readTrashDetail } from '../services/trash/detail.js'
 import { entryWire, trashEntryOf } from '../services/trash/entry.js'
 import { readArchiveDetail } from '../services/trash/archive-detail.js'
+import { exportArchiveMarkdown, exportTrashMarkdown } from '../services/trash/export-markdown.js'
 import { runArchivePreview, runArchiveSearch, runSearch, runSearchPreview } from '../services/verbs/search.js'
 import { filterBodyOf, runFilterPreview } from '../services/verbs/filter-preview.js'
 import { readRowTitles, rowTitlesBodyOf } from './read-models.js'
@@ -275,6 +276,15 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
       return readTrashDetail({ fs: deps.fs, rows: () => read.rows(), home: deps.home })(fields.entryId, fields.before)
     },
   }),
+  export: defineRoute('export', {
+    slice: 'core',
+    purity: 'pure',
+    read: 'raw',
+    response: 'json',
+    // 纯读：整本导出单条回收站会话为 Markdown，不写盘、不对账。
+    run: async (deps, body, read) =>
+      exportTrashMarkdown({ fs: deps.fs, rows: () => read.rows(), home: deps.home })(body.entryId, body.mode),
+  }),
   entry: defineRoute('entry', {
     slice: 'core',
     purity: 'pure',
@@ -303,6 +313,14 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
       return readArchiveDetail(deps)(fields.sessionId, fields.before, fields.rootSessionId)
     },
   }),
+  archiveExport: defineRoute('archiveExport', {
+    slice: 'core',
+    purity: 'pure',
+    read: 'none',
+    response: 'json',
+    // 纯读：与 `/archive-detail` 共用寻址边界，整本导出为 Markdown。
+    run: async (deps, body) => exportArchiveMarkdown(deps)(body.sessionId, body.mode, body.rootSessionId),
+  }),
   projectionWarm: defineRoute('projectionWarm', {
     slice: 'core',
     purity: 'chained',
@@ -324,9 +342,9 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'none',
     response: 'json',
-    // 纯读：按前缀 / 标题 / 来源范围筛选待移入回收站的会话，不写清册与插件状态，只消费单趟缓存或候选集；
+    // 纯读：按前缀 / 标题 / 项目 / 时间 / 体积 / 来源范围筛选待移入回收站的会话，不写清册与插件状态，只消费单趟缓存或候选集；
     // 标题筛选会经宿主 `coldSnapshot` 尽力回填派生缓存（ADR-0086），那是宿主的 fail-soft、不进到达序链。
-    run: async (deps, body) => runFilterPreview(deps, filterBodyOf(body)),
+    run: async (deps, body) => runFilterPreview(deps, filterBodyOf(body), Date.now),
   }),
 })
 

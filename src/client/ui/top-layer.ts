@@ -5,8 +5,8 @@
  * 名单与官方 `modalSelector` 同形：模态对话框 + 菜单。文档序里最后一个是「最上层」。
  */
 
-/** 对话框与菜单同一张名单。 */
-const TOP_LAYER = '[role="dialog"][aria-modal="true"], [role="menu"]'
+/** 对话框、菜单与筛选浮层同一张名单。 */
+const TOP_LAYER = '[role="dialog"][aria-modal="true"], [role="menu"], [data-sd-popover="true"]'
 
 /** 文档里是否还有打开的顶层浮层。清单只问「有没有」，它自己不是其中一员。 */
 export function hasTopLayer(doc: Document): boolean {

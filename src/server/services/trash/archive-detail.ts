@@ -91,7 +91,7 @@ export function readArchiveDetail(deps: CoreDeps, limits?: DetailLimits) {
 
 /** 归档详情读的寻址边界：自己已归档回 `true`（主体，装配子会话段）；仅凭 `rootSessionId` 的已归档根闭包成员放行回 `false`（只读视图，不装配）。
  *  其余一律 not-found；闭包读不出时失败关闭（`io`），不把「证明不了」当成「可以读」。 */
-async function assertArchiveReadable(
+export async function assertArchiveReadable(
   deps: CoreDeps,
   sessionId: string,
   rootSessionId: string | undefined,

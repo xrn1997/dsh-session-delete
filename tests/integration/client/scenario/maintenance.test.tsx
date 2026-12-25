@@ -326,10 +326,12 @@ describe('面板维护与设置 · 用户场景', () => {
     expect(deps.get).not.toHaveBeenCalled()
 
     const pane = slotElement('maintenance-filter')
+    fireEvent.click(within(pane).getByRole('button', { name: /^项目与会话/ }))
     fireEvent.change(within(pane).getByLabelText('ID 前缀'), { target: { value: 'mnemon-*' } })
     fireEvent.click(within(pane).getByRole('button', { name: '筛选预览' }))
 
-    // 项目分布与命中会话直接内联铺在右侧工作区（打开确认框前就看得见、能勾选）。
+    // 提交后下拉浮层自动收起，项目分布与命中会话直接内联铺在右侧工作区（打开确认框前就看得见、能勾选）。
+    expect(within(pane).queryByLabelText('ID 前缀')).toBeNull()
     expect(await within(pane).findByText(/命中 2 个会话/)).toBeInTheDocument()
     expect(within(pane).getByText('bg · 2 个 · 1.0KB')).toBeInTheDocument()
     expect(within(pane).getByText('记忆整理 1')).toBeInTheDocument()
@@ -337,7 +339,13 @@ describe('面板维护与设置 · 用户场景', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
     // 在右侧工作区里直接取消勾选第一条，底部操作条计数同步缩成 1 条。
-    fireEvent.click(within(pane).getByRole('checkbox', { name: '记忆整理 1' }))
+    fireEvent.click(within(pane).getByText('记忆整理 1'))
+    expect(within(pane).getByRole('checkbox', { name: '记忆整理 1' })).not.toBeChecked()
+    fireEvent.click(within(pane).getByRole('button', { name: '调整条件' }))
+    expect(within(pane).getByRole('button', { name: /^来源范围/ })).toHaveFocus()
+    fireEvent.click(within(pane).getByRole('button', { name: /^ID 前缀.*mnemon-\*/ }))
+    expect(within(pane).getByLabelText('ID 前缀')).toHaveValue('mnemon-*')
+    expect(deps.filterPreview).toHaveBeenCalledTimes(1)
     const actionbar = slotElement('maintenance-actionbar')
     expect(within(actionbar).getByText('已选 1 / 2 个会话')).toBeInTheDocument()
     fireEvent.click(within(actionbar).getByRole('button', { name: '移入回收站（1 条）' }))
@@ -918,5 +926,216 @@ describe('面板维护与设置 · 用户场景', () => {
       expect(deps.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['orphanPreviewLimit'], value: 120 }], 0)
     })
     expect(await screen.findByText('已保存，立即生效。')).toBeInTheDocument()
+  })
+
+  it('按条件移入支持项目、闲置天数、活动日期范围与日志体积下限，并拦截非法输入', async () => {
+    const deps = makeDeps({
+      filterPreview: vi.fn(async () => remoteOk(FILTER_MATCHES)),
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+
+    const pane = within(slotElement('maintenance-filter'))
+    // 通过「来源范围」下拉菜单取消默认的「仅未归属」，仅填项目/闲置天数/体积/日期范围也可预览
+    fireEvent.click(pane.getByRole('button', { name: /^来源范围/ }))
+    fireEvent.click(pane.getByRole('checkbox', { name: '仅未归属任何工作区' }))
+    fireEvent.click(pane.getByRole('button', { name: /^项目与会话/ }))
+    fireEvent.change(pane.getByLabelText('项目'), { target: { value: 'demo-app' } })
+    fireEvent.click(pane.getByRole('button', { name: /^时间与体积/ }))
+    fireEvent.change(pane.getByLabelText('闲置天数（至少）'), { target: { value: '30' } })
+    fireEvent.change(pane.getByLabelText('日志体积下限（MB）'), { target: { value: '20' } })
+    fireEvent.change(pane.getByLabelText('开始日期'), { target: { value: '2026-10-01' } })
+    fireEvent.change(pane.getByLabelText('结束日期'), { target: { value: '2026-11-30' } })
+
+    const scanBtn = pane.getByRole('button', { name: '筛选预览' })
+    expect(scanBtn).toBeEnabled()
+    fireEvent.click(scanBtn)
+
+    await waitFor(() => {
+      expect(deps.filterPreview).toHaveBeenCalledWith(
+        {
+          idPrefix: '',
+          titleQuery: '',
+          projectQuery: 'demo-app',
+          idleDays: 30,
+          activityAfter: new Date(2026, 9, 1, 0, 0, 0, 0).getTime(),
+          activityBefore: new Date(2026, 10, 30, 23, 59, 59, 999).getTime(),
+          minBytes: 20 * 1024 * 1024,
+          unownedOnly: false,
+          archivedOnly: false,
+        },
+        expect.any(AbortSignal),
+      )
+    })
+
+    // 倒置日期范围阻止发送并给出告警；Esc 收起浮层后告警仍保留在工具栏下且焦点回到触发钮
+    fireEvent.click(pane.getByRole('button', { name: /^时间与体积/ }))
+    const dateFrom = pane.getByLabelText('开始日期')
+    fireEvent.change(dateFrom, { target: { value: '2026-12-01' } })
+    expect(pane.getByRole('alert')).toHaveTextContent('活动日期范围无效')
+    expect(scanBtn).toBeDisabled()
+    fireEvent.keyDown(dateFrom, { key: 'Escape' })
+    expect(pane.queryByLabelText('开始日期')).toBeNull()
+    expect(pane.getByRole('button', { name: /^时间与体积/ })).toHaveFocus()
+    expect(pane.getByRole('alert')).toHaveTextContent('活动日期范围无效')
+
+    // 点异常条件标签重新打开浮层，一键清除日期范围后恢复可筛选
+    fireEvent.click(pane.getByRole('button', { name: /^活动日期范围/ }))
+    fireEvent.click(pane.getByRole('button', { name: '清除日期范围' }))
+    expect(pane.queryByRole('alert')).toBeNull()
+    expect(scanBtn).toBeEnabled()
+
+    // 快捷预设胶囊点击切换（选中 / 取消）、单项标签移除与清空条件
+    const preset90 = pane.getByRole('button', { name: '90 天' })
+    fireEvent.click(preset90)
+    expect(preset90).toHaveAttribute('aria-pressed', 'true')
+    expect(pane.getByLabelText('闲置天数（至少）')).toHaveValue('90')
+    fireEvent.click(preset90)
+    expect(preset90).toHaveAttribute('aria-pressed', 'false')
+    expect(pane.getByLabelText('闲置天数（至少）')).toHaveValue('')
+
+    const preset50 = pane.getByRole('button', { name: '50 MB' })
+    fireEvent.click(preset50)
+    expect(preset50).toHaveAttribute('aria-pressed', 'true')
+    expect(pane.getByLabelText('日志体积下限（MB）')).toHaveValue('50')
+
+    fireEvent.click(pane.getByRole('button', { name: '移除条件「项目 demo-app」' }))
+    expect(pane.queryByRole('button', { name: /项目.*demo-app/ })).toBeNull()
+
+    fireEvent.click(pane.getByRole('button', { name: '清空条件' }))
+    expect(pane.queryByRole('button', { name: /日志体积下限/ })).toBeNull()
+    expect(scanBtn).toBeDisabled()
+  })
+
+  it('活动日期范围：支持快捷时间段、斜杠日期失焦归一与内联日历逆序双点自动排序', async () => {
+    const deps = makeDeps({
+      filterPreview: vi.fn(async () => remoteOk(FILTER_MATCHES)),
+    })
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+
+    const pane = within(slotElement('maintenance-filter'))
+    fireEvent.click(pane.getByRole('button', { name: /^时间与体积/ }))
+
+    // 快捷预设切换（选中 / 取消）
+    const last7 = pane.getByRole('button', { name: '近 7 天' })
+    fireEvent.click(last7)
+    expect(last7).toHaveAttribute('aria-pressed', 'true')
+    const afterInput = pane.getByLabelText<HTMLInputElement>('开始日期')
+    const beforeInput = pane.getByLabelText<HTMLInputElement>('结束日期')
+    expect(afterInput.value).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(beforeInput.value).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(afterInput.value <= beforeInput.value).toBe(true)
+    fireEvent.click(last7)
+    expect(afterInput).toHaveValue('')
+    expect(beforeInput).toHaveValue('')
+
+    // 手动输入斜杠简写失焦后自动归一为 YYYY-MM-DD
+    fireEvent.change(afterInput, { target: { value: '2026/10/5' } })
+    fireEvent.blur(afterInput)
+    expect(afterInput).toHaveValue('2026-10-05')
+
+    // 展开内联日历，先点 20 日再点 10 日自动排成 10 日 → 20 日；日历内按 Esc 只收起日历
+    fireEvent.click(pane.getByRole('button', { name: '选择日期' }))
+    const grid = pane.getByRole('grid', { name: '活动日期范围' })
+    const day20 = grid.querySelector<HTMLButtonElement>('[data-iso="2026-10-20"]')
+    const day10 = grid.querySelector<HTMLButtonElement>('[data-iso="2026-10-10"]')
+    if (day20 === null || day10 === null) throw new Error('missing calendar day buttons')
+    fireEvent.click(day20)
+    expect(afterInput).toHaveValue('2026-10-20')
+    expect(beforeInput).toHaveValue('')
+    fireEvent.click(day10)
+    expect(afterInput).toHaveValue('2026-10-10')
+    expect(beforeInput).toHaveValue('2026-10-20')
+
+    fireEvent.keyDown(day10, { key: 'Escape' })
+    expect(pane.queryByRole('grid', { name: '活动日期范围' })).toBeNull()
+    expect(pane.getByRole('button', { name: '选择日期' })).toHaveFocus()
+    // 浮层仍在，直接回车/点预览生效
+    expect(pane.getByLabelText('开始日期')).toHaveValue('2026-10-10')
+
+    // 已有起止日期时点击「结束日期」再点日历，应更新结束日期而不是清空结束日期覆盖开始日期
+    fireEvent.click(beforeInput)
+    const grid2 = pane.getByRole('grid', { name: '活动日期范围' })
+    const day15 = grid2.querySelector<HTMLButtonElement>('[data-iso="2026-10-15"]')
+    if (day15 === null) throw new Error('missing day 15')
+    fireEvent.click(day15)
+    expect(afterInput).toHaveValue('2026-10-10')
+    expect(beforeInput).toHaveValue('2026-10-15')
+
+    // 松散日期格式无需先失焦即可直接回车提交，且点外部关闭时同步归一；非十进制体积被拒、空白日期不生成标签
+    fireEvent.change(pane.getByLabelText('日志体积下限（MB）'), { target: { value: '0x10' } })
+    expect(pane.getByRole('alert')).toHaveTextContent('日志体积下限')
+    fireEvent.change(pane.getByLabelText('日志体积下限（MB）'), { target: { value: '' } })
+
+    fireEvent.change(afterInput, { target: { value: '2026/10/2' } })
+    fireEvent.change(beforeInput, { target: { value: '20261012' } })
+    expect(pane.queryByRole('alert')).toBeNull()
+    fireEvent.pointerDown(document.body)
+    expect(pane.getByRole('button', { name: /^活动日期范围.*2026-10-02 → 2026-10-12/ })).toBeInTheDocument()
+
+    // 空白日期不生成标签也不抬高徽章计数
+    fireEvent.click(pane.getByRole('button', { name: /^时间与体积/ }))
+    fireEvent.change(pane.getByLabelText('开始日期'), { target: { value: '   ' } })
+    fireEvent.change(pane.getByLabelText('结束日期'), { target: { value: '' } })
+    fireEvent.pointerDown(document.body)
+    expect(pane.queryByRole('button', { name: /活动日期范围/ })).toBeNull()
+  })
+
+  it('FilterPopover：校验状态变化或日历展开不反复调用 hidePopover，避免输入失焦', async () => {
+    const showPopover = vi.fn(function (this: HTMLElement) {
+      this.dataset.mockPopoverOpen = '1'
+      // jsdom 的默认 UA 样式对 `[popover]` 设 `display: none` 且不实现原生 `:popover-open` 状态。
+      this.style.display = 'block'
+    })
+    const hidePopover = vi.fn(function (this: HTMLElement) {
+      delete this.dataset.mockPopoverOpen
+      this.style.display = 'none'
+    })
+    const origShow = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'showPopover')
+    const origHide = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'hidePopover')
+    const origMatches = Object.getOwnPropertyDescriptor(Element.prototype, 'matches')
+    Object.defineProperty(HTMLElement.prototype, 'showPopover', {
+      configurable: true,
+      writable: true,
+      value: showPopover,
+    })
+    Object.defineProperty(HTMLElement.prototype, 'hidePopover', {
+      configurable: true,
+      writable: true,
+      value: hidePopover,
+    })
+    Object.defineProperty(HTMLElement.prototype, 'matches', {
+      configurable: true,
+      writable: true,
+      value(this: HTMLElement, selector: string): boolean {
+        if (selector === ':popover-open') return this.dataset.mockPopoverOpen === '1'
+        const fallback = origMatches?.value as ((this: Element, s: string) => boolean) | undefined
+        return fallback === undefined ? false : fallback.call(this, selector)
+      },
+    })
+    try {
+      const deps = makeDeps()
+      renderWide(deps)
+      fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+      const pane = within(slotElement('maintenance-filter'))
+      fireEvent.click(pane.getByRole('button', { name: /^时间与体积/ }))
+      expect(showPopover).toHaveBeenCalledTimes(1)
+      expect(hidePopover).toHaveBeenCalledTimes(0)
+
+      // 输入单个字符触发校验告警、再输入合法日期、展开日历，全程不触发 hidePopover/showPopover 重建
+      const afterInput = pane.getByLabelText('开始日期')
+      fireEvent.change(afterInput, { target: { value: '2' } })
+      fireEvent.change(afterInput, { target: { value: '2026-10-01' } })
+      fireEvent.click(pane.getByRole('button', { name: '选择日期' }))
+      expect(showPopover).toHaveBeenCalledTimes(1)
+      expect(hidePopover).toHaveBeenCalledTimes(0)
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'matches')
+      if (origShow === undefined) Reflect.deleteProperty(HTMLElement.prototype, 'showPopover')
+      else Object.defineProperty(HTMLElement.prototype, 'showPopover', origShow)
+      if (origHide === undefined) Reflect.deleteProperty(HTMLElement.prototype, 'hidePopover')
+      else Object.defineProperty(HTMLElement.prototype, 'hidePopover', origHide)
+    }
   })
 })

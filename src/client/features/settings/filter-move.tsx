@@ -1,16 +1,13 @@
-/**
- * 面板「维护」档里的「按条件移入回收站」工作区：
- * 上方填写筛选条件并点「筛选预览」，命中汇总、按项目分布与完整命中会话清单直接内联铺在右区滚动域里，
- * 支持行内逐条勾选或全选/取消全选；底部操作条常驻汇总与执行按钮，点击只出紧凑确认框与写入进度行。
- */
-import { useId, type ReactElement } from 'react'
-import type { Translate } from '../../lib/copy.js'
+/** 手动预览与勾选在滚动区内完成，移入操作条常驻底部，确认框只负责复核范围和显示进度。 */
+import { useEffect, useRef, type ReactElement } from 'react'
+import { absoluteText, type Translate } from '../../lib/copy.js'
 import { fileSizeText } from '../../lib/format.js'
 import { Button } from '../../ui/Button.js'
 import { Checkbox } from '../../ui/Checkbox.js'
 import { ConfirmDialog } from '../../ui/confirm-dialog.js'
+import { IconFiltersOutlineRegular } from '../../ui/icons.js'
 import { Notice } from '../../ui/notice.js'
-import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
+import { ELLIPSIS } from '../../ui/recipe.js'
 import { displayNameOf, projectLabel } from '../../ui/trash-view.js'
 import type { ProgressDeps } from '../../api/remote.js'
 import { useWriteProgress, WriteProgressLine } from '../write/index.js'
@@ -23,6 +20,7 @@ import {
   MaintenancePane,
   PaneHeader,
 } from './maintenance-parts.js'
+import { FilterFields } from './filter-fields.js'
 import type { FilterMoveView } from './use-filter-move.js'
 
 export interface FilterMovePaneProps {
@@ -47,12 +45,25 @@ function FilterMoveProgress({
   return <WriteProgressLine face={face} t={t} />
 }
 
+function reveal(node: HTMLElement | null, block: ScrollLogicalPosition = 'start'): void {
+  // jsdom 没有实现 scrollIntoView。
+  if (node !== null && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block })
+}
+
 export function FilterMovePane({ filter, status, deps, t }: FilterMovePaneProps): ReactElement {
-  const inputIdPrefix = useId()
-  const prefixInputId = `${inputIdPrefix}-prefix`
-  const titleInputId = `${inputIdPrefix}-title`
   const { report, truncated, excludedIds, moving, busy } = filter
   const hasMatches = !busy && report !== null && report.totalSessions > 0
+  const Row = truncated ? 'div' : 'label'
+  const form = useRef<HTMLFormElement>(null)
+  const results = useRef<HTMLDivElement>(null)
+  // 矮视口里新报告或失败提示可能在折叠线以下；桌面端紧跟紧凑筛选栏时保持不动。
+  const outcome = report ?? filter.scanFailure ?? filter.corpusMissing
+  const previous = useRef(outcome)
+  useEffect(() => {
+    if (outcome && outcome !== previous.current) reveal(results.current, 'nearest')
+    previous.current = outcome
+  }, [outcome])
+
   const allSelected = !truncated && report !== null && report.preview.length > 0 && excludedIds.size === 0
   const following = filter.affectedCount - filter.selectedCount
   const followNotice =
@@ -68,19 +79,24 @@ export function FilterMovePane({ filter, status, deps, t }: FilterMovePaneProps)
         <PaneHeader
           title={t('maintenance.filter.title')}
           hint={t('maintenance.filter.hint')}
-          status={status}
+          status={status.tone === 'busy' || status.tone === 'error' ? status : undefined}
           action={
-            <Button
-              variant="outline"
-              size="sm"
-              style={{ flex: 'none' }}
-              disabled={!filter.hasCondition || busy}
-              onClick={() => {
-                void filter.runScan()
-              }}
-            >
-              {t('maintenance.filter.scan')}
-            </Button>
+            hasMatches ? (
+              <Button
+                className="sd-filter-edit"
+                size="sm"
+                variant="outline"
+                icon={<IconFiltersOutlineRegular size={15} />}
+                onClick={() => {
+                  form.current?.querySelector<HTMLElement>('[data-filter-trigger], input')?.focus({
+                    preventScroll: true,
+                  })
+                  reveal(form.current)
+                }}
+              >
+                {t('maintenance.filter.edit')}
+              </Button>
+            ) : null
           }
         />
       }
@@ -137,225 +153,174 @@ export function FilterMovePane({ filter, status, deps, t }: FilterMovePaneProps)
         ) : undefined
       }
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div className="sd-maint-filter-grid">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-            <label htmlFor={prefixInputId} className="sd-maint-field-label">
-              {t('maintenance.filter.idPrefix')}
-            </label>
-            <input
-              id={prefixInputId}
-              className="sd-config-input"
-              type="text"
-              disabled={busy}
-              value={filter.idPrefix}
-              placeholder={t('maintenance.filter.idPrefixPlaceholder')}
-              style={{ width: '100%' }}
-              onChange={(event) => {
-                filter.setIdPrefix(event.target.value)
-              }}
-            />
-          </div>
+      <FilterFields filter={filter} t={t} formRef={form} />
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-            <label htmlFor={titleInputId} className="sd-maint-field-label">
-              {t('maintenance.filter.titleQuery')}
-            </label>
-            <input
-              id={titleInputId}
-              className="sd-config-input"
-              type="text"
-              disabled={busy}
-              value={filter.titleQuery}
-              placeholder={t('maintenance.filter.titleQueryPlaceholder')}
-              style={{ width: '100%' }}
-              onChange={(event) => {
-                filter.setTitleQuery(event.target.value)
-              }}
-            />
-          </div>
-        </div>
+      <div className="sd-filter-results" ref={results}>
+        {filter.corpusMissing ? (
+          <Notice slot="filter-corpus-missing" message={t('maintenance.filter.corpusMissing')} tone="muted" />
+        ) : null}
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
-          <label
-            className="sd-maint-row-text"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: busy ? 'default' : 'pointer' }}
-          >
-            <Checkbox
-              checked={filter.unownedOnly}
-              label={t('maintenance.filter.unownedOnly')}
-              disabled={busy}
-              onChange={() => {
-                filter.toggleUnownedOnly()
-              }}
-            />
-            <span>{t('maintenance.filter.unownedOnly')}</span>
-          </label>
-          <label
-            className="sd-maint-row-text"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: busy ? 'default' : 'pointer' }}
-          >
-            <Checkbox
-              checked={filter.archivedOnly}
-              label={t('maintenance.filter.archivedOnly')}
-              disabled={busy}
-              onChange={() => {
-                filter.toggleArchivedOnly()
-              }}
-            />
-            <span>{t('maintenance.filter.archivedOnly')}</span>
-          </label>
-        </div>
+        {filter.scanFailure === null ? null : (
+          <MaintenanceFailure
+            slot="filter-failure"
+            message={filter.scanFailure}
+            busy={busy}
+            t={t}
+            onRetry={() => {
+              void filter.runScan()
+            }}
+          />
+        )}
 
-        {filter.hasCondition ? null : <div className="sd-maint-note">{t('maintenance.filter.needCondition')}</div>}
-      </div>
+        <Notice message={filter.resultNotice} tone="success" />
+        {filter.resultFailure === null ? null : (
+          <Notice slot="filter-result-failure" message={filter.resultFailure} tone="error" />
+        )}
 
-      {filter.corpusMissing ? (
-        <Notice slot="filter-corpus-missing" message={t('maintenance.filter.corpusMissing')} tone="muted" />
-      ) : null}
+        {status.tone === 'done' ? (
+          <MaintenanceEmpty slot="filter-empty" message={t('maintenance.filter.none')} done />
+        ) : null}
 
-      {filter.scanFailure === null ? null : (
-        <MaintenanceFailure
-          slot="filter-failure"
-          message={filter.scanFailure}
-          busy={busy}
-          t={t}
-          onRetry={() => {
-            void filter.runScan()
-          }}
-        />
-      )}
-
-      <Notice message={filter.resultNotice} tone="success" />
-      {filter.resultFailure === null ? null : (
-        <Notice slot="filter-result-failure" message={filter.resultFailure} tone="error" />
-      )}
-
-      {status.tone === 'done' ? (
-        <MaintenanceEmpty slot="filter-empty" message={t('maintenance.filter.none')} done />
-      ) : null}
-
-      {hasMatches ? (
-        <>
-          <MaintenanceBanner slot="filter-banner">
-            <div className="sd-maint-lead" style={TABULAR_NUMS}>
-              {t('maintenance.filter.found', {
-                count: report.totalSessions,
-                size: fileSizeText(report.totalBytes),
-              })}
-              {report.missingSizeCount > 0
-                ? t('maintenance.filter.missingSize', { count: report.missingSizeCount })
-                : ''}
-            </div>
-            <div className="sd-maint-meta">
-              {t('maintenance.filter.foundMeta', {
-                unowned: report.unownedCount,
-                archived: report.archivedCount,
-                subagents: report.subagentCount,
-              })}
-            </div>
-            {followNotice !== null ? <div className="sd-maint-meta">{followNotice}</div> : null}
-            {filter.ownedCount > 0 ? (
-              <div className="sd-maint-meta" style={{ color: 'var(--dsw-alias-state-warn-primary)' }}>
-                {t('maintenance.filter.ownedWarn', { count: filter.ownedCount })}
-              </div>
-            ) : null}
-          </MaintenanceBanner>
-
-          {report.groups.length > 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div className="sd-maint-label">{t('maintenance.filter.groupsHeading')}</div>
-              <div style={{ borderTop: '0.5px solid var(--dsw-alias-border-l2)' }}>
-                {report.groups.map((group) => {
-                  const text = t('maintenance.filter.groupRow', {
-                    project: projectLabel(group.projectDir, t),
-                    count: group.count,
-                    size: fileSizeText(group.bytes),
-                  })
-                  return (
-                    <div key={group.projectDir} title={text} className="sd-maint-preview-row sd-maint-row-text">
-                      <span style={{ ...ELLIPSIS, minWidth: 0, flex: '1 1 auto' }}>{text}</span>
-                    </div>
-                  )
+        {hasMatches ? (
+          <>
+            <div className="sd-filter-totals" data-dsh-session-delete="filter-banner" role="status">
+              <strong className="sd-filter-heading">
+                {t('maintenance.filter.found', {
+                  count: report.totalSessions,
+                  size: fileSizeText(report.totalBytes),
                 })}
-              </div>
+                {report.missingSizeCount > 0
+                  ? t('maintenance.filter.missingSize', { count: report.missingSizeCount })
+                  : ''}
+              </strong>
+              <span className="sd-maint-prose">
+                {t('maintenance.filter.foundMeta', {
+                  unowned: report.unownedCount,
+                  archived: report.archivedCount,
+                  subagents: report.subagentCount,
+                })}
+              </span>
             </div>
-          ) : null}
 
-          {report.preview.length > 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <div className="sd-maint-label">{t('maintenance.filter.previewHeading')}</div>
-                {truncated ? null : (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => {
-                      if (allSelected) filter.selectNone()
-                      else filter.selectAll()
-                    }}
-                  >
-                    {allSelected ? t('batch.bar.selectNone') : t('batch.bar.selectAll')}
-                  </Button>
-                )}
-              </div>
-              <div style={{ borderTop: '0.5px solid var(--dsw-alias-border-l2)' }}>
+            {truncated || followNotice !== null || filter.ownedCount > 0 ? (
+              <MaintenanceBanner slot="filter-warnings">
+                {truncated ? (
+                  <div className="sd-maint-prose">
+                    {t('maintenance.filter.previewTruncated', {
+                      shown: report.preview.length,
+                      total: report.totalSessions,
+                    })}
+                  </div>
+                ) : null}
+                {followNotice !== null ? <div className="sd-maint-prose">{followNotice}</div> : null}
+                {filter.ownedCount > 0 ? (
+                  <div className="sd-maint-prose" style={{ color: 'var(--sd-state-warn-label)' }}>
+                    {t('maintenance.filter.ownedWarn', { count: filter.ownedCount })}
+                  </div>
+                ) : null}
+              </MaintenanceBanner>
+            ) : null}
+
+            {report.groups.length > 0 ? (
+              <details className="sd-filter-projects" open={report.groups.length <= 3}>
+                <summary>
+                  {t('maintenance.filter.groupsHeading')} ({report.groups.length})
+                </summary>
+                <div>
+                  {report.groups.map((group) => {
+                    const text = t('maintenance.filter.groupRow', {
+                      project: projectLabel(group.projectDir, t),
+                      count: group.count,
+                      size: fileSizeText(group.bytes),
+                    })
+                    return (
+                      <span key={group.projectDir} title={text}>
+                        {text}
+                      </span>
+                    )
+                  })}
+                </div>
+              </details>
+            ) : null}
+
+            {report.preview.length > 0 ? (
+              <div>
+                <div className="sd-filter-list-head">
+                  <strong>{t('maintenance.filter.previewHeading')}</strong>
+                  {truncated ? null : (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => {
+                        if (allSelected) filter.selectNone()
+                        else filter.selectAll()
+                      }}
+                    >
+                      {allSelected ? t('batch.bar.selectNone') : t('batch.bar.selectAll')}
+                    </Button>
+                  )}
+                </div>
                 {report.preview.map((item) => {
                   const title = displayNameOf(item, t)
-                  const checked = !excludedIds.has(item.sessionId)
                   const tags = [
                     filter.followingIds.has(item.sessionId) ? t('maintenance.filter.tag.following') : '',
                     item.owned ? t('maintenance.filter.tag.owned') : t('maintenance.filter.tag.unowned'),
                     item.archived ? t('maintenance.filter.tag.archived') : '',
                     item.subagent ? t('maintenance.filter.tag.subagent') : '',
-                    item.sizeBytes === undefined ? '' : fileSizeText(item.sizeBytes),
                   ]
                     .filter(Boolean)
                     .join(' · ')
+                  const project = projectLabel(item.projectDir, t)
                   return (
-                    <div
+                    <Row
                       key={item.sessionId}
                       data-dsh-session-delete="filter-preview-item"
-                      className="sd-maint-preview-row"
+                      className="sd-maint-preview-row sd-filter-item"
                     >
                       {truncated ? null : (
                         <Checkbox
-                          checked={checked}
+                          checked={!excludedIds.has(item.sessionId)}
                           label={title}
                           disabled={busy}
-                          onChange={() => {
-                            filter.toggleItem(item.sessionId)
-                          }}
+                          onChange={() => filter.toggleItem(item.sessionId)}
                         />
                       )}
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flex: '1 1 auto', minWidth: 0 }}>
-                        <div className="sd-maint-row-title" style={ELLIPSIS} title={title}>
-                          {title}
-                        </div>
-                        <div className="sd-maint-row-meta" style={ELLIPSIS}>
-                          <code>{item.sessionId}</code>
-                          {' · '}
-                          {tags}
-                        </div>
-                      </div>
-                    </div>
+                      <span className="sd-filter-data">
+                        <span className="sd-filter-name">
+                          <span className="sd-maint-row-title" style={ELLIPSIS} title={title}>
+                            {title}
+                          </span>
+                          <code className="sd-maint-row-meta" style={ELLIPSIS} title={item.sessionId}>
+                            {item.sessionId}
+                          </code>
+                        </span>
+                        <span className="sd-filter-attributes">
+                          <span style={ELLIPSIS} title={project}>
+                            {project}
+                          </span>
+                          <span>{tags}</span>
+                          {item.updatedAt === undefined ? null : (
+                            <span className="sd-filter-activity">
+                              {item.updatedAtSource === 'prompt'
+                                ? t('archive.row.lastActivity')
+                                : t('archive.row.created')}{' '}
+                              {absoluteText(item.updatedAt)}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      {item.sizeBytes === undefined ? null : (
+                        <span className="sd-filter-bytes">{fileSizeText(item.sizeBytes)}</span>
+                      )}
+                    </Row>
                   )
                 })}
               </div>
-            </div>
-          ) : null}
-
-          {truncated ? (
-            <p className="sd-maint-note" style={{ margin: 0 }}>
-              {t('maintenance.filter.previewTruncated', {
-                shown: report.preview.length,
-                total: report.totalSessions,
-              })}
-            </p>
-          ) : null}
-        </>
-      ) : null}
+            ) : null}
+          </>
+        ) : null}
+      </div>
     </MaintenancePane>
   )
 }

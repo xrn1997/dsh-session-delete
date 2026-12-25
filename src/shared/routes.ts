@@ -31,6 +31,8 @@ export const ROUTES = {
   capabilities: { path: '/capabilities', method: 'GET', body: 'none' },
   /** 单条详情（读回收站目录里那条会话自己的日志）。 */
   detail: { path: '/detail', method: 'POST', body: 'entry' },
+  /** 纯读：单条回收站会话导出为 Markdown（整本日志，不截断分页）。 */
+  export: { path: '/export', method: 'POST', body: 'exportTrash' },
   /** 纯读：按条目 id 从清册取一行（不读日志）；打开摘要之外的原会话 / 子会话时用。 */
   entry: { path: '/entry', method: 'POST', body: 'entryRef' },
   /** 一组 id 上的同一个动作；批量已选清单的子会话计数也走这里（`action: 'count'`，纯读语义）。 */
@@ -57,6 +59,8 @@ export const ROUTES = {
    *  目标自己仍在归档集，**或**目标是 `rootSessionId` 那条已归档会话的依赖子会话（subagent / side）闭包成员；
    *  不是通用会话正文通道。 */
   archiveDetail: { path: '/archive-detail', method: 'POST', body: 'sessionId' },
+  /** 纯读：单条归档会话导出为 Markdown（与 `/archive-detail` 共用寻址边界，整本日志不分页）。 */
+  archiveExport: { path: '/archive-export', method: 'POST', body: 'exportArchive' },
   /** 纯读：在飞写入的进度快照（`idle` = 没写在飞）；写在飞时轮询也要立刻回，不进到达序链。 */
   progress: { path: '/progress', method: 'GET', body: 'none' },
   /** 纯读：**回收站档**按查询串扫一页（标题命中首页给全 + 正文命中一页 + 续扫游标）。不建索引、不缓存、零写入。 */
@@ -68,7 +72,7 @@ export const ROUTES = {
   searchPreview: { path: '/search-preview', method: 'POST', body: 'searchPreview' },
   /** 纯读：归档档一条正文命中的窗口；每次重校验归档集成员（ADR-0061 寻址边界）。 */
   archiveSearchPreview: { path: '/archive-search-preview', method: 'POST', body: 'searchPreview' },
-  /** 纯读：按会话 ID 前缀 / 标题关键字 / 来源范围筛选预览待移入回收站的会话清单。 */
+  /** 纯读：按会话 ID 前缀 / 标题关键字 / 项目 / 时间 / 体积 / 来源范围筛选预览待移入回收站的会话清单。 */
   filterPreview: { path: '/filter-preview', method: 'POST', body: 'filterPreview' },
   /** 纯读：归档窗口里那几行冷行的标题补读（只为点名的 id 开日志；写回是宿主的 fail-soft，不进到达序链）。 */
   rowTitles: { path: '/row-titles', method: 'POST', body: 'rowTitles' },
@@ -129,10 +133,22 @@ export const PARAMS = {
   idPrefix: 'idPrefix',
   /** 按条件筛选：标题关键字（大小写不敏感子串）。 */
   titleQuery: 'titleQuery',
+  /** 按条件筛选：项目路径 / 目录名关键字（大小写不敏感子串，兼容分隔符与转义还原）。 */
+  projectQuery: 'projectQuery',
+  /** 按条件筛选：闲置天数下限（最后活动早于 N 天前；缺时间读数不命中）。 */
+  idleDays: 'idleDays',
+  /** 按条件筛选：最后活动时间下限（毫秒时间戳，含端点；缺时间读数不命中）。 */
+  activityAfter: 'activityAfter',
+  /** 按条件筛选：最后活动时间上限（毫秒时间戳，含端点；缺时间读数不命中）。 */
+  activityBefore: 'activityBefore',
+  /** 按条件筛选：会话日志最小体积（字节，含端点；缺大小读数不命中）。 */
+  minBytes: 'minBytes',
   /** 按条件筛选：仅保留未归属任何工作区的会话。 */
   unownedOnly: 'unownedOnly',
   /** 按条件筛选：仅保留已归档会话。 */
   archivedOnly: 'archivedOnly',
+  /** 导出模式：`dialogue`（仅对话）或 `full`（含思考、工具调用等过程内容）。 */
+  exportMode: 'mode',
 } as const
 
 /* ── 请求体 schema：段名表 `body` 那一格的**内容**（ADR-0090 / ADR-0101） ───────────────────
@@ -148,6 +164,22 @@ const optionalString = (field: string): z.ZodOptional<z.ZodString> => {
 
 const optionalBoolean = (field: string): z.ZodOptional<z.ZodBoolean> =>
   z.boolean({ error: `请求体字段 ${field} 需是布尔值` }).optional()
+
+/** 导出模式：仅对话（用户与助手）或完整记录（含思考、工具调用与过程块）。 */
+export const EXPORT_MODES = ['dialogue', 'full'] as const
+export const EXPORT_MODE = z.enum(EXPORT_MODES, {
+  error: `导出模式不认识：需是 ${EXPORT_MODES.join(' / ')} 之一`,
+})
+export type ExportMode = z.infer<typeof EXPORT_MODE>
+
+/** 闲置天数筛选的上限（约 100 年）：防溢出，也给前端输入框共用同一上限。 */
+export const FILTER_IDLE_DAYS_MAX = 36500
+
+const optionalPositiveInt = (field: string, max?: number): z.ZodOptional<z.ZodNumber> => {
+  const message = max === undefined ? `请求体字段 ${field} 需是正整数` : `请求体字段 ${field} 需是 1–${max} 的整数`
+  const base = z.number({ error: message }).int(message).min(1, message)
+  return (max === undefined ? base : base.max(max, message)).optional()
+}
 
 const optionalCursor = (field: string): z.ZodOptional<z.ZodNumber> => {
   const message = `请求体字段 ${field} 需是非负整数`
@@ -187,6 +219,15 @@ export const BODY_SCHEMAS = {
     [PARAMS.entryId]: requiredString(PARAMS.entryId),
     [PARAMS.before]: optionalCursor(PARAMS.before),
   }),
+  exportTrash: z.object({
+    [PARAMS.entryId]: requiredString(PARAMS.entryId),
+    [PARAMS.exportMode]: EXPORT_MODE.optional(),
+  }),
+  exportArchive: z.object({
+    [PARAMS.sessionId]: requiredString(PARAMS.sessionId),
+    [PARAMS.rootSessionId]: optionalString(PARAMS.rootSessionId),
+    [PARAMS.exportMode]: EXPORT_MODE.optional(),
+  }),
   entryRef: z.object({
     [PARAMS.entryId]: requiredString(PARAMS.entryId),
   }),
@@ -217,10 +258,15 @@ export const BODY_SCHEMAS = {
     [PARAMS.rowId]: requiredString(PARAMS.rowId),
     [PARAMS.messageIndex]: requiredNumber(PARAMS.messageIndex),
   }),
-  /** 按条件筛选预览：四个可选筛选维度，语义非空校验住 `src/server/services/verbs/filter-preview.ts`。 */
+  /** 按条件筛选预览：可选筛选维度，语义非空与时间范围交叉校验住 `src/server/services/verbs/filter-preview.ts`。 */
   filterPreview: z.object({
     [PARAMS.idPrefix]: optionalString(PARAMS.idPrefix),
     [PARAMS.titleQuery]: optionalString(PARAMS.titleQuery),
+    [PARAMS.projectQuery]: optionalString(PARAMS.projectQuery),
+    [PARAMS.idleDays]: optionalPositiveInt(PARAMS.idleDays, FILTER_IDLE_DAYS_MAX),
+    [PARAMS.activityAfter]: optionalCursor(PARAMS.activityAfter),
+    [PARAMS.activityBefore]: optionalCursor(PARAMS.activityBefore),
+    [PARAMS.minBytes]: optionalPositiveInt(PARAMS.minBytes),
     [PARAMS.unownedOnly]: optionalBoolean(PARAMS.unownedOnly),
     [PARAMS.archivedOnly]: optionalBoolean(PARAMS.archivedOnly),
   }),

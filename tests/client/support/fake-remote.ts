@@ -24,7 +24,7 @@ import type {
   RemoteFailure,
   WriteProgressWire,
 } from '../../../src/shared/wire.js'
-import type { ApplyAction } from '../../../src/shared/routes.js'
+import type { ApplyAction, ExportMode } from '../../../src/shared/routes.js'
 import { outcomes } from './outcomes.js'
 import type { Mocked } from '../../support/mocked.js'
 
@@ -129,8 +129,10 @@ const DEFAULTS: SessionDeleteRemote = {
   // 缺省按「条目不在清册」：用例要打开摘要外的孩子时自己覆盖成具体行。
   entry: async () => remoteFail({ code: 'sessiondelete/trash-empty', message: '回收站里没有这一条' }),
   detail: async () => remoteOk(DETAIL_FIXTURE),
+  exportTrash: async (entryId) => remoteOk({ filename: `${entryId}.md`, markdown: '# Fake\n', truncated: false }),
   archiveList: async () => remoteOk({ available: true, rows: [], totalBytes: 0, missingSizeCount: 0 }),
   archiveDetail: async () => remoteOk(ARCHIVE_DETAIL_FIXTURE),
+  exportArchive: async (sessionId) => remoteOk({ filename: `${sessionId}.md`, markdown: '# Fake\n', truncated: false }),
   filterPreview: async () => remoteOk(FILTER_PREVIEW_FIXTURE),
   // 缺省按旧宿主：没有补暖面 / 窗口补读不生效；用例自己覆盖成 available:true。
   rowTitles: async () => remoteOk({ available: false }),
@@ -176,9 +178,15 @@ export function createFakeRemote(over: Partial<FakeRemote> = {}): FakeRemote {
     cleanProjectionCacheOrphans: vi.fn(async () => DEFAULTS.cleanProjectionCacheOrphans()),
     entry: vi.fn(async (entryId: string, signal?: AbortSignal) => DEFAULTS.entry(entryId, signal)),
     detail: vi.fn(async (entryId: string, before?: number) => DEFAULTS.detail(entryId, before)),
+    exportTrash: vi.fn(async (entryId: string, mode?: ExportMode, signal?: AbortSignal) =>
+      DEFAULTS.exportTrash(entryId, mode, signal),
+    ),
     archiveList: vi.fn(async () => DEFAULTS.archiveList()),
     archiveDetail: vi.fn(async (sessionId: string, before?: number, rootSessionId?: string) =>
       DEFAULTS.archiveDetail(sessionId, before, rootSessionId),
+    ),
+    exportArchive: vi.fn(async (sessionId: string, mode?: ExportMode, rootSessionId?: string, signal?: AbortSignal) =>
+      DEFAULTS.exportArchive(sessionId, mode, rootSessionId, signal),
     ),
     filterPreview: vi.fn(async (input: FilterPreviewInput) => DEFAULTS.filterPreview(input)),
     rowTitles: vi.fn(async (ids: readonly string[]) => DEFAULTS.rowTitles(ids)),

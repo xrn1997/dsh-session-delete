@@ -3,7 +3,7 @@
  */
 import type { Translate } from '../../lib/copy.js'
 import type { TrashEntryWire } from '../../../shared/wire.js'
-import type { TrashDetailLike } from '../../api/remote.js'
+import type { SessionDeleteRemote, TrashDetailLike } from '../../api/remote.js'
 import { fileSizeText } from '../../lib/format.js'
 import {
   timeText,
@@ -23,6 +23,7 @@ export type TrashDetailState = DetailState<TrashEntryWire, TrashDetailLike>
 export interface TrashDetailProps extends DetailShellProps {
   /** 详情帧（`use-detail-frame.ts`）：回收站档的读路来源 + 分页读面 + 提问目录，面板拼一次、这里原样转交。 */
   readonly frame: DetailFrame<TrashEntryWire, TrashDetailLike>
+  readonly exportTrash?: SessionDeleteRemote['exportTrash'] | undefined
 }
 
 /** 标题排的显示名：行 label → 详情 descriptor label → 清册标题 → 日志 `session/title`。 */
@@ -51,7 +52,7 @@ function trashInfoRows(entry: TrashEntryWire, detail: TrashDetailLike, t: Transl
   ]
 }
 
-export function TrashDetail({ frame, ...shell }: TrashDetailProps) {
+export function TrashDetail({ frame, exportTrash, ...shell }: TrashDetailProps) {
   const { t } = shell
   const { state } = frame
   const shownId = state.kind === 'idle' ? null : state.subject.id
@@ -82,6 +83,9 @@ export function TrashDetail({ frame, ...shell }: TrashDetailProps) {
       {...(facts === undefined ? {} : { facts })}
       infoRows={entry === null || detail === undefined ? [] : trashInfoRows(entry, detail, t)}
       subagents={subagents}
+      {...(exportTrash === undefined || entry === null
+        ? {}
+        : { onExport: (mode, signal) => exportTrash(entry.id, mode, signal) })}
       {...shell}
     />
   )

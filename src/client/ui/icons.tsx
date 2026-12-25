@@ -26,7 +26,7 @@
  *   上箭头 / 小文件夹；字形跟当前排序方式（文件夹 / 时间倒序 / 时间正序）。
  * - `IconListOutlineRegular`（窄面板里打开提问目录的药丸）：官方集里没有列表字形，按同一 16×16 / 1px
  *   描边自绘「三行圆点 + 横线」。不带走序箭头——与排序三态同形会让读者以为那也是一颗排序钮。
- * - `IconImportOutlineRegular`（回收站工具行「导入清单」）：托盘 + 向下落入箭头，沿用同一 16×16 / 1px 描边。
+ * - `IconImportOutlineRegular`（回收站工具行「导入清单」与详情页「导出 Markdown」）：托盘 + 向下落入箭头，沿用同一 16×16 / 1px 描边。
  *
  * 两条与官方实现的差异（都是减法，不是改写）：
  * - 只暴露 `size`：调用处只传 `size`，不摊开官方整个图标 API。
@@ -254,6 +254,15 @@ export function IconChevronRightOutlineRegular({ size }: IconProps): ReactElemen
   )
 }
 
+/** 日历翻月「上一月」（与 `IconChevronRightOutlineRegular` 镜像）。 */
+export function IconChevronLeftOutlineRegular({ size }: IconProps): ReactElement {
+  return (
+    <IconFrame size={size}>
+      <path d="M10 12L6.70711 8.70711C6.31658 8.31658 6.31658 7.68342 6.70711 7.29289L10 4" stroke="currentColor" />
+    </IconFrame>
+  )
+}
+
 /** 检索：**本插件自绘**的放大镜（16×16 / 1px，与宿主图标同一族几何）——官方原语集里没有放大镜字形。 */
 export function IconSearchOutlineRegular({ size }: IconProps): ReactElement {
   return (
@@ -458,6 +467,26 @@ export function IconFiltersOutlineRegular({ size }: IconProps): ReactElement {
   return (
     <DesignFrame size={size}>
       <path d="M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z" />
+    </DesignFrame>
+  )
+}
+
+/** 按条件移入的时间筛选。 */
+export function IconClockOutlineRegular({ size }: IconProps): ReactElement {
+  return (
+    <DesignFrame size={size}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 6.5V12l3.5 2" />
+    </DesignFrame>
+  )
+}
+
+/** 按条件移入的活动日期范围选择。 */
+export function IconCalendarOutlineRegular({ size }: IconProps): ReactElement {
+  return (
+    <DesignFrame size={size}>
+      <rect x="3" y="4.5" width="18" height="16.5" rx="2.5" />
+      <path d="M8 2.5v4M16 2.5v4M3 9.5h18" />
     </DesignFrame>
   )
 }

@@ -527,6 +527,7 @@ export function TrashTabView({
       renderDetail={({ jump, onJumpDone, notice: childNotice }) => (
         <TrashDetail
           frame={tab.frame}
+          exportTrash={deps.exportTrash}
           busy={controller.busy}
           wide={tab.split}
           previewing={selection.selectMode}

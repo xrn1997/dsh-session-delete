@@ -28,7 +28,7 @@
   white-space: nowrap;
 }
 
-.sd-sub-btn:hover {
+.sd-sub-btn:not(:disabled):not([aria-disabled="true"]):hover {
   background: var(--sd-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
@@ -615,13 +615,41 @@
   }
 }
 
-/* 子会话入口与会话信息并排，计数保留提示，正文只承载对话。 */
+/* 子会话入口与会话信息并排，下载动作靠阅读区末端。 */
 .sd-meta-actions {
   display: inline-flex;
+  flex: 1 1 auto;
   align-items: center;
   flex-wrap: wrap;
   gap: 0 8px;
   max-width: 100%;
+}
+
+.sd-meta-actions .sd-menu-anchor {
+  margin-inline-start: auto;
+}
+
+.sd-export-btn {
+  padding-inline: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  min-height: 28px;
+}
+
+.sd-export-btn[aria-expanded="true"] {
+  color: var(--sd-link);
+  background: color-mix(in srgb, var(--sd-link) 8%, transparent);
+}
+
+.sd-export-btn:disabled,
+.sd-export-btn[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@container (max-width: 580px) {
+  .sd-export-btn span {
+    display: none;
+  }
 }
 
 .sd-subagents-trigger {

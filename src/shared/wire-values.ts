@@ -242,6 +242,14 @@ export const ARCHIVE_DETAIL_SCHEMA = SESSION_DETAIL_BASE_SCHEMA.extend({
 })
 export type ArchiveDetailWire = z.infer<typeof ARCHIVE_DETAIL_SCHEMA>
 
+/** 单条会话 Markdown 导出回包：建议文件名、Markdown 正文与是否命中导出体量上限。 */
+export const EXPORT_MARKDOWN_SCHEMA = z.object({
+  filename: z.string(),
+  markdown: z.string(),
+  truncated: z.boolean(),
+})
+export type ExportMarkdownWire = z.infer<typeof EXPORT_MARKDOWN_SCHEMA>
+
 export const CAPABILITIES_SCHEMA = z.object({
   warm: z.boolean(),
   purgeSelection: z.boolean().optional(),

@@ -270,4 +270,135 @@ describe('归档详情投影（ArchiveDetail）', () => {
     expect(within(dialog).getByText('已归档')).toBeInTheDocument()
     expect(within(dialog).queryByText('随归档父会话查看')).not.toBeInTheDocument()
   })
+
+  it('导出 Markdown：支持选择仅对话 / 完整记录、携带 rootSessionId、处理截断提示与失败告警', async () => {
+    const createObjectURL = vi.fn(() => 'blob:mock-md')
+    // jsdom 不支持下载导航，真实文件下载由 Playwright 验证。
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const revokeObjectURL = vi.fn()
+    const origCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL')
+    const origRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL')
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: revokeObjectURL })
+    try {
+      const exportArchive = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true as const,
+          value: { filename: 'child.md', markdown: '# Child\n', truncated: true },
+        })
+        .mockResolvedValueOnce({
+          ok: false as const,
+          failure: { code: 'sessiondelete/io', message: '读不出日志' },
+        })
+
+      render(
+        detailElement(
+          {
+            kind: 'ready',
+            subject: childSubject(),
+            detail: detailOf({ sessionId: 'kid-a', archived: false }),
+          },
+          {
+            exportArchive,
+            rootSessionId: 'parent-root',
+            detailNav: { parentContext: { title: '父会话', onBack: vi.fn() } },
+          },
+        ),
+      )
+
+      // 1. 导出仅对话并触发下载 + 截断提示
+      fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.export') }))
+      fireEvent.click(screen.getByRole('menuitem', { name: zhTranslate('detail.export.dialogue') }))
+      expect(await screen.findByText(zhTranslate('detail.export.truncated'))).toBeInTheDocument()
+      expect(exportArchive).toHaveBeenCalledWith('kid-a', 'dialogue', 'parent-root', expect.any(AbortSignal))
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      expect(download).toHaveBeenCalledTimes(1)
+
+      // 2. 导出完整记录失败时显示 alert
+      fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.export') }))
+      fireEvent.click(screen.getByRole('menuitem', { name: zhTranslate('detail.export.full') }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('导出失败：读不出日志')
+      expect(exportArchive).toHaveBeenLastCalledWith('kid-a', 'full', 'parent-root', expect.any(AbortSignal))
+    } finally {
+      download.mockRestore()
+      if (origCreate === undefined) Reflect.deleteProperty(URL, 'createObjectURL')
+      else Object.defineProperty(URL, 'createObjectURL', origCreate)
+      if (origRevoke === undefined) Reflect.deleteProperty(URL, 'revokeObjectURL')
+      else Object.defineProperty(URL, 'revokeObjectURL', origRevoke)
+    }
+  })
+
+  it('导出反馈与在飞请求：切到 loading / holding / 另一条会话时立即中止并清空旧告警', async () => {
+    let capturedSignal: AbortSignal | undefined
+    const exportArchive = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false as const,
+        failure: { code: 'sessiondelete/io', message: '旧会话导出失败' },
+      })
+      .mockImplementationOnce((_id, _mode, _root, signal: AbortSignal) => {
+        capturedSignal = signal
+        return new Promise(() => {})
+      })
+
+    const { rerender } = render(
+      detailElement(
+        {
+          kind: 'ready',
+          subject: childSubject(),
+          detail: detailOf({ sessionId: 'kid-a', archived: false }),
+        },
+        { exportArchive },
+      ),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.export') }))
+    fireEvent.click(screen.getByRole('menuitem', { name: zhTranslate('detail.export.dialogue') }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('旧会话导出失败')
+
+    // 切到 failed / loading 态（ExportAction 卸载）：旧告警不得残留。
+    rerender(
+      detailElement(
+        {
+          kind: 'failed',
+          subject: { sessionId: 'other-id', title: '另一条', projectDir: '--p--' },
+          message: '加载失败',
+        },
+        { exportArchive },
+      ),
+    )
+    expect(screen.queryByText(/旧会话导出失败/)).toBeNull()
+
+    // 回到 ready 发起在飞导出，进入 holding 立即中止在飞请求。
+    rerender(
+      detailElement(
+        {
+          kind: 'ready',
+          subject: childSubject(),
+          detail: detailOf({ sessionId: 'kid-a', archived: false }),
+        },
+        { exportArchive },
+      ),
+    )
+    fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.export') }))
+    fireEvent.click(screen.getByRole('menuitem', { name: zhTranslate('detail.export.full') }))
+    expect(capturedSignal?.aborted).toBe(false)
+    const exportingButton = screen.getByRole('button', { name: zhTranslate('detail.export.exporting') })
+    expect(exportingButton).toHaveFocus()
+    expect(exportingButton).toHaveAttribute('aria-disabled', 'true')
+    expect(exportingButton).not.toBeDisabled()
+
+    rerender(
+      detailElement(
+        {
+          kind: 'holding',
+          subject: childSubject(),
+          detail: detailOf({ sessionId: 'kid-a', archived: false }),
+        },
+        { exportArchive },
+      ),
+    )
+    expect(capturedSignal?.aborted).toBe(true)
+  })
 })

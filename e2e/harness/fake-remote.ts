@@ -25,7 +25,10 @@ const entryOf = (entryId: string, title: string): TrashEntryWire => ({
   sizeBytes: 2048,
 })
 
-const subagents = [entryOf('child-a', '检查标题回退规则'), entryOf('child-b', '核对列表和详情的数据来源')]
+const subagents = [
+  { ...entryOf('child-a', '检查标题回退规则'), parentEntryId: 'entry-a' },
+  { ...entryOf('child-b', '核对列表和详情的数据来源'), parentEntryId: 'entry-a' },
+]
 const subagentsSizeBytes = subagents.reduce((sum, row) => sum + row.sizeBytes, 0)
 
 const rowOf = (entryId: string, title: string): TrashRowWire => ({
@@ -180,6 +183,8 @@ export const fakeRemote: SessionDeleteRemote = {
       : ok(row)
   },
   detail: async (entryId, before) => ok(detailOf(entryId, before)),
+  exportTrash: async (entryId, mode = 'dialogue') =>
+    ok({ filename: `${entryId}.md`, markdown: `# ${entryId}\n\n- **Export Mode**: ${mode}\n`, truncated: false }),
   archiveList: async () =>
     ok({
       available: true,
@@ -188,6 +193,8 @@ export const fakeRemote: SessionDeleteRemote = {
       missingSizeCount: 0,
     }),
   archiveDetail: async (sessionId) => ok(archiveDetailOf(sessionId)),
+  exportArchive: async (sessionId, mode = 'dialogue') =>
+    ok({ filename: `${sessionId}.md`, markdown: `# ${sessionId}\n\n- **Export Mode**: ${mode}\n`, truncated: false }),
   filterPreview: async () =>
     ok({
       available: true,

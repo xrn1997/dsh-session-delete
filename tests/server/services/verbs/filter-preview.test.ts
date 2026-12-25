@@ -1,5 +1,5 @@
 /**
- * 按条件筛选预览（`src/server/services/verbs/filter-preview.ts`）：前缀解析、无条件拒否、组合筛选（前缀 / 标题 / 未归属 / 已归档）、
+ * 按条件筛选预览（`src/server/services/verbs/filter-preview.ts`）：前缀解析、无条件拒否、组合筛选（前缀 / 标题 / 项目 / 时间 / 体积 / 未归属 / 已归档）、
  * 子代理 label 匹配、`corpus-missing`、`cache-missing` 旧宿主回退与 100 条预览截断。
  */
 import { describe, expect, it } from 'vitest'
@@ -26,7 +26,7 @@ describe('parseIdPrefixes 与 filterBodyOf', () => {
     expect(hasUsableIdPrefix(undefined)).toBe(false)
   })
 
-  it('四维条件全空时回 400；任一条件在场均归一交回', () => {
+  it('全部条件均空时回 400；任一条件在场均归一交回', () => {
     expect(() =>
       filterBodyOf({
         idPrefix: '*** , ',
@@ -477,5 +477,210 @@ describe('runFilterPreview', () => {
       { projectDir: '--A--', count: 63, bytes: 630 },
       { projectDir: '--B--', count: 62, bytes: 620 },
     ])
+  })
+
+  it('新筛选维度：项目路径/转义名、闲置天数、活动日期范围与日志体积下限', async () => {
+    const DAY = 86_400_000
+    const NOW = Date.UTC(2026, 11, 25, 12, 0, 0)
+    const made = createFakeDeps({
+      cachedRows: {
+        status: 'ready',
+        rows: [
+          {
+            sessionId: 'old-big',
+            projectDir: '--D-develop-GitHub-~6211~7684~9879~76EE--',
+            subagent: false,
+            title: '旧大日志',
+            lastPromptAt: NOW - 40 * DAY,
+            sizeBytes: 30 * 1024 * 1024,
+          },
+          {
+            sessionId: 'old-small',
+            projectDir: '--D-develop-GitHub-~6211~7684~9879~76EE--',
+            subagent: false,
+            title: '旧小日志',
+            lastPromptAt: NOW - 40 * DAY,
+            sizeBytes: 1024,
+          },
+          {
+            sessionId: 'new-big',
+            projectDir: '--D-develop-GitHub-~6211~7684~9879~76EE--',
+            subagent: false,
+            title: '新大日志',
+            lastPromptAt: NOW - 5 * DAY,
+            sizeBytes: 30 * 1024 * 1024,
+          },
+          {
+            sessionId: 'no-metrics',
+            projectDir: '--D-develop-GitHub-~6211~7684~9879~76EE--',
+            subagent: false,
+            title: '缺失时间与大小',
+          },
+          {
+            sessionId: 'other-project',
+            projectDir: '--home-user-other--',
+            subagent: false,
+            title: '其他项目',
+            lastPromptAt: NOW - 40 * DAY,
+            sizeBytes: 30 * 1024 * 1024,
+          },
+        ],
+      },
+    })
+
+    // 1. 项目（还原中文名 + 直接粘贴带尾随分隔符的 Windows 路径都能命中）+ 闲置天数 + 最小体积
+    const byProjectAndMetrics = await runFilterPreview(
+      made.deps,
+      filterBodyOf({
+        projectQuery: 'D:\\develop\\GitHub\\我的项目\\',
+        idleDays: 30,
+        minBytes: 20 * 1024 * 1024,
+      }),
+      () => NOW,
+    )
+    expect(byProjectAndMetrics.available).toBe(true)
+    if (!byProjectAndMetrics.available) return
+    expect(byProjectAndMetrics.sessionIds).toEqual(['old-big'])
+
+    // 2. 活动日期范围（缺时间读数不命中）
+    const byDateRange = await runFilterPreview(
+      made.deps,
+      filterBodyOf({
+        activityAfter: NOW - 10 * DAY,
+        activityBefore: NOW,
+      }),
+      () => NOW,
+    )
+    expect(byDateRange.available).toBe(true)
+    if (!byDateRange.available) return
+    expect(byDateRange.sessionIds).toEqual(['new-big'])
+
+    // 3. 开始时间晚于结束时间回 400
+    expect(() =>
+      filterBodyOf({
+        activityAfter: NOW,
+        activityBefore: NOW - 1000,
+      }),
+    ).toThrow(/开始时间不能晚于结束时间/)
+  })
+
+  it('时间与体积筛选在补暖前先收窄冷行，不给范围外冷行付 coldFillProjectionRow', async () => {
+    const DAY = 86_400_000
+    const NOW = Date.UTC(2026, 11, 25, 12, 0, 0)
+    const made = createFakeDeps({
+      cachedRows: {
+        status: 'ready',
+        rows: [
+          {
+            sessionId: 'hit-cold',
+            projectDir: '--app--',
+            subagent: false,
+            title: '',
+            cold: true,
+            lastPromptAt: NOW - 50 * DAY,
+            sizeBytes: 5 * 1024 * 1024,
+          },
+          {
+            sessionId: 'recent-cold',
+            projectDir: '--app--',
+            subagent: false,
+            title: '',
+            cold: true,
+            lastPromptAt: NOW - 2 * DAY,
+            sizeBytes: 5 * 1024 * 1024,
+          },
+          {
+            sessionId: 'small-cold',
+            projectDir: '--app--',
+            subagent: false,
+            title: '',
+            cold: true,
+            lastPromptAt: NOW - 50 * DAY,
+            sizeBytes: 100,
+          },
+        ],
+      },
+      coldFill: () => ({ status: 'filled', title: '排障记录' }),
+    })
+    const wire = await runFilterPreview(
+      made.deps,
+      filterBodyOf({
+        titleQuery: '排障',
+        projectQuery: 'app',
+        idleDays: 30,
+        minBytes: 1024 * 1024,
+      }),
+      () => NOW,
+    )
+    expect(wire.available).toBe(true)
+    if (!wire.available) return
+    expect(wire.sessionIds).toEqual(['hit-cold'])
+    expect(made.host.coldFillProjectionRow.mock.calls.map(([id]) => id)).toEqual(['hit-cold'])
+  })
+
+  it('旧宿主 cache-missing 回退路径同样支持项目、闲置天数与体积筛选', async () => {
+    const DAY = 86_400_000
+    const NOW = Date.UTC(2026, 11, 25, 12, 0, 0)
+    const made = createFakeDeps({
+      corpus: [
+        { sessionId: 's-hit', projectDir: '--proj-a--', subagent: false, createdAt: NOW - 60 * DAY },
+        { sessionId: 's-small', projectDir: '--proj-a--', subagent: false, createdAt: NOW - 60 * DAY },
+        { sessionId: 's-other', projectDir: '--proj-b--', subagent: false, createdAt: NOW - 60 * DAY },
+      ],
+      sizes: { 's-hit': 10_000, 's-small': 100, 's-other': 10_000 },
+    })
+    const wire = await runFilterPreview(
+      made.deps,
+      filterBodyOf({ projectQuery: 'proj-a', idleDays: 30, minBytes: 5000 }),
+      () => NOW,
+    )
+    expect(wire.available).toBe(true)
+    if (!wire.available) return
+    expect(wire.sessionIds).toEqual(['s-hit'])
+  })
+
+  it('冷行缺 lastPromptAt 时先查 sessionActivity 补齐，仍未知的不拿 createdAt 冒充闲置', async () => {
+    const DAY = 86_400_000
+    const NOW = Date.UTC(2026, 11, 25, 12, 0, 0)
+    const made = createFakeDeps({
+      cachedRows: {
+        status: 'ready',
+        rows: [
+          {
+            sessionId: 'cold-active-recently',
+            projectDir: '--app--',
+            subagent: false,
+            title: '',
+            cold: true,
+            createdAt: NOW - 60 * DAY,
+          },
+          {
+            sessionId: 'cold-truly-idle',
+            projectDir: '--app--',
+            subagent: false,
+            title: '',
+            cold: true,
+            createdAt: NOW - 60 * DAY,
+          },
+          {
+            sessionId: 'cold-activity-unknown',
+            projectDir: '--app--',
+            subagent: false,
+            title: '',
+            cold: true,
+            createdAt: NOW - 60 * DAY,
+          },
+        ],
+      },
+      activity: {
+        'cold-active-recently': NOW - 1 * DAY,
+        'cold-truly-idle': NOW - 45 * DAY,
+      },
+    })
+    const wire = await runFilterPreview(made.deps, filterBodyOf({ idleDays: 30 }), () => NOW)
+    expect(wire.available).toBe(true)
+    if (!wire.available) return
+    expect(wire.sessionIds).toEqual(['cold-truly-idle'])
+    expect(made.host.sessionActivity).toHaveBeenCalledTimes(1)
   })
 })

@@ -1,15 +1,17 @@
 /**
- * 按条件筛选预览（`POST /filter-preview`）：支持 ID 前缀、标题关键字与来源范围（未归属工作区 / 已归档），
- * 优先走单趟内存缓存（`cachedSessionRows(undefined)`），无缓存旧宿主按候选集回退。
+ * 按条件筛选预览（`POST /filter-preview`）：支持 ID 前缀、标题关键字、项目、闲置天数 / 活动日期范围、
+ * 日志体积下限与来源范围（未归属工作区 / 已归档），优先走单趟内存缓存（`cachedSessionRows(undefined)`），
+ * 无缓存旧宿主按候选集回退。
  *
  * 写面只有一处、且是宿主派生数据：标题筛选对冷行先补暖（`coldSnapshot` 折一次并**尽力**回写宿主投影缓存，
- * ADR-0086），本插件不写清册、不写会话本体；前缀 / 来源维度完全不碰这条路。
+ * ADR-0086），本插件不写清册、不写会话本体；其余维度完全不碰这条路。
  */
 import type { CoreDeps } from '../../deps.js'
 import { bareSessionId, ownedBaresOf, sessionIdShapes } from '../domain/closure.js'
 import { scanGroupsWith } from './delete-groups.js'
 import { FILTER_DELETE_CHUNK_SIZE } from '../../../shared/apply-actions.js'
 import { foldCoveredRoots } from '../../../shared/filter-roots.js'
+import { unescapeProjectKey } from '../../../shared/project-key.js'
 import type { FilterMoveScopeWire } from '../../../shared/wire.js'
 import { routeError } from '../../errors.js'
 import { preferredNameOf } from '../../../shared/display-name.js'
@@ -29,6 +31,8 @@ import { isColdRow } from '../../../shared/wire.js'
 
 /** 确认框内最多回传的预览样本条数；统计与 `sessionIds` 仍覆盖全量命中。 */
 export const FILTER_PREVIEW_LIMIT = 100
+
+const DAY_MS = 86_400_000
 
 /** 小清单交回已展开的成员和覆盖它的命中项供勾选，全选清单在分块前统一折叠。 */
 async function moveScopeOf(
@@ -100,40 +104,100 @@ async function moveScopeOf(
 export interface FilterPreviewRequest {
   readonly prefixes: readonly string[]
   readonly titleQuery?: string
+  readonly projectQuery?: string
+  readonly idleDays?: number
+  readonly activityAfter?: number
+  readonly activityBefore?: number
+  readonly minBytes?: number
   readonly unownedOnly: boolean
   readonly archivedOnly: boolean
 }
 
-/** 归一并校验筛选条件：四维全空时直接回 400，避免把全量会话一次送入批量预览。 */
+/** 归一并校验筛选条件：全部维度均空时回 400，避免把全量会话一次送入批量预览；时间范围倒置同样回 400。 */
 export function filterBodyOf(fields: FilterPreviewBodyFields): FilterPreviewRequest {
   const prefixes = parseIdPrefixes(fields.idPrefix)
   const rawTitle = fields.titleQuery?.trim()
   const titleQuery = rawTitle === undefined || rawTitle === '' ? undefined : rawTitle.toLowerCase()
+  const rawProject = fields.projectQuery?.trim()
+  const projectQuery = rawProject === undefined || rawProject === '' ? undefined : rawProject.toLowerCase()
+  const idleDays = fields.idleDays
+  const activityAfter = fields.activityAfter
+  const activityBefore = fields.activityBefore
+  const minBytes = fields.minBytes
   const unownedOnly = fields.unownedOnly === true
   const archivedOnly = fields.archivedOnly === true
-  if (prefixes.length === 0 && titleQuery === undefined && !unownedOnly && !archivedOnly) {
-    throw routeError('bad-request', 400, '请至少设置一个筛选条件（ID 前缀、标题关键字或来源范围）')
+  if (activityAfter !== undefined && activityBefore !== undefined && activityAfter > activityBefore) {
+    throw routeError('bad-request', 400, '开始时间不能晚于结束时间')
+  }
+  if (
+    prefixes.length === 0 &&
+    titleQuery === undefined &&
+    projectQuery === undefined &&
+    idleDays === undefined &&
+    activityAfter === undefined &&
+    activityBefore === undefined &&
+    minBytes === undefined &&
+    !unownedOnly &&
+    !archivedOnly
+  ) {
+    throw routeError('bad-request', 400, '请至少设置一个筛选条件（ID 前缀、标题关键字、项目、时间、体积或来源范围）')
   }
   return {
     prefixes,
     ...(titleQuery === undefined ? {} : { titleQuery }),
+    ...(projectQuery === undefined ? {} : { projectQuery }),
+    ...(idleDays === undefined ? {} : { idleDays }),
+    ...(activityAfter === undefined ? {} : { activityAfter }),
+    ...(activityBefore === undefined ? {} : { activityBefore }),
+    ...(minBytes === undefined ? {} : { minBytes }),
     unownedOnly,
     archivedOnly,
   }
 }
 
-function matchesScopeAndPrefix(
-  sessionId: string,
+/** 项目筛选：兼容目录名片段、转义还原后的中文名以及直接粘贴的 Windows/POSIX 路径（分隔符折为 `-`）。 */
+function matchesProject(projectDir: string, projectQuery: string): boolean {
+  const raw = projectDir.toLowerCase()
+  const decoded = unescapeProjectKey(projectDir.replace(/^--/, '').replace(/--$/, '')).toLowerCase()
+  if (decoded.includes(projectQuery) || raw.includes(projectQuery)) return true
+  const normalized = projectQuery.replace(/[/\\:]+/gu, '-').replace(/^-+|-+$/gu, '')
+  return normalized !== '' && decoded.includes(normalized)
+}
+
+function matchesIdentity(
+  row: { readonly sessionId: string; readonly projectDir: string },
   request: FilterPreviewRequest,
   archivedSet: ReadonlySet<string>,
   ownedBares: ReadonlySet<string>,
 ): boolean {
-  if (request.unownedOnly && ownedBares.has(bareSessionId(sessionId))) return false
-  if (request.archivedOnly && !archivedSet.has(sessionId)) return false
+  if (request.unownedOnly && ownedBares.has(bareSessionId(row.sessionId))) return false
+  if (request.archivedOnly && !archivedSet.has(row.sessionId)) return false
   if (request.prefixes.length > 0) {
     // 两代宿主写法（`session-` 前后缀）按同一组形状匹配：只拿原样 startsWith 会把另一种写法整批漏掉。
-    const shapes = sessionIdShapes(sessionId)
+    const shapes = sessionIdShapes(row.sessionId)
     if (!request.prefixes.some((prefix) => shapes.some((shape) => shape.startsWith(prefix)))) return false
+  }
+  if (request.projectQuery !== undefined && !matchesProject(row.projectDir, request.projectQuery)) return false
+  return true
+}
+
+/** 时间与体积筛选：按诚实口径，缺失时间或大小读数的行不命中对应阈值，绝不拿 0 冒充；
+ *  缓存未命中的冷行在缺少 `lastPromptAt` 时不拿 `createdAt` 冒充最后活动，避免把近期活跃的老会话误判为闲置。 */
+function matchesRowMetrics(
+  row: Pick<CachedSessionRow, 'lastPromptAt' | 'createdAt' | 'sizeBytes' | 'cold'>,
+  request: FilterPreviewRequest,
+  idleCutoff: number | undefined,
+): boolean {
+  if (request.minBytes !== undefined) {
+    if (row.sizeBytes === undefined || row.sizeBytes < request.minBytes) return false
+  }
+  if (idleCutoff !== undefined || request.activityAfter !== undefined || request.activityBefore !== undefined) {
+    if (isColdRow(row) && row.lastPromptAt === undefined) return false
+    const { updatedAt } = activityOf(row.lastPromptAt, row.createdAt)
+    if (updatedAt === undefined) return false
+    if (idleCutoff !== undefined && updatedAt > idleCutoff) return false
+    if (request.activityAfter !== undefined && updatedAt < request.activityAfter) return false
+    if (request.activityBefore !== undefined && updatedAt > request.activityBefore) return false
   }
   return true
 }
@@ -210,7 +274,12 @@ async function warmColdRows(
 }
 
 /** 执行一次纯读筛选预览，返回完整待处理 id 列表、聚合读数与前 `FILTER_PREVIEW_LIMIT` 条预览样本。 */
-export async function runFilterPreview(deps: CoreDeps, request: FilterPreviewRequest): Promise<FilterPreviewWire> {
+export async function runFilterPreview(
+  deps: CoreDeps,
+  request: FilterPreviewRequest,
+  now: () => number = Date.now,
+): Promise<FilterPreviewWire> {
+  const idleCutoff = request.idleDays === undefined ? undefined : now() - request.idleDays * DAY_MS
   const [archivedIds, ownedIds] = await Promise.all([deps.host.archivedSessionIds(), deps.host.workspaceSessionIds()])
   const archivedSet = new Set(archivedIds)
   const directOwned = new Set(ownedIds)
@@ -223,24 +292,51 @@ export async function runFilterPreview(deps: CoreDeps, request: FilterPreviewReq
     selectFallback: (corpus) => {
       const owned = ownedBaresOf(directOwned, corpus)
       fallbackOwned = owned
-      return corpus.filter((identity) => matchesScopeAndPrefix(identity.sessionId, request, archivedSet, owned))
+      return corpus.filter((identity) => matchesIdentity(identity, request, archivedSet, owned))
     },
   })
   if (queried.status === 'corpus-missing') return { available: false }
 
   let sourceRows: readonly CachedSessionRow[] = queried.rows
   const ownedBares = fallbackOwned ?? ownedBaresOf(directOwned, sourceRows)
+  const hasTimeFilter =
+    idleCutoff !== undefined || request.activityAfter !== undefined || request.activityBefore !== undefined
+  if (
+    queried.source === 'cache' &&
+    hasTimeFilter &&
+    sourceRows.some(
+      (row) =>
+        isColdRow(row) &&
+        row.lastPromptAt === undefined &&
+        matchesIdentity(row, request, archivedSet, ownedBares) &&
+        (request.minBytes === undefined || (row.sizeBytes !== undefined && row.sizeBytes >= request.minBytes)),
+    )
+  ) {
+    // 冷行缺 `lastPromptAt` 时先从宿主活动表批读补齐；仍缺席的行在 `matchesRowMetrics` 中保守跳过。
+    const activity = await deps.host.sessionActivity()
+    if (activity.available && activity.value.size > 0) {
+      sourceRows = sourceRows.map((row) => {
+        if (!isColdRow(row) || row.lastPromptAt !== undefined) return row
+        const promptAt = activity.value.get(row.sessionId)
+        return promptAt === undefined ? row : { ...row, lastPromptAt: promptAt }
+      })
+    }
+  }
   if (queried.source === 'cache' && request.titleQuery !== undefined) {
-    // 先按范围 / 前缀收窄再补暖：范围外冷行即使补出标题也不会进最终匹配，补暖就是白付宿主读。
+    // 先按范围 / 前缀 / 项目 / 时间 / 体积收窄再补暖：范围外冷行即使补出标题也不会进最终匹配，补暖就是白付宿主读。
     const cold = sourceRows.filter(
-      (row) => isColdRow(row) && matchesScopeAndPrefix(row.sessionId, request, archivedSet, ownedBares),
+      (row) =>
+        isColdRow(row) &&
+        matchesIdentity(row, request, archivedSet, ownedBares) &&
+        matchesRowMetrics(row, request, idleCutoff),
     )
     if (cold.length > 0) sourceRows = await warmColdRows(deps, sourceRows, cold)
   }
 
   const matched: CachedSessionRow[] = []
   for (const row of sourceRows) {
-    if (!matchesScopeAndPrefix(row.sessionId, request, archivedSet, ownedBares)) continue
+    if (!matchesIdentity(row, request, archivedSet, ownedBares)) continue
+    if (!matchesRowMetrics(row, request, idleCutoff)) continue
     if (request.titleQuery !== undefined) {
       const displayName = preferredNameOf(row)
       if (!displayName.toLowerCase().includes(request.titleQuery)) continue

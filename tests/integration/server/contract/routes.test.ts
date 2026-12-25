@@ -50,11 +50,13 @@ const PREFIX = OFFICIAL_SESSION_DELETE_API_PREFIX
 /** 每段的**合法最小请求**：只满足字段闸，不保证业务成功（业务结果归各自的用例）。 */
 const SAMPLES: Readonly<Record<string, unknown>> = {
   detail: { entryId: 'missing-entry' },
+  export: { entryId: 'missing-entry' },
   entry: { entryId: 'missing-entry' },
   apply: { action: 'count', ids: ['missing-id'] },
   releasePreview: { ids: ['missing-id'] },
   purgeSelection: { selectionCode: 'K7M9-X2PF' },
   archiveDetail: { sessionId: 'missing-session' },
+  archiveExport: { sessionId: 'missing-session' },
   search: { query: 'contract' },
   archiveSearch: { query: 'contract' },
   searchPreview: { query: 'contract', rowId: 'missing-row', messageIndex: 0 },
@@ -183,6 +185,11 @@ describe('段名契约 · 注册面', () => {
   it('请求体不是合法 JSON 回 400，而不是 500', async () => {
     const harness = makeHarness()
     expectFailureEnvelope(await call(harness, ROUTES.detail.path, { raw: '{' }), 400)
+    expectFailureEnvelope(await call(harness, ROUTES.export.path, { body: { entryId: 'e1', mode: 'bad' } }), 400)
+    expectFailureEnvelope(
+      await call(harness, ROUTES.archiveExport.path, { body: { sessionId: 's1', mode: 'bad' } }),
+      400,
+    )
     await harness.dispose()
   })
 })
@@ -284,8 +291,10 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
     const jsonSegments = new Set<string>([
       ROUTES.apply.path,
       ROUTES.detail.path,
+      ROUTES.export.path,
       ROUTES.entry.path,
       ROUTES.archiveDetail.path,
+      ROUTES.archiveExport.path,
       ROUTES.search.path,
       ROUTES.archiveSearch.path,
       ROUTES.searchPreview.path,
@@ -317,7 +326,9 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
       ROUTES.ping.path,
       ROUTES.orphans.path,
       ROUTES.detail.path,
+      ROUTES.export.path,
       ROUTES.entry.path,
+      ROUTES.archiveExport.path,
       ROUTES.attachment.path,
       ROUTES.attachmentOrphans.path,
       ROUTES.projectionOrphans.path,
@@ -345,6 +356,7 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
     expect(routeOf(ROUTES.empty.path)?.read).toBe('list')
     expect(routeOf(ROUTES.orphans.path)?.read).toBe('raw')
     expect(routeOf(ROUTES.detail.path)?.read).toBe('raw')
+    expect(routeOf(ROUTES.export.path)?.read).toBe('raw')
     expect(routeOf(ROUTES.entry.path)?.read).toBe('raw')
     for (const segment of Object.values(ROUTES)) {
       const spec = routeOf(segment.path)

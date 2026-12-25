@@ -45,6 +45,7 @@ import { SessionInfoModal, type DetailInfoRow } from './session-info-modal.js'
 export type { DetailInfoRow } from './session-info-modal.js'
 import { SubagentSection, type SubagentList } from './subagent-section.js'
 import { useDetailChrome } from './detail-chrome.js'
+import { ExportAction, type ExportFeedback, type ExportMarkdownFn } from './export-action.js'
 import type { SessionDetailWire } from '../../../shared/wire.js'
 
 /** 详情的导航面（孩子视图的开与回）：类型定义在这里（控制器 `import type` 避免环）；孩子一律按 id 交接。 */
@@ -95,6 +96,8 @@ export interface SessionDetailProps<S, D extends SessionDetailWire> extends Deta
   /** 完整属性表（七行 / 五行），在「会话信息」弹层里渲染；首屏只保留元信息行。 */
   infoRows: readonly DetailInfoRow[]
   subagents?: SubagentList
+  /** 可选：单条导出 Markdown 动作（两档投影各自绑定到 `/export` 或 `/archive-export`）。 */
+  onExport?: ExportMarkdownFn | undefined
 }
 
 export function SessionDetail<S, D extends SessionDetailWire>({
@@ -104,6 +107,7 @@ export function SessionDetail<S, D extends SessionDetailWire>({
   facts,
   infoRows,
   subagents,
+  onExport,
   busy,
   wide,
   onRetry,
@@ -122,6 +126,7 @@ export function SessionDetail<S, D extends SessionDetailWire>({
   const [holdNotice, setHoldNotice] = useState(false)
   /** 项目和模型用来识别会话，留在标题下。完整属性和计量按需打开，行内展开会把正在读的正文推走。 */
   const [infoOpen, setInfoOpen] = useState(false)
+  const [exportFeedback, setExportFeedback] = useState<ExportFeedback | null>(null)
   const [reading, setReading] = useState(() => initialReading(subjectId))
   const [parent, setParent] = useState<{ reading: ReadingState; top: number } | null>(null)
   // 单级导航只保留一个父会话。换主体时在正文挂载前切换，避免子会话里同名的块沿用父会话的展开状态。
@@ -140,7 +145,12 @@ export function SessionDetail<S, D extends SessionDetailWire>({
   const outlineControl = chrome?.outline ?? null
   useEffect(() => {
     setInfoOpen(false)
+    setExportFeedback(null)
   }, [subjectId])
+
+  useEffect(() => {
+    if (state.kind !== 'ready') setExportFeedback(null)
+  }, [state.kind])
 
   // 从列表打开孩子前只记一次父会话的位置。返回时等父正文就绪再还原，切到其他会话仍从头读。
   const { onOpenChild, parentContext } = detailNav
@@ -390,11 +400,34 @@ export function SessionDetail<S, D extends SessionDetailWire>({
                   t={t}
                 />
               ) : null}
+              {onExport === undefined ? null : (
+                <ExportAction
+                  subjectId={subjectId}
+                  disabled={busy || holding}
+                  holding={holding}
+                  onExport={onExport}
+                  onFeedback={setExportFeedback}
+                  t={t}
+                />
+              )}
             </div>
           </div>
           <span className="sd-view-tools">{headerControls}</span>
         </div>
       ) : null}
+      {detail === undefined || holding || exportFeedback === null ? null : (
+        <div
+          data-dsh-session-delete="detail-export-feedback"
+          role={exportFeedback.tone === 'error' ? 'alert' : 'status'}
+          style={{
+            ...JUMP_MISSING,
+            overflowWrap: 'anywhere',
+            ...(exportFeedback.tone === 'error' ? { color: 'var(--dsw-alias-state-error-primary)' } : {}),
+          }}
+        >
+          {exportFeedback.message}
+        </div>
+      )}
       {notice !== undefined && notice !== null && notice !== '' ? (
         <div data-dsh-session-delete="detail-notice" role="status" style={JUMP_MISSING}>
           {notice}

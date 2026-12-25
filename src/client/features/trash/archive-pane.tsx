@@ -521,6 +521,8 @@ export function ArchiveTabView({
       renderDetail={({ jump, onJumpDone, notice: childNotice }) => (
         <ArchiveDetail
           frame={tab.frame}
+          exportArchive={deps.exportArchive}
+          rootSessionId={controller.childView !== null ? controller.selected?.sessionId : undefined}
           busy={controller.busy}
           wide={tab.split}
           previewing={selection.selectMode}
