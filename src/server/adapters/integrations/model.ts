@@ -5,19 +5,34 @@ import { bareSessionId } from '../../services/domain/closure.js'
 
 export interface IntegrationMember {
   sessionId: string
-  role: 'current' | 'shared' | 'history' | 'binding' | 'annotation'
+  role: 'current' | 'shared' | 'history' | 'binding' | 'annotation' | 'receipt'
+  modes?: ('live' | 'debug')[]
   order?: number
 }
 export interface IntegrationGroup {
   id: string
   label: string
   members: IntegrationMember[]
+  /** 仅明确属于一段对话的关系有迁移语义。 */
+  conversation?: boolean
+  /** DS-Bot 明确登记的历史段，保持索引原始拼写。当前会话即使是已完成任务也不算历史段。 */
+  segmentIds?: string[]
+  /** 轻舟清册只为同项目下的实际归档补充标题，不重复认领会话。 */
+  archive?: { projectDir: string; title: string }
+  /** 私密和在途记录可用于保护，禁止投影到清单或详情。 */
+  hidden?: boolean
+  /** 明确的私密归档还需从其他来源的交叉引用中隐去。 */
+  private?: boolean
 }
 export interface IntegrationSource {
   id: string
   provider: IntegrationProvider
   label: string
   status: 'ok' | 'unreadable' | 'unsupported'
+  /** 私密归档无法核实时，其他索引或外部目录也不能提供交叉预览。 */
+  privacyUnknown?: boolean
+  /** 仅补充出处的文件损坏，不影响其他来源确认归属。 */
+  annotationOnly?: boolean
   groups: IntegrationGroup[]
   /** 只在服务端复核这个来源的文件身份。 */
   current?: () => Promise<boolean>

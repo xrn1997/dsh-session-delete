@@ -57,6 +57,8 @@ const KEY_OF: Record<FailureTextCode, CopyKey> = {
   'workspace-changed': 'failure.workspace-changed',
   'filter-changed': 'failure.filter-changed',
   'integration-protected': 'failure.integration-protected',
+  'integration-whole': 'failure.integration-whole',
+  'integration-move': 'failure.integration-move',
   'integration-unavailable': 'failure.integration-unavailable',
   'integration-stale': 'failure.integration-stale',
   'integration-unreadable': 'failure.integration-unreadable',

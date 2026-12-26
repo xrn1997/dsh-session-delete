@@ -110,6 +110,11 @@ export async function executeRemoval(
     })
   }
   await checkBindings(deps, plan.unarchive)
+  const copies = plan.externalCopies
+  const uncertain = copies !== undefined && !(await copies.current())
+  if (uncertain && (plan.kind === 'orphan' || plan.members.length))
+    throw verbErrorText('io', failureText('integration-unavailable'), '无法核实外部会话的关联子会话')
+  const retained = (id: string) => uncertain || copies?.ids.has(bareSessionId(id))
   // 扫描索引时会话仍可能恢复活动，活体复查必须放在这些异步读取之后。
   await assertNoLive(deps.host, plan.unarchive)
   /** 走到过 `unarchive` 这一步的 id（含失败那一条）：失败时按它回滚。 */
@@ -143,9 +148,7 @@ export async function executeRemoval(
     evicted.add(sessionId)
   }
   const dropCacheOnce = async (sessionIds: readonly string[]): Promise<void> => {
-    const pending = sessionIds.filter(
-      (sessionId) => !cacheDropped.has(sessionId) && !plan.externalCopies?.has(bareSessionId(sessionId)),
-    )
+    const pending = sessionIds.filter((sessionId) => !cacheDropped.has(sessionId) && !retained(sessionId))
     if (pending.length === 0) return
     for (const sessionId of pending) cacheDropped.add(sessionId)
     await dropDeletedSessionsCache(deps, pending)
@@ -167,7 +170,7 @@ export async function executeRemoval(
   /** 已经尝试过清置顶的 id：避免正常收尾后再因后续行失败在 catch 里重复调宿主 unpin。 */
   const unpinned = new Set<string>()
   const unpinOnce = async (sessionId: string): Promise<void> => {
-    if (unpinned.has(sessionId)) return
+    if (retained(sessionId) || unpinned.has(sessionId)) return
     unpinned.add(sessionId)
     await forgetDeletedPin(deps, sessionId)
   }
@@ -221,6 +224,7 @@ export async function executeRemoval(
   try {
     // 归档集与账本在**任何删除之前**退掉：失败时目录还在，重试还能清；也不会留下"会话没了、归档集还挂着"的幽灵 id。
     for (const sessionId of plan.unarchive) {
+      if (retained(sessionId)) continue
       unarchived.push(sessionId)
       // 归档摘除属于删除准备，与删目录同码（不单设码）。
       writeProgress.step('deleting')

@@ -4,7 +4,7 @@
  * 只有真有行才挂 grid 与它的 aria（ADR-0028）：失败/加载/空是一块普通内容；`aria-busy` 在容器上（刷新不是第四态）。
  * 底色（详情正画这一条）与 `aria-selected`（勾选集）是两套判据，互不冒充；行 id 在这侧编码，原始身份留 `dom.idAttr`。
  */
-import { memo, useCallback, useMemo, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { Fragment, memo, useCallback, useMemo, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { CARD, ROW, type ProjectGroup } from '../../ui/trash-view.js'
 import type { ListSelection } from './use-list-selection.js'
 import type { TrashNav } from './trash-nav.js'
@@ -126,7 +126,8 @@ export interface SessionRowView {
   readonly titleTip: string | null
   readonly meta: string
   readonly metaTip: string
-  readonly checkLabel: string
+  /** 勾选框由分段标题统一提供时为 null，此时不再绘制逐行勾选框。 */
+  readonly checkLabel: string | null
   readonly failure: string | null
   readonly actions: ReactNode
   /** 多选态行内「预览」的可及名（含标题）：换详情，不改变勾选。 */
@@ -148,6 +149,10 @@ export interface SessionListProps<R> {
   /** 非「有行」那一档的整块内容（加载 / 失败 / 语料缺席 / 空态）：在场就不挂 grid。 */
   notice: ReactNode
   groups: readonly ProjectGroup<R>[]
+  groupBadge?: (group: ProjectGroup<R>) => ReactNode
+  groupCheckLabel?: (label: string) => string
+  /** 组内的分段标题。独立成行，段级操作不占用会话行的点击与键盘导航。 */
+  sectionHeading?: (row: R, previous: R | undefined) => ReactNode
   selection: ListSelection<R>
   nav: TrashNav
   /** hover / focus 的延时预取：四件事的接线只在这一处。 */
@@ -235,7 +240,7 @@ function SessionRowInner<R>({
         view.onSelect()
       }}
     >
-      {selectMode ? (
+      {selectMode && view.checkLabel !== null ? (
         <div role="gridcell" className="sd-row-check-cell" style={CHECK_CELL}>
           <Checkbox
             checked={checked}
@@ -255,7 +260,11 @@ function SessionRowInner<R>({
           />
         </div>
       ) : null}
-      <div role="gridcell" style={ROW_CELL}>
+      <div
+        role="gridcell"
+        aria-colspan={selectMode && view.checkLabel === null ? COLUMN_COUNT : undefined}
+        style={ROW_CELL}
+      >
         <div style={ROW_TEXT}>
           <div style={ROW_TITLE} className="sd-session-title" title={view.titleTip ?? undefined}>
             {view.title}
@@ -310,6 +319,9 @@ export function SessionList<R extends object>({
   refreshing,
   notice,
   groups,
+  groupBadge,
+  groupCheckLabel,
+  sectionHeading,
   selection,
   nav,
   disabled = false,
@@ -362,29 +374,40 @@ export function SessionList<R extends object>({
             const remaining = group.rows.length - visibleRows.length
             const targets =
               selection.choices && selection.selectMode ? { rows: selection.choices.inGroup(visibleRows) } : group
-            const groupLabel = t('list.select.group', { project: group.label, count: targets.rows.length })
+            const groupLabel =
+              groupCheckLabel?.(group.label) ??
+              t('list.select.group', { project: group.label, count: targets.rows.length })
             const rowsNode = collapsed
               ? null
-              : visibleRows.map((row) => {
+              : visibleRows.map((row, index) => {
                   // 读数命中缓存（同一个行对象只在 `rowOf` 换版时重算）；行组件再按读数 + 勾选/活动 memo。
                   const view = viewOf(row)
                   const checkId = selection.choices ? selection.choices.idOf(row) : view.id
+                  const heading = sectionHeading?.(row, visibleRows[index - 1])
                   return (
-                    <SessionRow
-                      key={view.id}
-                      dom={dom}
-                      row={row}
-                      view={view}
-                      checked={checkId !== null && selection.checked.has(checkId)}
-                      disabled={disabled}
-                      checkDisabled={disabled || selectionDisabled || checkId === null}
-                      selected={view.id === activeId}
-                      selectMode={selection.selectMode}
-                      tabStop={view.id === nav.tabStopId}
-                      prefetch={prefetch}
-                      onToggleCheck={selection.toggleCheck}
-                      onRangeCheck={selection.rangeCheck}
-                    />
+                    <Fragment key={view.id}>
+                      {heading && (
+                        <div role="row">
+                          <div role="gridcell" aria-colspan={COLUMN_COUNT}>
+                            {heading}
+                          </div>
+                        </div>
+                      )}
+                      <SessionRow
+                        dom={dom}
+                        row={row}
+                        view={view}
+                        checked={checkId !== null && selection.checked.has(checkId)}
+                        disabled={disabled}
+                        checkDisabled={disabled || selectionDisabled || checkId === null}
+                        selected={view.id === activeId}
+                        selectMode={selection.selectMode}
+                        tabStop={view.id === nav.tabStopId}
+                        prefetch={prefetch}
+                        onToggleCheck={selection.toggleCheck}
+                        onRangeCheck={selection.rangeCheck}
+                      />
+                    </Fragment>
                   )
                 })
             const moreNode =
@@ -485,6 +508,7 @@ export function SessionList<R extends object>({
                       <span className="sd-disclosure-title" style={GROUP_TITLE} title={group.title}>
                         {group.label}
                       </span>
+                      {groupBadge?.(group)}
                       <span style={GROUP_COUNT}>{group.rows.length}</span>
                     </button>
                   </div>

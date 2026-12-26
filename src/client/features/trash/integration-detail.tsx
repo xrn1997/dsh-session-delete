@@ -17,7 +17,7 @@ import {
   useTrashDetailReader,
 } from '../detail/index.js'
 import { DetailPane } from './detail-pane.js'
-import { canMove, STATUS_FILTERS, type IntegrationItem } from './integration-rows.js'
+import { integrationRole, STATUS_FILTERS, type IntegrationItem } from './integration-rows.js'
 import { ListEmpty, ListLoading, ListNotice } from './session-list.js'
 import { TrashDetail } from './trash-detail.js'
 import type { TrashPanelDeps } from './trash-panel.js'
@@ -35,23 +35,27 @@ interface Props {
 }
 
 function Links({ item, onRelated, t }: Props) {
-  const { row, links } = item
+  const { row, links, group } = item
   const [limit, setLimit] = useState(3)
   const labels = [
     ...new Set(
       links.map(({ group, member }) =>
-        [
-          group.sourceLabel,
-          group.label !== group.sourceLabel ? group.label : '',
-          t(`integrations.role.${member.role}`),
-          member.order === undefined ? '' : `#${member.order}`,
-        ]
+        [group.sourceLabel, group.label !== group.sourceLabel ? group.label : '', integrationRole(group, member, t)]
           .filter(Boolean)
           .join(' · '),
       ),
     ),
   ]
   const extra = labels.length - limit
+  const marker = row.role === 'annotation' && group.plugin !== 'dsh-chat-import'
+  const reason =
+    row.reason === 'protected'
+      ? 'protected'
+      : marker
+        ? 'reference'
+        : group.trashEntryIds.length || group.segmentNotes
+          ? undefined
+          : (group.blocked ?? row.reason)
   return (
     <div className="sd-integration-links">
       <div className="sd-integration-origin">
@@ -73,11 +77,18 @@ function Links({ item, onRelated, t }: Props) {
         )}
       </div>
       <div className="sd-integration-facts">
+        <span>{t(STATUS_FILTERS[group.installation])}</span>
         {row.location === 'conflict' && row.readSource && <span>{t(STATUS_FILTERS[row.readSource])}</span>}
         <span>{t(STATUS_FILTERS[row.location])}</span>
+        {row.hasSegmentNote && <span>{t('integrations.hasNote')}</span>}
         {row.archived && <span>{t('archive.detail.status')}</span>}
-        {canMove(row) && <span className="sd-integration-movable">{t('integrations.movable')}</span>}
-        {row.reason && <span>{t(`integrations.reason.${row.reason}`)}</span>}
+        {group.canMove &&
+          (row.movable ? (
+            <span className="sd-integration-movable">{t('integrations.movable')}</span>
+          ) : (
+            <span>{t('integrations.locators')}</span>
+          ))}
+        {reason && <span>{t(`integrations.reason.${reason}`)}</span>}
         {onRelated && (
           <button className="sd-sub-btn" type="button" onClick={onRelated}>
             {t('integrations.related')}
@@ -108,7 +119,10 @@ function Metadata({ children, ...props }: Props & { children?: ReactNode }) {
         <h2>{displayNameOf({ title: row.title ?? '', sessionId: row.sessionId }, t)}</h2>
       </div>
       <Links {...props} />
-      <div className="sd-integration-note">{children ?? t('integrations.metadataOnly')}</div>
+      <div className="sd-integration-note">
+        {children ??
+          t(row.location === 'missing' && row.hasSegmentNote ? 'integrations.noteOnly' : 'integrations.metadataOnly')}
+      </div>
     </DetailPane>
   )
 }

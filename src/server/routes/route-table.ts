@@ -6,6 +6,7 @@ import { PARAMS, ROUTES, type ApplyAction, type RouteName } from '../../shared/r
 import { isAgentActionEnabled } from '../../shared/wire.js'
 import { routeError } from '../errors.js'
 import { applyActions } from '../services/verbs/batch.js'
+import { cleanSegmentNotes } from '../services/verbs/segment-notes.js'
 import { detectedIntegrations } from '../services/trash/integrations.js'
 import { runEmptyBatch } from '../services/verbs/permanent-removal.js'
 import { reportOrphans, loadOrphanGroups } from '../services/verbs/orphan-subagents.js'
@@ -136,6 +137,13 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     response: 'json',
     run: (deps, body, context) => context.integrations.detail(deps, body, context.signal),
   }),
+  cleanSegmentNotes: defineRoute('cleanSegmentNotes', {
+    slice: 'removal',
+    purity: 'chained',
+    read: 'none',
+    response: 'json',
+    run: cleanSegmentNotes,
+  }),
   attachment: defineRoute('attachment', {
     slice: 'attachment',
     purity: 'pure',
@@ -202,7 +210,11 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     run: async (deps, body, context) => {
       const fields = body
       let scoped = deps
-      if (fields.filterGuard?.integrationRevision !== undefined && fields.action !== 'delete')
+      if (
+        (fields.filterGuard?.integrationRevision !== undefined ||
+          fields.filterGuard?.integrationGroups !== undefined) &&
+        fields.action !== 'delete'
+      )
         throw routeError('bad-request', 400, '该动作不接受第三方移入预览')
       if (fields.selectionCode !== undefined) {
         if (fields.action !== 'purge' && fields.action !== 'restore')

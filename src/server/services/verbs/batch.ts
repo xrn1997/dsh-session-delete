@@ -10,6 +10,7 @@ import type { ApplyOutcome } from '../../../shared/wire.js'
 import { forEachId, success, unique } from './batch-shared.js'
 import { applyDelete } from './delete-session.js'
 import { applyRestore } from './restore-session.js'
+import { checkBindings } from './integration-admission.js'
 import { applyOrphanClean, applyPurge } from './batch-purge.js'
 import type { VerifiedDeleteScope } from './delete-groups.js'
 
@@ -28,6 +29,7 @@ async function applyCount(deps: CoreDeps, ids: readonly string[]): Promise<Apply
 /** 解除归档：逐 id 调宿主 `unarchiveSession`（未归档是幂等 no-op）；成功值固定 `1`。 */
 async function applyUnarchive(deps: CoreDeps, ids: readonly string[]): Promise<ApplyOutcome[]> {
   return forEachId('unarchive', ids, async (sessionId) => {
+    await checkBindings(deps, [sessionId])
     await deps.host.unarchive(sessionId)
     return 1
   })

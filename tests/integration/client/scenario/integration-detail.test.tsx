@@ -56,7 +56,15 @@ function open(members: IntegrationRowWire[], wide = true, strict = false) {
   deps.integrations.mockResolvedValue(
     remoteOk({
       revision: 'c'.repeat(64),
-      sources: [{ id: 'demo', label: 'Example', status: 'ok', groups: [{ id: 'g', label: 'Test', members }] }],
+      sources: [
+        {
+          id: 'demo',
+          label: 'Example',
+          status: 'ok',
+          installation: members.some((row) => row.movable) ? 'uninstalled' : 'installed',
+          groups: [{ id: 'g', label: 'Test', members }],
+        },
+      ],
     }),
   )
   const panel = <TrashPanel deps={deps} />
@@ -151,14 +159,14 @@ it('归档版本变化时禁用写操作，其他来源仍能单击和多选预�
   )
   const standalone = await screen.findByRole('row', { name: /离线记录/ })
   act(() => getDefaultClientScene().archiveRevisions.invalidate())
-  expect(button('移入回收站')).toBeDisabled()
+  expect(button('迁移整段「Test」')).toBeDisabled()
   fireEvent.click(standalone)
   await screen.findByText('独立文本')
   fireEvent.click(button('刷新'))
   await waitFor(() => expect(button('多选')).toBeEnabled())
   fireEvent.click(button('多选'))
   act(() => getDefaultClientScene().trashRevisions.invalidate())
-  expect(screen.getByRole('checkbox', { name: '勾选「已归档」' })).toBeDisabled()
+  expect(screen.getByRole('checkbox', { name: '勾选整段「Test」' })).toBeDisabled()
   fireEvent.click(button('预览「已归档」'))
   await screen.findByText('受保护的历史')
   expect(deps.applyOutcomes).not.toHaveBeenCalled()

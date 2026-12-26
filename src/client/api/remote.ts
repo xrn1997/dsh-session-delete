@@ -33,6 +33,7 @@ import {
   type AttachmentOrphanReportWire,
   type CapabilitiesWire,
   type IntegrationsWire,
+  type SegmentNoteCleanupWire,
   type IntegrationDetailWire,
   type ExportMarkdownWire,
   type FilterPreviewWire,
@@ -123,6 +124,7 @@ export interface SessionDeleteRemote {
    *  `signal` 由探测方给——可选读不能把 `activate` 吊住。 */
   capabilities(signal?: AbortSignal): Promise<RemoteOutcome<CapabilitiesWire>>
   integrations(signal?: AbortSignal): Promise<RemoteOutcome<IntegrationsWire>>
+  cleanSegmentNotes(groupId: string, revision: string): Promise<RemoteOutcome<SegmentNoteCleanupWire>>
   integrationDetail(
     sessionId: string,
     readKey: string,
@@ -248,6 +250,13 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
       requestOutcome<CapabilitiesWire>(ROUTES.capabilities, {}, WIRE_VALUE_GUARDS.capabilities, timeoutMs, signal),
     integrations: (signal) =>
       requestOutcome<IntegrationsWire>(ROUTES.integrations, {}, WIRE_VALUE_GUARDS.integrations, slowTimeoutMs, signal),
+    cleanSegmentNotes: (groupId, revision) =>
+      requestOutcome<SegmentNoteCleanupWire>(
+        ROUTES.cleanSegmentNotes,
+        { [PARAMS.groupId]: groupId, [PARAMS.revision]: revision },
+        WIRE_VALUE_GUARDS.cleanSegmentNotes,
+        slowTimeoutMs,
+      ),
     integrationDetail: (sessionId, readKey, before, signal) =>
       requestOutcome<IntegrationDetailWire>(
         ROUTES.integrationDetail,

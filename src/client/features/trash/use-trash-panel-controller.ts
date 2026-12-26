@@ -9,7 +9,7 @@ import { useClientScene } from '../../scene.js'
 import { assertNever } from '../../../shared/assert-never.js'
 import { purgeFromPanel, restoreFromPanel, type BusyGate, type WriteOutcome } from '../write/index.js'
 import { type SessionDeleteRemote, type TrashDetailLike, type TrashEntryLike } from '../../api/remote.js'
-import { SESSION_DELETE_CODES, type TrashEntryWire } from '../../../shared/wire.js'
+import { SESSION_DELETE_CODES, type SegmentNotesWire, type TrashEntryWire } from '../../../shared/wire.js'
 import { useTrashDetailReader } from '../detail/index.js'
 import { useTrashRevision } from '../../state/trash-store.js'
 import { useGatedRefresh } from '../../state/use-gated-refresh.js'
@@ -56,6 +56,8 @@ export interface TrashPanelController extends PanelTabController<TrashEntryLike,
   select: (entry: TrashEntryLike, options?: { drill?: boolean }) => Promise<void>
   /** 收掉窄档下钻与孩子视图（选中不动）：清空检索还原「原来在清单」时不能只靠 `select`。 */
   clearDrill: () => void
+  /** 「其他」移入后更新计数、管理前核对条目，随即切回无需再读。 */
+  reloadFromIntegrations: () => void
   /** 只收选中（不动下钻位）：检索前没有选中时还原成清单。 */
   drop: () => void
   /** 只热身、不改选中：hover / focus 时把详情读进账本与首帧快照。 */
@@ -68,9 +70,9 @@ export interface TrashPanelController extends PanelTabController<TrashEntryLike,
   /** 单条恢复（`/apply` 的 N=1）：成功后丢账本，写完无论成败都重读清单，失败原文落回这一行。 */
   restore: (entry: TrashEntryLike) => Promise<void>
   /** 确认框上的「确认」：按 `pending.kind` 分派到空清或 `confirmApply`。 */
-  confirmPurge: () => Promise<void>
+  confirmPurge: () => Promise<SegmentNotesWire | undefined>
   /** 一组 id 上的同一个动作：逐条成败落成行上原文/账本失效，整批只重读一次清单。 */
-  confirmApply: (action: 'purge' | 'restore', ids: readonly string[]) => Promise<void>
+  confirmApply: (action: 'purge' | 'restore', ids: readonly string[]) => Promise<SegmentNotesWire | undefined>
 }
 
 export function useTrashPanelController(input: TrashPanelControllerInput): TrashPanelController {
@@ -154,12 +156,16 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
   // 挂载读一次清单；别处动过回收站时，这一拍再重读。档位不活动只记修订、切回来补一趟。
   // 无主子会话是面板「孤儿会话」档的手动动作（ADR-0099），不在这里顺带扫。
   const revision = useTrashRevision()
-  useGatedRefresh({
+  const { markConsumed } = useGatedRefresh({
     active,
     revisions: { trash: revision },
     refresh: () => refreshers.current.reload(),
     policy: { initialDirty: true },
   })
+  const reloadFromIntegrations = useCallback(() => {
+    markConsumed({ trash: scene.trashRevisions.read() })
+    void reload()
+  }, [markConsumed, scene, reload])
 
   // 选中行写进快照：面板卸载再挂载时先画这一行。`entries` 一起进依赖：清单从 unknown 恢复时快照刚
   // 被重建，只盯 `selectedId` 会让这一次恢复永远不写回。
@@ -307,7 +313,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
    * 顶层失败只说明没拿到信封，原文保守地铺到每个 id，清单照样重读。
    */
   const confirmApply = useCallback(
-    async (action: 'purge' | 'restore', ids: readonly string[]): Promise<void> => {
+    async (action: 'purge' | 'restore', ids: readonly string[]): Promise<SegmentNotesWire | undefined> => {
       // 成败都走同一段收尾（收框 + 重读）。附件读数只住在 purge 的回执里：信封失败交 undefined（不能断言清过）。
       const settle = (outcome: WriteOutcome<'purge' | 'restore'>): Promise<void> => {
         setPending(null)
@@ -333,7 +339,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
       }
       const run = action === 'purge' ? await purgeFromPanel(seat) : await restoreFromPanel({ ...seat, entries })
       // 被闸挡回（这一趟没跑）：框、清单、逐行原文的后续都由在飞那一趟收尾（旧原文已清过）。
-      if (run.kind === 'blocked') return
+      return run.kind === 'ran' && run.value.ok ? run.value.summary.segmentNotes : undefined
     },
     [clearRowFailures, deps, entries, gate, pending, reload, noteAttachmentCleanup, scene, setRowFailures],
   )
@@ -342,9 +348,9 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
    * 「确认」按 `pending` 形状分派：三条按条目都委托 `confirmApply`；清空是聚合回执，走
    * `query.emptyTrash`（自己包闸），别在外面再包一层——双套会让外层 busy 提前落。
    */
-  const confirmPurge = useCallback(async (): Promise<void> => {
+  const confirmPurge = useCallback(async (): Promise<SegmentNotesWire | undefined> => {
     const target = pending
-    if (target === null) return
+    if (target === null) return undefined
     switch (target.kind) {
       case 'entry':
         return confirmApply('purge', [target.entry.id])
@@ -357,9 +363,9 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
         setPending({ kind: 'all', ids: (entries ?? []).map((entry) => entry.id) })
         const run = await emptyTrash()
         // blocked = 闸挡回（连点第二下）：框不收，界面后果全归在飞那一趟；控制器只负责收框。
-        if (run.kind === 'blocked') return
+        if (run.kind === 'blocked') return undefined
         setPending(null)
-        return
+        return undefined
       }
       default:
         return assertNever(target, 'PendingAction')
@@ -370,6 +376,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
     ...core,
     selectedId,
     clearDrill,
+    reloadFromIntegrations,
     setSnapshotPaused,
     drilled,
     pending,

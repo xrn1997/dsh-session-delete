@@ -1,15 +1,23 @@
 /** 其他会话与回收站、归档共用分组网格及导航。只打开当前选中的记录，不按悬停预读。 */
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import type { IntegrationRowWire } from '../../../shared/wire.js'
 import type { Translate } from '../../lib/copy.js'
-import { IconTrashOutlineRegular } from '../../ui/icons.js'
+import { Checkbox } from '../../ui/Checkbox.js'
 import { displayNameOf, type ProjectGroup } from '../../ui/trash-view.js'
-import { canMove, integrationTitle, itemId, moveId, STATUS_FILTERS, type IntegrationItem } from './integration-rows.js'
+import {
+  integrationRole,
+  integrationTitle,
+  itemId,
+  moveId,
+  STATUS_FILTERS,
+  type Group,
+  type IntegrationItem,
+} from './integration-rows.js'
 import { SessionList, useRowFocus, type ListDom, type SessionRowView } from './session-list.js'
 import { useTrashNav } from './trash-nav.js'
 import { useListSelection } from './use-list-selection.js'
 
 const DOM: ListDom = { kind: 'integrations', idAttr: 'data-integration-row-id' }
+const sectionIdOf = (item: IntegrationItem) => item.group.id
 
 export function useIntegrationList({
   rows,
@@ -30,7 +38,7 @@ export function useIntegrationList({
   const focusRow = useRowFocus(listRef, DOM.idAttr)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [drilled, setDrilled] = useState(false)
-  const selection = useListSelection({ rows, groups, idOf: itemId, checkIdOf: moveId })
+  const selection = useListSelection({ rows, groups, idOf: itemId, checkIdOf: moveId, sectionIdOf })
   const selected = rows.find((item) => item.id === activeId)
   const detailMounted = split || (drilled && selected !== undefined)
   const returning = useRef<string | null>(null)
@@ -88,24 +96,35 @@ interface Props {
   refreshing: boolean
   failures: ReadonlyMap<string, string>
   titles: ReadonlyMap<string, string>
-  onMove: (rows: IntegrationRowWire[]) => void
+  onMove: (groups: Group[]) => void
+  onManage: (group: Group) => void
+  onReviewNotes: (preview: NonNullable<Group['segmentNotes']>) => void
   t: Translate
 }
 
-export function IntegrationList({ browser, groups, refreshing, failures, titles, onMove, t }: Props) {
+export function IntegrationList({
+  browser,
+  groups,
+  refreshing,
+  failures,
+  titles,
+  onMove,
+  onManage,
+  onReviewNotes,
+  t,
+}: Props) {
   const { nav, activeId, select, selection, listRef, readBlocked, writeBlocked } = browser
+  const anchors = new Map(selection.choices?.visible.map(({ group, id }) => [group.id, id]))
   const rowOf = useCallback(
     (item: IntegrationItem): SessionRowView => {
-      const { id, row, links } = item
+      const { id, row } = item
       const title = displayNameOf({ sessionId: row.sessionId, title: integrationTitle(row, titles) }, t)
-      const group = links[0]?.group
-      const movable = canMove(row)
       const meta = [
-        movable ? t('integrations.movable') : row.reason === 'protected' ? t('integrations.protected') : '',
+        row.reason === 'protected' ? t('integrations.protected') : '',
         row.location === 'conflict' && row.readSource ? t(STATUS_FILTERS[row.readSource]) : '',
         row.location === 'session' && row.archived ? t('archive.detail.status') : t(STATUS_FILTERS[row.location]),
-        t(`integrations.role.${row.role}`) + (row.order === undefined ? '' : ` #${row.order}`),
-        group && group.label !== group.pluginLabel ? group.label : '',
+        row.hasSegmentNote ? t('integrations.hasNote') : '',
+        integrationRole(item.group, row, t),
       ]
         .filter(Boolean)
         .join(' · ')
@@ -117,29 +136,15 @@ export function IntegrationList({ browser, groups, refreshing, failures, titles,
         meta,
         metaTip: meta,
         failure: failures.get(row.sessionId) ?? null,
-        checkLabel: t('trash.select.row', { title }),
+        checkLabel: null,
         previewLabel: t('list.select.preview', { title }),
         previewText: t('list.select.previewShort'),
         onSelect: open,
         onPreview: open,
-        actions: movable ? (
-          <button
-            type="button"
-            className="sd-icon-btn sd-row-action sd-icon-btn-danger"
-            aria-label={t('archive.row.delete')}
-            title={t('archive.row.deleteHint')}
-            disabled={writeBlocked}
-            onClick={(event) => {
-              event.stopPropagation()
-              onMove([row])
-            }}
-          >
-            <IconTrashOutlineRegular size={14} />
-          </button>
-        ) : null,
+        actions: null,
       }
     },
-    [select, t, failures, titles, writeBlocked, onMove],
+    [select, t, failures, titles],
   )
   return (
     <SessionList
@@ -149,6 +154,84 @@ export function IntegrationList({ browser, groups, refreshing, failures, titles,
       refreshing={refreshing}
       notice={null}
       groups={groups}
+      groupCheckLabel={(label) => t('integrations.checkPlugin', { title: label })}
+      groupBadge={({ rows }) => {
+        const installation = rows[0]?.group.installation
+        return (
+          installation && (
+            <span className="sd-integration-status" data-installation={installation}>
+              {t(STATUS_FILTERS[installation])}
+            </span>
+          )
+        )
+      }}
+      sectionHeading={({ group }, previous) => {
+        if (group === previous?.group) return null
+        const showSource = group.sourceLabel !== group.pluginLabel && group.sourceLabel !== group.label
+        const anchor = anchors.get(group.id)
+        const notes = group.segmentNotes
+        let shift = false
+        return (
+          <div className="sd-integration-conversation">
+            {anchor && selection.selectMode && (
+              <Checkbox
+                checked={selection.checked.has(group.id)}
+                disabled={writeBlocked}
+                label={t('integrations.checkGroup', { title: group.label })}
+                onClick={(event) => {
+                  shift = event.shiftKey
+                }}
+                onChange={() => {
+                  if (shift) selection.rangeCheck(anchor)
+                  else selection.toggleCheck(anchor)
+                }}
+              />
+            )}
+            <div>
+              {showSource && <span>{group.sourceLabel}</span>}
+              <strong title={group.label}>{group.label}</strong>
+              {group.noteCount > 0 && <span>{t('integrations.notesCount', { count: group.noteCount })}</span>}
+              {!notes &&
+                group.blocked &&
+                (group.blocked !== 'protected' || group.installation === 'uninstalled') &&
+                !group.trashEntryIds.length && <span>{t(`integrations.reason.${group.blocked}`)}</span>}
+            </div>
+            {notes && !selection.selectMode && (
+              <button
+                type="button"
+                className="sd-sub-btn"
+                aria-description={group.label}
+                disabled={writeBlocked}
+                onClick={() => onReviewNotes(notes)}
+              >
+                {t('integrations.cleanNotes')}
+              </button>
+            )}
+            {group.trashEntryIds.length > 0 && !selection.selectMode && (
+              <button
+                type="button"
+                className="sd-sub-btn"
+                aria-description={group.label}
+                disabled={writeBlocked}
+                onClick={() => onManage(group)}
+              >
+                {t('integrations.manage')}
+              </button>
+            )}
+            {anchor && !selection.selectMode && (
+              <button
+                type="button"
+                className="sd-sub-btn"
+                aria-label={t('integrations.moveGroup', { title: group.label })}
+                disabled={writeBlocked}
+                onClick={() => onMove([group])}
+              >
+                {t('integrations.move')}
+              </button>
+            )}
+          </div>
+        )
+      }}
       selection={selection}
       disabled={readBlocked}
       selectionDisabled={writeBlocked}

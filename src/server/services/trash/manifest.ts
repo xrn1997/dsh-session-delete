@@ -65,6 +65,8 @@ export interface ManifestBatch {
   cancelRemove(id: string): boolean
   /** 回滚撤销：目录已回去时连同落盘行摘掉；仍在回收站时只撤销缓冲，避免批尾覆盖单条补记。 */
   discard(id: string, mode?: 'pending-only'): Promise<void>
+  /** 整段回滚撤销：缓冲或落盘失败的行在内存中丢弃，仅对已落盘的行发一次批删。 */
+  discardMany(ids: readonly string[]): Promise<void>
   /** 把剩下的缓冲全部落盘（批尾与失败路都调一次；空缓冲是 no-op）。 */
   flush(): Promise<void>
   /** 取走「已成功落盘的批删 id」（取后清空）：调用方据此在**提交之后**补通告 / 清缓存。
@@ -86,6 +88,8 @@ export interface ManifestPort {
 /** 一批一份，原子写、逐组失败和回滚均通过同一清册端口。 */
 export function createManifestBatch(port: Pick<ManifestPort, 'addMany' | 'removeMany' | 'remove'>): ManifestBatch {
   const pendingAdds = new Map<string, { entry: TrashEntry; onFailure: ((error: unknown) => void) | undefined }>()
+  /** 本批落盘失败、确定未写入域的条目 id：回滚撤销时跳过无意义的 port.remove。 */
+  const failedAdds = new Set<string>()
   const pendingRemoves = new Set<string>()
   /** 已成功落盘的批删 id：交给调用方在提交之后补通告（`takeCommittedRemoves` 取走即清）。 */
   const committedRemoves: string[] = []
@@ -115,7 +119,10 @@ export function createManifestBatch(port: Pick<ManifestPort, 'addMany' | 'remove
     try {
       await port.addMany(adds.map(({ entry }) => entry))
     } catch (error) {
-      for (const { onFailure } of adds) onFailure?.(error)
+      for (const { entry, onFailure } of adds) {
+        failedAdds.add(entry.id)
+        onFailure?.(error)
+      }
       if (adds.some((row) => row.onFailure === undefined)) throw error
     }
   }
@@ -123,12 +130,14 @@ export function createManifestBatch(port: Pick<ManifestPort, 'addMany' | 'remove
     async add(entry, onFailure) {
       // 批内先删后加：同一 id 的最后意图是「在」——把待删的那一格抵掉。
       pendingRemoves.delete(entry.id)
+      failedAdds.delete(entry.id)
       pendingAdds.set(entry.id, { entry, onFailure })
       if (pending() >= MANIFEST_BATCH_FLUSH_SIZE) await flushPending()
     },
     async remove(id) {
       // 批内先加后删且加的那条还在缓冲里：抵掉即可，域里从没出现过它。
       if (pendingAdds.delete(id)) return
+      if (failedAdds.delete(id)) return
       pendingRemoves.add(id)
       if (pending() >= MANIFEST_BATCH_FLUSH_SIZE) await flushPending(id)
     },
@@ -136,11 +145,19 @@ export function createManifestBatch(port: Pick<ManifestPort, 'addMany' | 'remove
       return pendingRemoves.delete(id)
     },
     async discard(id, mode) {
-      // 还在缓冲里：丢掉就等于没写过；已落过盘：从它所在的那条记录里摘掉（回滚路径本来就少见）。
-      if (pendingAdds.delete(id)) return
+      // 还在缓冲里或落盘已失败：丢掉就等于没写过；已落过盘：从它所在的那条记录里摘掉（回滚路径本来就少见）。
+      if (pendingAdds.delete(id) || failedAdds.delete(id)) return
       // 回滚一次批内摘除：行本来就没动过。
       if (pendingRemoves.delete(id)) return
       if (mode !== 'pending-only') await port.remove(id)
+    },
+    async discardMany(ids) {
+      const persisted: string[] = []
+      for (const id of ids) {
+        if (pendingAdds.delete(id) || failedAdds.delete(id) || pendingRemoves.delete(id)) continue
+        persisted.push(id)
+      }
+      if (persisted.length > 0) await port.removeMany(persisted)
     },
     async flush() {
       await flushPending()

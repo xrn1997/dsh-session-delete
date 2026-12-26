@@ -63,8 +63,8 @@ export interface ListSelection<R> {
   /** 若目标行落在该组当前渲染窗口之后，把窗口扩到覆盖该行，供检索跳转或选中时自动显现。 */
   revealRow: (id: string) => void
   enterSelect: (seedId?: string) => void
-  /** 整批替换（包括隐藏勾选），不继承旧的范围锚点。 */
-  replaceChecked: (ids: readonly string[], code: string) => void
+  /** 整批替换（包括隐藏勾选），不继承旧的范围锚点。仅从清单码导入时绑定该码。 */
+  replaceChecked: (ids: readonly string[], code?: string) => void
   /** 在“仅看已选”与完整清单之间切换；没有勾选时不允许进入。 */
   toggleSelectedOnly: () => void
   readonly selectionCode: string | undefined
@@ -105,12 +105,15 @@ export function useListSelection<R>({
   groups,
   idOf,
   checkIdOf,
+  sectionIdOf,
   pageSize: rawPageSize,
 }: {
   rows: readonly R[] | null
   groups: readonly ProjectGroup<R>[]
   idOf: (row: R) => string
   checkIdOf?: CheckIdOf<R>
+  /** 标题随任一成员可见。只有筛选结果中存在可勾选行的标题才能参与组勾选，行快捷键仍按 checkIdOf 判。 */
+  sectionIdOf?: (row: R) => string
   pageSize?: number
 }): ListSelection<R> {
   const pageSize = Math.max(1, Math.floor(rawPageSize ?? GROUP_PAGE_SIZE))
@@ -259,14 +262,24 @@ export function useListSelection<R>({
   )
   const choices = useMemo(() => {
     if (!checkIdOf) return undefined
-    const inGroup = (items: readonly R[]) => [...selectableRows(items, checkIdOf).values()]
+    // 长对话可能整页都是只读的历史段。用分页前、筛选后的第一条可操作行作标题锚点。
+    const anchors = new Map(selectable.map((row) => [checkIdOf(row), row]))
+    const inGroup = (items: readonly R[]) => {
+      const visible = selectableRows(items, sectionIdOf ?? checkIdOf)
+      const result: R[] = []
+      for (const id of visible.keys()) {
+        const anchor = anchors.get(id)
+        if (anchor !== undefined) result.push(anchor)
+      }
+      return result
+    }
     return { idOf: checkIdOf, visible: inGroup(ordered), inGroup }
-  }, [ordered, checkIdOf])
+  }, [ordered, checkIdOf, sectionIdOf, selectable])
   const hiddenCheckedIds = useMemo(() => {
     if (checkedIds.length === 0) return checkedIds
-    const visible = new Set(checkKeys(ordered))
+    const visible = new Set(checkKeys(choices?.visible ?? ordered))
     return checkedIds.filter((id) => !visible.has(id))
-  }, [checkedIds, ordered, checkKeys])
+  }, [checkedIds, ordered, checkKeys, choices])
 
   const groupFullyChecked = useCallback(
     (group: { rows: readonly R[] }): boolean =>
@@ -314,25 +327,26 @@ export function useListSelection<R>({
     [checkKey],
   )
 
-  const orderedLatest = useLatest(ordered)
+  // 范围与全选共用可见的勾选单位。标题可能在当前页，首个可迁成员却在下一页。
+  const orderedLatest = useLatest(choices?.visible ?? ordered)
 
   /** 行组件是 memo 的：这条会被逐行传下去，身份必须恒稳（折叠组或扩页改变 ordered 时不触发全量重画）。 */
   const rangeCheck = useCallback(
     (id: string): void => {
-      if (checkKey(id) === null) return
-      const order = orderedLatest.current.map(keyOf)
+      const target = checkKey(id)
+      if (target === null) return
+      const order = checkKeys(orderedLatest.current)
       const currentAnchor = anchorRef.current
-      const from = currentAnchor === null ? -1 : order.indexOf(currentAnchor)
-      const to = order.indexOf(id)
-      if (currentAnchor === null || from === -1 || to === -1) {
+      const anchorKey = currentAnchor === null ? null : checkKey(currentAnchor)
+      const from = anchorKey === null ? -1 : order.indexOf(anchorKey)
+      const to = order.indexOf(target)
+      if (anchorKey === null || from === -1 || to === -1) {
         // 锚点缺失/不可见或目标不可见：范围无从谈起，退化单条（退化本身照旧立锚）。
         flipCheck(id)
         return
       }
       const [lo, hi] = from <= to ? [from, to] : [to, from]
-      const anchorKey = checkKey(currentAnchor)
-      if (anchorKey === null) return
-      const slice = checkKeys(orderedLatest.current.slice(lo, hi + 1))
+      const slice = order.slice(lo, hi + 1)
       setSelectionState((current) => {
         const shouldSelect = current.checked.has(anchorKey)
         const next = new Set(current.checked)
@@ -350,7 +364,7 @@ export function useListSelection<R>({
         return changed ? withChecked(current, next) : current
       })
     },
-    [orderedLatest, keyOf, flipCheck, checkKey, checkKeys],
+    [orderedLatest, flipCheck, checkKey, checkKeys],
   )
 
   const uncheckIds = useCallback(
@@ -397,12 +411,12 @@ export function useListSelection<R>({
     [groups, selectionKey],
   )
   const replaceChecked = useCallback(
-    (ids: readonly string[], code: string): void => {
+    (ids: readonly string[], code?: string): void => {
       if (!ids.length) return
       anchorRef.current = null
       setSelectMode(true)
       const next = new Set(ids)
-      setSelectionState({ checked: next, imported: { code, ids } })
+      setSelectionState({ checked: next, imported: code === undefined ? null : { code, ids } })
       setSelectedOnly(true)
       expandCheckedGroups(next)
     },

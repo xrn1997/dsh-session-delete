@@ -212,14 +212,7 @@ interface LogAttachmentIds {
  */
 export function scanAttachmentIdsInLog(raw: Buffer): LogAttachmentIds {
   const refs = emptyAttachmentRefSets()
-  const stats = walkSessionLog(raw, (record) => {
-    for (const content of contentArraysOf(record)) {
-      for (const ref of attachmentsInContent(content)) {
-        if (ref.kind === 'image') refs.images.add(ref.id)
-        else refs.files.add(ref.id)
-      }
-    }
-  })
+  const stats = walkSessionLog(raw, (record) => addEventAttachmentRefs(refs, record))
   const damaged =
     stats.unparsedLines > 0 || stats.truncatedTailBytes > 0
       ? `日志不完整（坏行 ${stats.unparsedLines} 条、截断尾巴 ${stats.truncatedTailBytes} 字节）`
@@ -227,16 +220,12 @@ export function scanAttachmentIdsInLog(raw: Buffer): LogAttachmentIds {
   return { refs, ...(damaged === undefined ? {} : { damaged }) }
 }
 
-/** 宿主活体会话的事件快照 → 附件 id 集。事件已由宿主做 replay 校验，没有「坏行」可判。 */
-export function scanAttachmentIdsInEvents(events: readonly { readonly data?: unknown }[]): AttachmentRefSets {
-  const refs = emptyAttachmentRefSets()
-  for (const event of events) {
-    for (const content of contentArraysOf(event)) {
-      for (const ref of attachmentsInContent(content)) {
-        if (ref.kind === 'image') refs.images.add(ref.id)
-        else refs.files.add(ref.id)
-      }
+/** 宿主日志、活体快照和外部归档都逐条汇入本轮引用集，避免为每条事件新建两份集合。 */
+export function addEventAttachmentRefs(refs: AttachmentRefSets, event: Pick<SessionRecord, 'data'>): void {
+  for (const content of contentArraysOf(event)) {
+    for (const ref of attachmentsInContent(content)) {
+      if (ref.kind === 'image') refs.images.add(ref.id)
+      else refs.files.add(ref.id)
     }
   }
-  return refs
 }

@@ -166,6 +166,9 @@ const zeroCleanup: AttachmentCleanupWire = { removed: 0, freedBytes: 0, failed: 
 
 let trash: TrashRowWire[] = [rowOf('entry-a', '会话甲'), rowOf('entry-b', '会话乙')]
 let archive: ArchiveRowWire[] = [archiveRowOf('archive-a', '归档甲')]
+const notePreview = { groupId: 'assistant', label: '开发助手', revision: 'b'.repeat(64), count: 1, bytes: 26 }
+let notesOnly = false
+let notePresent = true
 
 const ok = <T>(value: T): { ok: true; value: T } => ({ ok: true, value })
 
@@ -189,21 +192,30 @@ export const fakeRemote: SessionDeleteRemote = {
           id: 'ds-bot',
           provider: 'ds-bot' as const,
           label: 'DS-Bot',
+          installation: 'uninstalled' as const,
           status: 'ok' as const,
           groups: [
             {
               id: 'assistant',
               label: '开发助手',
+              ...(notesOnly
+                ? { blocked: 'empty' as const, ...(notePresent ? { segmentNotes: notePreview } : {}) }
+                : {}),
+              ...(trash.some((row) => row.id === 'entry-active') && trash.some((row) => row.id === 'entry-archive-a')
+                ? { blocked: 'empty' as const, trashEntryIds: ['entry-active', 'entry-archive-a'] }
+                : {}),
               members: [
                 {
                   sessionId: 'active',
                   readKey: 'a'.repeat(64),
                   title: '本周工作',
                   role: 'current' as const,
-                  location: 'session' as const,
+                  ...(trash.some((row) => row.id === 'entry-active')
+                    ? { location: 'trash' as const, entryId: 'entry-active', movable: false }
+                    : notesOnly
+                      ? { location: 'missing' as const, movable: false }
+                      : { location: 'session' as const, movable: true }),
                   archived: false,
-                  movable: false,
-                  reason: 'protected' as const,
                 },
                 ...archive.map((row) => ({
                   sessionId: row.sessionId,
@@ -214,9 +226,21 @@ export const fakeRemote: SessionDeleteRemote = {
                   archived: true,
                   movable: true,
                 })),
+                ...trash
+                  .filter((row) => row.id === 'entry-archive-a')
+                  .map((row) => ({
+                    sessionId: row.sessionId,
+                    entryId: row.id,
+                    title: row.title,
+                    role: 'history' as const,
+                    location: 'trash' as const,
+                    archived: true,
+                    movable: false,
+                  })),
                 {
                   sessionId: 'first',
                   title: '早期需求记录',
+                  ...(notePresent ? { hasSegmentNote: true as const } : {}),
                   role: 'history' as const,
                   location: 'missing' as const,
                   archived: false,
@@ -230,11 +254,13 @@ export const fakeRemote: SessionDeleteRemote = {
           id: 'im-qq-1',
           provider: 'dsh-im' as const,
           label: 'dsh-im · QQ #1',
+          installation: 'installed' as const,
           status: 'ok' as const,
           groups: [
             {
               id: 'group',
               label: '项目群',
+              blocked: 'reference' as const,
               members: [
                 {
                   sessionId: 'qq-weekly',
@@ -254,11 +280,13 @@ export const fakeRemote: SessionDeleteRemote = {
           id: 'dsh-qingzhou',
           provider: 'dsh-qingzhou' as const,
           label: '轻舟',
+          installation: 'unknown' as const,
           status: 'ok' as const,
           groups: [
             {
               id: 'archive',
               label: '团队归档',
+              blocked: 'protected' as const,
               members: [
                 {
                   sessionId: 'external-report',
@@ -300,6 +328,12 @@ export const fakeRemote: SessionDeleteRemote = {
   scanOrphans: async () => ok({ roots: [], totalSessions: 0, totalBytes: 0, missingParents: 0, groups: [] }),
   scanAttachmentOrphans: async () => ok({ count: 0, totalBytes: 0, items: [] }),
   cleanAttachmentOrphans: async () => ok(zeroCleanup),
+  cleanSegmentNotes: async (groupId, revision) => {
+    if (!notesOnly || !notePresent || groupId !== notePreview.groupId || revision !== notePreview.revision)
+      return ok({ removed: 0, freedBytes: 0 })
+    notePresent = false
+    return ok({ removed: 1, freedBytes: notePreview.bytes })
+  },
   scanProjectionCacheOrphans: async () => ok({ count: 0 }),
   cleanProjectionCacheOrphans: async () => ok({ removed: 0, failed: 0 }),
   entry: async (entryId) => {
@@ -376,15 +410,22 @@ export const fakeRemote: SessionDeleteRemote = {
     }
     if (action === 'delete') {
       trash = trash.concat(
+        ...(ids.includes('active') ? [{ ...rowOf('entry-active', '本周工作'), sessionId: 'active' }] : []),
         ...archive
           .filter((row) => ids.includes(row.sessionId))
-          .map((row) => rowOf('entry-' + row.sessionId, row.title)),
+          .map((row) => ({ ...rowOf('entry-' + row.sessionId, row.title), sessionId: row.sessionId })),
       )
     }
     if (action === 'unarchive' || action === 'delete') {
       archive = archive.filter((row) => !ids.includes(row.sessionId))
     }
-    return ok(ids.map((id) => applyOutcome(action, id)))
+    const results = ids.map((id) => applyOutcome(action, id))
+    const first = results[0]
+    if (first?.ok && first.action === 'purge' && ids.includes('entry-active') && ids.includes('entry-archive-a')) {
+      notesOnly = true
+      first.value.segmentNotes = notePreview
+    }
+    return ok(results)
   },
   emptyTrash: async () => {
     const removed = trash.length

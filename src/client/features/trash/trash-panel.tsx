@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useClientScene } from '../../scene.js'
+import { createLatestWins } from '../../state/value-store.js'
 import type { SessionDeleteRemote } from '../../api/remote.js'
 import { useBusyGate } from '../write/index.js'
 import { zhTranslate, type Translate } from '../../lib/copy.js'
@@ -23,6 +24,7 @@ import { hasTopLayer } from '../../ui/top-layer.js'
 import { ArchiveTabView, useArchiveTab, type ArchiveSearchView } from './archive-pane.js'
 import { IntegrationsView, type IntegrationSummary } from './integrations.js'
 import { TrashConfirm } from './trash-confirm.js'
+import { useSegmentNoteCleanup } from './segment-note-cleanup.js'
 import { TrashTabView, useTrashTab, type TrashSearchView } from './trash-tab.js'
 import { useColumnResize } from './use-column-resize.js'
 import { usePanelWidth } from './use-panel-width.js'
@@ -51,7 +53,7 @@ const PANEL_PAGE: CSSProperties = {
  *  无主子会话等检查是「维护」档的手动动作（ADR-0099），面板挂载与切档不自动扫。 */
 export type TrashPanelDeps = PanelTabDeps &
   MaintenanceDeps &
-  Pick<SessionDeleteRemote, 'integrations' | 'integrationDetail'>
+  Pick<SessionDeleteRemote, 'integrations' | 'integrationDetail' | 'cleanSegmentNotes'>
 
 type TrackId = 'trash' | 'archive' | 'integrations' | 'maintenance'
 
@@ -82,6 +84,8 @@ const ISSUE_URL = 'https://github.com/xrn1997/dsh-session-delete/issues/new/choo
 export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   /** 面板唯一的一枚全局闸（写动作在飞时按住一排按钮）：本体住 `busy-gate.ts`，查询侧的写动作也吃它。 */
   const gate = useBusyGate()
+  const notes = useSegmentNoteCleanup(deps, gate, t)
+  const [purgeReviews] = useState(createLatestWins)
   /** 分段按钮的计数说明 id：可见计数已画在按钮里，`aria-describedby` 带进可及描述，可及名仍保持纯档名。 */
   const tabCountId = useId()
   /**
@@ -90,9 +94,13 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
    */
   const [searchQuery, setSearchQuery] = useState('')
   const [collapsed, setCollapsed] = useState(false)
-  const [integrationSummary, setIntegrationSummary] = useState<IntegrationSummary | null>(null)
+  const [integrationSummary, setIntegrationSummary] = useState<IntegrationSummary>({ count: null, canCollapse: false })
   const onIntegrationSummary = useCallback((summary: IntegrationSummary | null) => {
-    setIntegrationSummary(summary)
+    // 离开「其他」即卸载列表。折叠能力随列表重置，数量与归档一样保留到下次成功读取。
+    setIntegrationSummary((previous) => ({
+      count: summary?.count ?? previous.count,
+      canCollapse: summary?.canCollapse ?? false,
+    }))
     if (summary && !summary.canCollapse) setCollapsed(false)
   }, [])
   const focusAfterExpand = useRef(false)
@@ -177,7 +185,7 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   const activeTab = tab === 'trash' ? trashTab : tab === 'archive' ? archiveTab : null
   const canCollapse =
     tab === 'integrations'
-      ? wide && integrationSummary?.canCollapse === true
+      ? wide && integrationSummary.canCollapse
       : activeTab?.split === true && !activeTab.selection.selectMode
   const listHidden = canCollapse && collapsed
   const listLabel = listHidden ? t('list.expand') : t('list.collapse')
@@ -245,7 +253,7 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
       id: 'integrations',
       label: t('integrations.tab'),
       icon: <IconLinkOutlineRegular size={16} />,
-      count: integrationSummary?.count ?? null,
+      count: integrationSummary.count,
       view: (
         <IntegrationsView
           deps={deps}
@@ -256,6 +264,17 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
           scope={rootRef}
           searchInputRef={searchInputRef}
           onSummary={onIntegrationSummary}
+          trashList={trashTab.query}
+          reloadTrash={trashTab.controller.reloadFromIntegrations}
+          onReviewNotes={notes.review}
+          onManage={(ids, first) => {
+            switchTab('trash')
+            setSearchQuery('')
+            trashSearchRestoreRef.current = null
+            trashTab.controller.clearDrill()
+            trashTab.selection.replaceChecked(ids)
+            void trashTab.controller.select(first)
+          }}
           onSettings={() => {
             maintenance.setActivePane('integrations')
             switchTab('maintenance')
@@ -278,6 +297,7 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   /** 切档 = 两台选择面**双向清空**（跨档不带名单）；折叠集天然按档独立（各是各的实例）。 */
   const switchTab = (next: TrackId): void => {
     if (tab === next) return
+    purgeReviews.invalidate()
     for (const track of tracks) track.deactivate()
     setCollapsed(false)
     setTab(next)
@@ -339,8 +359,7 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
           </button>
         ) : null}
         <div className="sd-tab-strip">
-          {/* 平级页签：图标 + 档名 + 计数；计数画进各自按钮并由 `aria-describedby` 带进可及描述，
-              组标签用中性名。N 与 M 都是惰性读数（读到行才显示，不摆假 0）。 */}
+          {/* 清单页签先给数字留位，只有实际读到的数量才进入可及描述。 */}
           <span className="sd-seg sd-seg-lg sd-panel-tabs" role="group" aria-label={t('panel.tabs.label')}>
             {tracks.map((track) => (
               <button
@@ -355,13 +374,14 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
               >
                 <span className="sd-tab-icon">{track.icon}</span>
                 {track.label}
-                {track.count === null ? null : (
+                {track.id !== 'maintenance' && (
                   <span
                     id={`${tabCountId}-${track.id}`}
                     className="sd-seg-count"
-                    data-dsh-session-delete={`${track.id}-count`}
+                    aria-hidden={track.count === null || undefined}
+                    data-dsh-session-delete={track.count === null ? undefined : `${track.id}-count`}
                   >
-                    {track.count}
+                    {track.count ?? '–'}
                   </span>
                 )}
               </button>
@@ -384,9 +404,11 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
       {/* 上一趟写动作的附件那半句（彻底删除 / 清空）：它**不是清单状态**，
           清单读不出来，所以摆在清单之外；文案与"什么时候该有这句"都归 `use-trash-query.ts`。 */}
       <Notice message={trashTab.query.attachmentNotice} gapBelow />
+      {notes.notice}
 
       {activeTrack.view}
 
+      {notes.dialog}
       {trashTab.controller.pending === null ? null : (
         <TrashConfirm
           deps={deps}
@@ -395,7 +417,13 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
           busy={trashTab.controller.busy}
           t={t}
           onCancel={trashTab.controller.cancelPending}
-          onConfirmPurge={() => void trashTab.controller.confirmPurge()}
+          onConfirmPurge={() => {
+            // 删除回执还要等清册重读。离开本档后，摘要改由「其他」里的最新清单提供。
+            const ticket = purgeReviews.issue()
+            void trashTab.controller.confirmPurge().then((preview) => {
+              if (preview && ticket.current) notes.review(preview)
+            })
+          }}
           onConfirmRestore={(ids) => void trashTab.controller.confirmApply('restore', ids)}
         />
       )}

@@ -76,6 +76,7 @@ function counting(manifest: ManifestPort): TrashLedger & {
         remove: (id) => batch.remove(id),
         cancelRemove: (id) => batch.cancelRemove(id),
         discard: (id, mode) => batch.discard(id, mode),
+        discardMany: (ids) => batch.discardMany(ids),
         flush: () => {
           flushes += 1
           return batch.flush()

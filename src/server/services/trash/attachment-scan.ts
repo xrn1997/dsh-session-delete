@@ -16,8 +16,8 @@ import {
 } from '../log/session-log.js'
 import {
   addAttachmentRefSets,
+  addEventAttachmentRefs,
   emptyAttachmentRefSets,
-  scanAttachmentIdsInEvents,
   scanAttachmentIdsInLog,
   type AttachmentKind,
   type AttachmentRefSets,
@@ -215,7 +215,7 @@ async function liveSessionAttachmentRefs(
   for (const id of new Set([...before, ...after])) {
     try {
       const snapshot = await deps.host.readSession(id)
-      addAttachmentRefSets(refs, scanAttachmentIdsInEvents(snapshot.events))
+      for (const event of snapshot.events) addEventAttachmentRefs(refs, event)
     } catch (error) {
       throw new Error(`读取活体会话快照失败（${id}）：${String(error)}`, { cause: error })
     }

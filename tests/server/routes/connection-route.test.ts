@@ -30,6 +30,7 @@ describe('connection exact Fetch 路由 · 注册', () => {
       ['/capabilities', 'GET'],
       ['/integrations', 'GET'],
       ['/integration-detail', 'POST'],
+      ['/clean-segment-notes', 'POST'],
       ['/detail', 'POST'],
       ['/export', 'POST'],
       ['/entry', 'POST'],

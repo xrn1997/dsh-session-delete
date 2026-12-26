@@ -5,7 +5,7 @@
 export * from './errors.js'
 export * from './wire-envelope.js'
 export * from './search-scope.js'
-export type { AttachmentCleanupWire, PurgeStatsWire, TrashEntryWire } from './apply-values.js'
+export type { AttachmentCleanupWire, PurgeStatsWire, SegmentNotesWire, TrashEntryWire } from './apply-values.js'
 export { ROW_TITLES_MAX_IDS, SEARCH_QUERY_MAX } from './wire-values.js'
 export type {
   ArchiveDetailWire,
@@ -19,6 +19,7 @@ export type {
   IntegrationDetailWire,
   IntegrationRowWire,
   IntegrationSourceWire,
+  SegmentNoteCleanupWire,
   ExportMarkdownWire,
   FilterMoveScopeWire,
   FilterPreviewGroupWire,

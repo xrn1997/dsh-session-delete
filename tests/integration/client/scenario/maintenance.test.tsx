@@ -571,18 +571,18 @@ describe('面板维护与设置 · 用户场景', () => {
     const choice = (name: string) => screen.getByRole('radio', { name })
     expect(choice('自动检测')).toBeChecked()
     expect(tab()).toBeNull()
-    for (const label of [
+    const catalog = within(screen.getByRole('region', { name: '支持的插件' }))
+    const supported = [
       'DS-Bot',
       'dsh-im',
       'AuraBot',
       'dsh-chat-import',
       'dsh-session-manager · hkkz9522',
-      'dream12347 · dsh-session-manager',
       'MJ-CJM · DSH-Bot',
       'TsubasaKotori · dsh-qingzhou',
-    ]) {
-      expect(screen.getByText(label)).toBeInTheDocument()
-    }
+    ]
+    expect(catalog.getAllByRole('listitem')).toHaveLength(supported.length)
+    for (const label of supported) expect(catalog.getByText(label)).toBeInTheDocument()
     expect(deps.capabilities).not.toHaveBeenCalled()
     expect(deps.integrations).not.toHaveBeenCalled()
     fireEvent.click(choice('始终显示'))

@@ -87,7 +87,7 @@ export function usePanelSelection<R>({
     if (rows === null || selectedId === null) return
     if (rows.some((row) => keyOf(row) === selectedId)) return
     onGoneRef.current?.(selectedId)
-    setSelectedId(null)
+    setSelectedId((current) => (current === selectedId ? null : current))
   }, [rows, selectedId, keyOf])
 
   // 宽档首读完成后自动选中第一条：门是**有效选中**而不是 `selectedId`，所以清场那一拍落地后这里接住新清单第一条。

@@ -31,7 +31,7 @@ function parseIndex(bytes: Buffer): unknown {
 // 与会话目录不同，第三方索引逐层拒绝软链/联接。只枚举白名单内的一层实例目录，
 // 目录名来自 Dirent；不接受 HTTP 字段、第三方配置或索引里的任何路径。
 export function directoryLookup(home: string) {
-  // 仅单趟探测共享父目录结果，尤其是九个渠道共同缺席的 integrations/。
+  // 仅单趟探测共享父目录结果，尤其是多个渠道共同缺席的 integrations/。
   // 读后复核和下一次写前复查各自新建，绝不跨请求缓存。
   const checked = new Map<string, Promise<boolean>>()
   return async (parts: string[]) => {
@@ -120,6 +120,7 @@ export async function readIndex(
       identity(await handle.stat({ bigint: true })) !== index.stamp
     )
       throw new Error()
+    if (file.endsWith('.jsonl')) return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     return parseIndex(bytes)
   } finally {
     await handle.close()

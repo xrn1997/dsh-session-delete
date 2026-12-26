@@ -28,7 +28,7 @@ import {
 import { pick } from '../../support/fixture.js'
 
 it('移入名单按包含确认范围的整份 JSON 计 UTF-8 字节，恰好到上限仍可提交', () => {
-  const guard = { extraIds: [], ownedIds: ['界'], integrationRevision: 'a'.repeat(64) }
+  const guard = { extraIds: [], ownedIds: ['界'], integrationGroups: ['对话'], integrationRevision: 'a'.repeat(64) }
   const body = JSON.stringify({ action: 'delete', ids: ['界'], filterGuard: guard })
   const padding = 'a'.repeat(JSON_BODY_MAX_BYTES - new TextEncoder().encode(body).byteLength)
   expect(moveFitsRequest(['界' + padding], guard)).toBe(true)

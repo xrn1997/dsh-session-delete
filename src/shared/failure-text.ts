@@ -16,6 +16,8 @@ export const FAILURE_TEXT_CODES = [
   'project-missing',
   'session-running',
   'integration-protected',
+  'integration-whole',
+  'integration-move',
   'integration-unavailable',
   'integration-stale',
   'integration-unreadable',

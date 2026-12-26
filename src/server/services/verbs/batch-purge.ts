@@ -28,6 +28,7 @@ import {
 } from './permanent-removal.js'
 import { loadOrphanGroups, type OrphanGroup } from './orphan-subagents.js'
 import { writeProgress } from './write-progress.js'
+import { remainingSegmentNotes } from './segment-notes.js'
 import { chainsOf, receiptsOf, runWave, unique, verdictOf, type IdSlot, type StatsOutcome } from './batch-shared.js'
 import type { ApplyOutcome } from '../../../shared/wire.js'
 
@@ -36,7 +37,13 @@ export async function applyPurge(deps: ScopedRemovalDeps, ids: readonly string[]
   const rows = await deps.ledger.list()
   // 删的能力不在作用域手里（类型面也够不着 `removeDir`），按调用点注入执行器。
   const scope = createTrashScope(rows, (plan) => executeRemoval(deps, plan))
-  return await runPurgeBatch(deps, scope, rows, wanted)
+  const results = await runPurgeBatch(deps, scope, rows, wanted)
+  const first = results[0]
+  if (first?.ok && first.action === 'purge' && results.every((result) => result.ok)) {
+    const preview = await remainingSegmentNotes(deps, rows, wanted).catch(() => undefined)
+    if (preview) first.value.segmentNotes = preview
+  }
+  return results
 }
 
 /** 槽位落定与条目 tick 的唯一闸：done 与「已处理条数」同义（含失败条），每处收口都走它。 */
@@ -273,7 +280,7 @@ export async function runOrphanBatch(
     }
     seenRoots.add(bare)
     try {
-      prepared.push({ index, id, bare, plan: await planOrphanRemoval(deps, group.members) })
+      prepared.push({ index, id, bare, plan: await planOrphanRemoval(deps, group.members, group.externalCopies) })
     } catch (error) {
       closeSlot(slots, index, { kind: 'failed', error })
     }
@@ -308,7 +315,7 @@ export async function runOrphanBatch(
           continue
         }
         try {
-          const plan = await planOrphanRemoval(deps, item.group.members)
+          const plan = await planOrphanRemoval(deps, item.group.members, item.group.externalCopies)
           assertWave2Scanned(attachments, plan.attachmentDirs)
           closeSlot(slots, item.index, { kind: 'done', stats: await executeRemoval(deps, plan) })
           succeededRoots.add(item.bare)

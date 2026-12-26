@@ -1,10 +1,11 @@
 import { link, mkdir, readFile, rename, symlink, truncate } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFsPort } from '../../../src/server/adapters/ports/fs-port.js'
 import { MAX_SESSION_LOG_BYTES } from '../../../src/server/services/log/session-log.js'
 import { attachmentPathOf, fileAliasDirOf } from '../../../src/server/services/trash/attachments.js'
+import { ExternalFiles } from '../../../src/server/services/trash/external-files.js'
 import { probeExternalSessions, readExternalSessions } from '../../../src/server/services/trash/external-sessions.js'
 import { ROUTES } from '../../../src/shared/routes.js'
 import { WIRE_VALUE_GUARDS } from '../../../src/shared/wire.js'
@@ -34,7 +35,7 @@ const exclusive = imageIdOf('unused')
 const recovery = join('dsh-bot-session-recovery', 'a'.repeat(64))
 const bot = 'session-bbbbbbbb-bbbb-4000-8000-cccccccccccc'
 const archive = 'sessions-archive'
-const trash = 'dsh-delete-session-trash'
+const workspace = join(archive, PROJECT_DIR)
 
 async function world(fs = createFsPort()): Promise<IntegrationWorld> {
   const w = await createWorld({
@@ -140,6 +141,63 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     expect(pick(listed, 0).strandedSubagents).toBeUndefined()
   })
 
+  it.each(['purge', 'empty'])('%s 遇到外部目录不完整时只清已确认的本地条目，不碰宿主分支和缓存', async (action) => {
+    const child = { sessionId: 'child', projectDir: PROJECT_DIR, subagent: true, parentSessionId: 'parent' }
+    const w = await createWorld({ host: { corpus: [child], members: { parent: [child] } } })
+    worlds.push(w)
+    const { entryId, dir } = await seedTrashDir(w.home, { sessionId: 'parent' }, w.clock.value)
+    const childDir = await seedSession(w.home, child)
+    const external = await seedFile(
+      join(w.home, archive, 'workspace', 'parent', 'session.v4.jsonl.zstd'),
+      Buffer.from('damaged'),
+    )
+    expect(pick(await w.list(), 0).strandedSubagents).toBeUndefined()
+    if (action === 'purge') expect(await w.apply('purge', [entryId])).toMatchObject([{ ok: true }])
+    else await w.empty()
+    expect(await pathExists(dir)).toBe(false)
+    expect(await pathExists(external)).toBe(true)
+    expect(await pathExists(childDir)).toBe(true)
+    expect(w.host.dropProjectionCache).not.toHaveBeenCalled()
+  })
+
+  it('删除计划量完后才出现同名外部父时，不能沿用先前判定删除宿主孩子', async () => {
+    const child = { sessionId: 'child', projectDir: PROJECT_DIR, subagent: true, parentSessionId: 'parent' }
+    const w = await createWorld({ host: { corpus: [child], members: { parent: [child] } } })
+    worlds.push(w)
+    const { entryId, dir } = await seedTrashDir(w.home, { sessionId: 'parent' }, w.clock.value)
+    const childDir = await seedSession(w.home, child)
+    await w.list()
+    w.host.isArchived.mockImplementationOnce(async () => {
+      await seedFile(
+        join(w.home, archive, 'workspace', 'parent', 'session.v4.jsonl.zstd'),
+        zstdFrame(sessionLogLines({ sessionId: 'parent' })),
+      )
+      return false
+    })
+    expect(await w.apply('purge', [entryId])).toMatchObject([{ ok: false }])
+    expect(await pathExists(childDir)).toBe(true)
+    expect(await pathExists(dir)).toBe(true)
+    expect(w.host.dropProjectionCache).not.toHaveBeenCalled()
+  })
+
+  it('孤儿计划量完后外部父重新出现，写前停止清理并保留孩子和投影', async () => {
+    const child = { sessionId: 'child', projectDir: PROJECT_DIR, subagent: true, parentSessionId: 'parent' }
+    const w = await createWorld({ host: { corpus: [child] } })
+    worlds.push(w)
+    const childDir = await seedSession(w.home, child)
+    w.host.isArchived.mockImplementationOnce(async () => {
+      await seedFile(
+        join(w.home, workspace, 'session-parent', 'session.v4.jsonl.zstd'),
+        zstdFrame(sessionLogLines({ sessionId: 'session-parent' })),
+      )
+      return false
+    })
+    expect(await w.apply('orphan-clean', [child.sessionId])).toMatchObject([{ ok: false }])
+    expect(await pathExists(childDir)).toBe(true)
+    expect(w.host.unarchive).not.toHaveBeenCalled()
+    expect(w.host.dropProjectionCache).not.toHaveBeenCalled()
+  })
+
   it('盘上中间节点另有外部副本时，保留该分支，但仍删除不共享的同级子会话', async () => {
     const child = { sessionId: 'child', projectDir: PROJECT_DIR }
     const grand = { sessionId: 'grand', projectDir: PROJECT_DIR }
@@ -160,13 +218,13 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     expect(await pathExists(nested)).toBe(true)
   })
 
-  it('永久删除后，独立回收站里的原日志移回仍能回读共享图片、文件和别名，独占图片已清理', async () => {
+  it('永久删除后，外部归档里的原日志移回仍能回读共享图片、文件和别名，独占图片已清理', async () => {
     const w = await world()
     const sessionId = 'session-abc'
     const spec = { sessionId, images: [image], files: [file] }
     const original = await seedSession(w.home, spec)
-    const dest = join(w.home, trash, sessionId)
-    await mkdir(dirname(dest))
+    const dest = join(w.home, workspace, sessionId)
+    await mkdir(dirname(dest), { recursive: true })
     await rename(original, dest)
     const img = await seedImage(w.home, image)
     const unused = await seedImage(w.home, exclusive)
@@ -242,16 +300,18 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     await seedFile(join(w.home, 'backup', sessionId, 'session.v4.jsonl.zstd'), log)
     expect(await probeExternalSessions(w.home)).toEqual([])
     expect(await readExternalSessions(w.home)).toEqual([])
-    await seedFile(join(w.home, trash, 'session-def', 'session.v4.jsonl.zstd'), log)
+    await seedFile(
+      join(w.home, 'dsh-bot-session-recovery', 'b'.repeat(64), 'session-def', 'session.v4.jsonl.zstd'),
+      log,
+    )
     await seedFile(join(w.home, recovery, bot, 'session.v4.jsonl.zstd'), zstdFrame(sessionLogLines({ sessionId: bot })))
     for (const ws of ['--private-workspace--', '_no-cwd']) {
       await seedFile(join(w.home, archive, ws, 'session-~5F52~6863', 'session.v4.jsonl.zstd'), log)
     }
-    expect(await probeExternalSessions(w.home)).toEqual(['dsh-session-manager', 'dsh-bot-recovery', 'dsh-qingzhou'])
+    expect(await probeExternalSessions(w.home)).toEqual(['dsh-bot-recovery', 'dsh-qingzhou'])
     const rows = await readExternalSessions(w.home)
     expect(rows).toMatchObject([
-      { id: 'dsh-session-manager', status: 'unsupported', sessionIds: [] },
-      { id: 'dsh-bot-recovery', status: 'ok', sessionIds: [bot] },
+      { id: 'dsh-bot-recovery', status: 'unsupported', sessionIds: [bot] },
       { id: 'dsh-qingzhou', status: 'ok', sessionIds: [sessionId, sessionId] },
     ])
     expect(JSON.stringify(rows)).not.toMatch(/private|session-def/)
@@ -265,17 +325,43 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     expect(JSON.stringify(report)).not.toMatch(/private|session-def/)
   })
 
+  it('离开「其他」取消刷新后，不再逐一打开剩下的会话目录', async () => {
+    const w = await world()
+    const count = 12
+    for (let i = 0; i < count; i++) {
+      const sessionId = `session-ext-${i}`
+      await seedFile(
+        join(w.home, workspace, sessionId, 'session.v4.jsonl.zstd'),
+        zstdFrame(sessionLogLines({ sessionId })),
+      )
+    }
+    const controller = new AbortController()
+    const observed = vi.spyOn(ExternalFiles.prototype, 'observe')
+    const read = vi.spyOn(ExternalFiles.prototype, 'read').mockImplementationOnce(async () => {
+      controller.abort()
+      throw new Error('首个日志读取期间离开页面')
+    })
+    try {
+      await expect(readExternalSessions(w.home, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+      const dirs = observed.mock.calls.filter(([, , kind]) => kind === 'directory')
+      expect(dirs.length).toBeLessThan(count)
+    } finally {
+      read.mockRestore()
+      observed.mockRestore()
+    }
+  })
+
   it('仅检查身份可有界读取超限日志，附件证明不能把超限折成没有引用', async () => {
     const w = await world()
     const sessionId = 'session-abc'
     const log = await seedFile(
-      join(w.home, trash, sessionId, 'session.v4.jsonl'),
+      join(w.home, workspace, sessionId, 'session.v4.jsonl'),
       sessionLogLines({ sessionId }).join('\n') + '\n',
     )
     await truncate(log, MAX_SESSION_LOG_BYTES + 1)
     const img = await seedImage(w.home, image)
     expect(await readExternalSessions(w.home)).toMatchObject([{ sessionIds: [sessionId], status: 'ok' }])
-    expect(await clean(w)).toHaveProperty('skipped', expect.stringContaining('dsh-session-manager'))
+    expect(await clean(w)).toHaveProperty('skipped', expect.stringContaining('dsh-qingzhou'))
     expect(await pathExists(img)).toBe(true)
   })
 
@@ -294,7 +380,7 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
       },
     })
     log = await seedFile(
-      join(w.home, trash, sessionId, 'session.v4.jsonl.zstd'),
+      join(w.home, workspace, sessionId, 'session.v4.jsonl.zstd'),
       zstdFrame(sessionLogLines({ sessionId })),
     )
     const img = await seedImage(w.home, image)
@@ -310,7 +396,7 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     const w = await world()
     const sessionId = 'session-abc'
     const header = pick(sessionLogLines({ sessionId }), 0)
-    await seedFile(join(w.home, trash, sessionId, 'session.v4.jsonl'), header + '\n{"private-text"')
+    await seedFile(join(w.home, workspace, sessionId, 'session.v4.jsonl'), header + '\n{"private-text"')
     expect(await readExternalSessions(w.home)).toMatchObject([{ status: 'ok', sessionIds: [sessionId] }])
     const img = await seedImage(w.home, image)
     await seedSession(w.home, { sessionId: local, images: [image] })
@@ -318,12 +404,12 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     const result = purgeOutcomeOf(pick(await w.apply('purge', [entry.id]), 0))
     expect(result.removed).toBe(1)
     expect(result.attachments?.removed).toBe(0)
-    expect(result.attachments?.skipped).toContain('dsh-session-manager')
+    expect(result.attachments?.skipped).toContain('dsh-qingzhou')
     expect(result.attachments?.skipped).not.toContain(w.home)
     expect(result.attachments?.skipped).not.toContain('private-text')
     const resultOfClean = await clean(w)
     expect(resultOfClean).toMatchObject({ removed: 0 })
-    expect(resultOfClean).toHaveProperty('skipped', expect.stringContaining('dsh-session-manager'))
+    expect(resultOfClean).toHaveProperty('skipped', expect.stringContaining('dsh-qingzhou'))
     expect(await pathExists(img)).toBe(true)
   })
 
@@ -347,7 +433,7 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     expect(await pathExists(img)).toBe(true)
   })
 
-  it('盘扫期间新建外部回收站并移走会话，即使宿主扫描漏过也会拒绝本轮独占证明', async () => {
+  it('盘扫期间新建外部归档目录并移走会话，即使宿主扫描漏过也会拒绝本轮独占证明', async () => {
     const fs = createFsPort()
     const sessionId = 'session-abc'
     let move: (() => Promise<void>) | undefined
@@ -364,8 +450,8 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     const original = await seedSession(w.home, { sessionId, images: [image] })
     const img = await seedImage(w.home, image)
     move = async () => {
-      await mkdir(join(w.home, trash))
-      await rename(original, join(w.home, trash, sessionId))
+      await mkdir(join(w.home, workspace), { recursive: true })
+      await rename(original, join(w.home, workspace, sessionId))
     }
     const result = await clean(w)
     expect(result).toMatchObject({ removed: 0 })

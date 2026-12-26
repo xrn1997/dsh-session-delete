@@ -1,6 +1,7 @@
 /** 每个 dispatcher 独立持有最近一份完整清单的定位表。无正文缓存，读操作不经过写入准入。 */
 import { createHash } from 'node:crypto'
 import type { IntegrationDetailWire } from '../../../shared/wire.js'
+import { privacyStamp } from '../../adapters/integrations/index.js'
 import { projectDirOfCwd } from '../../adapters/ports/host-port.js'
 import type { CoreDeps } from '../../deps.js'
 import { failureText, verbErrorText } from '../../errors.js'
@@ -106,9 +107,12 @@ function stale() {
 
 export class IntegrationReader {
   private targets = new Map<string, LocatedLog>()
+  private privacy?: string
 
   async list(deps: CoreDeps, entries: readonly TrashEntry[] | undefined, signal: AbortSignal) {
+    const privacy = await privacyStamp(deps.home)
     const snapshot = await integrationSnapshot(deps, entries, { mode: 'list', signal })
+    if (privacy !== (await privacyStamp(deps.home))) throw stale()
     signal.throwIfAborted()
     // 只在列表读取成功时整体替换。正文定位不参与写入版本，写前复核也不会覆盖列表。
     const targets = new Map<string, LocatedLog>()
@@ -122,6 +126,7 @@ export class IntegrationReader {
       targets.set(log.readKey, log)
     }
     this.targets = targets
+    this.privacy = privacy
     return snapshot.report
   }
 
@@ -132,10 +137,12 @@ export class IntegrationReader {
   ): Promise<IntegrationDetailWire> {
     signal.throwIfAborted()
     const target = this.targets.get(readKey)
-    if (!target || target.sessionId !== sessionId) throw stale()
+    const privacy = this.privacy
+    if (!target || target.sessionId !== sessionId || privacy !== (await privacyStamp(deps.home))) throw stale()
     try {
       const fold = createDetailFold(undefined, before)
       await target.read(deps, (record) => fold.add(record), signal)
+      if (privacy !== (await privacyStamp(deps.home))) throw new ChangedSessionFile()
       signal.throwIfAborted()
       return { sessionId, source: target.source, ...fold.finish() }
     } catch (error) {

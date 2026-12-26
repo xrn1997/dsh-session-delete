@@ -14,6 +14,7 @@ import {
   type ApplyOutcome,
   type ApplyValueByAction,
   type AttachmentCleanupWire,
+  type SegmentNotesWire,
   type RemoteFailure,
 } from '../../shared/wire.js'
 import type { ApplyAction } from '../../shared/routes.js'
@@ -150,6 +151,7 @@ export interface ReceiptSummary {
   readonly anySuccess: boolean
   /** purge / orphan-clean 的附件读数，按批相加（成功回执 + 失败条 `details` 的同一格）；`skipped` 按出现序分段去重后用 `ATTACHMENT_SKIPPED_SEPARATOR` 拼接。没有读数时缺席——不拿零冒充「清过」。 */
   readonly attachmentCleanup?: AttachmentCleanupWire
+  readonly segmentNotes?: SegmentNotesWire
 }
 
 /** 摘要派生的两样产物：聚合摘要与逐条失败原文（失败表只挂在成功支上，摘要不另存）。 */
@@ -260,7 +262,12 @@ export function summarizeReceipt<A extends ApplyAction>(
   const failed: { id: string; error: RemoteFailure }[] = []
   let partial = { removed: 0, freedBytes: 0 }
   let movedCount = 0
+  let segmentNotes: SegmentNotesWire | undefined
   for (const verdict of receipt.verdicts) {
+    if (receipt.action === 'purge' && verdict.kind === 'ok') {
+      const value = verdict.value
+      if (typeof value === 'object' && 'segmentNotes' in value) segmentNotes = value.segmentNotes
+    }
     if (receipt.action === 'delete' && verdict.kind === 'ok') {
       const value = verdict.value
       movedCount += typeof value === 'object' && 'movedCount' in value ? (value.movedCount ?? 1) : 1
@@ -300,6 +307,7 @@ export function summarizeReceipt<A extends ApplyAction>(
       landedArchivedIds: landedArchivedEntryIds(receipt),
       anySuccess: successIds.length > 0,
       ...(attachmentCleanup !== undefined ? { attachmentCleanup } : {}),
+      ...(segmentNotes && !failures.size ? { segmentNotes } : {}),
     },
     failures,
   }

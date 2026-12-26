@@ -5,7 +5,7 @@
  * 用 zod 而不是自研 DSL：类型与判形同源这件事 zod 天生就有，没必要自己写一遍再维护它。
  */
 import { z } from 'zod'
-import type { ApplyAction } from './routes.js'
+import { BODY_SCHEMAS, type ApplyAction } from './routes.js'
 
 /** 数字：zod v4 的 `z.number()` 本身就拒 `NaN` / `Infinity`（与线上判形同一口径，不必再挂 `.finite()`）。 */
 const FINITE = z.number()
@@ -53,6 +53,14 @@ export const PURGE_STATS_SCHEMA = z.object({
 /** 清空回收站的聚合回执（字段清单住 `PURGE_STATS_SCHEMA`）；`attachments` 缺席 = 这一轮没有读数。 */
 export type PurgeStatsWire = z.infer<typeof PURGE_STATS_SCHEMA>
 
+/** DS-Bot 整段只剩交接摘要时的独立清理预览。不会计入已删除会话或附件的读数。 */
+export const SEGMENT_NOTES_SCHEMA = BODY_SCHEMAS.cleanSegmentNotes.extend({
+  label: z.string(),
+  count: z.number().int().positive(),
+  bytes: z.number().int().nonnegative(),
+})
+export type SegmentNotesWire = z.infer<typeof SEGMENT_NOTES_SCHEMA>
+
 /** 清册行或 `null`：`null` = 这一条已被同批前一条带走（幂等 no-op），只有 delete / restore。 */
 export const TRASH_ENTRY_OR_NULL_SCHEMA = TRASH_ENTRY_SCHEMA.nullable()
 
@@ -71,7 +79,7 @@ export const APPLY_VALUE_SCHEMAS = {
   // 仅随回执交付本次实际搬入的组大小，不写入清册；null 为同批已带走。
   delete: TRASH_ENTRY_SCHEMA.extend({ movedCount: z.number().int().positive().optional() }).nullable(),
   restore: TRASH_ENTRY_OR_NULL_SCHEMA,
-  purge: PURGE_STATS_SCHEMA,
+  purge: PURGE_STATS_SCHEMA.extend({ segmentNotes: SEGMENT_NOTES_SCHEMA.optional() }),
   count: NUMBER_SCHEMA,
   'orphan-clean': PURGE_STATS_SCHEMA,
   unarchive: NUMBER_SCHEMA,

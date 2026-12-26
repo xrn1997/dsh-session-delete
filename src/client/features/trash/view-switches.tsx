@@ -30,6 +30,7 @@ export interface ViewSwitchesProps {
   readonly collapseDisabled: boolean
   /** 没东西可选时不可进多选；**已经进来的**仍能退出（面板按 `!selectMode` 放行，与既有判据同一条）。 */
   readonly selectDisabled: boolean
+  readonly showSelect?: boolean
   readonly onToggleAll: () => void
   readonly onToggleSelect: () => void
   readonly t: Translate
@@ -41,6 +42,7 @@ export function ViewSwitches({
   showCollapse,
   collapseDisabled,
   selectDisabled,
+  showSelect = true,
   onToggleAll,
   onToggleSelect,
   t,
@@ -69,18 +71,20 @@ export function ViewSwitches({
           </button>
         </Tooltip>
       ) : null}
-      <Tooltip label={selectLabel} side="bottom">
-        <button
-          type="button"
-          className="sd-tool-text"
-          aria-label={selectLabel}
-          disabled={selectDisabled}
-          onClick={onToggleSelect}
-        >
-          <IconMultiSelectStack size={14} aria-hidden="true" />
-          <span>{selectLabel}</span>
-        </button>
-      </Tooltip>
+      {showSelect && (
+        <Tooltip label={selectLabel} side="bottom">
+          <button
+            type="button"
+            className="sd-tool-text"
+            aria-label={selectLabel}
+            disabled={selectDisabled}
+            onClick={onToggleSelect}
+          >
+            <IconMultiSelectStack size={14} aria-hidden="true" />
+            <span>{selectLabel}</span>
+          </button>
+        </Tooltip>
+      )}
     </>
   )
 }

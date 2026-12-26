@@ -1,11 +1,14 @@
 /** 列表、正文和附件证明共用同一条日志识别与解码规则。只把定位键交给浏览器。 */
 import { createHash } from 'node:crypto'
+import { isAbsolute, join } from 'node:path'
 import zlib from 'node:zlib'
 import { z } from 'zod'
+import { projectDirOfCwd } from '../../adapters/ports/host-port.js'
+import { isDependentOrigin, sessionIdShapes } from '../domain/closure.js'
 import { sessionId as externalSessionId } from '../../adapters/integrations/index.js'
 import { createRecordFeeder, walkSessionLog, type SessionRecord } from '../log/session-log.js'
 import { sessionDirSegmentOf } from './entry.js'
-import { ExternalFiles, UnsupportedExternalLayout } from './external-files.js'
+import { ExternalFiles, externalRootStat, UnsupportedExternalLayout } from './external-files.js'
 
 const PREFIX_BYTES = 64 * 1024
 const MAX_HEADER_BYTES = 1024 * 1024
@@ -36,6 +39,7 @@ export function readRecords(
   segment: string,
   compressed: boolean,
   sink?: { purpose: 'preview' | 'proof'; consume: (record: SessionRecord) => void },
+  onHeader?: (record: SessionRecord) => void,
 ): string {
   const consume = sink?.consume
   const requireTerminator = sink?.purpose === 'proof'
@@ -45,6 +49,7 @@ export function readRecords(
       const header = HEADER.safeParse(record)
       if (!header.success || sessionDirSegmentOf(header.data.id) !== segment) throw new UnsupportedExternalLayout()
       sessionId = header.data.id
+      onHeader?.(record)
       if (!consume) return false
       consume(record)
       return
@@ -106,11 +111,12 @@ export async function readSessionHeaderId(
   path: string,
   segment: string,
   mode: 'report' | 'presence',
+  onHeader?: (record: SessionRecord) => void,
 ) {
   const compressed = path.endsWith('.zstd')
   const raw = await files.read(path, PREFIX_BYTES)
   try {
-    return readRecords(raw, segment, compressed)
+    return readRecords(raw, segment, compressed, undefined, onHeader)
   } catch (error) {
     if (error instanceof UnsupportedExternalLayout) throw error
     const overflow =
@@ -121,12 +127,12 @@ export async function readSessionHeaderId(
       return readRecords(await files.read(path), segment, compressed, { purpose: 'proof', consume: () => undefined })
     // 常规多帧日志走上面的同步快路。只有首行还没解出时才扩展一次输入窗口。
     const line = compressed ? await firstLine(raw) : undefined
-    if (line) return readRecords(line, segment, false)
+    if (line) return readRecords(line, segment, false, undefined, onHeader)
     if (raw.length < PREFIX_BYTES) throw error
     const more = await files.read(path, MAX_HEADER_BYTES + (compressed ? 128 * 1024 : 0))
     const head = compressed ? await firstLine(more) : more
     if (!head || head.indexOf(10) < 0) throw error
-    return readRecords(head, segment, false)
+    return readRecords(head, segment, false, undefined, onHeader)
   }
 }
 
@@ -134,21 +140,23 @@ export class ChangedSessionFile extends Error {}
 
 interface SessionFileLocation {
   root: string
-  parent: string | undefined
+  parent: string
   sessionId: string
   stamp?: string | undefined
 }
 
-/** 只在已登记的根、可选的父目录和编码后的会话段内定位。 */
-async function resolveFile(files: ExternalFiles, home: string, location: SessionFileLocation) {
+/** 只在已登记的根、父目录和编码后的会话段内定位。 */
+async function resolveFile(files: ExternalFiles, home: string, location: SessionFileLocation, strict = false) {
   const root = await files.root(home, location.root)
   if (!root) throw new ChangedSessionFile()
-  const parent = location.parent === undefined ? root : await files.observe(root, location.parent, 'directory')
+  const parent = await files.observe(root, location.parent, 'directory')
   const segment = sessionDirSegmentOf(location.sessionId)
   const directory = await files.observe(parent, segment, 'directory')
-  const file = await sessionLogIn(files, directory, () => undefined)
+  const file = await sessionLogIn(files, directory, () => {
+    if (strict) throw new UnsupportedExternalLayout()
+  })
   if (location.stamp !== undefined && files.stamp(file) !== location.stamp) throw new ChangedSessionFile()
-  return { file, segment }
+  return { file, segment, directory }
 }
 
 /** 清册无法给出创建时间时只记文件身份，不读取正文。 */
@@ -176,26 +184,152 @@ export async function readSessionFile(
   await files.verify()
 }
 
+const origin = z.object({
+  origin: z.string().optional(),
+  parentSession: externalSessionId.optional(),
+})
+
+// 对齐宿主 dsh-session-persistence-jsonl v4 的可列举头。旧日志仍可预览，恢复时宿主必须认得原文件。
+const count = z
+  .int()
+  .nonnegative()
+  .refine((value) => !Object.is(value, -0))
+const restorableHeader = z.strictObject({
+  ...HEADER.shape,
+  createdAt: count,
+  isSeeded: z.boolean(),
+  delegationDepth: count,
+  cwd: z.string().max(32768).refine(isAbsolute).optional(),
+  origin: z.enum(['subagent', 'side', 'rewind']).optional(),
+  parentSession: externalSessionId.optional(),
+  agentPreset: z.string().optional(),
+})
+
+// dsh-session-format-v3-to-v4 沿用 v2 行信封，dsh-session 还会校验消息身份。
+// 只在确认迁入前检查结构，避免展示或附件扫描依赖宿主回放。插件自定义事件内容不在这里解释。
+const eventEnvelope = z.strictObject({
+  type: z.string().min(1),
+  seq: count,
+  time: z.int(),
+  data: z.unknown(),
+  surfaceOp: z.unknown().optional(),
+  sourceEventSeqs: z.unknown().optional(),
+  ignorable: z.literal(true).optional(),
+})
+const operation = z.union([
+  z.literal('append'),
+  z.strictObject({ op: z.literal('replace'), startSeq: count, endSeq: count }),
+])
+const message = z.object({
+  id: z.string().min(1),
+  role: z.string(),
+  source: z.object({ kind: z.string().min(1) }),
+  content: z.unknown().refine(Array.isArray),
+})
+const wrappedMessage = z.object({ message })
+const inherited = z.object({ inherited: z.boolean().optional() })
+const roles = new Map([
+  ['user/message', 'user'],
+  ['developer/message', 'developer'],
+  ['system/message', 'system'],
+  ['assistant/message', 'assistant'],
+  ['tool/result', 'tool'],
+])
+
+export class UnrestorableLog extends Error {}
+
+function verifyMigrationLog(raw: Buffer, segment: string) {
+  const state = { next: 0, seeded: false, endSeed: false }
+  function consume(record: SessionRecord) {
+    if (record.type === 'session') {
+      state.seeded = restorableHeader.parse(record).isSeeded
+      return
+    }
+    const row = eventEnvelope.parse(record)
+    if (row.seq !== state.next++ || row.data === undefined) throw new UnrestorableLog()
+    if (row.type === 'session/end-seed' && inherited.parse(row.data).inherited) state.endSeed = true
+    const role = roles.get(row.type)
+    if (!role) return
+    const op = operation.parse(row.surfaceOp)
+    if (op !== 'append' && (op.startSeq > op.endSeq || op.endSeq >= row.seq)) throw new UnrestorableLog()
+    const item = role === 'user' ? message.parse(row.data) : wrappedMessage.parse(row.data).message
+    if (item.role !== role) throw new UnrestorableLog()
+  }
+  try {
+    const id = readRecords(raw, segment, true, { purpose: 'proof', consume })
+    if (state.seeded !== state.endSeed) throw new UnrestorableLog()
+    return id
+  } catch {
+    throw new UnrestorableLog()
+  }
+}
+
 /** 一份已核过头的物理副本。按原目录复核；不搜索同名会话，也不缓存文件句柄和原文。 */
 export class ExternalLog {
   readonly source = 'external'
   readonly sessionId: string
   readonly readKey: string
   readonly #location: SessionFileLocation
+  readonly #directoryStamp: string
+  readonly projectDir: string | undefined
+  readonly dependent: boolean
+  readonly parentId: string | undefined
+  readonly sizeBytes: number
 
-  constructor(sessionId: string, root: string, parent: string | undefined, stamp: string) {
+  constructor(
+    sessionId: string,
+    root: string,
+    parent: string,
+    files: ExternalFiles,
+    dir: string,
+    file: string,
+    header: SessionRecord | undefined,
+    matchProject: boolean,
+  ) {
+    const stamp = files.stamp(file)
+    this.sizeBytes = files.size(file)
+    this.#directoryStamp = files.stamp(dir)
+    const parsed = origin.safeParse(header)
+    this.dependent = parsed.success && isDependentOrigin(parsed.data.origin)
+    this.parentId = this.dependent ? parsed.data?.parentSession : undefined
+    // 回收站回放和崩溃恢复均只认规范 zstd 日志。项目只从已验头推导，不用外部清单给的路径。
+    const restorable = restorableHeader.safeParse(header)
+    if (restorable.success && file.endsWith('.zstd')) {
+      const project = projectDirOfCwd(restorable.data.cwd)
+      if (!matchProject || project === parent) this.projectDir = project
+    }
     this.sessionId = sessionId
     this.#location = { root, parent, sessionId, stamp }
     this.readKey = createHash('sha256')
-      .update(JSON.stringify([this.source, root, parent, sessionId, stamp]))
+      .update(JSON.stringify([this.source, root, parent, sessionId, stamp, this.#directoryStamp]))
       .digest('hex')
+  }
+
+  /** 唯一可移入的外部来源路径。只从已核实的白名单根重建，不消费外部清册或客户端路径。 */
+  async migrationDirectory(home: string, full: boolean): Promise<string> {
+    if (!this.projectDir || this.dependent) throw new UnsupportedExternalLayout()
+    const files = new ExternalFiles()
+    const { file, segment, directory } = await resolveFile(files, home, this.#location, true)
+    if (files.stamp(directory) !== this.#directoryStamp) throw new ChangedSessionFile()
+    const root = await files.root(home, 'sessions')
+    if (!root) throw new ChangedSessionFile()
+    const project = await files.observe(root, this.projectDir, 'directory')
+    for (const id of sessionIdShapes(this.sessionId)) {
+      if (await externalRootStat(join(project, sessionDirSegmentOf(id)))) throw new ChangedSessionFile()
+    }
+    if (full) {
+      const id = verifyMigrationLog(await files.read(file), segment)
+      if (id !== this.sessionId) throw new ChangedSessionFile()
+    }
+    await files.verify()
+    return directory
   }
 
   /** 同 ID 的副本按所在分组稳定排序。更新文件时读取键会变，序号不应跟着变化。 */
   static readonly compare = (a: ExternalLog, b: ExternalLog) => {
     if (a.sessionId !== b.sessionId) return a.sessionId < b.sessionId ? -1 : 1
-    const left = a.#location.parent ?? ''
-    const right = b.#location.parent ?? ''
+    const left = a.#location.parent
+    const right = b.#location.parent
     return left < right ? -1 : left > right ? 1 : 0
   }
 

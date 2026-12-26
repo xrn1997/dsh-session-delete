@@ -37,6 +37,7 @@ export interface PanelToolbarProps {
   readonly collapseDisabled: boolean
   /** 没东西可选时不进多选，但已经进来的要能自己退出去。 */
   readonly selectDisabled: boolean
+  readonly showSelect?: boolean
   readonly t: Translate
 }
 
@@ -51,6 +52,7 @@ export function PanelToolbar({
   searchInputRef,
   collapseDisabled,
   selectDisabled,
+  showSelect = true,
   t,
 }: PanelToolbarProps): ReactElement {
   return (
@@ -77,6 +79,7 @@ export function PanelToolbar({
             showCollapse={'filters' in tools || (tools.sortMode === 'folder' && searchQuery.trim() === '')}
             collapseDisabled={collapseDisabled}
             selectDisabled={selectDisabled}
+            showSelect={showSelect}
             onToggleAll={() => {
               selection.toggleAllGroups()
             }}

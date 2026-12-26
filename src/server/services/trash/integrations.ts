@@ -4,12 +4,17 @@
  */
 import { createHash } from 'node:crypto'
 import { INTEGRATION_PROVIDERS } from '../../../shared/integration-catalog.js'
-import type { IntegrationsWire, IntegrationRowWire } from '../../../shared/wire.js'
+import {
+  TRASH_DIR_NAME,
+  type IntegrationsWire,
+  type IntegrationRowWire,
+  type IntegrationSourceWire,
+} from '../../../shared/wire.js'
 import {
   integrationStamp,
+  installations,
   probeIntegrations,
   readIntegrations,
-  type IntegrationMember,
   type IntegrationSource,
 } from '../../adapters/integrations/index.js'
 import type { SessionIdentity } from '../../adapters/ports/host-port.js'
@@ -18,8 +23,20 @@ import { bareSessionId, isDependentSession, sessionIdShapes } from '../domain/cl
 import { mapLimit } from '../domain/map-limit.js'
 import { sessionDirForId, trashDirOf, type TrashEntry } from './entry.js'
 import { hostFileStamp, type ExternalLog } from './external-log.js'
+import { ExternalFiles, hostSessionFolders } from './external-files.js'
 import { probeExternalSessions, readExternalSessions } from './external-sessions.js'
+import {
+  byIdentity,
+  belongs,
+  integrationGroups,
+  protectedSessions,
+  type Link,
+  type Group,
+  type Source,
+} from './integration-groups.js'
+import { visibleGroups } from './groups.js'
 import { listTrashDirSessionIds } from './ledger.js'
+import { segmentNotePlans } from './segment-notes.js'
 
 export async function detectedIntegrations(home: string) {
   const signals = await Promise.allSettled([probeIntegrations(home), probeExternalSessions(home)])
@@ -27,30 +44,18 @@ export async function detectedIntegrations(home: string) {
   return INTEGRATION_PROVIDERS.filter((id) => ids.has(id))
 }
 
-export function protectedSessions(sources: IntegrationSource[]): Set<string> {
-  const ids = new Set<string>()
-  for (const source of sources)
-    for (const group of source.groups)
-      for (const member of group.members) {
-        if (member.role === 'current' || member.role === 'shared' || member.role === 'binding')
-          ids.add(bareSessionId(member.sessionId))
-      }
-  return ids
+type ReportGroup = IntegrationSourceWire['groups'][number]
+
+export interface MigrationTarget {
+  readonly sessionId: string
+  readonly projectDir: string
+  readonly workspaceId: string | undefined
+  readonly archived: boolean
+  readonly fileStamp: string
+  readonly copy?: ExternalLog
+  readonly title?: string
 }
 
-function byIdentity<T extends { sessionId: string }>(items: readonly T[], wanted?: Pick<ReadonlySet<string>, 'has'>) {
-  const rows = new Map<string, T[]>()
-  for (const item of items) {
-    const id = bareSessionId(item.sessionId)
-    if (wanted && !wanted.has(id)) continue
-    const group = rows.get(id)
-    if (group) group.push(item)
-    else rows.set(id, [item])
-  }
-  return rows
-}
-
-type Link = IntegrationMember | { sessionId: string; role: 'external'; log: ExternalLog; order?: number }
 export interface LocatedHost extends SessionIdentity {
   readonly fileStamp?: string
 }
@@ -58,17 +63,10 @@ type Preview =
   | { row: IntegrationRowWire; log: ExternalLog }
   | { row: IntegrationRowWire; indexId: string; current: () => Promise<boolean>; identity: LocatedHost }
 
-function externalMembers(logs: readonly ExternalLog[]): Link[] {
-  let ordinal = 0
-  return logs.map((log, i) => {
-    const { sessionId } = log
-    ordinal = logs[i - 1]?.sessionId === sessionId ? ordinal + 1 : 1
-    const numbered = ordinal > 1 || logs[i + 1]?.sessionId === sessionId
-    return { sessionId, role: 'external', log, ...(numbered ? { order: ordinal } : {}) }
-  })
-}
-
-type Location = Pick<IntegrationRowWire, 'sessionId' | 'location' | 'archived' | 'title' | 'entryId' | 'reason'>
+type Location = Pick<
+  IntegrationRowWire,
+  'projectDir' | 'sizeBytes' | 'sessionId' | 'location' | 'archived' | 'title' | 'entryId' | 'reason'
+>
 
 interface Located {
   readonly row: Location
@@ -121,48 +119,27 @@ async function locate(
 export async function integrationSnapshot(
   deps: CoreDeps,
   entries: readonly TrashEntry[] | undefined,
-  options: { mode: 'list' | 'admission'; signal?: AbortSignal },
+  options: { mode: 'list' | 'admission' | 'notes'; signal?: AbortSignal },
 ) {
   const { signal } = options
   signal?.throwIfAborted()
-  const before = await integrationStamp(deps.home)
+  const profiles = await installations(deps.home)
+  const before = await integrationStamp(deps.home, profiles)
   const [sources, external] = await Promise.all([
     readIntegrations(deps.home, signal),
     readExternalSessions(deps.home, signal),
   ])
-  const copies = byIdentity(external.flatMap((source) => source.logs))
-  const all = [
-    ...sources,
-    ...external.map(({ id, label, status, logs }) => ({
-      id,
-      provider: id,
-      label,
-      status,
-      groups: [
-        {
-          id,
-          label,
-          members: externalMembers(logs),
-        },
-      ],
-    })),
-  ]
-  const history = new Set<string>()
-  const wanted = new Map<string, Link>()
-  for (const source of all)
-    for (const group of source.groups)
-      for (const member of group.members) {
-        const key = bareSessionId(member.sessionId)
-        if (!wanted.has(key) || member.role !== 'external') wanted.set(key, member)
-        if (member.role === 'history') history.add(key)
-      }
+  const { copies, titles, all, claims, wanted } = integrationGroups(sources, external)
   signal?.throwIfAborted()
   const [corpus, archiveIds, dirIds, after] = await Promise.all([
     deps.host
       .listSessions(options.mode === 'list' ? { titleFor: (id) => wanted.has(bareSessionId(id)) } : undefined)
       .catch(() => undefined),
     deps.host.archivedSessionIds().catch(() => undefined),
-    listTrashDirSessionIds(deps.fs, deps.home).catch(() => undefined),
+    new ExternalFiles(signal)
+      .root(deps.home, TRASH_DIR_NAME)
+      .then(() => listTrashDirSessionIds(deps.fs, deps.home))
+      .catch(() => undefined),
     integrationStamp(deps.home),
   ])
   const incomplete =
@@ -170,11 +147,16 @@ export async function integrationSnapshot(
     !archiveIds ||
     !dirIds ||
     !entries ||
-    all.some((source) => source.status !== 'ok') ||
+    all.some((source) => !source.annotationOnly && source.status !== 'ok') ||
     before !== after
   const records = corpus?.available ? corpus.value : []
   const sessions = byIdentity(records, wanted)
   const trash = byIdentity(entries ?? [], wanted)
+  const independent = new Set(
+    visibleGroups(entries ?? [])
+      .filter(({ kids }) => !kids.length)
+      .map(({ root }) => root.id),
+  )
   const dependent = new Set<string>()
   for (const record of records)
     if (isDependentSession(record)) {
@@ -184,12 +166,25 @@ export async function integrationSnapshot(
   const exactArchives = new Set(archiveIds)
   const archived = new Set(archiveIds?.map(bareSessionId))
   const trashDirs = new Set(dirIds?.map(bareSessionId))
-  const protectedIds = protectedSessions(sources)
-  const targets = new Map<
-    string,
-    { projectDir: string; workspaceId: string | undefined; fileStamp: string | undefined }
-  >()
+  const protectedIds = protectedSessions(sources, profiles)
+  for (const source of external) {
+    for (const log of source.logs) {
+      const key = bareSessionId(log.sessionId)
+      if (profiles.status(source.id) !== 'uninstalled') protectedIds.add(key)
+      if (log.dependent) dependent.add(key)
+      if (log.parentId) dependent.add(bareSessionId(log.parentId))
+    }
+  }
+  const targets = new Map<string, MigrationTarget>()
   const facts = new Map<string, Located>()
+  // 宿主可能跳过损坏的日志。只有需要按原件缺席来迁移时才枚举一次项目，末段搬完后仍独立复核。
+  let folders: Promise<Set<string>> | undefined
+  async function localFolders() {
+    const files = new ExternalFiles(signal)
+    const present = await hostSessionFolders(deps.home, files)
+    await files.verify()
+    return present
+  }
   async function resolve(key: string, { sessionId: id, role }: Link): Promise<Located> {
     const isArchived = archived.has(key)
     const unresolved = (): Located => ({
@@ -212,9 +207,18 @@ export async function integrationSnapshot(
         trashDirs.has(key),
       )
       const host = match.host
-      if (!host || host.live || host.createdAt !== undefined || (options.mode === 'admission' && !history.has(key)))
-        return match
-      // 无创建时间时用同一份文件身份定位正文、核对移入版本。取不到仍可由宿主回放。
+      if (
+        !host &&
+        !incomplete &&
+        options.mode !== 'notes' &&
+        !protectedIds.has(key) &&
+        (claims.has(key) || match.copy) &&
+        (await (folders ??= localFolders())).has(key.toLowerCase())
+      )
+        return unresolved()
+      if (!host || host.live) return match
+      // 迁移即使有创建时间也校验日志身份，避免同一会话在确认前续写。只看详情时仍可走宿主回放。
+      if (host.createdAt !== undefined && (protectedIds.has(key) || !claims.has(key))) return match
       const fileStamp = await hostFileStamp(deps.home, host.projectDir, host.sessionId, signal).catch(() => undefined)
       return fileStamp ? { ...match, host: { ...host, fileStamp } } : match
     } catch {
@@ -227,19 +231,34 @@ export async function integrationSnapshot(
     12,
     async ([key, link]) => {
       const location = await resolve(key, link)
-      const { row: fact, host: identity } = location
-      if (protectedIds.has(key)) fact.reason = 'protected'
+      const { row: fact, host: identity, copy } = location
+      if (copy && titles.has(copy)) fact.title = titles.get(copy) ?? ''
+      if (copy && incomplete) fact.reason = 'incomplete'
+      else if (protectedIds.has(key)) fact.reason = 'protected'
       else if (incomplete || fact.reason) fact.reason = 'incomplete'
       else if (dependent.has(key)) fact.reason = 'dependent'
-      else if (fact.location !== 'session' || identity?.live || !exactArchives.has(fact.sessionId))
+      else if (identity?.live || (fact.location !== 'session' && fact.location !== 'external'))
         fact.reason = 'unavailable'
-      else if (history.has(key) && identity?.createdAt === undefined && !identity?.fileStamp) fact.reason = 'incomplete'
-      if (!fact.reason && identity && history.has(key)) {
+      else if (exactArchives.has(fact.sessionId) !== fact.archived) fact.reason = 'incomplete'
+      else if (claims.has(key) || copy) {
         try {
-          targets.set(fact.sessionId, {
-            projectDir: identity.projectDir,
-            workspaceId: await deps.host.workspaceOf(fact.sessionId),
-            fileStamp: identity.fileStamp,
+          const sessionId = fact.sessionId
+          const projectDir = identity?.projectDir ?? copy?.projectDir
+          const fileStamp = identity?.fileStamp ?? copy?.readKey
+          if (!fileStamp || !projectDir) throw Error()
+          if (copy) {
+            await copy.migrationDirectory(deps.home, false)
+            fact.sizeBytes = copy.sizeBytes
+          }
+          const workspaceId = await deps.host.workspaceOf(sessionId)
+          fact.projectDir = projectDir
+          targets.set(sessionId, {
+            sessionId,
+            projectDir,
+            workspaceId,
+            fileStamp,
+            archived: fact.archived,
+            ...(copy ? { copy, title: fact.title ?? '' } : {}),
           })
         } catch {
           fact.reason = 'incomplete'
@@ -260,8 +279,9 @@ export async function integrationSnapshot(
       ...fact,
       sessionId: link.role === 'external' ? link.sessionId : fact.sessionId,
       role: link.role,
+      ...(link.role === 'binding' && link.modes ? { modes: link.modes } : {}),
       ...(link.order === undefined ? {} : { order: link.order }),
-      movable: link.role === 'history' && targets.has(fact.sessionId),
+      movable: false,
     }
     if (options.mode === 'list') {
       const log = link.role === 'external' ? link.log : copy
@@ -271,17 +291,55 @@ export async function integrationSnapshot(
     }
     return row
   }
+  // 先对话后成员。只允许缺失段和已入站段留在原处，冲突、共享或不可核实的成员使整段只读。
+  function conversation(source: Source, group: Group): ReportGroup {
+    const members = group.members.map((link) => project(link, source))
+    const result: ReportGroup = { id: group.id, label: group.label, members }
+    if (!group.conversation)
+      return { ...result, blocked: members.some((row) => row.role === 'shared') ? 'shared' : 'reference' }
+    if (profiles.status(source.provider) !== 'uninstalled') return { ...result, blocked: 'protected' }
+    if (incomplete) return { ...result, blocked: 'incomplete' }
+    const pending = []
+    const trashEntryIds: string[] = []
+    for (const row of members) {
+      if (!belongs(source, row)) continue
+      const key = bareSessionId(row.sessionId)
+      if (row.reason === 'protected') return { ...result, blocked: 'protected' }
+      // 同一日志若属于有索引的会话，外部目录只提供物理位置，不能成为拆段入口。
+      if (row.role === 'external' && claims.has(key)) return { ...result, blocked: 'reference' }
+      if (row.role === 'shared' || (claims.get(key)?.size ?? 0) > 1) return { ...result, blocked: 'shared' }
+      if (row.location === 'conflict') return { ...result, blocked: 'conflict' }
+      if (dependent.has(key)) return { ...result, blocked: 'dependent' }
+      if (row.location === 'missing') continue
+      if (row.location === 'trash') {
+        if (!row.entryId || !independent.has(row.entryId)) return { ...result, blocked: 'dependent' }
+        trashEntryIds.push(row.entryId)
+        continue
+      }
+      if (facts.get(key)?.host?.live) return { ...result, blocked: 'live' }
+      if (row.reason || !targets.has(row.sessionId)) return { ...result, blocked: row.reason ?? 'incomplete' }
+      pending.push(row)
+    }
+    if (!pending.length) {
+      if (trashEntryIds.length) result.trashEntryIds = trashEntryIds
+      return { ...result, blocked: 'empty' }
+    }
+    for (const row of pending) row.movable = true
+    return result
+  }
   const rows = all.map((source) => ({
     id: source.id,
     label: source.label,
     provider: source.provider,
     status: source.status,
-    groups: source.groups.map((group) => ({ ...group, members: group.members.map((link) => project(link, source)) })),
+    installation: profiles.status(source.provider),
+    groups: source.groups.filter((group) => !group.hidden).map((group) => conversation(source, group)),
   }))
-  // 只用于检测预览过期，不作为授权。服务端还会逐个核对勾选的宿主 id。
+  // 版本只检测过期，不是授权。服务端在写队列重新解析对话与完整成员集合。
   const revision = createHash('sha256')
     .update(
       JSON.stringify([
+        after,
         [...targets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
         rows,
         records
@@ -291,6 +349,10 @@ export async function integrationSnapshot(
       ]),
     )
     .digest('hex')
+  // 宿主标题由 IntegrationReader 在版本计算后补充，投影迟到不使已确认的范围过期。
   const report: IntegrationsWire = { sources: rows, revision }
-  return { report, targets, stamp: after, previews }
+  // 独立摘要的版本不参与会话迁移。移入、撤销与恢复都不读写这些文件。
+  const notePlans =
+    options.mode === 'admission' ? undefined : await segmentNotePlans(deps.home, all, rows, after, signal)
+  return { report, targets, stamp: after, previews, notePlans }
 }

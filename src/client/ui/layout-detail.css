@@ -9,7 +9,7 @@
   min-width: 0;
 }
 
-/* 标题区里的 sub 文字钮：会话信息 / 视图档位 / 提问目录开关共用同一副长相。 */
+/* 标题区的会话信息、导出、视图档位和提问目录共用轻量按钮。 */
 .sd-sub-btn {
   display: inline-flex;
   align-items: center;
@@ -71,11 +71,18 @@
   line-height: 18px;
 }
 
+.sd-export-btn {
+  min-inline-size: 26px;
+  justify-content: center;
+}
+
+.sd-export-btn[aria-expanded="true"],
 .sd-outline-opener[aria-expanded="true"] {
   background: color-mix(in srgb, var(--sd-link) 12%, transparent);
   color: var(--sd-link);
 }
 
+.sd-export-btn[aria-expanded="true"]:hover,
 .sd-outline-opener[aria-expanded="true"]:hover {
   background: color-mix(in srgb, var(--sd-link) 16%, transparent);
   color: var(--sd-link);
@@ -89,14 +96,26 @@
   color: inherit;
 }
 
-@container (max-width: 440px) {
-  /* 抽屉入口保留图标、计数和读屏名称，给返回按钮留出宽度。 */
+@container (max-width: 560px) {
+  /* 窄分栏也要给标题留出宽度，目录入口保留图标、计数和读屏名称。 */
+  .sd-outline-opener {
+    padding-inline: 8px;
+  }
+
   .sd-outline-opener-label {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+}
+
+@media (pointer: coarse) {
+  .sd-view-tools .sd-sub-btn,
+  .sd-headline-back .sd-sub-btn {
+    min-inline-size: 44px;
+    min-block-size: 44px;
   }
 }
 
@@ -573,7 +592,8 @@
 }
 
 .sd-seg.sd-panel-tabs .sd-seg-count {
-  min-width: 19px;
+  box-sizing: content-box;
+  min-width: 3ch;
   margin-left: 0;
   padding: 0 6px;
   border-radius: 6px;
@@ -604,8 +624,14 @@
   }
 
   .sd-seg.sd-panel-tabs .sd-seg-count {
-    box-sizing: border-box;
-    padding-inline: 4px;
+    padding-inline: 3px;
+  }
+}
+
+/* 四个页签同时在场时，先给名称和计数让位。 */
+@container (max-width: 396px) {
+  .sd-panel-tabs:has(> button:nth-child(4)) .sd-tab-icon {
+    display: none;
   }
 }
 
@@ -615,41 +641,30 @@
   }
 }
 
-/* 子会话入口与会话信息并排，下载动作靠阅读区末端。 */
+@container (max-width: 310px) {
+  .sd-seg.sd-panel-tabs {
+    gap: 6px;
+  }
+
+  .sd-seg.sd-panel-tabs button {
+    gap: 3px;
+    padding-inline: 1px;
+  }
+}
+
+/* 子会话入口与会话信息并排，空间不足时一起换行。 */
 .sd-meta-actions {
   display: inline-flex;
-  flex: 1 1 auto;
   align-items: center;
   flex-wrap: wrap;
   gap: 0 8px;
   max-width: 100%;
 }
 
-.sd-meta-actions .sd-menu-anchor {
-  margin-inline-start: auto;
-}
-
-.sd-export-btn {
-  padding-inline: 8px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  min-height: 28px;
-}
-
-.sd-export-btn[aria-expanded="true"] {
-  color: var(--sd-link);
-  background: color-mix(in srgb, var(--sd-link) 8%, transparent);
-}
-
 .sd-export-btn:disabled,
 .sd-export-btn[aria-disabled="true"] {
   opacity: 0.55;
   cursor: default;
-}
-
-@container (max-width: 580px) {
-  .sd-export-btn span {
-    display: none;
-  }
 }
 
 .sd-subagents-trigger {

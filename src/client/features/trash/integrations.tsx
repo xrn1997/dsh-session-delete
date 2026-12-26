@@ -3,7 +3,7 @@
  * 选择只保留在当前筛选内，确认后把看过的版本与会话 id 一起送回，服务端负责最终复核。
  */
 import { useCallback, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
-import type { IntegrationRowWire, IntegrationSourceWire } from '../../../shared/wire.js'
+import type { IntegrationSourceWire, SegmentNotesWire, TrashRowWire } from '../../../shared/wire.js'
 import { moveFitsRequest } from '../../api/remote.js'
 import type { Translate } from '../../lib/copy.js'
 import { useClientScene } from '../../scene.js'
@@ -17,15 +17,17 @@ import type { SearchInputRef } from '../search/index.js'
 import { deleteSessionsFromBatch, useWriteProgress, WriteProgressLine, type BusyGate } from '../write/index.js'
 import { IntegrationDetail, IntegrationPlaceholder } from './integration-detail.js'
 import { IntegrationList, useIntegrationList } from './integration-list.js'
+import { IntegrationPreview } from './integration-preview.js'
 import {
-  canMove,
+  moveId,
   CLEAR_FILTERS,
   integrationGroups,
-  integrationTitle,
+  matchTrashGroup,
+  type Group,
   associationCounts,
   visibleGroups,
 } from './integration-rows.js'
-import { hasFilters, IntegrationToolbar } from './integration-toolbar.js'
+import { hasFilters, IntegrationRefresh, IntegrationToolbar } from './integration-toolbar.js'
 import {
   PANEL_FOOTER_STYLE,
   PanelTabFrame,
@@ -37,6 +39,7 @@ import {
 import { ListEmpty, ListLoading, ListNotice } from './session-list.js'
 import type { TrashPanelDeps } from './trash-panel.js'
 import { usePanelListRead } from './use-panel-list-read.js'
+import type { TrashQuery } from './use-trash-query.js'
 
 export interface IntegrationSummary {
   count: number | null
@@ -52,6 +55,10 @@ interface Props {
   searchInputRef: SearchInputRef
   onSummary: (summary: IntegrationSummary | null) => void
   onSettings: () => void
+  trashList: Pick<TrashQuery, 'list' | 'refreshing'>
+  reloadTrash: () => void
+  onManage: (ids: readonly string[], first: TrashRowWire) => void
+  onReviewNotes: (preview: SegmentNotesWire, refresh: () => void) => void
   t: Translate
 }
 
@@ -61,7 +68,21 @@ interface ListMeta {
   archive: number
 }
 
-export function IntegrationsView({ deps, gate, layout, wide, scope, searchInputRef, onSummary, onSettings, t }: Props) {
+export function IntegrationsView({
+  deps,
+  gate,
+  layout,
+  wide,
+  scope,
+  searchInputRef,
+  onSummary,
+  onSettings,
+  trashList,
+  reloadTrash,
+  onManage,
+  onReviewNotes,
+  t,
+}: Props) {
   const scene = useClientScene()
   const trash = scene.trashRevisions.use()
   const archive = scene.archiveRevisions.use()
@@ -76,7 +97,9 @@ export function IntegrationsView({ deps, gate, layout, wide, scope, searchInputR
     })
   }, [])
   const [filters, setFilters] = useState(CLEAR_FILTERS)
-  const [pending, setPending] = useState<readonly IntegrationRowWire[] | null>(null)
+  const [pending, setPending] = useState<readonly Group[] | null>(null)
+  const [checking, setChecking] = useState<Group | null>(null)
+  const [manageError, setManageError] = useState<string | null>(null)
   const { state, refreshing, reload } = usePanelListRead<IntegrationSourceWire, ListMeta>({
     read: async (signal) => {
       const revisions = { trash: scene.trashRevisions.read(), archive: scene.archiveRevisions.read() }
@@ -109,30 +132,54 @@ export function IntegrationsView({ deps, gate, layout, wide, scope, searchInputR
   const split = wide && hasRows
   const { ids, guard, tooLarge } = useMemo(() => {
     if (!pending || !list) return { ids: [], guard: undefined, tooLarge: false }
-    const ids = pending.map((row) => row.sessionId)
-    const guard = { extraIds: [], ownedIds: ids, integrationRevision: list.meta.revision }
+    const ids = [...new Set(pending.flatMap((group) => group.targets.map((row) => row.sessionId)))]
+    const guard = {
+      extraIds: [],
+      ownedIds: ids,
+      integrationRevision: list.meta.revision,
+      integrationGroups: pending.map((group) => group.id),
+    }
     return { ids, guard, tooLarge: !moveFitsRequest(ids, guard) }
   }, [pending, list])
   const progress = useWriteProgress(deps, { action: 'delete', ids }, pending !== null && gate.busy)
-  const readBlocked = refreshing || gate.busy
+  const readBlocked = refreshing || gate.busy || checking !== null
   const writeBlocked = readBlocked || stale
   const browser = useIntegrationList({ rows, groups: visible, split, scope, readBlocked, writeBlocked })
   const { selection, selected, detailMounted } = browser
-  const { selectMode, checkedRows } = selection
+  const { selectMode, checkedRows, exitSelect } = selection
+  const hasChoices = rows.some((item) => moveId(item) !== null)
+  useLayoutEffect(() => {
+    if (selectMode && !hasChoices) exitSelect()
+  }, [selectMode, hasChoices, exitSelect])
   const canCollapse = split && !selectMode && selected !== undefined
   const count = list ? counts.size : null
+  // 核对只属于这次筛选与挂载。切档卸载后，迟到的回收站读数只更新缓存，不能把用户拉回去。
+  useLayoutEffect(() => {
+    if (!checking || trashList.refreshing) return
+    setChecking(null)
+    const current = trashList.list
+    const match = current.status === 'ready' && matchTrashGroup(checking, current.rows)
+    if (match && !stale && !gate.busy) onManage(match.ids, match.first)
+    else setManageError(current.status === 'unknown' ? current.failure : t('integrations.manageChanged'))
+  }, [checking, trashList, stale, gate.busy, onManage, t])
   useLayoutEffect(() => {
     onSummary({ count, canCollapse })
     return () => onSummary(null)
   }, [count, canCollapse, onSummary])
 
   function change(next: typeof CLEAR_FILTERS) {
+    setChecking(null)
+    setManageError(null)
+    setPending(null)
     setFilters(next)
     selection.resetGroups()
     browser.reset()
   }
 
   function refresh() {
+    setChecking(null)
+    setManageError(null)
+    setPending(null)
     setFailures(new Map())
     browser.reset()
     void reload()
@@ -140,7 +187,7 @@ export function IntegrationsView({ deps, gate, layout, wide, scope, searchInputR
 
   function confirmSelected() {
     if (writeBlocked || !checkedRows.length) return
-    setPending(checkedRows.map(({ row }) => row))
+    setPending(checkedRows.map(({ group }) => group))
   }
 
   usePanelSelectionShortcuts({
@@ -161,7 +208,6 @@ export function IntegrationsView({ deps, gate, layout, wide, scope, searchInputR
       gate,
       undefined,
       () => {
-        setPending(null)
         // 刷新期间不占用写闸，撤销横幅可立即使用。
         refresh()
       },
@@ -170,7 +216,15 @@ export function IntegrationsView({ deps, gate, layout, wide, scope, searchInputR
     )
     if (run.kind === 'blocked') return
     setFailures(run.value)
-    setPending(null)
+    // 不从回执数推算清册总数。只要有条目落地，就主动重读一次更新回收站角标。
+    if (run.value.size < ids.length) reloadTrash()
+    if (run.value.size === 0) {
+      // 这些筛选会让刚入站的对话消失；保留其他条件，重读后仍可直接核对同一组。
+      exitSelect()
+      setFilters((current) =>
+        ['movable', 'session', 'external'].includes(current.status) ? { ...current, status: '' } : current,
+      )
+    }
   }
 
   if (!list) {
@@ -198,10 +252,10 @@ export function IntegrationsView({ deps, gate, layout, wide, scope, searchInputR
       filters={filters}
       change={change}
       refresh={refresh}
-      busy={gate.busy}
+      busy={gate.busy || checking !== null}
       refreshing={refreshing}
       hasRows={visible.length > 0}
-      hasChoices={!stale && rows.some(({ row }) => canMove(row))}
+      hasChoices={!stale && hasChoices}
       t={t}
     />
   ) : null
@@ -218,6 +272,13 @@ export function IntegrationsView({ deps, gate, layout, wide, scope, searchInputR
         </div>
       )}
       {stale && !gate.busy && !refreshing && <Notice message={t('integrations.stale')} />}
+      {checking && <div role="status">{t('integrations.checkingTrash')}</div>}
+      {manageError && (
+        <div role="alert" className="sd-integration-failures">
+          {manageError}
+        </div>
+      )}
+      {hasRows && <p className="sd-integration-guide">{t('integrations.scope')}</p>}
       {list.rows.map((source) =>
         source.status === 'ok' ? null : (
           <Notice key={source.id} message={t(`integrations.source.${source.status}`, { source: source.label })} />
@@ -233,9 +294,7 @@ export function IntegrationsView({ deps, gate, layout, wide, scope, searchInputR
           <Button variant="outline" size="sm" onClick={onSettings}>
             {t('integrations.settings.support')}
           </Button>
-          <Button size="sm" disabled={refreshing || gate.busy} onClick={refresh}>
-            {refreshing ? t('integrations.refreshing') : t('integrations.refresh')}
-          </Button>
+          <IntegrationRefresh refreshing={refreshing} busy={gate.busy} refresh={refresh} t={t} />
         </div>
       ) : !rows.length ? (
         <div className="sd-integration-empty">
@@ -256,6 +315,12 @@ export function IntegrationsView({ deps, gate, layout, wide, scope, searchInputR
           failures={failures}
           titles={titles}
           onMove={setPending}
+          onReviewNotes={(preview) => onReviewNotes(preview, refresh)}
+          onManage={(group) => {
+            setManageError(null)
+            setChecking(group)
+            reloadTrash()
+          }}
           t={t}
         />
       )}
@@ -326,14 +391,8 @@ export function IntegrationsView({ deps, gate, layout, wide, scope, searchInputR
             <p role="alert">{t('integrations.selectionTooLarge')}</p>
           ) : (
             <>
-              <p>{stale && !gate.busy ? t('integrations.stale') : t('integrations.confirm')}</p>
-              <ul className="sd-integration-targets">
-                {pending.map((row) => (
-                  <li key={row.sessionId}>
-                    {integrationTitle(row, titles)} <code>{row.sessionId}</code>
-                  </li>
-                ))}
-              </ul>
+              {stale && !gate.busy && <p role="alert">{t('integrations.stale')}</p>}
+              <IntegrationPreview groups={pending} titles={titles} t={t} />
             </>
           )}
           <WriteProgressLine face={progress} t={t} />

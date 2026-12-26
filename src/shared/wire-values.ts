@@ -5,7 +5,7 @@
  * 带跨分支排除的联合（`/row-titles`、`/projection-warm`、`/filter-preview`）及其手写判形同住 `wire-guards.ts`。
  */
 import { z } from 'zod'
-import { TRASH_ENTRY_SCHEMA } from './apply-values.js'
+import { SEGMENT_NOTES_SCHEMA, TRASH_ENTRY_SCHEMA } from './apply-values.js'
 import { FILTER_MOVE_GUARD, INTEGRATION_READ_KEY } from './routes.js'
 import { FILTER_DELETE_CHUNK_SIZE } from './apply-actions.js'
 import { INTEGRATION_DISPLAY, INTEGRATION_PROVIDERS } from './integration-catalog.js'
@@ -271,7 +271,13 @@ export type CapabilitiesWire = z.infer<typeof CAPABILITIES_SCHEMA>
 /** 归档位独立于目录位置。一个实体可同时出现在多个分组中，操作资格由服务端汇合所有来源后给出。 */
 const INTEGRATION_ROW = z.object({
   sessionId: z.string(),
-  role: z.enum(['current', 'shared', 'history', 'binding', 'annotation', 'external']),
+  role: z.enum(['current', 'shared', 'history', 'binding', 'annotation', 'receipt', 'external']),
+  /** 只展示已知模式，不回传第三方原始聊天键。 */
+  modes: z
+    .array(z.enum(['live', 'debug']))
+    .min(1)
+    .max(2)
+    .optional(),
   order: z.number().int().nonnegative().optional(),
   location: z.enum(['session', 'trash', 'external', 'missing', 'conflict']),
   /** 对应一份已定位的正文，和下方移入资格相互独立。回收站仍凭 entryId 读。 */
@@ -279,10 +285,16 @@ const INTEGRATION_ROW = z.object({
   /** 存在同 ID 副本时，位置可冲突，但预览会明确指向其中一份。 */
   readSource: INTEGRATION_LOG_SOURCE.optional(),
   archived: z.boolean(),
+  /** 迁移预览只给宿主项目段，不发送原始路径。 */
+  projectDir: z.string().optional(),
+  sizeBytes: FINITE.optional(),
   title: z.string().optional(),
   entryId: z.string().optional(),
   reason: z.enum(['protected', 'incomplete', 'dependent', 'unavailable']).optional(),
+  /** 仅表示随所在整段对话一起迁移，不能据此单独移入。 */
   movable: z.boolean(),
+  /** 已核实该段有独立的摘要文件。只读标记，不随单条会话删除。 */
+  hasSegmentNote: z.literal(true).optional(),
 })
 const INTEGRATION_SOURCE = z.object({
   id: z.string(),
@@ -290,7 +302,31 @@ const INTEGRATION_SOURCE = z.object({
   provider: z.enum(INTEGRATION_PROVIDERS).optional(),
   label: z.string(),
   status: z.enum(['ok', 'unreadable', 'unsupported']),
-  groups: z.array(z.object({ id: z.string(), label: z.string(), members: z.array(INTEGRATION_ROW) })),
+  /** 整个 DSH_HOME 的结论，不暴露 profile 名或依赖详情。 */
+  installation: z.enum(['installed', 'uninstalled', 'unknown']),
+  groups: z.array(
+    z.object({
+      id: z.string(),
+      label: z.string(),
+      members: z.array(INTEGRATION_ROW),
+      /** 在场段已全部入站时提供，只用于定位现有独立条目，不授权恢复或删除。 */
+      trashEntryIds: z.array(z.string().min(1)).min(1).optional(),
+      segmentNotes: SEGMENT_NOTES_SCHEMA.optional(),
+      blocked: z
+        .enum([
+          'reference',
+          'shared',
+          'incomplete',
+          'dependent',
+          'conflict',
+          'protected',
+          'live',
+          'empty',
+          'unavailable',
+        ])
+        .optional(),
+    }),
+  ),
 })
 export const INTEGRATIONS_SCHEMA = z.object({
   revision: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -299,6 +335,12 @@ export const INTEGRATIONS_SCHEMA = z.object({
 export type IntegrationRowWire = z.infer<typeof INTEGRATION_ROW>
 export type IntegrationSourceWire = z.infer<typeof INTEGRATION_SOURCE>
 export type IntegrationsWire = z.infer<typeof INTEGRATIONS_SCHEMA>
+
+export const SEGMENT_NOTE_CLEANUP_SCHEMA = z.object({
+  removed: z.number().int().nonnegative(),
+  freedBytes: z.number().int().nonnegative(),
+})
+export type SegmentNoteCleanupWire = z.infer<typeof SEGMENT_NOTE_CLEANUP_SCHEMA>
 
 /** 摘录内的高亮区间：坐标是 UTF-16 码元下标（客户端可直接 slice），start 非负且 end 大于 start。 */
 export const SEARCH_RANGE_SCHEMA = z.tuple([FINITE.nonnegative(), FINITE]).refine(([start, end]) => end > start)

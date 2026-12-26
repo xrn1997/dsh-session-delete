@@ -15,6 +15,7 @@ import {
 } from './member-move.js'
 import type { PresenceCapability } from '../../adapters/ports/presence-port.js'
 import { writeProgress } from './write-progress.js'
+import { checkBindings } from './integration-admission.js'
 import type { ManifestBatch } from '../trash/manifest.js'
 import { SERIAL_CHAIN_KEY } from './delete-groups.js'
 import { chainsOf, entryReceipts, runWave, unique, type EntrySlot } from './batch-shared.js'
@@ -58,6 +59,7 @@ export function restoreSession(deps: CoreDeps, manifestBatch?: ManifestBatch) {
       }
     }
 
+    const groupIds = group.map((entry) => entry.sessionId)
     // 相反顺序退回去；某一步退不干净时**不能**让原错误独走——客户端只看 code 会以为已经回到回收站，
     // 实际那个成员半在 `sessions/` 半在回收站里，通告还会骗它把那一行删掉。`root` 只是**操作顺序上的根**
     // （ghost / 降级组里可能仍记着 `parentEntryId`）；组语义仍归 `trash/groups.ts`。
@@ -65,7 +67,13 @@ export function restoreSession(deps: CoreDeps, manifestBatch?: ManifestBatch) {
       root,
       followers,
       move: async (entry) => {
-        const move = await memberRestore(deps, presence, entry, manifestBatch)
+        const move = await memberRestore(
+          deps,
+          presence,
+          entry,
+          entry === root ? groupIds : [entry.sessionId],
+          manifestBatch,
+        )
         // 恢复不产出结果：根与跟随者都交回 `undefined`，没有按位置约定的占位结果。
         return { journal: move.journal, result: undefined }
       },
@@ -133,6 +141,7 @@ async function memberRestore(
   deps: CoreDeps,
   presence: PresenceCapability,
   entry: TrashEntry,
+  recheckIds: readonly string[],
   manifestBatch?: ManifestBatch,
 ): Promise<{ journal: Journal }> {
   const trashDir = trashDirOf(entry.id, deps.home)
@@ -152,7 +161,15 @@ async function memberRestore(
       run: async () => {
         // 步骤 tick（只加观测，下同）：搬回目录。
         writeProgress.step('moving')
-        await moveDirectoryWithRetry(deps.fs.rename, trashDir, sessionDir)
+        // 读取工作区、归档态或等待目录占用解除时，其他 profile 都可能重新绑定会话。
+        await moveDirectoryWithRetry(
+          async (from, to) => {
+            await checkBindings(deps, recheckIds)
+            await deps.fs.rename(from, to)
+          },
+          trashDir,
+          sessionDir,
+        )
       },
       undo: () => stepUndo('目录退回回收站失败', () => moveDirectoryWithRetry(deps.fs.rename, sessionDir, trashDir)),
     },

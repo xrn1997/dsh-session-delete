@@ -82,6 +82,8 @@ export function sessionLogLines(spec: SessionSpec): string[] {
     version: 4,
     id: spec.sessionId,
     createdAt,
+    isSeeded: false,
+    delegationDepth: 0,
     ...(spec.cwd === undefined ? { cwd: CWD } : spec.cwd === null ? {} : { cwd: spec.cwd }),
   }
   const content: unknown[] = [{ type: 'text', text: spec.text ?? '你好' }]
@@ -93,7 +95,13 @@ export function sessionLogLines(spec: SessionSpec): string[] {
   }
   return [
     JSON.stringify(header),
-    JSON.stringify({ type: 'user/message', time: createdAt + 1, data: { source: { kind: 'user' }, content } }),
+    JSON.stringify({
+      type: 'user/message',
+      seq: 0,
+      surfaceOp: 'append',
+      time: createdAt + 1,
+      data: { id: 'prompt-1', role: 'user', source: { kind: 'user' }, content },
+    }),
   ]
 }
 

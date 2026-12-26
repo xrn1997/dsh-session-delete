@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { IntegrationSourceWire } from '../../../shared/wire.js'
 import type { Translate } from '../../lib/copy.js'
 import { Button } from '../../ui/Button.js'
-import { IconChevronDownOutlineRegular, IconFiltersOutlineRegular } from '../../ui/icons.js'
+import { IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconFiltersOutlineRegular } from '../../ui/icons.js'
 import { Tooltip } from '../../ui/Tooltip.js'
 import type { SearchInputRef } from '../search/index.js'
 import { CLEAR_FILTERS, STATUS_FILTERS, type Group } from './integration-rows.js'
@@ -101,11 +101,62 @@ interface Props extends FiltersProps {
   hasChoices: boolean
 }
 
+export function IntegrationRefresh({
+  refreshing,
+  busy,
+  refresh,
+  t,
+}: Pick<Props, 'refreshing' | 'busy' | 'refresh' | 't'>) {
+  // 只有成功读出的清单才挂载此按钮。即使请求瞬间结束，也给手动刷新留一拍确认。
+  const [requested, setRequested] = useState(false)
+  const done = requested && !refreshing
+  useEffect(() => {
+    if (!done) return
+    const timer = setTimeout(() => setRequested(false), 1200)
+    return () => clearTimeout(timer)
+  }, [done])
+  const label = refreshing ? t('integrations.refreshing') : t('integrations.refresh')
+  const feedback = done ? t('integrations.refreshed') : undefined
+  return (
+    <Tooltip label={feedback ?? label} side="bottom">
+      <button
+        type="button"
+        className="sd-icon-btn sd-integration-refresh"
+        aria-label={label}
+        aria-description={feedback}
+        aria-busy={refreshing || undefined}
+        disabled={refreshing || busy}
+        onClick={() => {
+          setRequested(true)
+          refresh()
+        }}
+      >
+        {done ? (
+          <IconCheckOutlineRegular size={16} />
+        ) : (
+          <svg
+            aria-hidden="true"
+            width="16"
+            height="16"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.55"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M16.5 8a6.8 6.8 0 1 0 -.5 5M16.5 3.6V8h-4.4" />
+          </svg>
+        )}
+      </button>
+    </Tooltip>
+  )
+}
+
 export function IntegrationToolbar(props: Props) {
-  const { selection, searchInputRef, filters, change, hasRows, hasChoices, busy, refreshing, refresh, t } = props
+  const { selection, searchInputRef, filters, change, hasRows, hasChoices, busy, refreshing, t } = props
   const [open, setOpen] = useState(false)
   const count = [filters.source, filters.group, filters.status].filter(Boolean).length
-  const label = refreshing ? t('integrations.refreshing') : t('integrations.refresh')
   const filterAction = (
     <button
       type="button"
@@ -131,32 +182,9 @@ export function IntegrationToolbar(props: Props) {
         searchInputRef={searchInputRef}
         onSearchQuery={(query) => change({ ...filters, query, exact: false })}
         collapseDisabled={!hasRows}
-        selectDisabled={!selection.selectMode && (!hasChoices || busy || refreshing)}
-        action={
-          <Tooltip label={label} side="bottom">
-            <button
-              type="button"
-              className="sd-tool-btn"
-              aria-label={label}
-              disabled={refreshing || busy}
-              onClick={refresh}
-            >
-              <svg
-                aria-hidden="true"
-                width="15"
-                height="15"
-                viewBox="0 0 20 20"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.55"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M16.5 8a6.8 6.8 0 1 0 -.5 5M16.5 3.6V8h-4.4" />
-              </svg>
-            </button>
-          </Tooltip>
-        }
+        showSelect={hasChoices}
+        selectDisabled={!selection.selectMode && (busy || refreshing)}
+        action={<IntegrationRefresh refreshing={refreshing} busy={busy} refresh={props.refresh} t={t} />}
         t={t}
       />
       {open && <Filters {...props} />}

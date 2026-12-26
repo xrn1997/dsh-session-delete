@@ -8,12 +8,7 @@ import type { ExportMode } from '../../../shared/routes.js'
 import type { ExportMarkdownWire } from '../../../shared/wire.js'
 import type { RemoteOutcome } from '../../api/remote.js'
 import type { Translate } from '../../lib/copy.js'
-import {
-  IconChevronDownOutlineRegular,
-  IconImportOutlineRegular,
-  IconFileOutlineRegular,
-  IconFeedbackOutlineRegular,
-} from '../../ui/icons.js'
+import { IconImportOutlineRegular, IconFileOutlineRegular, IconFeedbackOutlineRegular } from '../../ui/icons.js'
 import { PopupMenu } from '../../ui/PopupMenu.js'
 
 export type ExportMarkdownFn = (mode: ExportMode, signal: AbortSignal) => Promise<RemoteOutcome<ExportMarkdownWire>>
@@ -147,9 +142,7 @@ export function ExportAction({
         },
       ]}
     >
-      <IconImportOutlineRegular size={15} aria-hidden="true" />
-      <span>{label}</span>
-      <IconChevronDownOutlineRegular size={12} aria-hidden="true" />
+      {exporting ? <span className="sd-spinner" aria-hidden="true" /> : <IconImportOutlineRegular size={16} />}
     </PopupMenu>
   )
 }

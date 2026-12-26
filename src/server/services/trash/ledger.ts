@@ -290,6 +290,12 @@ export function createTrashLedger(
             notifyRemoved([id])
           }
         },
+        async discardMany(ids) {
+          if (ids.length === 0) return
+          await batch.discardMany(ids)
+          for (const id of ids) retry.delete(id)
+          notifyRemoved(ids)
+        },
         async flush() {
           try {
             await batch.flush()

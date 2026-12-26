@@ -281,9 +281,19 @@ export function SessionDetail<S, D extends SessionDetailWire>({
   const currentMode = VIEW_MODES.find(({ key }) => key === viewMode) ?? VIEW_MODES[1]
   const currentModeLabel = currentMode === undefined ? '' : t(currentMode.label)
 
-  /** 标题区右上角的视图档位菜单与目录开关：同一颗节点不随目录开合换位置。 */
+  /** 导出与阅读工具固定在右上角，不随元信息换行或目录开合移位。 */
   const headerControls = (
     <>
+      {onExport === undefined ? null : (
+        <ExportAction
+          subjectId={subjectId}
+          disabled={busy || holding}
+          holding={holding}
+          onExport={onExport}
+          onFeedback={setExportFeedback}
+          t={t}
+        />
+      )}
       <PopupMenu
         className="sd-sub-btn sd-view-mode-btn"
         menuLabel={t('detail.viewMode.label')}
@@ -355,9 +365,10 @@ export function SessionDetail<S, D extends SessionDetailWire>({
           </span>
         ) : null}
       </div>
-      {/* 元信息与视图工具同进退，独立布局。完整信息表与计量收进「会话信息」。 */}
+      {/* 标题区工具与元信息同时显示，按从上到下的顺序接收键盘焦点。 */}
       {detail !== undefined ? (
         <div data-dsh-session-delete="session-detail-meta" className="sd-metadata">
+          <span className="sd-view-tools">{headerControls}</span>
           <div style={HEAD_META}>
             <span
               className="sd-meta-project"
@@ -402,19 +413,8 @@ export function SessionDetail<S, D extends SessionDetailWire>({
                   t={t}
                 />
               ) : null}
-              {onExport === undefined ? null : (
-                <ExportAction
-                  subjectId={subjectId}
-                  disabled={busy || holding}
-                  holding={holding}
-                  onExport={onExport}
-                  onFeedback={setExportFeedback}
-                  t={t}
-                />
-              )}
             </div>
           </div>
-          <span className="sd-view-tools">{headerControls}</span>
         </div>
       ) : null}
       {detail === undefined || holding || exportFeedback === null ? null : (

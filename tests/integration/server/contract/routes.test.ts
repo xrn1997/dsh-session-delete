@@ -57,6 +57,7 @@ const SAMPLES: Readonly<Record<string, unknown>> = {
   purgeSelection: { selectionCode: 'K7M9-X2PF' },
   archiveDetail: { sessionId: 'missing-session' },
   integrationDetail: { sessionId: 'missing-session', readKey: '0'.repeat(64) },
+  cleanSegmentNotes: { groupId: 'missing-group', revision: '0'.repeat(64) },
   archiveExport: { sessionId: 'missing-session' },
   search: { query: 'contract' },
   archiveSearch: { query: 'contract' },
@@ -296,6 +297,7 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
       ROUTES.entry.path,
       ROUTES.archiveDetail.path,
       ROUTES.integrationDetail.path,
+      ROUTES.cleanSegmentNotes.path,
       ROUTES.archiveExport.path,
       ROUTES.search.path,
       ROUTES.archiveSearch.path,
@@ -319,6 +321,7 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
       ROUTES.purgeSelection.path,
       ROUTES.empty.path,
       ROUTES.attachmentClean.path,
+      ROUTES.cleanSegmentNotes.path,
       ROUTES.projectionClean.path,
       ROUTES.projectionWarm.path,
     ]) {

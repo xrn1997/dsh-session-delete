@@ -147,6 +147,50 @@ describe('清单 · 批内缓冲（beginBatch）', () => {
     expect((await m.list()).map((e) => e.id)).not.toContain('t0')
   })
 
+  it('discardMany：缓冲和落盘失败的行在内存丢弃，已落盘的一整块只发一次批删', async () => {
+    const world = memoryDomain()
+    const m = createStorageManifest(world.domain)
+    const batch = m.beginBatch()
+    const total = MANIFEST_BATCH_FLUSH_SIZE + 4
+    const ids: string[] = []
+    for (let i = 0; i < total; i++) {
+      const id = `m${i}`
+      ids.push(id)
+      await batch.add(entry(id))
+    }
+    expect(world.puts).toHaveLength(1)
+    const readsBefore = world.readAlls()
+    const deletesBefore = world.deletes.length
+    await batch.discardMany(ids)
+    expect(world.readAlls() - readsBefore).toBe(1)
+    expect(world.deletes.length - deletesBefore).toBe(1)
+    await batch.flush()
+    expect(await m.list()).toEqual([])
+
+    const failing = createStorageManifest({
+      ...world.domain,
+      put: async () => {
+        throw new Error('disk full')
+      },
+    })
+    const batch2 = failing.beginBatch()
+    let threw = false
+    const failedIds: string[] = []
+    for (let i = 0; i < MANIFEST_BATCH_FLUSH_SIZE; i++) {
+      const id = `f${i}`
+      failedIds.push(id)
+      try {
+        await batch2.add(entry(id))
+      } catch {
+        threw = true
+      }
+    }
+    expect(threw).toBe(true)
+    const readsAfterFail = world.readAlls()
+    await batch2.discardMany(failedIds)
+    expect(world.readAlls()).toBe(readsAfterFail)
+  })
+
   it('批内摘除：N 行只读一次域、命中的 chunk 只重写一次', async () => {
     const seed = Array.from({ length: MANIFEST_BATCH_FLUSH_SIZE }, (_, i) => entry(`k${i}`))
     const world = memoryDomain([{ key: 'chunk-seed', value: { entries: seed } }])

@@ -8,8 +8,10 @@
  * 前后对比取同机同卷的 p50 / p95；个别格另带功能断言（附件字节数、去重条数等）。
  * worker 的线程行为由 `scripts/verify-worker.ts` 冒烟。
  */
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import zlib from 'node:zlib'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { walkSessionLog } from '../../src/server/services/log/session-log.js'
 import { scanBody, SEARCH_MAX_TEXT_CHARS } from '../../src/server/services/search/scan.js'
 import { readPreview } from '../../src/server/services/search/preview.js'
@@ -19,7 +21,19 @@ import { createBatchSelectionScene } from '../../src/client/state/batch-selectio
 import { readAttachmentResponse } from '../../src/server/routes/attachment.js'
 import { executeRemoval } from '../../src/server/services/verbs/removal-execute.js'
 import { createFakeDeps } from '../support/fake-deps.js'
-import { PARAMS } from '../../src/shared/routes.js'
+import { PARAMS, ROUTES } from '../../src/shared/routes.js'
+import { createWorld, okValue } from '../integration/server/support/api.js'
+import {
+  PROJECT_DIR,
+  imageIdOf,
+  pathExists,
+  seedFile,
+  seedImage,
+  seedSession,
+  sessionLogLines,
+  zstdFrame,
+} from '../integration/server/support/world.js'
+import { WIRE_VALUE_GUARDS } from '../../src/shared/wire.js'
 
 const enabled = process.env.DSH_PERF === '1'
 const CHECKSUM = (zlib.constants as Record<string, number>)['ZSTD_c_checksumFlag'] ?? 201
@@ -359,4 +373,134 @@ describe.skipIf(!enabled)('性能基线', () => {
     }, 10)
     process.stdout.write(`PERF B7-client-selection ${JSON.stringify(timing)}\n`)
   })
+
+  it('B8 孤儿附件：外部归档引用保护下的检查、清理和重查', async () => {
+    const w = await createWorld({ host: { corpus: [], live: () => false } })
+    try {
+      const logs = 160
+      const shared = imageIdOf('shared')
+      const kept = await seedImage(w.home, shared)
+      for (let i = 0; i < logs; i++) {
+        const sessionId = `session-ext-${i}`
+        await seedFile(
+          join(w.home, 'sessions-archive', '--p--', sessionId, 'session.v4.jsonl.zstd'),
+          zstdFrame(sessionLogLines({ sessionId, images: i === logs - 1 ? [shared] : [], text: 'x'.repeat(8000) })),
+        )
+      }
+      const check: number[] = []
+      const clean: number[] = []
+      const recheck: number[] = []
+      for (let i = 0; i < 6; i++) {
+        await seedImage(w.home, imageIdOf('orphan'))
+        const start = performance.now()
+        const report = okValue(await w.request(ROUTES.attachmentOrphans.path))
+        const checked = performance.now()
+        const result = okValue(await w.request(ROUTES.attachmentClean.path, { method: 'POST', body: {} }))
+        const cleaned = performance.now()
+        const after = okValue(await w.request(ROUTES.attachmentOrphans.path))
+        const end = performance.now()
+        expect(report).toMatchObject({ count: 1 })
+        expect(result).toMatchObject({ removed: 1, failed: 0 })
+        expect(after).toMatchObject({ count: 0 })
+        expect(await pathExists(kept)).toBe(true)
+        if (i === 0) continue
+        check.push(checked - start)
+        clean.push(cleaned - checked)
+        recheck.push(end - cleaned)
+      }
+      const p50 = { check: percentile(check, 0.5), clean: percentile(clean, 0.5), recheck: percentile(recheck, 0.5) }
+      process.stdout.write(`PERF B8-orphan-attachments ${JSON.stringify({ logs, p50 })}\n`)
+    } finally {
+      await w.cleanup()
+    }
+  }, 30_000)
+
+  it('B9 摘要逐份复查：大型外部归档与多 profile 下清理 189 份摘要的耗时', async () => {
+    const w = await createWorld({ host: { corpus: [], live: () => false } })
+    try {
+      for (const name of ['desktop', 'web', 'work', 'tablet']) {
+        await seedFile(join(w.home, 'profiles', name, 'package.json'), JSON.stringify({ dependencies: {} }))
+        await mkdir(join(w.home, 'profiles', name, 'node_modules'), { recursive: true })
+      }
+      const externalLogs = 200
+      for (let i = 0; i < externalLogs; i++) {
+        const sessionId = `session-ext-${i}`
+        await seedFile(
+          join(w.home, 'sessions-archive', '--p--', sessionId, 'session.v4.jsonl.zstd'),
+          zstdFrame(sessionLogLines({ sessionId })),
+        )
+      }
+      for (let p = 0; p < 10; p++) {
+        for (let s = 0; s < 10; s++) {
+          await seedSession(w.home, { sessionId: `session-host-${p}-${s}`, projectDir: `--proj-${p}--` })
+        }
+      }
+      const parts = Array.from({ length: 190 }, (_, i) => `session-seg-${i}`)
+      await seedFile(
+        join(w.home, 'bot', 'state.json'),
+        JSON.stringify({
+          version: 1,
+          bots: { demo: { segments: parts.slice(0, -1).map((sessionId) => ({ sessionId })), sessionId: parts[189] } },
+        }),
+      )
+      const notesDir = join(w.home, 'bot', 'segment-notes')
+      await mkdir(notesDir, { recursive: true })
+      for (const id of parts.slice(0, -1)) await writeFile(join(notesDir, `${id}.md`), 'handoff-note')
+
+      const t0 = performance.now()
+      const report = okValue(await w.request(ROUTES.integrations.path))
+      const tInspect = performance.now()
+      if (!WIRE_VALUE_GUARDS.integrations(report)) throw new Error('invalid integrations')
+      const plan = report.sources.flatMap((s) => s.groups).find((g) => g.segmentNotes)?.segmentNotes
+      expect(plan).toMatchObject({ count: 189 })
+      const cleaned = okValue(
+        await w.request(ROUTES.cleanSegmentNotes.path, {
+          method: 'POST',
+          body: { groupId: plan?.groupId, revision: plan?.revision },
+        }),
+      )
+      const tClean = performance.now()
+      expect(cleaned).toMatchObject({ removed: 189 })
+      process.stdout.write(
+        `PERF B9-segment-notes-large ${JSON.stringify({
+          externalLogs,
+          notes: 189,
+          inspectMs: Number((tInspect - t0).toFixed(2)),
+          cleanMs: Number((tClean - tInspect).toFixed(2)),
+        })}\n`,
+      )
+    } finally {
+      await w.cleanup()
+    }
+  }, 60_000)
+
+  it('B10 批量移入回滚：多 profile 与第三方索引下 256 条移入失败回滚耗时', async () => {
+    const count = 256
+    const ids = Array.from({ length: count }, (_, i) => `session-batch-${i}`)
+    const w = await createWorld({
+      host: {
+        corpus: ids.map((sessionId) => ({ sessionId, projectDir: PROJECT_DIR, subagent: false })),
+        projectDirOf: PROJECT_DIR,
+        members: {},
+      },
+    })
+    try {
+      for (const name of ['desktop', 'web', 'work', 'tablet']) {
+        await seedFile(join(w.home, 'profiles', name, 'package.json'), JSON.stringify({ dependencies: {} }))
+        await mkdir(join(w.home, 'profiles', name, 'node_modules'), { recursive: true })
+      }
+      const instance = join(w.home, 'plugins-data/aurabot/canvas/data/instances/7ce74651-a359-4288-abcd-fa755df02f3a')
+      await seedFile(join(instance, 'owner.json'), JSON.stringify({ packageName: '@aurabot-plugin/chat' }))
+      await seedFile(join(instance, 'data/sessions.json'), JSON.stringify({ chats: { room: { sessionId: 'other' } } }))
+      await Promise.all(ids.map((sessionId) => seedSession(w.home, { sessionId, projectDir: PROJECT_DIR })))
+      vi.spyOn(w.manifest, 'addMany').mockRejectedValueOnce(new Error('flush failed'))
+      const t0 = performance.now()
+      const result = await w.apply('delete', ids)
+      const ms = Number((performance.now() - t0).toFixed(2))
+      expect(result.every((r) => !r.ok)).toBe(true)
+      process.stdout.write(`PERF B10-batch-rollback-256 ${JSON.stringify({ count, ms })}\n`)
+    } finally {
+      await w.cleanup()
+    }
+  }, 60_000)
 })

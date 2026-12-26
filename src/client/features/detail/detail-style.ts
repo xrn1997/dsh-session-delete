@@ -40,10 +40,12 @@ export const HEAD: CSSProperties = {
   padding: `20px 20px 0 ${READING_INSET}`,
 }
 
+/** 右侧操作较宽时让预览徽标另起一行，避免把会话标题挤成单字列。 */
 export const HEAD_TITLE_ROW: CSSProperties = {
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'flex-start',
-  gap: 10,
+  gap: '4px 10px',
   minWidth: 0,
   maxWidth: HEAD_TEXT_WIDTH,
 }

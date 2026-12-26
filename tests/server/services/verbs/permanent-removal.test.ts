@@ -460,7 +460,10 @@ describe('planTrashRemoval：purge 的删除计划', () => {
 
     const plan = await planTrashRemoval(deps, [root, kid], [root, kid])
 
-    expect(plan).toEqual({
+    const { externalCopies, ...removal } = plan
+    expect(externalCopies?.ids.size).toBe(0)
+    expect(await externalCopies?.current()).toBe(true)
+    expect(removal).toEqual({
       kind: 'trash',
       trash: [
         { entry: root, dir: trashDirOf(root.id, HOME), present: true, bytes: 100 },

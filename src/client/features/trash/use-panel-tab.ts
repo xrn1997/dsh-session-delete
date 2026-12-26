@@ -188,7 +188,8 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
     ...ctx,
     query,
     ordered: selection.ordered,
-    canAutoSelect: split,
+    // 其他档可在切换前重读清册并指定目标，后台页不能抢先改选清册首行。
+    canAutoSelect: ctx.active && split,
     split,
   })
 

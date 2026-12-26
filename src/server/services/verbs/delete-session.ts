@@ -23,7 +23,16 @@ import {
   type JournalStep,
 } from './member-move.js'
 import { assertNoLive } from './live-admission.js'
-import { checkBindings, confirmHistory } from './integration-admission.js'
+import { UnrestorableLog } from '../trash/external-log.js'
+import type { MigrationTarget } from '../trash/integrations.js'
+import {
+  checkBindings,
+  confirmMigration,
+  migrationFailure,
+  recheckTarget,
+  recheckDirectory,
+  integrationChanged,
+} from './integration-admission.js'
 import type { PresenceCapability } from '../../adapters/ports/presence-port.js'
 import type { SubagentMember } from '../../adapters/ports/host-port.js'
 import { writeProgress } from './write-progress.js'
@@ -42,6 +51,7 @@ import {
   chainsOf,
   createSessionCarried,
   entryReceipts,
+  failure,
   preAdjudicateSession,
   runWave,
   unique,
@@ -219,18 +229,24 @@ export async function applyDelete(
 ): Promise<ApplyOutcome[]> {
   const { filterGuard, verifiedScope } = options
   const wanted = unique(ids)
+  if (filterGuard && (filterGuard.integrationRevision !== undefined || filterGuard.integrationGroups !== undefined)) {
+    try {
+      return await migrateConversations(deps, wanted, filterGuard)
+    } catch (error) {
+      const reason = migrationFailure(error)
+      return wanted.map((id) => failure(id, 'delete', reason))
+    }
+  }
   const { scan, prefetchedRows, ownership } = await prepareDeleteGroups(
     deps,
     wanted,
     filterGuard !== undefined,
     verifiedScope,
   )
-  let confirm =
+  const confirm =
     filterGuard === undefined
       ? undefined
       : confirmedMove(wanted, filterGuard, await deps.host.workspaceSessionIds(), ownership, deps.host)
-  if (confirm && filterGuard?.integrationRevision !== undefined)
-    confirm = await confirmHistory(deps, filterGuard.integrationRevision, confirm)
   const manifestBatch = wanted.length > 1 ? deps.ledger.beginBatch() : undefined
   const deferred = wanted.length > 1 ? { gone: new Set<string>(), back: new Set<string>() } : undefined
   let trashBareIds: Set<string> | undefined
@@ -283,11 +299,7 @@ export async function applyDelete(
         return
       }
       const kids = scan.kidsByParent?.get(id)
-      if (
-        confirm !== undefined &&
-        (kids === undefined || (filterGuard?.integrationRevision !== undefined && kids.length > 0))
-      )
-        throw filterChanged(id)
+      if (confirm !== undefined && kids === undefined) throw filterChanged(id)
       const { entry, movedSessionIds } = await moveOneSession(deps, id, {
         ensureTrashRoot,
         projects,
@@ -339,6 +351,96 @@ export async function applyDelete(
   return entryReceipts('delete', wanted, slots)
 }
 
+/**
+ * 一次确认是一笔可回滚的迁移。按服务端对话顺序搬，不进入普通批处理的并发和逐条容错。
+ * 每段仍是独立宿主会话，不伪造父子关系。已经入站的段保留原清册行，缺失段不创建占位文件。
+ */
+async function migrateConversations(deps: DeleteSessionDeps, ids: string[], guard: FilterMoveGuard) {
+  const { plan, stamp, verify } = await confirmMigration(deps, ids, guard)
+  const entries: TrashEntry[] = []
+  const [root, ...followers] = plan
+  if (!root) throw integrationChanged()
+  const { scan, prefetchedRows } = await prepareDeleteGroups(deps, ids, true)
+  for (const target of plan) {
+    const { sessionId, projectDir } = target
+    const cached = prefetchedRows?.get(sessionId)
+    if (scan.kidsByParent?.get(sessionId)?.length !== 0 || (cached && cached.projectDir !== projectDir))
+      throw integrationChanged()
+  }
+  await assertNoLive(deps.host, ids)
+  // 外部正文逐本完整校验。只收可原样恢复的目录，不复制、改写或带入附属文件。
+  const externalDirs = new Map<string, string>()
+  for (const member of plan) {
+    if (member.copy) {
+      try {
+        externalDirs.set(member.sessionId, await member.copy.migrationDirectory(deps.home, true))
+      } catch (error) {
+        if (error instanceof UnrestorableLog)
+          throw verbErrorText('io', failureText('integration-unreadable'), '外部日志不符合宿主的回放格式')
+        throw integrationChanged()
+      }
+    }
+  }
+  const journals: Journal[] = []
+  const slots = new Map<number, EntrySlot>()
+  const positions = new Map(ids.map((id, i) => [id, i]))
+  const deferred = { gone: new Set<string>(), back: new Set<string>() }
+  const restored: string[] = []
+  const manifestBatch = deps.ledger.beginBatch()
+  const deletedAt = deps.now()
+  try {
+    try {
+      await moveGroup<MigrationTarget, TrashEntry>({
+        journals,
+        root,
+        followers,
+        move: async (member, rootEntry) => {
+          const id = member.sessionId
+          const index = positions.get(id)
+          if (index === undefined) throw integrationChanged()
+          const move = await memberMove(
+            deps,
+            deps.presence,
+            {
+              member,
+              deletedAt,
+              recheckIds: rootEntry ? [id] : ids,
+              ...(member.copy ? { prefetchedTitle: member.title ?? '' } : {}),
+            },
+            {
+              manifestBatch,
+              deferred,
+              restored,
+              migration: { target: member, stamp, externalDir: externalDirs.get(id) },
+            },
+          )
+          entries.push(move.entry)
+          slots.set(index, { kind: 'done', entry: move.entry, sessionIds: [id] })
+          return { result: move.entry, journal: move.journal }
+        },
+      })
+      try {
+        await verify(entries)
+        await manifestBatch.flush().catch((error: unknown) => {
+          throw ledgerFailure(error)
+        })
+      } catch (error) {
+        return await rollbackJournals(journals, error)
+      }
+      return entryReceipts('delete', ids, slots)
+    } catch (error) {
+      if (restored.length > 0) {
+        const failures = await attempt('清册行摘除失败', () => manifestBatch.discardMany(restored))
+        if (failures.length > 0) throw withRollbackFailures(error, failures)
+      }
+      throw error
+    }
+  } finally {
+    if (deferred.gone.size) await deps.presence.announceRemovedMany(deferred.gone)
+    if (deferred.back.size) await deps.presence.announceRestored([...deferred.back])
+  }
+}
+
 /** 一个成员的搬移现场：**每成员不同**的那几件（成员、时刻、归属、复查名单、组根预取标题）。 */
 interface MemberMoveInput {
   readonly member: Member
@@ -353,6 +455,7 @@ interface MemberMoveInput {
 
 /** 批级共享现场：**一次批只建一次**的那几件（根目录闸、清册缓冲和待通告名单）。 */
 interface MoveBatch extends Pick<MoveExecution, 'ensureTrashRoot' | 'manifestBatch' | 'deferred' | 'confirm'> {
+  migration?: { target: MigrationTarget; stamp: string; externalDir: string | undefined }
   onFailure?: (cause: unknown) => void
   restored?: string[]
 }
@@ -388,7 +491,7 @@ async function memberMove(
   const workspaceId = await deps.host.workspaceOf(sessionId)
   // 编码只做一次：目录与条目 id 用的是同一段（宿主目录名），不会一边编码一边不编码。
   const sessionDirName = sessionDirSegmentOf(sessionId)
-  const sessionDir = sessionDirOf(projectDir, sessionDirName, deps.home)
+  const sessionDir = batch.migration?.externalDir ?? sessionDirOf(projectDir, sessionDirName, deps.home)
   const wasArchived = await deps.host.isArchived(sessionId)
   const entryId = makeEntryId(deletedAt, sessionDirName)
   const trashDir = trashDirOf(entryId, deps.home)
@@ -407,6 +510,7 @@ async function memberMove(
   }
   /** 目录真的搬进回收站了吗——决定那一步的反向动作有没有东西可退。 */
   let moved = false
+  let checkReturn: (() => Promise<void>) | undefined
 
   const steps: JournalStep[] = [
     {
@@ -419,7 +523,11 @@ async function memberMove(
         entry.sizeBytes = await deps.fs.sizeOfDir(sessionDir)
         // 第一笔写之前的复查（计划期与首笔写前双准入）：查完到搬目录之间可能被 resume 起来；
         // 这里不通过就整组回滚，不替用户终止活体。
-        const stamp = await checkBindings(deps, recheckIds)
+        const stamp = await checkBindings(deps, recheckIds, batch.migration ? undefined : 'ordinary-move')
+        if (batch.migration) {
+          if (stamp !== batch.migration.stamp) throw integrationChanged()
+          await recheckTarget(deps, batch.migration.target, workspaceId, wasArchived)
+        }
         if (batch.confirm !== undefined) await batch.confirm.recheck(sessionId, workspaceId, projectDir, stamp)
         await assertNoLive(deps.host, recheckIds)
       },
@@ -451,7 +559,21 @@ async function memberMove(
       run: async () => {
         writeProgress.step('moving')
         await (ensureTrashRoot === undefined ? deps.fs.ensureDir(trashRootOf(deps.home)) : ensureTrashRoot())
-        await moveDirectoryWithRetry(deps.fs.rename, sessionDir, trashDir)
+        const migration = batch.migration
+        await moveDirectoryWithRetry(
+          async (from, to) => {
+            // 摘工作区、建目录和每次等待占用解除后，重新核对绑定与活动，再搬目录。
+            const stamp = await checkBindings(deps, recheckIds, migration ? undefined : 'ordinary-move')
+            if (migration) {
+              if (stamp !== migration.stamp) throw integrationChanged()
+              checkReturn = await recheckDirectory(deps, migration.target, from, to)
+            }
+            await assertNoLive(deps.host, recheckIds)
+            await deps.fs.rename(from, to)
+          },
+          sessionDir,
+          trashDir,
+        )
         moved = true
         try {
           // 同一步里两格是两个动作点：搬完目录后写清册行前回到 ledger。
@@ -467,7 +589,14 @@ async function memberMove(
       undo: async () => {
         if (!moved) return { restored: true, failures: [] }
         const directory = await stepUndo('目录搬回失败', () =>
-          moveDirectoryWithRetry(deps.fs.rename, trashDir, sessionDir),
+          moveDirectoryWithRetry(
+            async (from, to) => {
+              if (checkReturn) await checkReturn()
+              await deps.fs.rename(from, to)
+            },
+            trashDir,
+            sessionDir,
+          ),
         )
         const failures: string[] = [...directory.failures]
         if (directory.restored) {
@@ -507,6 +636,7 @@ async function memberMove(
         throw error
       }
       writeProgress.step('finishing')
+      if (batch.migration) writeProgress.advance()
     },
     undo: () => journal.undo(),
   }

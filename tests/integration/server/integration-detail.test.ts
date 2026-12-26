@@ -92,7 +92,7 @@ const archive = 'sessions-archive'
 const plain = 'session.v4.jsonl'
 
 it.each([
-  ['dsh-delete-session-trash', false],
+  [join(archive, 'plain-workspace'), false],
   [join('dsh-bot-session-recovery', 'a'.repeat(64)), true],
   [join(archive, 'private-workspace'), true],
 ] as const)('其他会话 · %s 按头定位，正文跨帧分页且提问目录只发一次', async (root, compressed) => {

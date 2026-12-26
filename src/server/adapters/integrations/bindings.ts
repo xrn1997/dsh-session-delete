@@ -14,21 +14,42 @@ const imState = z.object({
   mirrors: z.record(sessionId, z.object({})).optional(),
 })
 
-// https://github.com/aureth-labs/dsh-aurabot/blob/814e1bb426d0d44f4ba48af6e57c6e22ccc9720c/packages/modules/chat/session/ownership.ts#L39-L60
-// 这份映射无版本字段。chats 中每种模式可并行使用一个会话，bindings 另记曾经的映射。
+const optionalSessionId = sessionId.or(z.literal('')).nullish()
+
+// https://github.com/aureth-labs/dsh-aurabot/blob/2fc73247b8469646faa16d285fd68dad14b19d93/packages/modules/chat/session/ownership.ts#L39-L60
+// V2 与 Canvas 的映射均无版本字段。chats 包含各模式可复用的会话，单独留在 bindings 的旧 ID 仅作标记。
 const auraState = z.object({
   version: z.never().optional(),
-  chats: z.record(key, z.object({ sessionId: sessionId.optional(), sessions: z.record(key, sessionId).optional() })),
-  bindings: z.record(key, reference.extend({ chatId: key })).optional(),
+  accountRooms: z.boolean().optional().catch(false),
+  chats: z.record(
+    key,
+    z.object({
+      sessionId: optionalSessionId,
+      mode: z.string().optional().catch(undefined),
+      sessions: z.record(key, optionalSessionId).optional(),
+    }),
+  ),
+  // 历史条目只作标记，局部损坏不能使当前聊天丢掉保护。
+  bindings: z
+    .record(key, reference.extend({ chatId: key }).optional().catch(undefined))
+    .optional()
+    .catch(undefined),
 })
 
 function conversations() {
   const chats = new Map<string, Map<string, IntegrationMember>>()
   return {
-    add(chat: string, sessionId: string, role: 'binding' | 'shared') {
+    add(chat: string, sessionId: string, role: 'binding' | 'shared' | 'annotation', mode?: string) {
       const ids = chats.get(chat) ?? new Map<string, IntegrationMember>()
       const id = bareSessionId(sessionId)
-      if (!ids.has(id) || role === 'binding') ids.set(id, { sessionId, role })
+      const previous = ids.get(id)
+      const member: IntegrationMember =
+        previous && (role !== 'binding' || previous.role === 'binding') ? previous : { sessionId, role }
+      if (role === 'binding' && (mode === 'live' || mode === 'debug')) {
+        const modes = (member.modes ??= [])
+        if (!modes.includes(mode)) modes.push(mode)
+      }
+      ids.set(id, member)
       chats.set(chat, ids)
     },
     groups(): IntegrationGroup[] {
@@ -39,6 +60,29 @@ function conversations() {
       }))
     },
   }
+}
+
+// https://github.com/aureth-labs/dsh-aurabot/blob/814e1bb426d0d44f4ba48af6e57c6e22ccc9720c/packages/modules/chat/session/ownership.ts#L115-L157
+// 回执只证明某次创建，可能来自子代理、绑定失败或先前已解绑的会话。绝不据此认领一段对话。
+export function auraReceipts(value: unknown): IntegrationGroup[] {
+  const text = z.string().parse(value)
+  const ids = new Map<string, string>()
+  let remaining = 150_000
+  for (const [raw] of text.matchAll(/[^\n]+/gu)) {
+    const line = raw.trim()
+    if (!line) continue
+    if (--remaining < 0 || line.length > 1538 || !line.startsWith('"')) throw new Error()
+    const id = sessionId.parse(JSON.parse(line))
+    const bare = bareSessionId(id)
+    if (!ids.has(bare)) ids.set(bare, id)
+  }
+  return [
+    {
+      id: 'receipts',
+      label: 'AuraBot',
+      members: Array.from(ids.values(), (sessionId) => ({ sessionId, role: 'receipt' })),
+    },
+  ]
 }
 
 export function dshIm(value: unknown): IntegrationGroup[] {
@@ -64,13 +108,35 @@ export function dshIm(value: unknown): IntegrationGroup[] {
   return groups
 }
 
-export function auraBot(value: unknown): IntegrationGroup[] {
-  const state = auraState.parse(value)
+function auraGroups(state: z.infer<typeof auraState>, role: 'binding' | 'annotation'): IntegrationGroup[] {
   const chats = conversations()
   for (const [chat, entry] of Object.entries(state.chats)) {
-    if (entry.sessionId) chats.add(chat, entry.sessionId, 'binding')
-    for (const id of Object.values(entry.sessions ?? {})) chats.add(chat, id, 'binding')
+    if (entry.sessionId) chats.add(chat, entry.sessionId, role, entry.mode)
+    for (const [mode, id] of Object.entries(entry.sessions ?? {})) if (id) chats.add(chat, id, role, mode)
   }
-  for (const entry of Object.values(state.bindings ?? {})) chats.add(entry.chatId, entry.sessionId, 'shared')
-  return chats.groups()
+  for (const entry of Object.values(state.bindings ?? {}))
+    if (entry) chats.add(entry.chatId, entry.sessionId, 'annotation')
+  const groups = chats.groups()
+  for (const group of groups) {
+    if (group.members.some((member) => member.role === 'binding')) group.conversation = true
+  }
+  return groups
+}
+
+export function auraBot(value: unknown): IntegrationGroup[] {
+  return auraGroups(auraState.parse(value), 'binding')
+}
+
+// https://github.com/aureth-labs/dsh-aurabot/blob/2fc73247b8469646faa16d285fd68dad14b19d93/packages/modules/chat/store/sessions.ts#L48-L116
+// V2 和 Canvas 首次合并后只从主映射复用会话。每趟先读主映射，缺失或无法确认已迁移时仍保护人格绑定。
+export function createAuraBotReader() {
+  let migrated = false
+  return {
+    main: (value: unknown) => {
+      const state = auraState.parse(value)
+      migrated = state.accountRooms === true
+      return auraGroups(state, 'binding')
+    },
+    persona: (value: unknown) => auraGroups(auraState.parse(value), migrated ? 'annotation' : 'binding'),
+  }
 }

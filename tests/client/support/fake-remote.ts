@@ -118,6 +118,7 @@ const DEFAULTS: SessionDeleteRemote = {
   // 缺省「有能力」：既有用例都在补暖区里点按钮；要测隐藏就覆盖成 `{ warm: false }`。
   capabilities: async () => remoteOk({ warm: true }),
   integrations: async () => remoteOk({ revision: '0'.repeat(64), sources: [] }),
+  cleanSegmentNotes: async () => remoteOk({ removed: 0, freedBytes: 0 }),
   integrationDetail: async (sessionId) =>
     remoteOk({ ...ARCHIVE_DETAIL_FIXTURE, sessionId, source: 'session' as const }),
   list: async () => remoteOk([]),
@@ -172,6 +173,9 @@ export function createFakeRemote(over: Partial<FakeRemote> = {}): FakeRemote {
     ping: vi.fn(async () => DEFAULTS.ping()),
     capabilities: vi.fn(async () => DEFAULTS.capabilities()),
     integrations: vi.fn(async () => DEFAULTS.integrations()),
+    cleanSegmentNotes: vi.fn(async (groupId: string, revision: string) =>
+      DEFAULTS.cleanSegmentNotes(groupId, revision),
+    ),
     integrationDetail: vi.fn(async (sessionId: string, readKey: string, before?: number, signal?: AbortSignal) =>
       DEFAULTS.integrationDetail(sessionId, readKey, before, signal),
     ),

@@ -3,7 +3,7 @@ import { mapLimit } from '../domain/map-limit.js'
 import type { SessionIdentity } from '../../adapters/ports/host-port.js'
 import type { TrashEntry } from '../trash/entry.js'
 import { listTrashDirSessionIds } from '../trash/ledger.js'
-import { externalPresenceSnapshot } from '../trash/external-sessions.js'
+import { externalPresenceSnapshot, verifiedCopies, type ExternalCopies } from '../trash/external-sessions.js'
 import type { OrphanReportWire } from '../../../shared/wire.js'
 import type { CoreDeps } from '../../deps.js'
 import { failureText, verbErrorText } from '../../errors.js'
@@ -18,6 +18,7 @@ export interface OrphanMember {
 
 /** 一组无主子会话：根是那"父没了"的依赖子会话，`members` 是它的**传递闭包**（含根自己）。 */
 export interface OrphanGroup {
+  readonly externalCopies?: ExternalCopies
   readonly root: OrphanMember
   readonly parentSessionId: string
   readonly members: readonly OrphanMember[]
@@ -82,6 +83,7 @@ export async function loadOrphanGroups(
   // 同 ID 的宿主副本可能也缺上游父。把这个节点留作在场依据，但不让孤儿闭包穿过它带走孩子和投影。
   const externalIds = await verifyExternal()
   const external = new Set(externalIds.map(bareSessionId))
+  const externalCopies = verifiedCopies(external, verifyExternal)
   const candidates = external.size ? corpus.filter((row) => !external.has(bareSessionId(row.sessionId))) : corpus
   const all = orphanGroupsOf(candidates, [
     ...trash.map((entry) => entry.sessionId),
@@ -111,7 +113,7 @@ export async function loadOrphanGroups(
     if (root === undefined) {
       throw new Error(`orphan group unexpectedly empty for parent ${group.parentSessionId}`)
     }
-    return { root, parentSessionId: group.parentSessionId, members: [root, ...rest] }
+    return { root, parentSessionId: group.parentSessionId, members: [root, ...rest], externalCopies }
   })
 }
 
