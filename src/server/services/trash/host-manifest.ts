@@ -168,12 +168,12 @@ export function createHostStorageManifest(ctx: Context): ManifestPort {
   const table = async (): Promise<DomainTableLike> => {
     if (isDisposed()) throw new Error('session trash storage domain has been disposed')
     if (domain === undefined) {
-      opening ??= host.storageDomain.open(trashDomainSpec)
+      const pending = (opening ??= host.storageDomain.open(trashDomainSpec))
       let opened: DomainLike
       try {
-        opened = await opening
+        opened = await pending
       } finally {
-        opening = undefined
+        if (opening === pending) opening = undefined
       }
       if (isDisposed()) {
         await opened.close().catch(() => undefined)

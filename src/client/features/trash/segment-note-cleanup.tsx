@@ -1,5 +1,5 @@
 /** 回收站只提示一次，历史残留从「其他」重新发起。两处都要再确认一次，不复用会话删除的授权。 */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { SegmentNotesWire } from '../../../shared/wire.js'
 import type { SessionDeleteRemote } from '../../api/remote.js'
 import type { Translate } from '../../lib/copy.js'
@@ -17,6 +17,13 @@ export function useSegmentNoteCleanup(
   const scene = useClientScene()
   const archive = scene.archiveRevisions.use()
   const trash = scene.trashRevisions.use()
+  const aliveRef = useRef(true)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
   const [pending, setPending] = useState<{
     preview: SegmentNotesWire
     refresh: (() => void) | undefined
@@ -34,6 +41,7 @@ export function useSegmentNoteCleanup(
     const { preview, refresh } = pending
     void gate.around(async () => {
       const outcome = await deps.cleanSegmentNotes(preview.groupId, preview.revision)
+      if (!aliveRef.current) return
       if (!outcome.ok) setReceipt({ tone: 'error', message: outcome.failure.message })
       else {
         const { removed, freedBytes } = outcome.value

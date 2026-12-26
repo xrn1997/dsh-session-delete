@@ -6,9 +6,6 @@
  */
 import type { Translate } from '../../lib/copy.js'
 import type { ClientScene } from '../../scene.js'
-
-/** 显式场景只在给了的时候传给状态层自由函数：旧调用（测试）不传时保持原参数形状。 */
-const sceneArgs = (scene: ClientScene | undefined): [] | [ClientScene] => (scene === undefined ? [] : [scene])
 import type { BusyGate, GateRun } from './busy-gate.js'
 import type { ApplyGuard, OneShotDeps, TrashEntryLike } from '../../api/remote.js'
 import type { PickItem } from '../../state/batch-selection-store.js'
@@ -30,6 +27,9 @@ import {
 } from '../../state/undo-notices.js'
 import type { RemoteFailure } from '../../../shared/wire.js'
 import type { ApplyAction, FilterMoveGuard } from '../../../shared/routes.js'
+
+/** 显式场景只在给了的时候传给状态层自由函数：旧调用（测试）不传时保持原参数形状。 */
+const sceneArgs = (scene: ClientScene | undefined): [] | [ClientScene] => (scene === undefined ? [] : [scene])
 
 /** 有座位的动作：写入链只服务这四支；新增动作默认落进这里，穷尽闸会编译错直到补上它的收尾。 */
 export type SeatedAction = Exclude<ApplyAction, 'count' | 'orphan-clean'>

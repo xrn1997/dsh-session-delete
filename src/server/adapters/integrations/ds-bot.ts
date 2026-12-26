@@ -1,8 +1,14 @@
 import { z } from 'zod'
 import { bareSessionId, sessionIdShapes } from '../../services/domain/closure.js'
-import { type IntegrationGroup, type IntegrationMember, opaqueId, reference, sessionId } from './model.js'
-
-const optionalSessionId = sessionId.or(z.literal('')).nullish()
+import {
+  type IntegrationGroup,
+  type IntegrationMember,
+  dedupeSessionIds,
+  opaqueId,
+  optionalSessionId,
+  reference,
+  sessionId,
+} from './model.js'
 
 // https://github.com/Fei-Craft/DS-Bot/blob/e818174f1d48b06150989ee21239c2ed5bf05e66/ds-bot/src/host/store.js#L1658-L1718
 // threads.js 的活动状态和 bot-tasks.js 的终态分开判。未知状态不能降级成历史。
@@ -210,14 +216,14 @@ export function dsBot(value: unknown): IntegrationGroup[] {
     add(['bot', key], name, thread(identified && !b.openParts?.length, b.segments, b.sessionId || b.id || key))
     for (const [n, task] of (b.tasks ?? []).entries()) {
       add(
-        ['task', key, task.id ?? String(n)],
+        ['task', key, String(n), task.id ?? ''],
         `${name} · Task #${n + 1}`,
         thread(identified, task.segments, task.sessionId || undefined, task),
       )
     }
     if (b.retiredTaskSessions?.length) {
       add(['retired', key], `${name} · Retired`, {
-        members: b.retiredTaskSessions.map((sessionId) => ({ sessionId, role: 'history' })),
+        members: dedupeSessionIds(b.retiredTaskSessions).map((sessionId) => ({ sessionId, role: 'history' })),
       })
     }
   }
@@ -243,7 +249,7 @@ export function dsBot(value: unknown): IntegrationGroup[] {
   // Agent 可接管普通宿主会话。只有从其 sessions 移除才解除绑定。
   for (const [i, [key, agent]] of Object.entries(agents ?? {}).entries()) {
     add(['agent', key], `Agent #${i + 1}`, {
-      members: (agent.sessions ?? []).map((sessionId) => ({ sessionId, role: 'binding' })),
+      members: dedupeSessionIds(agent.sessions ?? []).map((sessionId) => ({ sessionId, role: 'binding' })),
     })
   }
   const hidden = Array.from(ids, ([key, sessionId]) => ({ key, member: { sessionId, role: 'shared' as const } }))

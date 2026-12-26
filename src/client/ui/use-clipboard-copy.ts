@@ -59,6 +59,7 @@ export function useCopyAction(text: string, feedback: CopyFeedback): CopyAction 
   useEffect(
     () => () => {
       epoch.current += 1
+      pending.current = false
       stopTimer()
     },
     [stopTimer],

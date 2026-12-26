@@ -37,75 +37,18 @@ import type { CachedSessionRow, CachedSessionRowsPolicy, CorpusEvent } from './h
  * 从若干根逐层向下问出后代，交回 `父（bare）→ 孩子` 的索引。用 `kind:'parent'` 而不是 traceSession：父进回收站后 traceSession
  * 认不出目标（`SESSION_QUERY_SESSION_NOT_FOUND`），而这里要的正是父不在宿主列表之后仍留在盘上的那批。官方那一支的判据逐字是
  * `values.includes(record.header.parentSession ?? null)`，只按原样匹配、不是子会话分类器（旧宿主的普通 fork 也写它）。一层一次宿主调用，问空即停；
- * `seen` 防环；没有 `header.id` 的记录整条跳过（无法作为身份继续下问）。`subagent` 与 `side` 都是依赖子会话；
- * 普通 fork / rewind 不进闭包，也不穿透它们的依赖孩子。
+ * `seen` 防环；没有 `header.id` 的记录整条跳过（无法作为身份继续下问）。
  */
-async function descendantsByParent(
+async function traverseChildrenByParent<T>(
   sessionQuery: SessionQueryLike,
   roots: readonly string[],
-): Promise<Map<string, SubagentMember[]>> {
-  const children = new Map<string, SubagentMember[]>()
+  includeOrigin: (origin: string | undefined) => boolean,
+  buildNode: (id: string, parent: string, header: SessionHeaderLike) => T,
+): Promise<Map<string, T[]>> {
+  const children = new Map<string, T[]>()
   // 请求根也要能被父根发现：预先把所有根塞进 seen 会把「父+子同批」的子根从父闭包里抹掉。
   const seen = new Set<string>()
   let frontier = [...new Set(roots.map(bareSessionId))]
-  while (frontier.length > 0) {
-    const valueSet = new Set<string>()
-    for (const bare of frontier) {
-      for (const shape of sessionIdShapes(bare)) valueSet.add(shape)
-    }
-    const values = [...valueSet]
-    const next: string[] = []
-    for (const record of await filterChildrenOf(sessionQuery, values)) {
-      const header = record.header
-      if (header === undefined) continue
-      const id = header.id
-      const parent = header.parentSession
-      if (typeof id !== 'string' || id.length === 0) continue
-      if (typeof parent !== 'string' || parent.length === 0) continue
-      if (!isDependentOrigin(header.origin)) continue
-      const bare = bareSessionId(id)
-      if (seen.has(bare)) continue
-      seen.add(bare)
-      const cwd = header.cwd
-      const descendant: SubagentMember = {
-        sessionId: id,
-        projectDir: projectDirOfCwd(cwd),
-      }
-      const parentBare = bareSessionId(parent)
-      const siblings = children.get(parentBare)
-      if (siblings === undefined) children.set(parentBare, [descendant])
-      else siblings.push(descendant)
-      next.push(bare)
-    }
-    frontier = next
-  }
-  return children
-}
-
-/** {@link HostCorpusPort.subagentMembersOf} 的那一次 BFS：这里只负责问宿主，某个根的后代闭包由纯部件的 `closureOf` 在交回的索引上收
- *  （深度不设上限、防环、首见去重都在那一处）；空清单在调用宿主之前就返回。 */
-export async function membersFor(
-  sessionQuery: SessionQueryLike,
-  parentIds: readonly string[],
-): Promise<Record<string, readonly SubagentMember[]>> {
-  const wanted = normalizeParentIds(parentIds)
-  if (wanted.length === 0) return {}
-  const children = await descendantsByParent(sessionQuery, wanted)
-  const out: Record<string, readonly SubagentMember[]> = {}
-  for (const id of wanted) out[id] = closureOf(children, id)
-  return out
-}
-
-/** 沿 `parentSession` 查出非依赖分支（排除 `subagent` / `side`，防环去重）；只供预览辨识，不进入写路径闭包。 */
-export async function independentBranchesFor(
-  sessionQuery: SessionQueryLike,
-  parentIds: readonly string[],
-): Promise<Record<string, readonly IndependentBranch[]>> {
-  const wanted = normalizeParentIds(parentIds)
-  if (wanted.length === 0) return {}
-  const children = new Map<string, IndependentBranch[]>()
-  const seen = new Set<string>()
-  let frontier = [...new Set(wanted.map(bareSessionId))]
   while (frontier.length > 0) {
     const valueSet = new Set<string>()
     for (const bare of frontier) {
@@ -119,24 +62,59 @@ export async function independentBranchesFor(
       const parent = header.parentSession
       if (typeof id !== 'string' || id.length === 0) continue
       if (typeof parent !== 'string' || parent.length === 0) continue
-      if (isDependentOrigin(header.origin)) continue
+      if (!includeOrigin(header.origin)) continue
       const bare = bareSessionId(id)
       if (seen.has(bare)) continue
       seen.add(bare)
-      const branch: IndependentBranch = {
-        sessionId: id,
-        parentSessionId: parent,
-        projectDir: projectDirOfCwd(header.cwd),
-        ...(typeof header.origin === 'string' && header.origin !== '' ? { origin: header.origin } : {}),
-      }
+      const node = buildNode(id, parent, header)
       const parentBare = bareSessionId(parent)
       const siblings = children.get(parentBare)
-      if (siblings === undefined) children.set(parentBare, [branch])
-      else siblings.push(branch)
+      if (siblings === undefined) children.set(parentBare, [node])
+      else siblings.push(node)
       next.push(bare)
     }
     frontier = next
   }
+  return children
+}
+
+/** {@link HostCorpusPort.subagentMembersOf} 的那一次 BFS：`subagent` 与 `side` 都是依赖子会话，普通 fork / rewind 不进闭包，
+ *  也不穿透它们的依赖孩子；某个根的后代闭包由纯部件的 `closureOf` 在交回的索引上收（深度不设上限、防环、首见去重都在那一处）。 */
+export async function membersFor(
+  sessionQuery: SessionQueryLike,
+  parentIds: readonly string[],
+): Promise<Record<string, readonly SubagentMember[]>> {
+  const wanted = normalizeParentIds(parentIds)
+  if (wanted.length === 0) return {}
+  const children = await traverseChildrenByParent<SubagentMember>(
+    sessionQuery,
+    wanted,
+    isDependentOrigin,
+    (id, _parent, header) => ({ sessionId: id, projectDir: projectDirOfCwd(header.cwd) }),
+  )
+  const out: Record<string, readonly SubagentMember[]> = {}
+  for (const id of wanted) out[id] = closureOf(children, id)
+  return out
+}
+
+/** 沿 `parentSession` 查出非依赖分支（排除 `subagent` / `side`，防环去重）；只供预览辨识，不进入写路径闭包。 */
+export async function independentBranchesFor(
+  sessionQuery: SessionQueryLike,
+  parentIds: readonly string[],
+): Promise<Record<string, readonly IndependentBranch[]>> {
+  const wanted = normalizeParentIds(parentIds)
+  if (wanted.length === 0) return {}
+  const children = await traverseChildrenByParent<IndependentBranch>(
+    sessionQuery,
+    wanted,
+    (origin) => !isDependentOrigin(origin),
+    (id, parent, header) => ({
+      sessionId: id,
+      parentSessionId: parent,
+      projectDir: projectDirOfCwd(header.cwd),
+      ...(typeof header.origin === 'string' && header.origin !== '' ? { origin: header.origin } : {}),
+    }),
+  )
   const out: Record<string, readonly IndependentBranch[]> = {}
   for (const id of wanted) out[id] = closureOf(children, id)
   return out
@@ -201,20 +179,25 @@ export function projectionReadOf(ctx: HostCtxLike): ProjectionRead | undefined {
   }
 }
 
-/** 宿主会话表的一次取数（`ctx.sessionController.list()` 的两种返回形状都折成数组）。服务没挂 / 形状不对 / 抛错 ⇒ 空表——
- *  **这条不替宿主兜错误**：调用方拿空表的语义都是"少发一条通告"，不是"恢复失败"。 */
-export async function controllerItems(host: HostCtxLike): Promise<readonly unknown[]> {
+/** 宿主会话表的一次取数（`ctx.sessionController.list()` 的两种返回形状都折成数组）；服务缺席或抛错时回 `undefined`。 */
+export async function tryControllerItems(host: HostCtxLike): Promise<readonly unknown[] | undefined> {
   try {
     const controller = host.get('sessionController') as SessionListLike | null | undefined
     // 宿主读面可能回 null（镜像钉死≠运行时必有），空值判据必须认它。
-    if (controller === undefined || controller === null || typeof controller.list !== 'function') return []
+    if (controller === undefined || controller === null || typeof controller.list !== 'function') return undefined
     const listed = await controller.list()
     const items: unknown = Array.isArray(listed) ? listed : (listed as { items?: unknown } | null)?.items
     // `Array.isArray` 只证明"是数组"，元素仍是 any：逐个过一遍把它交成 unknown[]，不断言形状。
     return Array.isArray(items) ? items.map((item: unknown) => item) : []
   } catch {
-    return []
+    return undefined
   }
+}
+
+/** 宿主会话表的一次取数：服务没挂 / 形状不对 / 抛错 ⇒ 空表——
+ *  **这条不替宿主兜错误**：调用方拿空表的语义都是"少发一条通告"，不是"恢复失败"。 */
+export async function controllerItems(host: HostCtxLike): Promise<readonly unknown[]> {
+  return (await tryControllerItems(host)) ?? []
 }
 
 /** 一条事件的形状判据：折叠要读 `type` 与 `time` 两格，判过就把原对象交出去（信封多余字段留着）。 */

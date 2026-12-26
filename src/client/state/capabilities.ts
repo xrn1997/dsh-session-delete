@@ -17,6 +17,7 @@ export interface CapabilitiesScene {
   /** 宿主有没有冷日志回写面（补暖）；`undefined` = 还没探到。 */
   warm(): boolean | undefined
   setWarm(value: boolean | undefined): void
+  useWarm(): boolean | undefined
   /** 服务端是否已注册 `dsd_purge`（含 `tools` 就绪、`agent.enabled` 且 `purge` 非 `deny`）。 */
   purgeSelection(): boolean | undefined
   setPurgeSelection(value: boolean | undefined): void
@@ -27,7 +28,7 @@ export interface CapabilitiesScene {
 }
 
 export function createCapabilitiesScene(): CapabilitiesScene {
-  let warm: boolean | undefined
+  const warm = createStore<boolean | undefined>(undefined)
   const purgeSelection = createStore<boolean | undefined>(undefined)
   const probe = createLatestWins()
   const integrations = createStore<{
@@ -45,7 +46,7 @@ export function createCapabilitiesScene(): CapabilitiesScene {
     integrationDisplay,
     useIntegrationSources: () => integrations.use().sources,
     applyProbe(value) {
-      warm = value.warm
+      warm.set(value.warm)
       purgeSelection.set(value.purgeSelection)
       // 旧端可能只报有第三方数据，具体产品未知。一次发布让顶栏与清单同步。
       integrations.set({
@@ -59,10 +60,11 @@ export function createCapabilitiesScene(): CapabilitiesScene {
       const mode = integrationDisplay.use() ?? display
       return mode === 'always' || (mode === 'auto' && detected)
     },
-    warm: () => warm,
+    warm: () => warm.get(),
     setWarm(value) {
-      warm = value
+      warm.set(value)
     },
+    useWarm: () => warm.use(),
     purgeSelection: () => purgeSelection.get(),
     setPurgeSelection(value) {
       purgeSelection.set(value)
@@ -71,7 +73,7 @@ export function createCapabilitiesScene(): CapabilitiesScene {
     issueProbe: () => probe.issue(),
     reset() {
       probe.invalidate()
-      warm = undefined
+      warm.reset()
       purgeSelection.reset()
       integrations.reset()
       integrationDisplay.reset()

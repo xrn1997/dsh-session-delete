@@ -239,7 +239,10 @@ export function createTrashLedger(
         throw error
       }
     },
-    addMany: (entries) => raw.addMany(entries),
+    async addMany(entries) {
+      await raw.addMany(entries)
+      for (const entry of entries) retry.delete(entry.id)
+    },
     async remove(id) {
       await raw.remove(id)
       retry.delete(id)
@@ -250,39 +253,18 @@ export function createTrashLedger(
       for (const id of ids) retry.delete(id)
       notifyRemoved(ids)
     },
-    beginBatch() {
-      const batch = raw.beginBatch()
-      let bufferedCommitted: string[] = []
-      const drainRemoved = (): readonly string[] => {
-        const ids = batch.takeCommittedRemoves()
-        if (ids.length > 0) {
+    beginBatch(options) {
+      const batch = raw.beginBatch({
+        onCommittedRemoves(ids) {
           for (const id of ids) retry.delete(id)
           notifyRemoved(ids)
-        }
-        return ids
-      }
-      const captureCommitted = (): void => {
-        const ids = drainRemoved()
-        if (ids.length > 0) bufferedCommitted.push(...ids)
-      }
+          options?.onCommittedRemoves?.(ids)
+        },
+      })
       return {
-        async add(entry, onFailure) {
-          try {
-            await batch.add(entry, onFailure)
-          } finally {
-            captureCommitted()
-          }
-        },
-        async remove(id) {
-          try {
-            await batch.remove(id)
-          } finally {
-            captureCommitted()
-          }
-        },
-        cancelRemove(id) {
-          return batch.cancelRemove(id)
-        },
+        add: (entry, onFailure) => batch.add(entry, onFailure),
+        remove: (id, onFailure) => batch.remove(id, onFailure),
+        cancelRemove: (id) => batch.cancelRemove(id),
         async discard(id, mode) {
           await batch.discard(id, mode)
           if (mode !== 'pending-only') {
@@ -296,20 +278,8 @@ export function createTrashLedger(
           for (const id of ids) retry.delete(id)
           notifyRemoved(ids)
         },
-        async flush() {
-          try {
-            await batch.flush()
-          } finally {
-            captureCommitted()
-          }
-        },
-        takeCommittedRemoves() {
-          const tail = drainRemoved()
-          if (bufferedCommitted.length === 0) return tail
-          const out = [...bufferedCommitted, ...tail]
-          bufferedCommitted = []
-          return out
-        },
+        flush: () => batch.flush(),
+        takeCommittedRemoves: () => batch.takeCommittedRemoves(),
       }
     },
   }

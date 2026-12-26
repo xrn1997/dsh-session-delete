@@ -32,16 +32,14 @@ interface WarmState {
   readonly result: ProjectionWarmResult | null
   readonly notice: string | null
   readonly failure: string | null
-  readonly supported: boolean | undefined
 }
 
-const idleState = (supported: boolean | undefined): WarmState => ({
+const IDLE_STATE: WarmState = {
   busy: false,
   result: null,
   notice: null,
   failure: null,
-  supported,
-})
+}
 
 export function useProjectionWarm({
   deps,
@@ -51,7 +49,8 @@ export function useProjectionWarm({
   t: Translate
 }): ProjectionWarmView {
   const scene = useClientScene()
-  const [state, setState] = useState<WarmState>(() => idleState(scene.capabilities.warm()))
+  const supported = scene.capabilities.useWarm()
+  const [state, setState] = useState<WarmState>(IDLE_STATE)
   const inFlight = useRef(false)
   const alive = useRef(true)
 
@@ -65,7 +64,7 @@ export function useProjectionWarm({
   const run = async (): Promise<void> => {
     if (inFlight.current) return
     inFlight.current = true
-    setState({ ...idleState(scene.capabilities.warm()), busy: true })
+    setState({ ...IDLE_STATE, busy: true })
     let filled = 0
     let failed = 0
     let cursor: string | undefined
@@ -75,7 +74,7 @@ export function useProjectionWarm({
         if (!alive.current) return
         if (!outcome.ok) {
           setState({
-            ...idleState(scene.capabilities.warm()),
+            ...IDLE_STATE,
             result: filled + failed > 0 ? { filled, failed } : null,
             failure: t('maintenance.warm.error', { message: outcome.failure.message }),
           })
@@ -86,7 +85,7 @@ export function useProjectionWarm({
           const unsupported = outcome.value.reason === 'unsupported'
           if (unsupported) scene.capabilities.setWarm(false)
           setState({
-            ...idleState(unsupported ? false : scene.capabilities.warm()),
+            ...IDLE_STATE,
             notice: t(unsupported ? 'maintenance.warm.unsupported' : 'maintenance.warm.unreadable'),
           })
           return
@@ -97,12 +96,12 @@ export function useProjectionWarm({
         if (cursor === undefined) break
       }
       scene.capabilities.setWarm(true)
-      setState({ ...idleState(true), result: { filled, failed } })
+      setState({ ...IDLE_STATE, result: { filled, failed } })
     } catch (error) {
       // 通道直接抛（不是失败信封）也要落地：否则 `busy` 永远停在 true、按钮永久禁用，还留一个未处理 rejection。
       if (alive.current) {
         setState({
-          ...idleState(scene.capabilities.warm()),
+          ...IDLE_STATE,
           result: filled + failed > 0 ? { filled, failed } : null,
           failure: t('maintenance.warm.error', { message: error instanceof Error ? error.message : String(error) }),
         })
@@ -112,5 +111,5 @@ export function useProjectionWarm({
     }
   }
 
-  return { ...state, run }
+  return { ...state, supported, run }
 }

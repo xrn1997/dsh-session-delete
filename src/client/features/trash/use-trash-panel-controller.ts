@@ -237,7 +237,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
 
   /**
    * 孩子视图的收口：状态仍在本控制器（ADR-0060 第 4 条），收尾顺序、返回两程与导航面共用
-   * `use-panel-child-view.ts`。
+   * `use-panel-detail-core.ts`。
    */
   const parentTitle = useCallback((row: TrashEntryLike): string => row.title, [])
   /** 导航面：回收站的六格判据装在自己身上，装配线只读 `nav`。 */

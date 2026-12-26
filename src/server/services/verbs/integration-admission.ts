@@ -112,8 +112,8 @@ export async function checkBindings(
   operation?: 'ordinary-move',
 ): Promise<string> {
   if (!ids.length) return ''
-  // 另一组可能在本组摘工作区或重试前就开始读索引。等它读完，只合并从本次复核之后开始的探测。
-  await inflightStamps.get(deps.home)
+  // 另一组可能在本组摘工作区或重试前就开始读索引。等它读完（忽略其瞬态失败以免传染），只合并从本次复核之后开始的探测。
+  await inflightStamps.get(deps.home)?.catch(() => undefined)
   const { profiles, stamp } = await probeStamp(deps.home)
   let state = snapshots.get(deps.host)
   if (!state || state.stamp !== stamp || state.home !== deps.home) {

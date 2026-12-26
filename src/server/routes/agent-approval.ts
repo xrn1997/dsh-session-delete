@@ -239,59 +239,57 @@ function childLabel(kind: ConfirmMemberKind, lang: 'en' | 'zh'): string {
   return kind === 'ledger-child' ? 'in-ledger child' : 'stranded child'
 }
 
-function purgeBody(view: ConfirmScopeView, lang: 'en' | 'zh'): string {
-  const lines: string[] = []
-  if (lang === 'zh') {
-    lines.push(
+const purgeBodyCopy = {
+  zh: {
+    unknownTime: '未知',
+    ungrouped: '未分组',
+    summary: (view: ConfirmScopeView): readonly [string, string] => [
       `共 ${view.groupCount} 组 / ${view.sessionCount} 条会话（含 ${view.inLedgerChildren} 条在册子会话、${view.strandedChildren} 条盘上残留后代）。`,
-    )
-    lines.push(`移入时清册合计约 ${bytesText(view.ledgerBytes)}（不含盘上残留后代，不等于实际释放量）。`)
-  } else {
-    const groupWord = view.groupCount === 1 ? 'trash group' : 'trash groups'
-    const sessionWord = view.sessionCount === 1 ? 'session' : 'sessions'
-    const childWord = view.inLedgerChildren === 1 ? 'in-ledger child session' : 'in-ledger child sessions'
-    const strandedWord = view.strandedChildren === 1 ? 'stranded child' : 'stranded children'
-    lines.push(
-      `${view.groupCount} ${groupWord} / ${view.sessionCount} ${sessionWord} (${view.inLedgerChildren} ${childWord}, ${view.strandedChildren} ${strandedWord}).`,
-    )
-    lines.push(
-      `Ledger total at move time: about ${bytesText(view.ledgerBytes)} (excludes stranded children; not the actual freed bytes).`,
-    )
-  }
+      `移入时清册合计约 ${bytesText(view.ledgerBytes)}（不含盘上残留后代，不等于实际释放量）。`,
+    ],
+    groupHeader: (index: number, title: string, project: string, movedAt: string, size: string) =>
+      `${index + 1}. ${title}（项目：${project} · 移入 ${movedAt} · 约 ${size}）`,
+    entryLine: (id: string, hasChildren: boolean, rootSessionId: string) =>
+      `   条目 ${id} · ${hasChildren ? '根会话' : '会话'} ${rootSessionId}`,
+    childrenHeader: (count: number) => `   关联子会话（${count} 条）：`,
+  },
+  en: {
+    unknownTime: 'unknown',
+    ungrouped: 'ungrouped',
+    summary: (view: ConfirmScopeView): readonly [string, string] => {
+      const groupWord = view.groupCount === 1 ? 'trash group' : 'trash groups'
+      const sessionWord = view.sessionCount === 1 ? 'session' : 'sessions'
+      const childWord = view.inLedgerChildren === 1 ? 'in-ledger child session' : 'in-ledger child sessions'
+      const strandedWord = view.strandedChildren === 1 ? 'stranded child' : 'stranded children'
+      return [
+        `${view.groupCount} ${groupWord} / ${view.sessionCount} ${sessionWord} (${view.inLedgerChildren} ${childWord}, ${view.strandedChildren} ${strandedWord}).`,
+        `Ledger total at move time: about ${bytesText(view.ledgerBytes)} (excludes stranded children; not the actual freed bytes).`,
+      ]
+    },
+    groupHeader: (index: number, title: string, project: string, movedAt: string, size: string) =>
+      `${index + 1}. ${title} (Project: ${project} · Moved ${movedAt} · ~${size})`,
+    entryLine: (id: string, hasChildren: boolean, rootSessionId: string) =>
+      `   Entry ${id} · ${hasChildren ? 'root session' : 'session'} ${rootSessionId}`,
+    childrenHeader: (count: number) => `   Dependent children (${count}):`,
+  },
+} as const
+
+function purgeBody(view: ConfirmScopeView, lang: 'en' | 'zh'): string {
+  const copy = purgeBodyCopy[lang]
+  const lines: string[] = [...copy.summary(view)]
   for (const [index, group] of view.groups.entries()) {
     lines.push('')
-    const movedAt =
-      group.deletedAt === undefined ? (lang === 'zh' ? '未知' : 'unknown') : formatLocalTime(group.deletedAt)
+    const movedAt = group.deletedAt === undefined ? copy.unknownTime : formatLocalTime(group.deletedAt)
     const size = bytesText(group.ledgerBytes)
-    if (lang === 'zh') {
-      const project = group.project === null ? '未分组' : quoted(group.project)
-      lines.push(
-        `${index + 1}. ${displayTitle(group.rootTitle, 'zh')}（项目：${project} · 移入 ${movedAt} · 约 ${size}）`,
-      )
-      const rootRole = group.children.length > 0 ? '根会话' : '会话'
-      lines.push(`   条目 ${quoted(group.id, 512)} · ${rootRole} ${quoted(group.rootSessionId, 512)}`)
-      if (group.children.length > 0) {
-        lines.push(`   关联子会话（${group.children.length} 条）：`)
-        for (const child of group.children) {
-          lines.push(
-            `   - ${childLabel(child.kind, 'zh')} ${quoted(child.sessionId, 512)} ${displayTitle(child.title, 'zh')}`,
-          )
-        }
-      }
-    } else {
-      const project = group.project === null ? 'ungrouped' : quoted(group.project)
-      lines.push(
-        `${index + 1}. ${displayTitle(group.rootTitle, 'en')} (Project: ${project} · Moved ${movedAt} · ~${size})`,
-      )
-      const rootRole = group.children.length > 0 ? 'root session' : 'session'
-      lines.push(`   Entry ${quoted(group.id, 512)} · ${rootRole} ${quoted(group.rootSessionId, 512)}`)
-      if (group.children.length > 0) {
-        lines.push(`   Dependent children (${group.children.length}):`)
-        for (const child of group.children) {
-          lines.push(
-            `   - ${childLabel(child.kind, 'en')} ${quoted(child.sessionId, 512)} ${displayTitle(child.title, 'en')}`,
-          )
-        }
+    const project = group.project === null ? copy.ungrouped : quoted(group.project)
+    lines.push(copy.groupHeader(index, displayTitle(group.rootTitle, lang), project, movedAt, size))
+    lines.push(copy.entryLine(quoted(group.id, 512), group.children.length > 0, quoted(group.rootSessionId, 512)))
+    if (group.children.length > 0) {
+      lines.push(copy.childrenHeader(group.children.length))
+      for (const child of group.children) {
+        lines.push(
+          `   - ${childLabel(child.kind, lang)} ${quoted(child.sessionId, 512)} ${displayTitle(child.title, lang)}`,
+        )
       }
     }
   }

@@ -161,8 +161,8 @@ function ownDetailsOf(error: unknown): Record<string, unknown> | undefined {
   const out: Record<string, unknown> = {}
   const source = error as Record<string, unknown>
   for (const key of ['sessionId', 'workspaceId', 'path']) {
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- 不信任过线值：`typeof` 只把类型面收成 string，断言在这里是给"过线 JSON 的字段真值"留的显式痕迹（类型面与运行时形状分开记账）。
-    if (typeof source[key] === 'string') out[key] = source[key] as string
+    const value = source[key]
+    if (typeof value === 'string') out[key] = value
   }
   if (source.activity !== undefined) {
     try {
@@ -206,16 +206,8 @@ export function toRemoteFailure(error: unknown): RemoteFailure {
 
   const host = hostErrorOf(error)
   // 「就近优先」：动词在抛出处挂的 details 比 cause 上的宿主字段更近，前者有就用前者。
+  // 形状像 code 但既不是官方域也不是本插件动词码的（如路由自检码 `sessiondelete/bad-request`）照走兜底 `io` 并保留 details。
   const own = detailsOf(error) ?? (host === undefined ? undefined : detailsOf(host.host))
-  if (host === undefined && fromVerb === undefined && typeof raw === 'string' && raw.includes('/')) {
-    // 形状像 code 但不是官方域、也不是我们的动词码（`sessiondelete/nope` 那类）⇒ 兜 io，但原文与 details 都照带：
-    // 路由自检码（`sessiondelete/bad-request` 等）**只在这条分支**过桥，丢了 details 它们的文案码就到不了浏览器半。
-    return {
-      code: SESSION_DELETE_CODES.io,
-      message: messageOf(error),
-      ...(own === undefined ? {} : { details: own }),
-    }
-  }
   const code = host !== undefined ? host.code : (fromVerb ?? 'io')
   return { code: SESSION_DELETE_CODES[code], message: messageOf(error), ...(own === undefined ? {} : { details: own }) }
 }

@@ -1,6 +1,14 @@
 import { z } from 'zod'
 import { bareSessionId } from '../../services/domain/closure.js'
-import { type IntegrationGroup, type IntegrationMember, key, opaqueId, reference, sessionId } from './model.js'
+import {
+  type IntegrationGroup,
+  type IntegrationMember,
+  key,
+  opaqueId,
+  optionalSessionId,
+  reference,
+  sessionId,
+} from './model.js'
 
 // https://github.com/xmanrui/dsh-im/blob/608e46cfd8706754b518f9452ab912c60b88abae/src/channels/qq/state-store.mjs#L72-L103
 // 会话导航、待投递及飞书同步引用依然可能使用宿主会话。它们都不证明存在历史分段。
@@ -13,8 +21,6 @@ const imState = z.object({
   watches: perChat,
   mirrors: z.record(sessionId, z.object({})).optional(),
 })
-
-const optionalSessionId = sessionId.or(z.literal('')).nullish()
 
 // https://github.com/aureth-labs/dsh-aurabot/blob/2fc73247b8469646faa16d285fd68dad14b19d93/packages/modules/chat/session/ownership.ts#L39-L60
 // V2 与 Canvas 的映射均无版本字段。chats 包含各模式可复用的会话，单独留在 bindings 的旧 ID 仅作标记。

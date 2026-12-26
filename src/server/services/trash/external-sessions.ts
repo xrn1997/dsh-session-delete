@@ -143,6 +143,7 @@ async function readSource(
     }
     return { id, label, status, logs, sessionIds }
   } catch (error) {
+    files.signal?.throwIfAborted()
     // 不向调用方泄露系统异常里的目录、文件名、日志内容。
     return {
       id,

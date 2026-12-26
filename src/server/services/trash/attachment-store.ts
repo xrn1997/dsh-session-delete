@@ -19,6 +19,26 @@ export interface AttachmentStoreDeps {
 const HEX2 = /^[0-9a-f]{2}$/u
 const HEX64 = /^[0-9a-f]{64}$/u
 
+/** 附件库与请求图片缓存共用的 `<2hex>/<64hex>` 两级前缀遍历（有界并发 16，并校验根与前缀目录都在真实位置）。 */
+export async function walkHexBuckets<T>(
+  deps: { readonly fs: Pick<FsReferenceScanPort, 'exists' | 'listDirs' | 'realpath'>; readonly home: string },
+  root: string,
+  visitPrefix: (prefixDir: string, prefix: string) => Promise<T>,
+): Promise<T[]> {
+  if (!(await deps.fs.exists(root))) return []
+  await assertStorePath(deps, root)
+  const prefixes = (await deps.fs.listDirs(root)).filter((prefix) => HEX2.test(prefix))
+  return await mapLimit(prefixes, 16, async (prefix) => {
+    const dir = `${root}/${prefix}`
+    await assertStorePath(deps, dir)
+    return await visitPrefix(dir, prefix)
+  })
+}
+
+export function isMatchingHex64(name: string, prefix: string): boolean {
+  return HEX64.test(name) && name.startsWith(prefix)
+}
+
 /** home 本身可被重定向；其下的对象、别名和请求缓存必须位于推导出的真实位置。
  *  listDirs 为会话扫描跟随软链，不能据此判定附件目录也可安全删除。 */
 export async function assertStorePath(
@@ -40,41 +60,31 @@ function objectRootOf(home: string, kind: AttachmentKind): string {
 
 /** 枚举一个 store 下规范形状的对象 id（`objects/` 或 `file-objects/`）；不存在的根回空表。 */
 export async function listAttachmentObjectIds(deps: AttachmentStoreDeps, kind: AttachmentKind): Promise<string[]> {
-  const root = objectRootOf(deps.home, kind)
-  if (!(await deps.fs.exists(root))) return []
-  await assertStorePath(deps, root)
-  const prefixes = (await deps.fs.listDirs(root)).filter((prefix) => HEX2.test(prefix))
-  return await mapLimit(prefixes, 16, async (prefix) => {
-    await assertStorePath(deps, `${root}/${prefix}`)
-    const files = await deps.fs.listFiles(`${root}/${prefix}`)
+  const parts = await walkHexBuckets(deps, objectRootOf(deps.home, kind), async (dir, prefix) => {
+    const files = await deps.fs.listFiles(dir)
     const ids: string[] = []
     for (const name of files) {
-      if (!HEX64.test(name) || !name.startsWith(prefix)) continue
-      ids.push(`sha256:${name}`)
+      if (isMatchingHex64(name, prefix)) ids.push(`sha256:${name}`)
     }
     return ids
-  }).then((idsByPrefix) => idsByPrefix.flat())
+  })
+  return parts.flat()
 }
 
 /** 包含普通文件名别名的所有 id，包括对象本身已经不在的残留。 */
 export async function listFileAliasIds(deps: AttachmentStoreDeps): Promise<string[]> {
-  const root = `${deps.home}/attachments/v1/files`
-  if (!(await deps.fs.exists(root))) return []
-  await assertStorePath(deps, root)
-  const prefixes = (await deps.fs.listDirs(root)).filter((prefix) => HEX2.test(prefix))
-  const ids = await mapLimit(prefixes, 16, async (prefix) => {
-    await assertStorePath(deps, `${root}/${prefix}`)
-    const buckets = await deps.fs.listDirs(`${root}/${prefix}`)
+  const parts = await walkHexBuckets(deps, `${deps.home}/attachments/v1/files`, async (dir, prefix) => {
+    const buckets = await deps.fs.listDirs(dir)
     const out: string[] = []
     for (const name of buckets) {
-      if (!HEX64.test(name) || !name.startsWith(prefix)) continue
-      const dir = `${root}/${prefix}/${name}`
-      await assertStorePath(deps, dir)
-      if ((await deps.fs.listFiles(dir)).length > 0) out.push(`sha256:${name}`)
+      if (!isMatchingHex64(name, prefix)) continue
+      const aliasDir = `${dir}/${name}`
+      await assertStorePath(deps, aliasDir)
+      if ((await deps.fs.listFiles(aliasDir)).length > 0) out.push(`sha256:${name}`)
     }
     return out
   })
-  return ids.flat()
+  return parts.flat()
 }
 
 /** 普通文件附件的全部文件名别名路径；别名目录缺席 = 没有别名，读盘失败 = `unreadable`。 */

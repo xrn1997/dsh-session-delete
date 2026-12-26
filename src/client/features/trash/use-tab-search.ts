@@ -429,6 +429,15 @@ export function useTabSearch<Row, Saved>(facts: TabSearchFacts<Row, Saved>): Tab
     // 判据是本档身份与打开回调（经 `useLatest` 现读）；用户换行由 selectedId 与代次兜底。
   }, [pendingChild, selectedId, canNavigate, childNeedsParentDetail, detailSubjectId, detailFailed, translate, latest])
 
+  // 切档卸载时中止在飞的孩子打开请求，避免后台档位被过期回调改写子视图。
+  useEffect(() => {
+    return () => {
+      childOpenSeq.current += 1
+      childAbortRef.current?.abort()
+      childAbortRef.current = null
+    }
+  }, [])
+
   const rootRow = selectedRow === null ? null : facts.rowOfGroup(selectedRow.groupId)
 
   return {

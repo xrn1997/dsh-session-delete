@@ -167,7 +167,7 @@ export function useArchivePanelController(input: {
   )
 
   /** 孩子视图的收口（状态仍在本控制器，ADR-0060 第 4 条）：收尾顺序、返回两程与导航面
-   *  共用 `use-panel-child-view.ts`（单级判据）。 */
+   *  共用 `use-panel-detail-core.ts`（单级判据）。 */
   const parentTitle = useCallback((row: ArchiveRowWire): string => displayNameOf(row, t), [t])
   /** 导航面：归档档的六格判据装在自己身上，装配线只读 `nav`。 */
   const nav: PanelNavFacts<ArchiveRowWire> = {

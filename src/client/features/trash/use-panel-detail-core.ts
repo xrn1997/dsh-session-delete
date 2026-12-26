@@ -1,15 +1,14 @@
 /**
- * 两档控制器**共有面**的唯一装配：同一份「选择面 + 详情读路 + 孩子视图」派生成两个控制器今天
- * 各自重抄一遍的那 17 个字段。两档状态仍各一份（ADR-0060 决定第 4 条）——这里只收组装，不收状态机：
+ * 两档控制器**共有面**的唯一装配：同一份「选择面 + 详情读路 + 孩子视图收口 + 导航面 + 分页守卫」
+ * 派生成两个控制器共享的那 17 个字段。两档状态仍各一份（ADR-0060 决定第 4 条）——这里只收组装，不收状态机：
  * 选中 / 孩子槽位 / 钻位都由调用方持有并交进来，读路与收尾顺序仍归各自 module。
  */
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import type { BusyGate } from '../write/index.js'
 import type { DetailBody, DetailNav, DetailReader, DetailState, OutlineDetailLike } from '../detail/index.js'
 import { useLatest } from '../../state/value-store.js'
 import type { PanelSelection } from './use-panel-selection.js'
-import { usePanelChildView } from './use-panel-child-view.js'
-import { useGuardedLoadOlder, type ChildOpenOutcome, type PanelTabNavFace } from './use-panel-tab.js'
+import type { ChildOpenOutcome, PanelTabNavFace } from './use-panel-tab.js'
 
 /** 档交进来的导航事实：预取由 core 从「读路 + 行身份」投影，别让每档再抄一遍。 */
 export type PanelNavFacts<Row> = Omit<PanelTabNavFace<Row>, 'prefetch'>
@@ -64,24 +63,48 @@ export interface PanelDetailCore<Row, Child, S, D extends OutlineDetailLike & De
 export function usePanelDetailCore<Row, Child, S, D extends OutlineDetailLike & DetailBody>(
   input: PanelDetailCoreInput<Row, Child, S, D>,
 ): PanelDetailCore<Row, Child, S, D> {
-  const { gate, selection, reader } = input
-  /** 读路与行身份逐渲染换新身份：经 `useLatest` 归一，`prefetch` 才不会每帧换引用（它进导航预取）。 */
-  const latest = useLatest({ reader, idOf: input.idOf })
-
-  /** 孩子视图的收口：状态仍在调用方，收尾顺序与导航面共用 `use-panel-child-view.ts`（单级）。 */
-  const { closeChild, back, detailNav } = usePanelChildView<Child, Row>({
-    childView: input.childView,
-    setChildView: input.setChildView,
-    selected: selection.selected,
-    parentTitle: input.parentTitle,
-    openChild: input.openChild,
-    prefetchChild: input.prefetchChild,
-    ...(input.onClose === undefined ? {} : { onClose: input.onClose }),
+  const { gate, selection, reader, childView, setChildView, parentTitle, openChild, prefetchChild } = input
+  /** 读路、行身份、收尾与退下钻逐渲染换新身份：经 `useLatest` 归一，避免 `prefetch` / `back` 每帧换引用。 */
+  const latest = useLatest({
+    reader,
+    idOf: input.idOf,
+    onClose: input.onClose,
     backWithoutChild: input.backWithoutChild,
   })
 
-  /** 分页守卫与另一档共用。 */
-  const loadOlder = useGuardedLoadOlder(reader.canNavigate, reader.loadOlder)
+  /** 先跑收尾再落状态：setState 的 updater 必须纯，副作用不能塞进去。 */
+  const closeChild = useCallback((): void => {
+    if (childView !== null) latest.current.onClose?.(childView)
+    setChildView(null)
+  }, [childView, latest, setChildView])
+
+  const back = useCallback((): void => {
+    if (childView !== null) closeChild()
+    else latest.current.backWithoutChild()
+  }, [childView, closeChild, latest])
+
+  /** 详情导航面（单级判据）：孩子视图开着只交「返回父」，关着只交「开孩子 / 预取孩子」。 */
+  const detailNav = useMemo<DetailNav>(() => {
+    if (childView === null) {
+      return {
+        onOpenChild: (childId: string): void => {
+          void openChild(childId)
+        },
+        onPrefetchChild: (childId: string): void => {
+          prefetchChild(childId)
+        },
+      }
+    }
+    if (selection.selected === null) return {}
+    return { parentContext: { title: parentTitle(selection.selected), onBack: closeChild } }
+  }, [childView, selection.selected, parentTitle, openChild, prefetchChild, closeChild])
+
+  const { canNavigate, loadOlder: readerLoadOlder } = reader
+  /** 「更早一页」的守卫：保持期那一帧画的是上一条的正文，翻页会把它的游标读进新主体。 */
+  const loadOlder = useCallback(async (): Promise<void> => {
+    if (!canNavigate) return
+    await readerLoadOlder()
+  }, [canNavigate, readerLoadOlder])
 
   const prefetch = useCallback(
     (row: Row): void => {
@@ -101,14 +124,14 @@ export function usePanelDetailCore<Row, Child, S, D extends OutlineDetailLike & 
     loadingOlder: reader.loadingOlder,
     olderFailure: reader.olderFailure,
     detailNav,
-    openChild: input.openChild,
+    openChild,
     closeChild,
     back,
     loadOlder,
     retry: reader.retry,
     drop: selection.drop,
     prefetch,
-    childView: input.childView,
+    childView,
     nav,
   }
 }

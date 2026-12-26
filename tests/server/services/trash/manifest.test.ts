@@ -292,4 +292,76 @@ describe('清单 · 批内缓冲（beginBatch）', () => {
     await m.remove('dup')
     expect((await m.list()).map((e) => e.id)).toEqual(['keep'])
   })
+
+  it('并发 removeMany 落盘失败时，期间已 cancelRemove 的 id 不得被复活回待删队列', async () => {
+    const seed = Array.from({ length: MANIFEST_BATCH_FLUSH_SIZE }, (_, i) => entry(`c${i}`))
+    const world = memoryDomain([{ key: 'chunk-seed', value: { entries: seed } }])
+    const original = world.domain.deleteMany.bind(world.domain)
+    let rejectFlush!: (error: Error) => void
+    let entered!: () => void
+    const inFlight = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let calls = 0
+    world.domain.deleteMany = async (keys) => {
+      calls += 1
+      if (calls === 1) {
+        entered()
+        await new Promise<void>((_resolve, reject) => {
+          rejectFlush = reject
+        })
+      }
+      await original(keys)
+    }
+    const m = createStorageManifest(world.domain)
+    const batch = m.beginBatch()
+    for (let i = 0; i < MANIFEST_BATCH_FLUSH_SIZE - 1; i++) await batch.remove(`c${i}`)
+    const triggering = batch.remove(`c${MANIFEST_BATCH_FLUSH_SIZE - 1}`)
+    await inFlight
+    // 在飞期间并发回滚取消 c0：此时 pendingRemoves 已被清空，返回 false，但内部须记入取消集。
+    expect(batch.cancelRemove('c0')).toBe(false)
+    rejectFlush(new Error('disk blip'))
+    await expect(triggering).rejects.toThrow('disk blip')
+    await batch.flush()
+    const remaining = (await m.list()).map((row) => row.id)
+    expect(remaining).toContain('c0')
+    expect(remaining).toContain(`c${MANIFEST_BATCH_FLUSH_SIZE - 1}`)
+    expect(remaining).toHaveLength(2)
+  })
+
+  it('并发 removeMany 落盘成功时，期间已 cancelRemove 的 id 不进入已提交摘除列表也不触发离场通知', async () => {
+    const seed = Array.from({ length: MANIFEST_BATCH_FLUSH_SIZE }, (_, i) => entry(`k${i}`))
+    const world = memoryDomain([{ key: 'chunk-seed', value: { entries: seed } }])
+    const original = world.domain.deleteMany.bind(world.domain)
+    let releaseFlush!: () => void
+    let entered!: () => void
+    const inFlight = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    world.domain.deleteMany = async (keys) => {
+      entered()
+      await new Promise<void>((resolve) => {
+        releaseFlush = resolve
+      })
+      await original(keys)
+    }
+    const notified: string[] = []
+    const m = createStorageManifest(world.domain)
+    const batch = m.beginBatch({
+      onCommittedRemoves(ids) {
+        notified.push(...ids)
+      },
+    })
+    for (let i = 0; i < MANIFEST_BATCH_FLUSH_SIZE - 1; i++) await batch.remove(`k${i}`)
+    const triggering = batch.remove(`k${MANIFEST_BATCH_FLUSH_SIZE - 1}`)
+    await inFlight
+    expect(batch.cancelRemove('k0')).toBe(false)
+    releaseFlush()
+    await triggering
+    expect(notified).not.toContain('k0')
+    expect(notified).toHaveLength(MANIFEST_BATCH_FLUSH_SIZE - 1)
+    const committed = batch.takeCommittedRemoves()
+    expect(committed).not.toContain('k0')
+    expect(committed).toHaveLength(MANIFEST_BATCH_FLUSH_SIZE - 1)
+  })
 })

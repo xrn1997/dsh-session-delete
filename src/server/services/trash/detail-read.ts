@@ -17,52 +17,60 @@ import { DEFAULT_LIMITS, type DetailDeps, type DetailLimits, type TrashDetail } 
 import { summarizeSubagents } from './detail-summary.js'
 import type { TrashEntryWire } from '../../../shared/wire.js'
 
-export function readTrashDetail(deps: DetailDeps, limits: DetailLimits = DEFAULT_LIMITS) {
-  return async function readTrashDetail(entryId: string, before?: number): Promise<TrashDetail> {
-    const all = await deps.rows()
-    const record = trashEntryOf(all, entryId)
+/** 回收站单条日志的唯一整本读路（`/detail` 与 `/export` 共用）：寻址清册 → 核对目录与日志文件 → 有界整本读。 */
+export async function readTrashEntryLog(
+  deps: DetailDeps,
+  entryId: string,
+): Promise<{ readonly all: readonly TrashEntry[]; readonly record: TrashEntry; readonly raw: Buffer }> {
+  const all = await deps.rows()
+  const record = trashEntryOf(all, entryId)
 
-    const dir = trashDirOf(record.id, deps.home)
-    if (!(await deps.fs.exists(dir))) {
-      throw verbErrorText('io', failureText('trash-dir-missing', { path: dir }), `回收站目录不在：${dir}`)
-    }
-    const names = await deps.fs.listFiles(dir)
-    const logName = pickSessionLog(names)
-    if (logName === undefined) {
+  const dir = trashDirOf(record.id, deps.home)
+  if (!(await deps.fs.exists(dir))) {
+    throw verbErrorText('io', failureText('trash-dir-missing', { path: dir }), `回收站目录不在：${dir}`)
+  }
+  const names = await deps.fs.listFiles(dir)
+  const logName = pickSessionLog(names)
+  if (logName === undefined) {
+    throw verbErrorText(
+      'io',
+      failureText('log-unreadable', { cause: dir }),
+      `回收站目录里没有会话日志：${dir}（里面有：${names.join(', ') || '空目录'}）`,
+    )
+  }
+
+  const logPath = `${dir}/${logName}`
+  // 整本读取（含大小闸）归 `readWholeSessionLog`；这里只把三种失败翻成各自的 io 原文。
+  const read = await readWholeSessionLog(deps.fs, logPath)
+  if (!read.ok) {
+    if (read.kind === 'too-large') {
       throw verbErrorText(
         'io',
-        failureText('log-unreadable', { cause: dir }),
-        `回收站目录里没有会话日志：${dir}（里面有：${names.join(', ') || '空目录'}）`,
+        failureText('log-too-large', { bytes: read.size, max: MAX_SESSION_LOG_BYTES }),
+        `会话日志 ${read.size} 字节超过整本读取上限 ${MAX_SESSION_LOG_BYTES} 字节：${logPath}`,
       )
     }
-
-    const logPath = `${dir}/${logName}`
-    // 整本读取（含大小闸）归 `readWholeSessionLog`；这里只把三种失败翻成各自的 io 原文。
-    const read = await readWholeSessionLog(deps.fs, logPath)
-    if (!read.ok) {
-      if (read.kind === 'too-large') {
-        throw verbErrorText(
-          'io',
-          failureText('log-too-large', { bytes: read.size, max: MAX_SESSION_LOG_BYTES }),
-          `会话日志 ${read.size} 字节超过整本读取上限 ${MAX_SESSION_LOG_BYTES} 字节：${logPath}`,
-        )
-      }
-      if (read.stage === 'stat') {
-        throw verbErrorText(
-          'io',
-          failureText('log-unreadable', { cause: String(read.cause) }),
-          `读取会话日志大小失败：${String(read.cause)}`,
-          read.cause,
-        )
-      }
+    if (read.stage === 'stat') {
       throw verbErrorText(
         'io',
         failureText('log-unreadable', { cause: String(read.cause) }),
-        `读会话日志失败：${String(read.cause)}`,
+        `读取会话日志大小失败：${String(read.cause)}`,
         read.cause,
       )
     }
-    const raw = read.raw
+    throw verbErrorText(
+      'io',
+      failureText('log-unreadable', { cause: String(read.cause) }),
+      `读会话日志失败：${String(read.cause)}`,
+      read.cause,
+    )
+  }
+  return { all, record, raw: read.raw }
+}
+
+export function readTrashDetail(deps: DetailDeps, limits: DetailLimits = DEFAULT_LIMITS) {
+  return async function readTrashDetail(entryId: string, before?: number): Promise<TrashDetail> {
+    const { all, record, raw } = await readTrashEntryLog(deps, entryId)
 
     const fold = createDetailFold(limits, before)
     /** 子会话的显示名（bare id → label）：父日志的 `subagent/catalog` 事件逐孩子记着委派时的 `description`（与宿主工作中同名）。
@@ -140,7 +148,3 @@ export function readTrashDetail(deps: DetailDeps, limits: DetailLimits = DEFAULT
     return detail
   }
 }
-
-/* ------------------------------------------------------------------ *
- * 显示名：描述符 / 日志标题 / 子代理 label 的取名口径
- * ------------------------------------------------------------------ */

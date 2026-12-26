@@ -6,9 +6,7 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { assertNever } from '../../../shared/assert-never.js'
 import { FILTER_IDLE_DAYS_MAX } from '../../../shared/routes.js'
-import type { FilterPreviewWire } from '../../../shared/wire.js'
 import { hasUsableIdPrefix } from '../../../shared/id-prefix.js'
-import { foldCoveredRoots } from '../../../shared/filter-roots.js'
 import type { Translate } from '../../lib/copy.js'
 import type { FilterPreviewInput, SessionDeleteRemote } from '../../api/remote.js'
 import { createLatestWins } from '../../state/value-store.js'
@@ -16,8 +14,14 @@ import { invalidateArchive } from '../../state/archive-store.js'
 import { invalidateTrash } from '../../state/trash-store.js'
 import { moveSessionsFromMaintenance } from '../write/index.js'
 import { useClientScene } from '../../scene.js'
-
-export type FilterPreviewReady = Extract<FilterPreviewWire, { readonly available: true }>
+import {
+  computeFilterScope,
+  normalizeLooseDate,
+  parseDateBound,
+  parseIdleDays,
+  parseMinBytes,
+  type FilterPreviewReady,
+} from './filter-criteria.js'
 
 export type FilterMoveDeps = Pick<SessionDeleteRemote, 'filterPreview' | 'applyOutcomes' | 'progress'>
 
@@ -93,7 +97,7 @@ type ResultState =
   | { readonly kind: 'notice'; readonly message: string }
   | { readonly kind: 'failure'; readonly message: string }
 
-interface FilterMoveState {
+interface FilterCriteria {
   readonly idPrefix: string
   readonly titleQuery: string
   readonly projectQuery: string
@@ -103,23 +107,17 @@ interface FilterMoveState {
   readonly minSizeMb: string
   readonly unownedOnly: boolean
   readonly archivedOnly: boolean
+}
+
+interface FilterMoveState extends FilterCriteria {
   readonly preview: PreviewState
   readonly result: ResultState
 }
 
 type FilterMoveAction =
-  | { readonly type: 'set-id-prefix'; readonly next: string }
-  | { readonly type: 'set-title-query'; readonly next: string }
-  | { readonly type: 'set-project-query'; readonly next: string }
-  | { readonly type: 'set-idle-days'; readonly next: string }
-  | { readonly type: 'set-activity-after'; readonly next: string }
-  | { readonly type: 'set-activity-before'; readonly next: string }
-  | { readonly type: 'set-date-range'; readonly after: string; readonly before: string }
-  | { readonly type: 'clear-dates' }
+  | { readonly type: 'patch'; readonly patch: Partial<FilterCriteria> }
+  | { readonly type: 'toggle'; readonly field: 'unownedOnly' | 'archivedOnly' }
   | { readonly type: 'normalize-dates'; readonly after: string; readonly before: string }
-  | { readonly type: 'set-min-size-mb'; readonly next: string }
-  | { readonly type: 'toggle-unowned' }
-  | { readonly type: 'toggle-archived' }
   | { readonly type: 'reset-filters' }
   | { readonly type: 'scan-start' }
   | { readonly type: 'scan-failed'; readonly message: string }
@@ -148,123 +146,15 @@ const INITIAL_FILTER_MOVE_STATE: FilterMoveState = {
   result: { kind: 'none' },
 }
 
-const BYTES_PER_MB = 1024 * 1024
-const MAX_MIN_SIZE_MB = 1024 * 1024
-const DECIMAL_NUMBER = /^(?:\d+(?:\.\d*)?|\.\d+)$/u
-
-export const DATE_MIN_YEAR = 1970
-export const DATE_MAX_YEAR = 9999
-
-export interface LocalDateParts {
-  readonly year: number
-  readonly month: number
-  readonly day: number
-}
-
-const pad2 = (value: number): string => String(value).padStart(2, '0')
-const pad4 = (value: number): string => String(value).padStart(4, '0')
-
-export function toIsoDate(year: number, month: number, day: number): string {
-  return `${pad4(year)}-${pad2(month)}-${pad2(day)}`
-}
-
-/** 解析用户输入的日期：支持 `YYYY-MM-DD`、`YYYY/M/D`、`YYYY.M.D`、`YYYY-M-D` 与 `YYYYMMDD`，限定合法公历与 1970–9999 年。 */
-export function parseLooseDate(raw: string): LocalDateParts | null {
-  const trimmed = raw.trim()
-  if (trimmed === '') return null
-  const sep = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/u.exec(trimmed)
-  const compact = sep === null ? /^(\d{4})(\d{2})(\d{2})$/u.exec(trimmed) : null
-  const match = sep ?? compact
-  if (match === null) return null
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  if (year < DATE_MIN_YEAR || year > DATE_MAX_YEAR || month < 1 || month > 12 || day < 1 || day > 31) return null
-  const probe = new Date(year, month - 1, day)
-  if (probe.getFullYear() !== year || probe.getMonth() !== month - 1 || probe.getDate() !== day) return null
-  return { year, month, day }
-}
-
-/** 归一为 `YYYY-MM-DD`；空白归一为空串，非法日期保持原样交给校验报错。 */
-export function normalizeLooseDate(raw: string): string {
-  const trimmed = raw.trim()
-  if (trimmed === '') return ''
-  const parsed = parseLooseDate(trimmed)
-  return parsed === null ? raw : toIsoDate(parsed.year, parsed.month, parsed.day)
-}
-
-type ParsedField<T> = { readonly ok: true; readonly value: T | undefined } | { readonly ok: false }
-
-function parseIdleDays(raw: string): ParsedField<number> {
-  const trimmed = raw.trim()
-  if (trimmed === '') return { ok: true, value: undefined }
-  if (!/^\d+$/u.test(trimmed)) return { ok: false }
-  const value = Number(trimmed)
-  if (!Number.isSafeInteger(value) || value < 1 || value > FILTER_IDLE_DAYS_MAX) return { ok: false }
-  return { ok: true, value }
-}
-
-function parseMinBytes(raw: string): ParsedField<number> {
-  const trimmed = raw.trim()
-  if (trimmed === '') return { ok: true, value: undefined }
-  if (!DECIMAL_NUMBER.test(trimmed)) return { ok: false }
-  const mb = Number(trimmed)
-  if (!Number.isFinite(mb) || mb <= 0 || mb > MAX_MIN_SIZE_MB) return { ok: false }
-  const bytes = Math.round(mb * BYTES_PER_MB)
-  if (!Number.isSafeInteger(bytes) || bytes < 1) return { ok: false }
-  return { ok: true, value: bytes }
-}
-
-/** 按用户本地时区折成当日起点（00:00:00.000）或终点（23:59:59.999）毫秒时间戳；兼容松散日期输入。 */
-function parseDateBound(raw: string, endOfDay: boolean): ParsedField<number> {
-  const trimmed = raw.trim()
-  if (trimmed === '') return { ok: true, value: undefined }
-  const parsed = parseLooseDate(trimmed)
-  if (parsed === null) return { ok: false }
-  const { year, month, day } = parsed
-  const date = endOfDay ? new Date(year, month - 1, day, 23, 59, 59, 999) : new Date(year, month - 1, day, 0, 0, 0, 0)
-  let time = date.getTime()
-  // 东时区下 1970-01-01 00:00:00 本地时间戳略小于 0；钳至 0 以保持起止日对称并符合非负整数契约。
-  if (!endOfDay && year === DATE_MIN_YEAR && month === 1 && day === 1 && time < 0) time = 0
-  if (
-    !Number.isFinite(time) ||
-    time < 0 ||
-    date.getFullYear() !== year ||
-    date.getMonth() !== month - 1 ||
-    date.getDate() !== day
-  ) {
-    return { ok: false }
-  }
-  return { ok: true, value: time }
-}
-
 function reduceFilterMove(state: FilterMoveState, action: FilterMoveAction): FilterMoveState {
   switch (action.type) {
-    case 'set-id-prefix':
-      return { ...state, idPrefix: action.next, preview: { kind: 'idle' } }
-    case 'set-title-query':
-      return { ...state, titleQuery: action.next, preview: { kind: 'idle' } }
-    case 'set-project-query':
-      return { ...state, projectQuery: action.next, preview: { kind: 'idle' } }
-    case 'set-idle-days':
-      return { ...state, idleDays: action.next, preview: { kind: 'idle' } }
-    case 'set-activity-after':
-      return { ...state, activityAfter: action.next, preview: { kind: 'idle' } }
-    case 'set-activity-before':
-      return { ...state, activityBefore: action.next, preview: { kind: 'idle' } }
-    case 'set-date-range':
-      return { ...state, activityAfter: action.after, activityBefore: action.before, preview: { kind: 'idle' } }
-    case 'clear-dates':
-      return { ...state, activityAfter: '', activityBefore: '', preview: { kind: 'idle' } }
+    case 'patch':
+      return { ...state, ...action.patch, preview: { kind: 'idle' } }
+    case 'toggle':
+      return { ...state, [action.field]: !state[action.field], preview: { kind: 'idle' } }
     case 'normalize-dates':
       if (state.activityAfter === action.after && state.activityBefore === action.before) return state
       return { ...state, activityAfter: action.after, activityBefore: action.before }
-    case 'set-min-size-mb':
-      return { ...state, minSizeMb: action.next, preview: { kind: 'idle' } }
-    case 'toggle-unowned':
-      return { ...state, unownedOnly: !state.unownedOnly, preview: { kind: 'idle' } }
-    case 'toggle-archived':
-      return { ...state, archivedOnly: !state.archivedOnly, preview: { kind: 'idle' } }
     case 'reset-filters':
       return {
         ...INITIAL_FILTER_MOVE_STATE,
@@ -436,52 +326,16 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
     scanningRef.current = false
   }
 
-  const setIdPrefix = (next: string): void => {
+  const patchCriteria = (patch: Partial<FilterCriteria>): void => {
     if (moving !== null) return
     invalidatePreview()
-    dispatch({ type: 'set-id-prefix', next })
+    dispatch({ type: 'patch', patch })
   }
 
-  const setTitleQuery = (next: string): void => {
+  const toggleCriteria = (field: 'unownedOnly' | 'archivedOnly'): void => {
     if (moving !== null) return
     invalidatePreview()
-    dispatch({ type: 'set-title-query', next })
-  }
-
-  const setProjectQuery = (next: string): void => {
-    if (moving !== null) return
-    invalidatePreview()
-    dispatch({ type: 'set-project-query', next })
-  }
-
-  const setIdleDays = (next: string): void => {
-    if (moving !== null) return
-    invalidatePreview()
-    dispatch({ type: 'set-idle-days', next })
-  }
-
-  const setActivityAfter = (next: string): void => {
-    if (moving !== null) return
-    invalidatePreview()
-    dispatch({ type: 'set-activity-after', next })
-  }
-
-  const setActivityBefore = (next: string): void => {
-    if (moving !== null) return
-    invalidatePreview()
-    dispatch({ type: 'set-activity-before', next })
-  }
-
-  const setDateRange = (after: string, before: string): void => {
-    if (moving !== null) return
-    invalidatePreview()
-    dispatch({ type: 'set-date-range', after, before })
-  }
-
-  const clearDates = (): void => {
-    if (moving !== null) return
-    invalidatePreview()
-    dispatch({ type: 'clear-dates' })
+    dispatch({ type: 'toggle', field })
   }
 
   const normalizeDates = (): void => {
@@ -491,24 +345,6 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
     if (nextAfter !== activityAfter || nextBefore !== activityBefore) {
       dispatch({ type: 'normalize-dates', after: nextAfter, before: nextBefore })
     }
-  }
-
-  const setMinSizeMb = (next: string): void => {
-    if (moving !== null) return
-    invalidatePreview()
-    dispatch({ type: 'set-min-size-mb', next })
-  }
-
-  const toggleUnownedOnly = (): void => {
-    if (moving !== null) return
-    invalidatePreview()
-    dispatch({ type: 'toggle-unowned' })
-  }
-
-  const toggleArchivedOnly = (): void => {
-    if (moving !== null) return
-    invalidatePreview()
-    dispatch({ type: 'toggle-archived' })
   }
 
   const resetFilters = (): void => {
@@ -572,48 +408,10 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
   }, [report, truncated, excludedIds])
 
   const selectedCount = report === null ? 0 : truncated ? report.totalSessions : selectableIds.length
-  const { affectedCount, ownedCount, followingIds, chunks } = useMemo(() => {
-    const followingIds = new Set<string>()
-    if (report === null) return { affectedCount: 0, ownedCount: 0, followingIds, chunks: [] }
-    if (report.moveScope.kind === 'all')
-      return {
-        affectedCount: report.moveScope.total,
-        ownedCount: report.moveScope.owned,
-        followingIds,
-        chunks: report.moveScope.chunks,
-      }
-    const selected = new Set(selectableIds)
-    const ownedIds = report.preview
-      .filter((row) => row.owned && selected.has(row.sessionId))
-      .map((row) => row.sessionId)
-    const descendantsByParent = new Map<string, string[]>()
-    for (const child of report.moveScope.followers) {
-      const activeParents = child.via.filter((id) => selected.has(id))
-      if (activeParents.length === 0) continue
-      if (selected.has(child.sessionId)) {
-        for (const parent of activeParents) {
-          const list = descendantsByParent.get(parent)
-          if (list === undefined) descendantsByParent.set(parent, [child.sessionId])
-          else list.push(child.sessionId)
-        }
-        continue
-      }
-      followingIds.add(child.sessionId)
-      if (child.owned) ownedIds.push(child.sessionId)
-    }
-    const submitIds = foldCoveredRoots(selectableIds, descendantsByParent)
-    const submitSet = new Set(submitIds)
-    const coveredIds = selectableIds.filter((id) => !submitSet.has(id))
-    return {
-      affectedCount: selected.size + followingIds.size,
-      ownedCount: ownedIds.length,
-      followingIds,
-      chunks:
-        submitIds.length === 0
-          ? []
-          : [{ ids: submitIds, guard: { extraIds: [...coveredIds, ...followingIds], ownedIds } }],
-    }
-  }, [report, selectableIds])
+  const { affectedCount, ownedCount, followingIds, chunks } = useMemo(
+    () => computeFilterScope(report, selectableIds),
+    [report, selectableIds],
+  )
 
   const runMove = async (): Promise<void> => {
     if (report === null || moving !== null || scanningRef.current || movingRef.current) return
@@ -628,10 +426,31 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
     const failureReasons: string[] = []
     let aborted = false
     let settledAny = false
+    let trashInvalidated = false
+    let archiveInvalidated = false
+    let offset = 0
     let nextResult: ResultState = { kind: 'none' }
+    const invalidateIfSettled = (): void => {
+      if (!settledAny) return
+      if (!trashInvalidated) {
+        trashInvalidated = true
+        try {
+          invalidateTrash(scene)
+        } catch {
+          // 刷新通知异常不阻断另一档刷新，也不覆盖已落盘分块的结果收口。
+        }
+      }
+      if (!archiveInvalidated) {
+        archiveInvalidated = true
+        try {
+          invalidateArchive(scene)
+        } catch {
+          // 同上
+        }
+      }
+    }
 
     try {
-      let offset = 0
       for (const { ids: chunk, guard } of chunks) {
         const remaining = targetIds.length - offset
         if (mountedRef.current) {
@@ -676,10 +495,7 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
         }
       }
 
-      if (settledAny) {
-        invalidateTrash(scene)
-        invalidateArchive(scene)
-      }
+      invalidateIfSettled()
 
       if (!aborted) {
         if (failedCount > 0) {
@@ -696,6 +512,22 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
         }
       }
       if (mountedRef.current) dispatch({ type: 'move-finish', result: nextResult })
+    } catch (error) {
+      // 通道意外抛错也必须收口，否则 `moving` / `busy` 永不清空、确认框永久卡死；已落盘的分块仍须通知两档刷新。
+      invalidateIfSettled()
+      if (mountedRef.current) {
+        dispatch({
+          type: 'move-finish',
+          result: {
+            kind: 'failure',
+            message: t('maintenance.filter.chunkAborted', {
+              moved: totalMoved,
+              remaining: Math.max(0, targetIds.length - offset),
+              message: error instanceof Error ? error.message : String(error),
+            }),
+          },
+        })
+      }
     } finally {
       movingRef.current = false
     }
@@ -745,18 +577,18 @@ export function useFilterMove({ deps, t }: { deps: FilterMoveDeps; t: Translate 
     movingIds,
     resultNotice,
     resultFailure,
-    setIdPrefix,
-    setTitleQuery,
-    setProjectQuery,
-    setIdleDays,
-    setActivityAfter,
-    setActivityBefore,
-    setDateRange,
-    clearDates,
+    setIdPrefix: (next) => patchCriteria({ idPrefix: next }),
+    setTitleQuery: (next) => patchCriteria({ titleQuery: next }),
+    setProjectQuery: (next) => patchCriteria({ projectQuery: next }),
+    setIdleDays: (next) => patchCriteria({ idleDays: next }),
+    setActivityAfter: (next) => patchCriteria({ activityAfter: next }),
+    setActivityBefore: (next) => patchCriteria({ activityBefore: next }),
+    setDateRange: (after, before) => patchCriteria({ activityAfter: after, activityBefore: before }),
+    clearDates: () => patchCriteria({ activityAfter: '', activityBefore: '' }),
     normalizeDates,
-    setMinSizeMb,
-    toggleUnownedOnly,
-    toggleArchivedOnly,
+    setMinSizeMb: (next) => patchCriteria({ minSizeMb: next }),
+    toggleUnownedOnly: () => toggleCriteria('unownedOnly'),
+    toggleArchivedOnly: () => toggleCriteria('archivedOnly'),
     resetFilters,
     runScan,
     toggleItem,

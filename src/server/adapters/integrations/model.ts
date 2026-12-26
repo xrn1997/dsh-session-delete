@@ -47,8 +47,34 @@ export const sessionId = z
     const bare = bareSessionId(id)
     return bare !== '' && bare !== '.' && bare !== '..'
   })
+export const optionalSessionId = sessionId.or(z.literal('')).nullish()
 export const reference = z.object({ sessionId })
 export const key = z.string().min(1).max(2048)
+
+/** 按 `bareSessionId` 首见去重，保留原始拼写与首次出现顺序。 */
+export function dedupeSessionIds(ids: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const id of ids) {
+    const bare = bareSessionId(id)
+    if (seen.has(bare)) continue
+    seen.add(bare)
+    out.push(id)
+  }
+  return out
+}
+
+/** 固定容量缓存：按文件身份 stamp 命中，超容整体清空避免无界增长。 */
+export function createBoundedCache<V>(limit: number) {
+  const map = new Map<string, V>()
+  return {
+    get: (path: string): V | undefined => map.get(path),
+    set(path: string, value: V): void {
+      if (map.size >= limit && !map.has(path)) map.clear()
+      map.set(path, value)
+    },
+  }
+}
 
 // 稳定区分同名实例和对话，不能把聊天键、账号、绝对路径传给客户端。
 export function opaqueId(...parts: string[]): string {

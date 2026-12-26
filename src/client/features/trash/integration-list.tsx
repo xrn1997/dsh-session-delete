@@ -170,7 +170,6 @@ export function IntegrationList({
         const showSource = group.sourceLabel !== group.pluginLabel && group.sourceLabel !== group.label
         const anchor = anchors.get(group.id)
         const notes = group.segmentNotes
-        let shift = false
         return (
           <div className="sd-integration-conversation">
             {anchor && selection.selectMode && (
@@ -178,11 +177,8 @@ export function IntegrationList({
                 checked={selection.checked.has(group.id)}
                 disabled={writeBlocked}
                 label={t('integrations.checkGroup', { title: group.label })}
-                onClick={(event) => {
-                  shift = event.shiftKey
-                }}
-                onChange={() => {
-                  if (shift) selection.rangeCheck(anchor)
+                onChange={(_next, shiftKey) => {
+                  if (shiftKey) selection.rangeCheck(anchor)
                   else selection.toggleCheck(anchor)
                 }}
               />

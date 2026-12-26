@@ -25,7 +25,6 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -54,6 +53,26 @@ function ensureRegion(label: string): HTMLElement {
   }
   if (region.getAttribute('aria-label') !== label) region.setAttribute('aria-label', label)
   return region
+}
+
+/** 正在占用同一容器的挂载横幅数：同一次提交里 key 换代（旧卸载、新挂载）时避免旧横幅的清理把新容器摘离 DOM。 */
+const regionUsers = new WeakMap<HTMLElement, number>()
+
+function acquireRegion(label: string): HTMLElement {
+  const container = ensureRegion(label)
+  regionUsers.set(container, (regionUsers.get(container) ?? 0) + 1)
+  return container
+}
+
+function releaseRegion(container: HTMLElement): void {
+  const next = Math.max(0, (regionUsers.get(container) ?? 1) - 1)
+  regionUsers.set(container, next)
+}
+
+function removeRegionIfIdle(container: HTMLElement): void {
+  if ((regionUsers.get(container) ?? 0) === 0 && container.childElementCount === 0 && container.isConnected) {
+    container.remove()
+  }
 }
 
 export interface ToastAction {
@@ -97,7 +116,7 @@ export function Toast({
   regionLabel,
   closeLabel,
   onDone,
-}: ToastProps): ReactElement {
+}: ToastProps): ReactElement | null {
   const latestOnDone = useRef(onDone)
   useLayoutEffect(() => {
     latestOnDone.current = onDone
@@ -143,14 +162,31 @@ export function Toast({
       back.focus()
     }
   }, [])
-  /** 横幅挂同一个容器：读屏能按「通知」这个区域找回来（指南「统一容器 + 区域名」）；最后一条退场后移出 DOM，不留空地标。 */
-  const region = useMemo(() => (regionLabel === undefined ? undefined : ensureRegion(regionLabel)), [regionLabel])
-  useEffect(() => {
-    if (region === undefined) return
+  /** 横幅挂同一个容器：读屏能按「通知」这个区域找回来（指南「统一容器 + 区域名」）；在 layout effect 创建，
+   *  避免并发渲染丢弃帧时向 `document.body` 泄漏空地标，最后一条退场后由引用计数归零且无子节点时移出 DOM。 */
+  const [region, setRegion] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (regionLabel === undefined) {
+      setRegion(null)
+      return
+    }
+    const container = acquireRegion(regionLabel)
+    setRegion(container)
     return () => {
-      if (region.childElementCount === 0 && region.isConnected) region.remove()
+      releaseRegion(container)
+      queueMicrotask(() => {
+        removeRegionIfIdle(container)
+      })
+    }
+  }, [regionLabel])
+  useEffect(() => {
+    if (region === null) return
+    return () => {
+      // React 会在 layout cleanup 之后才摘除 HostPortal 子节点，passive effect 清理时才看到真实的空容器。
+      removeRegionIfIdle(region)
     }
   }, [region])
+  if (regionLabel !== undefined && region === null) return null
   return createPortal(
     <div
       ref={root}

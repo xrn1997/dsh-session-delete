@@ -55,13 +55,18 @@ export interface StorageDomainLike {
  *  `flush` 才落盘。flush 先按批删的 id 归并它们所在的记录，再把批加的条目写成一条 chunk：两半各走一次
  *  端口整批写（同一批同时有加有删时就是两次 `readAll`；当前调用方一批只加或只删）。
  *  只在一个 `/apply` 批 / 一次 `/empty` 的范围内存在——跨批共享会让失败批的行与下一批抢同一段缓冲。 */
+export interface ManifestBatchOptions {
+  /** 一段批删成功落盘后的通知钩子（同进程内清册清理 retry 缓存与广播离场事件用）。 */
+  readonly onCommittedRemoves?: (ids: readonly string[]) => void
+}
+
 export interface ManifestBatch {
   /** 到水位才写。失败时逐行通知原搬移组；没有接收者时仍向 flush 调用方抛出。 */
   add(entry: TrashEntry, onFailure?: (error: unknown) => void): Promise<void>
   /** 记一条要摘掉的行；到水位时**等这一次原子写**落定后返回。id 不在域里是 no-op（与 `remove` 幂等同义）。
-   *  水位落盘失败：其他已缓冲的摘除放回缓冲待重试，本条按未摘除抛出（恢复回滚不会留下误摘队列）。 */
-  remove(id: string): Promise<void>
-  /** 撤销一条**尚未落盘**的批内摘除（恢复回滚用）：还在缓冲里 ⇒ 取消并回 `true`；已落盘或本无待删 ⇒ `false`。 */
+   *  提供 `onFailure` 时，落盘失败逐条回调原恢复组（由组级回滚撤销）；未提供时其余待删放回缓冲，本条按未摘除抛出。 */
+  remove(id: string, onFailure?: (error: unknown) => void): Promise<void>
+  /** 撤销一条**尚未落盘**的批内摘除（恢复回滚用）：还在缓冲里 ⇒ 取消并回 `true`；已落盘、正在落盘、落盘失败或本无待删 ⇒ `false`（正在落盘的记入取消集，失败时不复活、成功时不通告）。 */
   cancelRemove(id: string): boolean
   /** 回滚撤销：目录已回去时连同落盘行摘掉；仍在回收站时只撤销缓冲，避免批尾覆盖单条补记。 */
   discard(id: string, mode?: 'pending-only'): Promise<void>
@@ -82,38 +87,62 @@ export interface ManifestPort {
   remove: (id: string) => Promise<void>
   removeMany: (ids: readonly string[]) => Promise<void>
   /** 开一个批内缓冲（ADR-0087、ADR-0089）：批量搬移与批量摘除用它把每条一次写收成一段一次写。 */
-  beginBatch: () => ManifestBatch
+  beginBatch: (options?: ManifestBatchOptions) => ManifestBatch
 }
 
 /** 一批一份，原子写、逐组失败和回滚均通过同一清册端口。 */
-export function createManifestBatch(port: Pick<ManifestPort, 'addMany' | 'removeMany' | 'remove'>): ManifestBatch {
+export function createManifestBatch(
+  port: Pick<ManifestPort, 'addMany' | 'removeMany' | 'remove'>,
+  options?: ManifestBatchOptions,
+): ManifestBatch {
   const pendingAdds = new Map<string, { entry: TrashEntry; onFailure: ((error: unknown) => void) | undefined }>()
   /** 本批落盘失败、确定未写入域的条目 id：回滚撤销时跳过无意义的 port.remove。 */
   const failedAdds = new Set<string>()
-  const pendingRemoves = new Set<string>()
+  const pendingRemoves = new Map<string, ((error: unknown) => void) | undefined>()
+  /** 正在落盘中的批删所对应的并发取消集：落盘失败时不再把期间已 `cancelRemove` 的 id 复活回待删队列。 */
+  const activeRemoveCancels = new Set<Set<string>>()
   /** 已成功落盘的批删 id：交给调用方在提交之后补通告（`takeCommittedRemoves` 取走即清）。 */
   const committedRemoves: string[] = []
   const pending = (): number => pendingAdds.size + pendingRemoves.size
   /** await 前换出这一段，其他并发组可继续入列。写失败时只通知这一段，保留原组的回滚依据。
-   *  摘除落盘失败时把这一段放回缓冲（`failedRemove` —— 触发本次 flush 的 id 除外：它按未摘除交回调用方），
-   *  批尾 / 失败路还能重试同段已成功的摘除。 */
+   *  摘除落盘失败时：带 `onFailure` 的逐条通知原组回滚（由于多键/多 chunk 删除非原子，不假定行仍在域中）；
+   *  不带 `onFailure` 的放回缓冲待重试（`failedRemove` 与并发取消的除外）。 */
   const flushPending = async (failedRemove?: string): Promise<void> => {
     if (pending() === 0) return
     const adds = [...pendingAdds.values()]
-    const removes = [...pendingRemoves]
+    const removes = [...pendingRemoves.entries()]
     pendingAdds.clear()
     pendingRemoves.clear()
     // 走端口上的整批写（不是本文件的 const）：批的两次落盘与单条路径同一份实现，也同一道可注入的面。
     if (removes.length > 0) {
+      const removeIds = removes.map(([id]) => id)
+      const canceled = new Set<string>()
+      activeRemoveCancels.add(canceled)
+      let removeFailed = false
       try {
-        await port.removeMany(removes)
+        await port.removeMany(removeIds)
       } catch (error) {
-        for (const id of removes) {
-          if (id !== failedRemove) pendingRemoves.add(id)
+        removeFailed = true
+        let shouldThrow = false
+        for (const [id, onFailure] of removes) {
+          if (onFailure !== undefined) {
+            if (!canceled.has(id)) onFailure(error)
+          } else {
+            shouldThrow = true
+            if (id !== failedRemove && !canceled.has(id)) pendingRemoves.set(id, undefined)
+          }
         }
-        throw error
+        if (shouldThrow) throw error
+      } finally {
+        activeRemoveCancels.delete(canceled)
       }
-      committedRemoves.push(...removes)
+      if (!removeFailed) {
+        const effectiveIds = canceled.size === 0 ? removeIds : removeIds.filter((id) => !canceled.has(id))
+        if (effectiveIds.length > 0) {
+          committedRemoves.push(...effectiveIds)
+          options?.onCommittedRemoves?.(effectiveIds)
+        }
+      }
     }
     if (adds.length === 0) return
     try {
@@ -134,20 +163,22 @@ export function createManifestBatch(port: Pick<ManifestPort, 'addMany' | 'remove
       pendingAdds.set(entry.id, { entry, onFailure })
       if (pending() >= MANIFEST_BATCH_FLUSH_SIZE) await flushPending()
     },
-    async remove(id) {
+    async remove(id, onFailure) {
       // 批内先加后删且加的那条还在缓冲里：抵掉即可，域里从没出现过它。
       if (pendingAdds.delete(id)) return
       if (failedAdds.delete(id)) return
-      pendingRemoves.add(id)
+      pendingRemoves.set(id, onFailure)
       if (pending() >= MANIFEST_BATCH_FLUSH_SIZE) await flushPending(id)
     },
     cancelRemove(id) {
-      return pendingRemoves.delete(id)
+      if (pendingRemoves.delete(id)) return true
+      for (const canceled of activeRemoveCancels) canceled.add(id)
+      return false
     },
     async discard(id, mode) {
       // 还在缓冲里或落盘已失败：丢掉就等于没写过；已落过盘：从它所在的那条记录里摘掉（回滚路径本来就少见）。
       if (pendingAdds.delete(id) || failedAdds.delete(id)) return
-      // 回滚一次批内摘除：行本来就没动过。
+      // 回滚一次尚未落盘的批内摘除：行本来就没动过。
       if (pendingRemoves.delete(id)) return
       if (mode !== 'pending-only') await port.remove(id)
     },
@@ -276,7 +307,7 @@ export function createStorageManifest(domain: StorageDomainLike): ManifestPort {
       await removeMany([id])
     },
     removeMany,
-    beginBatch: () => createManifestBatch(port),
+    beginBatch: (options) => createManifestBatch(port, options),
   }
   return port
 }

@@ -277,6 +277,7 @@ async function readFileViaAttachments(
         }
         controller.enqueue(next.value)
       } catch (error) {
+        closeIterator()
         controller.error(error)
       }
     },

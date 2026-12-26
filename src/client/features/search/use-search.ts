@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SearchPageLike, SearchPreviewLike, SessionDeleteRemote } from '../../api/remote.js'
 import type { SearchScopeWire } from '../../../shared/wire.js'
+import { useLatest } from '../../state/value-store.js'
 
 /** 输入到发请求的静默间隔：短到不打断输入节奏，长到不在每个按键上都解一次日志。 */
 export const SEARCH_DEBOUNCE_MS = 250
@@ -92,9 +93,9 @@ export function useSearch({ search, scope, active, query }: UseSearchOptions): S
   const pagingRef = useRef(false)
   /** 首页版本：每次从首页重跑就 +1；续页不改（同一场检索的同一页集合）。 */
   const versionRef = useRef(0)
-  /** 查询串的最新值：`run` 不把 query 收进闭包依赖，改词靠 effect 去抖后调它。 */
-  const queryRef = useRef('')
-  queryRef.current = query
+  /** 查询串与激活态的最新值：`run` / `refresh` 现读，避免失活档位误发检索请求。 */
+  const queryRef = useLatest(query)
+  const activeRef = useLatest(active)
   /** 去抖定时器句柄：`refresh()` 必须先清它，否则窗口内重跑会连发两次相同首页请求。 */
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** 在飞检索的中止面：新请求起跑 / 改词 / active 转 false / 卸载都中止上一趟。 */
@@ -158,7 +159,7 @@ export function useSearch({ search, scope, active, query }: UseSearchOptions): S
         version: versionRef.current,
       })
     },
-    [search, scope],
+    [search, scope, queryRef],
   )
 
   // 输入去抖：改词即重跑首页（并作废在飞的续页与在飞的旧查询响应——序号在窗口开始就作废，不等新请求发出）。
@@ -211,9 +212,9 @@ export function useSearch({ search, scope, active, query }: UseSearchOptions): S
       clearTimeout(timerRef.current)
       timerRef.current = null
     }
-    if (queryRef.current.trim() === '') return
+    if (!activeRef.current || queryRef.current.trim() === '') return
     void run(undefined)
-  }, [run])
+  }, [activeRef, queryRef, run])
 
   return { state, query, resultQuery: state.status === 'ready' ? state.query : null, loadMore, refresh }
 }

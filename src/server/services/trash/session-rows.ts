@@ -59,15 +59,17 @@ export interface RowSurfaces {
   readonly sizes: CorpusRead<ReadonlyMap<string, number | undefined>> | null
 }
 
-/** 批量面：三个读面各读一次、零逐行读；大小读面抛错按策略折成整档缺席（null）或原样上抛。 */
+/** 批量面：三个读面并发各读一次、零逐行读；大小读面抛错按策略折成整档缺席（null）或原样上抛。 */
 export async function readRowSurfaces(
   deps: CoreDeps,
   ids: readonly string[],
   policy: RowReadPolicy,
 ): Promise<RowSurfaces> {
-  const titles = await deps.host.titleSnapshots(ids)
-  const activity = await deps.host.sessionActivity()
-  const sizes = await sizesOf(deps, policy)
+  const [titles, activity, sizes] = await Promise.all([
+    deps.host.titleSnapshots(ids),
+    deps.host.sessionActivity(),
+    sizesOf(deps, policy),
+  ])
   return { titles, activity, sizes }
 }
 

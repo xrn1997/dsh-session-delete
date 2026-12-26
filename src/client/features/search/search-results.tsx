@@ -10,7 +10,7 @@
  * ③ **"没搜到"与"没搜成"分开**：空态只说"没有找到这个查询"，跳过的会话另起一行说"N 个会话未参与检索"——
  *    读不出的会话不是"没有"，界面不能替它下结论（ADR-0074 决定第 3 条）。
  */
-import { useCallback, useEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
+import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
 import { assertNever } from '../../../shared/assert-never.js'
 import { CARD, ROW } from '../../ui/trash-view.js'
 import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
@@ -194,17 +194,7 @@ export function SearchResults({
 }: SearchResultsProps): ReactElement {
   const state = controller.state
   const gridRef = useRef<HTMLDivElement | null>(null)
-
-  const attachGrid = useCallback(
-    (node: HTMLDivElement | null) => {
-      gridRef.current = node
-      if (node === null) return
-      const id = selectedKey === null ? null : `sd-search-row-${selectedKey}`
-      if (id === null) node.removeAttribute('aria-activedescendant')
-      else node.setAttribute('aria-activedescendant', id)
-    },
-    [selectedKey],
-  )
+  const activeDescendantId = selectedKey === null ? undefined : `sd-search-row-${selectedKey}`
 
   /** 选中行变化（键盘 / 点击 / 自动选中）后滚进可视区：`aria-activedescendant` 不替视口做这件事。 */
   useEffect(() => {
@@ -393,7 +383,8 @@ export function SearchResults({
             (sessionIdRows.length > 0 ? 1 : 0) +
             (bodyRows.length > 0 ? 1 : 0)
           }
-          ref={attachGrid}
+          ref={gridRef}
+          aria-activedescendant={activeDescendantId}
           style={GRID}
           onKeyDown={onKeyDown}
           // 焦点住在容器上、活动格由 `aria-activedescendant` 指：结果区只此一套键盘契约（不再叠 roving tabindex）。

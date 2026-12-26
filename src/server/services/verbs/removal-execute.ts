@@ -148,7 +148,9 @@ export async function executeRemoval(
     evicted.add(sessionId)
   }
   const dropCacheOnce = async (sessionIds: readonly string[]): Promise<void> => {
-    const pending = sessionIds.filter((sessionId) => !cacheDropped.has(sessionId) && !retained(sessionId))
+    const pending = sessionIds.filter(
+      (sessionId) => !cacheDropped.has(sessionId) && !retained(sessionId) && !hasRemainingDir(sessionId),
+    )
     if (pending.length === 0) return
     for (const sessionId of pending) cacheDropped.add(sessionId)
     await dropDeletedSessionsCache(deps, pending)
@@ -164,13 +166,13 @@ export async function executeRemoval(
         console.warn(`[dsh-session-delete] 清理会话在场失败（${sessionId} 已删除）`, evictError)
       }
     }
-    const pendingCache = sessionIds.filter((sessionId) => !cacheDropped.has(sessionId))
+    const pendingCache = sessionIds.filter((sessionId) => !cacheDropped.has(sessionId) && !hasRemainingDir(sessionId))
     if (pendingCache.length > 0) await dropCacheOnce(pendingCache)
   }
   /** 已经尝试过清置顶的 id：避免正常收尾后再因后续行失败在 catch 里重复调宿主 unpin。 */
   const unpinned = new Set<string>()
   const unpinOnce = async (sessionId: string): Promise<void> => {
-    if (retained(sessionId) || unpinned.has(sessionId)) return
+    if (retained(sessionId) || hasRemainingDir(sessionId) || unpinned.has(sessionId)) return
     unpinned.add(sessionId)
     await forgetDeletedPin(deps, sessionId)
   }

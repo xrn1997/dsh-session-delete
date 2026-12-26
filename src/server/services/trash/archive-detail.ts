@@ -14,10 +14,15 @@ import type { CoreDeps } from '../../deps.js'
 import type { ArchiveDetailWire, ArchiveSubagentWire } from '../../../shared/wire.js'
 import type { CorpusLogRead } from '../../adapters/ports/host-port.js'
 import { bareSessionId } from '../domain/closure.js'
-import { visitHostSession, createDetailFold, type DetailLimits } from './detail.js'
+import {
+  createDetailFold,
+  displayedSubagentCount,
+  summarizeSubagents,
+  visitHostSession,
+  type DetailLimits,
+} from './detail.js'
 import { mapLimit } from '../domain/map-limit.js'
 import { ROW_READ_CONCURRENCY, querySubagentRows } from './session-rows.js'
-import { displayedSubagentCount, summarizeSubagents } from './detail.js'
 import { failureText, verbErrorText, type VerbError } from '../../errors.js'
 
 /** `readSession` 抛的宿主失败码（`SessionQueryError.code`）：未知 id / 已无盘上记录。 */
@@ -27,30 +32,37 @@ const SESSION_QUERY_SESSION_NOT_FOUND = 'SESSION_QUERY_SESSION_NOT_FOUND'
 const notInArchive = (sessionId: string, cause?: unknown): VerbError =>
   verbErrorText('not-found', failureText('session-missing', { id: sessionId }), `归档里没有这一条：${sessionId}`, cause)
 
+/** 归档详情与归档导出共用的唯一读路：先验寻址边界，再读整本事件流并按统一失败码折错。 */
+export async function readArchiveLog(
+  deps: CoreDeps,
+  sessionId: string,
+  rootSessionId?: string,
+): Promise<{ readonly selfArchived: boolean; readonly log: CorpusLogRead }> {
+  // 寻址边界：目标自己已归档，或是已归档根的依赖子会话（subagent / side）闭包成员；其余一律 not-found（先判权，
+  // 不先读正文）。返回值同时决定子会话段装配：仅凭根放行（false）的主体不装配那一段。
+  const selfArchived = await assertArchiveReadable(deps, sessionId, rootSessionId)
+  try {
+    return { selfArchived, log: await deps.host.readSession(sessionId) }
+  } catch (error) {
+    if ((error as { readonly code?: unknown }).code === SESSION_QUERY_SESSION_NOT_FOUND) {
+      throw notInArchive(sessionId, error)
+    }
+    throw verbErrorText(
+      'io',
+      failureText('archive-unreadable', { id: sessionId }),
+      error instanceof Error ? `读归档日志失败：${error.message}` : `读归档日志失败：${String(error)}`,
+      error,
+    )
+  }
+}
+
 export function readArchiveDetail(deps: CoreDeps, limits?: DetailLimits) {
   return async function readArchiveDetail(
     sessionId: string,
     before?: number,
     rootSessionId?: string,
   ): Promise<ArchiveDetailWire> {
-    // 寻址边界：目标自己已归档，或是已归档根的依赖子会话（subagent / side）闭包成员；其余一律 not-found（先判权，
-    // 不先读正文）。返回值同时决定子会话段装配：仅凭根放行（false）的主体不装配那一段。
-    const selfArchived = await assertArchiveReadable(deps, sessionId, rootSessionId)
-
-    let log: CorpusLogRead
-    try {
-      log = await deps.host.readSession(sessionId)
-    } catch (error) {
-      if ((error as { readonly code?: unknown }).code === SESSION_QUERY_SESSION_NOT_FOUND) {
-        throw notInArchive(sessionId, error)
-      }
-      throw verbErrorText(
-        'io',
-        failureText('archive-unreadable', { id: sessionId }),
-        error instanceof Error ? `读归档日志失败：${error.message}` : `读归档日志失败：${String(error)}`,
-        error,
-      )
-    }
+    const { selfArchived, log } = await readArchiveLog(deps, sessionId, rootSessionId)
 
     const fold = createDetailFold(limits, before)
     visitHostSession(log, (record) => fold.add(record))

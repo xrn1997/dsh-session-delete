@@ -68,6 +68,15 @@ describe('useProjectionWarm', () => {
     expect(view.result.current.supported).toBe(false)
   })
 
+  it('挂载后能力探测更新为 warm:false 时响应式同步为不可用', () => {
+    const view = mount(async () => ok({ available: true, filled: 0, failed: 0 }))
+    expect(view.result.current.supported).toBeUndefined()
+    act(() => {
+      getDefaultClientScene().capabilities.applyProbe({ warm: false })
+    })
+    expect(view.result.current.supported).toBe(false)
+  })
+
   it('读面不可用 available:false + unreadable ⇒ 说的是「读不到语料 / 缓存」，不是「旧版本」', async () => {
     const view = mount(async () => ok({ available: false, reason: 'unreadable' }))
     await act(async () => {

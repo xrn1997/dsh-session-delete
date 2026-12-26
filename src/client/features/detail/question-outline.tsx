@@ -123,9 +123,9 @@ export function QuestionOutline({
   const refocusPill = useRef(false)
   /** 焦点这一刻在不在目录里：换形态（宽列↔药丸、抽屉→药丸）会把目录整块卸载，先记下来才知道该不该还原。 */
   const focusInside = useRef(false)
-  /** 窄档点了一条还没加载的：抽屉留到补页落定再收。
-   *  补页是异步的，点完就收会把「补页中 / 太远」一起藏掉；「太远」要读，所以留在抽屉里让读者自己关。 */
+  /** 窄档点了一条还没加载的：等补页真正进入 busy 再落定后收起抽屉；从未进入 busy（例如游标已尽）不误关。 */
   const closeAfterJump = useRef(false)
+  const sawBusyAfterJump = useRef(false)
   /** 从药丸展开时把焦点交给当前句；尺寸变化换形态不算「读者打开了它」，不抢焦点。 */
   const focusListOnOpen = useRef(false)
   const indexes = useMemo(() => new Map(prompts.map((prompt, index) => [prompt.id, index])), [prompts])
@@ -144,6 +144,7 @@ export function QuestionOutline({
 
   const close = useCallback((): void => {
     closeAfterJump.current = false
+    sawBusyAfterJump.current = false
     refocusPill.current = true
     if (narrow) {
       setDrawerOpen(false)
@@ -156,6 +157,7 @@ export function QuestionOutline({
   const open = useCallback((): void => {
     // 读者自己又打开了：之前那一跳留下的「落定后再收」不再作数，不能替他关。
     closeAfterJump.current = false
+    sawBusyAfterJump.current = false
     focusListOnOpen.current = true
     if (narrow) {
       setDrawerOpen(true)
@@ -191,20 +193,32 @@ export function QuestionOutline({
 
   // 换主体（prompts 换身份）时收起抽屉、忘掉上一条聚焦的条目：落点不该留到新的一条上。
   useEffect(() => {
+    closeAfterJump.current = false
+    sawBusyAfterJump.current = false
     setDrawerOpen(false)
     setFocusId(null)
   }, [prompts])
 
   // 窄档开着的抽屉跟着形态走：拉宽后抽屉形态不成立，不能让它在下一次变窄时自己盖回来。
   useEffect(() => {
-    if (!narrow) setDrawerOpen(false)
+    if (!narrow) {
+      closeAfterJump.current = false
+      sawBusyAfterJump.current = false
+      setDrawerOpen(false)
+    }
   }, [narrow])
 
-  // 窄档点过未加载的那条后，等补页落定再收起抽屉（落地或失败都收）；「太远」留在抽屉里让人读完自己关。
-  // 补页途中被拉宽时抽屉已经不在：只清待收标记，别把常驻列也顺手关了。
+  // 窄档点过未加载的那条后，等补页真正进入 busy 再落定后收起抽屉（落地或失败都收）；「太远」留在抽屉里让人读完自己关。
+  // 从未进入 busy（例如游标已尽）不误关抽屉；补页途中被拉宽时抽屉已收，也不影响宽列。
   useEffect(() => {
-    if (!closeAfterJump.current || busyId !== null) return
+    if (!closeAfterJump.current) return
+    if (busyId !== null) {
+      sawBusyAfterJump.current = true
+      return
+    }
+    if (!sawBusyAfterJump.current) return
     closeAfterJump.current = false
+    sawBusyAfterJump.current = false
     if (notice === null && narrow) close()
   }, [busyId, close, narrow, notice])
 
@@ -301,7 +315,10 @@ export function QuestionOutline({
               // 抽屉挡着正文：已加载的直接收起，落点立刻可见；没加载的等补页落定再收，别把反馈一起藏掉。
               if (narrow) {
                 if (loaded) close()
-                else closeAfterJump.current = true
+                else {
+                  closeAfterJump.current = true
+                  sawBusyAfterJump.current = busyId === prompt.id
+                }
               }
             }}
           >

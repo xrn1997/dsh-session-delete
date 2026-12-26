@@ -3,6 +3,7 @@
  */
 import { failureText, type FailureText } from '../../../shared/failure-text.js'
 import { ATTACHMENT_SKIPPED_SEPARATOR, type AttachmentCleanupWire } from '../../../shared/wire.js'
+import { mapLimit } from '../domain/map-limit.js'
 import { clearRequestImageCache } from './attachment-cache.js'
 import {
   attachmentKeyOf,
@@ -100,21 +101,23 @@ export async function planBatchAttachmentRemoval(
   const candidatesByGroup = new Map<string, Set<string>>()
   const unreadableCandidatesByGroup = new Map<string, number>()
   const presentDirs = new Set<string>()
-  const readsByDir = new Map<string, Awaited<ReturnType<typeof attachmentIdsOfDir>>>()
+  const uniqueDirs = [...new Set(groups.flatMap((group) => group.dirs))]
+  const dirResults = await mapLimit(uniqueDirs, 8, async (dir) => ({ dir, read: await attachmentIdsOfDir(deps, dir) }))
+  const readsByDir = new Map(dirResults.map(({ dir, read }) => [dir, read]))
+  const countedUnreadableDirs = new Set<string>()
   let unreadableCandidates = 0
   for (const group of groups) {
     const keys = new Set<string>()
     let groupUnreadable = 0
     for (const dir of new Set(group.dirs)) {
-      let read = readsByDir.get(dir)
-      const firstRead = read === undefined
-      if (read === undefined) {
-        read = await attachmentIdsOfDir(deps, dir)
-        readsByDir.set(dir, read)
-      }
+      const read = readsByDir.get(dir)
+      if (read === undefined) continue
       if (read.present) presentDirs.add(dir)
       if (read.unreadable !== undefined) {
-        if (firstRead) unreadableCandidates += 1
+        if (!countedUnreadableDirs.has(dir)) {
+          countedUnreadableDirs.add(dir)
+          unreadableCandidates += 1
+        }
         groupUnreadable += 1
         continue
       }
@@ -188,40 +191,50 @@ export async function planBatchAttachmentRemoval(
     }
   }
 
-  const entries: PlannedAttachmentRemoval[] = []
-  const byGroup = new Map<string, Set<string>>()
-  let bytes = 0
-  let unreadableObjects = 0
+  const unreferenced: Array<{ readonly key: string; readonly kind: 'image' | 'file'; readonly id: string }> = []
   for (const key of candidates) {
     const parsed = parseAttachmentKey(key)
     if (parsed === undefined) continue
     if (hasAttachmentRef(remaining.refs, parsed.kind, parsed.id)) continue
+    unreferenced.push({ key, kind: parsed.kind, id: parsed.id })
+  }
+  const probedResults = await mapLimit(unreferenced, 16, async (item) => {
     try {
-      const probed = await probeAttachmentObject(deps, parsed.kind, parsed.id)
+      return { ok: true as const, item, probed: await probeAttachmentObject(deps, item.kind, item.id) }
+    } catch (error) {
+      return { ok: false as const, item, error }
+    }
+  })
+
+  const entries: PlannedAttachmentRemoval[] = []
+  const byGroup = new Map<string, Set<string>>()
+  let bytes = 0
+  let unreadableObjects = 0
+  for (const outcome of probedResults) {
+    const { key, kind, id } = outcome.item
+    const primaryOwner = owner.get(key)
+    if (outcome.ok) {
+      const { probed } = outcome
       entries.push({
-        kind: parsed.kind,
-        id: parsed.id,
+        kind,
+        id,
         path: probed.path,
         bytes: probed.bytes,
         ...(probed.name === undefined ? {} : { name: probed.name }),
       })
       bytes += probed.bytes
-      const groupId = owner.get(key)
-      if (groupId !== undefined) {
-        const owned = byGroup.get(groupId) ?? new Set<string>()
+      if (primaryOwner !== undefined) {
+        const owned = byGroup.get(primaryOwner) ?? new Set<string>()
         owned.add(key)
-        byGroup.set(groupId, owned)
+        byGroup.set(primaryOwner, owned)
       }
-    } catch (error) {
+    } else if (!isMissing(outcome.error)) {
       // 对象已经不在：没有可删的字节，也不算失败。别的 stat / 别名枚举失败（权限/盘挂）**不是"不在"**：
       // 这一件这次没敢删，按单归属记进**它自己的组**（`unreadableObjectsByGroup`），合计句进 `skipped`——
       // 逐组归因不串台（ADR-0070）。
-      if (!isMissing(error)) {
-        unreadableObjects += 1
-        const groupId = owner.get(key)
-        if (groupId !== undefined) {
-          unreadableObjectsByGroup.set(groupId, (unreadableObjectsByGroup.get(groupId) ?? 0) + 1)
-        }
+      unreadableObjects += 1
+      if (primaryOwner !== undefined) {
+        unreadableObjectsByGroup.set(primaryOwner, (unreadableObjectsByGroup.get(primaryOwner) ?? 0) + 1)
       }
     }
   }
@@ -328,16 +341,25 @@ export async function executeAttachmentRemoval(
     }
     try {
       // 计划与执行之间目录可能被换成联接。所有校验都通过后才动该对象的第一笔写。
+      // 并发消失（ENOENT）按已删吞掉，不误报为清理失败（与 `rm({ force: true })` 同口径）。
       const aliases = entry.kind === 'file' ? await listFileAliasPaths(deps, entry.id) : undefined
       if (aliases?.unreadable !== undefined) throw new Error(aliases.unreadable)
       const aliasPaths = aliases?.paths ?? []
       if (aliasPaths.length === 0 || (await deps.fs.exists(derived))) {
-        await assertStorePath(deps, derived)
-        await deps.fs.removeFile(derived)
+        try {
+          await assertStorePath(deps, derived)
+          await deps.fs.removeFile(derived)
+        } catch (error) {
+          if (!isMissing(error)) throw error
+        }
       }
       for (const alias of aliasPaths) {
-        await assertStorePath(deps, alias)
-        await deps.fs.removeFile(alias)
+        try {
+          await assertStorePath(deps, alias)
+          await deps.fs.removeFile(alias)
+        } catch (error) {
+          if (!isMissing(error)) throw error
+        }
       }
       removed += 1
       freedBytes += entry.bytes
@@ -442,8 +464,6 @@ export async function beginBatchAttachmentCleanup(
         ...(reasons.length > 0 ? { skipReasons: reasons } : {}),
       }
 
-      const effectiveRuns: readonly BatchAttachmentRun[] =
-        runs ?? groups.map((group) => ({ id: group.id, verdict: 'ok' as const }))
       const byGroup = new Map<string, AttachmentCleanupWire>()
       const slotOf = (id: string): AttachmentCleanupWire => {
         const found = byGroup.get(id)
@@ -457,6 +477,8 @@ export async function beginBatchAttachmentCleanup(
         byGroup.set(id, slot)
         return slot
       }
+      const effectiveRuns: readonly BatchAttachmentRun[] =
+        runs ?? groups.map((group) => ({ id: group.id, verdict: 'ok' as const }))
       for (const item of effectiveRuns) {
         if (item.verdict === 'ok' || (item.verdict === 'failed' && byGroupRun.has(item.id))) slotOf(item.id)
       }

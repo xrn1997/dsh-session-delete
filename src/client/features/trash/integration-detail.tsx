@@ -1,5 +1,5 @@
 /** 清单提供只读定位，写入资格只控制操作。回收站仍需先核实条目归属。 */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { SessionDetailWire, TrashEntryWire } from '../../../shared/wire.js'
 import type { RemoteOutcome } from '../../api/remote.js'
 import type { Translate } from '../../lib/copy.js'
@@ -127,6 +127,8 @@ function Metadata({ children, ...props }: Props & { children?: ReactNode }) {
   )
 }
 
+const sessionSubjectId = (item: { readonly sessionId: string }): string => item.sessionId
+
 function LocatedPreview(props: Props) {
   const {
     item: { row },
@@ -138,18 +140,25 @@ function LocatedPreview(props: Props) {
     previewing,
   } = props
   const scrollRef = useRef<HTMLDivElement>(null)
-  const subject = { sessionId: row.sessionId, title: row.title ?? '' }
+  const sessionId = row.sessionId
+  const title = row.title ?? ''
   const readKey = row.readKey
-  const reader = useDetailReader<typeof subject, SessionDetailWire>({
-    subject,
-    idOf: (item) => item.sessionId,
-    present: (id) => id === subject.sessionId,
-    topLevel: true,
-    // 兼容只有已归档标记的旧清单，绝不把外部副本或未归档会话送到归档读路。
-    fetch: (id, before, signal) =>
+  const subject = useMemo(() => ({ sessionId, title }), [sessionId, title])
+  const present = useCallback((id: string) => id === sessionId, [sessionId])
+  const fetchDetail = useCallback(
+    (id: string, before?: number, signal?: AbortSignal) =>
       readKey === undefined
         ? deps.archiveDetail(id, before, undefined, signal)
         : deps.integrationDetail(id, readKey, before, signal),
+    [deps, readKey],
+  )
+  const reader = useDetailReader<typeof subject, SessionDetailWire>({
+    subject,
+    idOf: sessionSubjectId,
+    present,
+    topLevel: true,
+    // 兼容只有已归档标记的旧清单，绝不把外部副本或未归档会话送到归档读路。
+    fetch: fetchDetail,
   })
   const detail = reader.detail.kind === 'ready' ? reader.detail.detail : undefined
   const { onTitle } = props
@@ -201,7 +210,8 @@ function TrashPreview(props: Props & { entryId: string }) {
   }, [deps, entryId, attempt])
   const subject =
     result?.ok && result.value.id === entryId && result.value.sessionId === row.sessionId ? result.value : null
-  const reader = useTrashDetailReader({ deps, subject, topLevel: true, present: (id) => id === entryId })
+  const present = useCallback((id: string) => id === entryId, [entryId])
+  const reader = useTrashDetailReader({ deps, subject, topLevel: true, present })
   const frame = useDetailFrame(reader, { scrollRef, paneMounted: subject !== null })
   if (!result)
     return (

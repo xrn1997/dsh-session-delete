@@ -136,6 +136,8 @@ describe('移入回收站 → 撤销横幅 → 恢复 → 重新打开', () => {
     expect(ui.current()).toBe('session-a')
     await waitFor(() => {
       expect(screen.queryByRole('alert')).toBeNull()
+      // 最后一条横幅退场后，通知地标容器也一并移出 DOM，不留空 region。
+      expect(screen.queryByRole('region', { name: '通知' })).toBeNull()
     })
   })
 
@@ -236,6 +238,8 @@ describe('移入回收站 → 撤销横幅 → 恢复 → 重新打开', () => {
     })
     await waitFor(() => {
       expect(screen.queryByRole('alert')).toBeNull()
+      // 最后一条横幅退场后，通知地标容器也一并移出 DOM，不留空 region。
+      expect(screen.queryByRole('region', { name: '通知' })).toBeNull()
     })
     expect(ui.openSession).toHaveBeenCalledTimes(1)
   })

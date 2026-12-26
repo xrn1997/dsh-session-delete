@@ -8,6 +8,7 @@ import {
 } from '../../../../src/server/services/verbs/restore-session.js'
 import { resetWriteProgress } from '../../../../src/server/services/verbs/write-progress.js'
 import { makeEntryId, sessionDirOf, trashDirOf, type TrashEntry } from '../../../../src/server/services/trash/entry.js'
+import { MANIFEST_BATCH_FLUSH_SIZE } from '../../../../src/server/services/trash/manifest.js'
 import { groupOf, indexGroups } from '../../../../src/server/services/trash/groups.js'
 import type { HostIdentityPort } from '../../../../src/server/adapters/ports/host-port.js'
 import { createFakeDeps, type FakeDeps, type FakeFs, type FakeHost } from '../../../support/fake-deps.js'
@@ -373,5 +374,121 @@ describe('恢复动词 · 步骤级 tick', () => {
     await at(heldAnnounce)
     await run
     expectSteps(observed, ['moving', 'ledger', 'ledger', 'ledger', 'finishing'])
+  })
+
+  it('批量恢复批尾清册摘除失败：回滚未提交组的目录与工作区，按条返回失败且不发恢复通告', async () => {
+    const NOW = Date.UTC(2026, 8, 30, 14, 0, 0)
+    const first = trashEntry(makeEntryId(NOW, 'session-a'), {
+      sessionId: 'session-a',
+      wasArchived: true,
+      deletedAt: NOW,
+      title: 'A',
+      sizeBytes: 10,
+    })
+    const second = trashEntry(makeEntryId(NOW + 1, 'session-b'), {
+      sessionId: 'session-b',
+      wasArchived: true,
+      deletedAt: NOW + 1,
+      title: 'B',
+      sizeBytes: 10,
+    })
+    const {
+      deps: d,
+      fs,
+      host,
+      manifest,
+    } = createFakeDeps({ seed: [first, second], fs: { exists: () => true, size: 0 } })
+    const originalRemove = manifest.remove
+    manifest.removeMany = vi.fn(async (ids: readonly string[]) => {
+      // 模拟多键/多 chunk 删除中途失败：首条已被删离存储域，随后抛错。
+      if (ids[0] !== undefined) await originalRemove(ids[0])
+      throw new Error('batch remove boom')
+    })
+    const outcomes = await applyActions(d, 'restore', [first.id, second.id])
+    expect(outcomes.map((o) => ({ id: o.id, ok: o.ok }))).toEqual([
+      { id: first.id, ok: false },
+      { id: second.id, ok: false },
+    ])
+    // 两条都先搬进 sessions/，批尾落盘失败后均逆序退回 session-trash/，且中途已删的清册行被幂等写回保留元数据。
+    expect(fs.rename).toHaveBeenCalledTimes(4)
+    expect(host.detach).toHaveBeenCalledWith('session-a', first.workspaceId)
+    expect(host.detach).toHaveBeenCalledWith('session-b', second.workspaceId)
+    expect(host.announceRestored).not.toHaveBeenCalled()
+    expect(
+      (await manifest.list()).map((row) => ({ id: row.id, title: row.title })).sort((a, b) => a.id.localeCompare(b.id)),
+    ).toEqual(
+      [
+        { id: first.id, title: 'A' },
+        { id: second.id, title: 'B' },
+      ].sort((a, b) => a.id.localeCompare(b.id)),
+    )
+  })
+
+  it('批量恢复同组父子同时传入且批尾摘除失败：carried 子条目一并翻成失败，整组目录与清册回滚', async () => {
+    const NOW = Date.UTC(2026, 8, 30, 14, 1, 0)
+    const parent = trashEntry(makeEntryId(NOW, 'session-p'), {
+      sessionId: 'session-p',
+      wasArchived: true,
+      deletedAt: NOW,
+      title: 'P',
+      sizeBytes: 10,
+    })
+    const child = trashEntry(makeEntryId(NOW + 1, 'session-c'), {
+      sessionId: 'session-c',
+      parentEntryId: parent.id,
+      wasArchived: true,
+      deletedAt: NOW + 1,
+      title: 'C',
+      sizeBytes: 5,
+    })
+    const { deps: d, host, manifest } = createFakeDeps({ seed: [parent, child], fs: { exists: () => true, size: 0 } })
+    manifest.removeMany = vi.fn(async () => {
+      throw new Error('flush failed')
+    })
+    const outcomes = await applyActions(d, 'restore', [parent.id, child.id])
+    expect(outcomes.map((o) => ({ id: o.id, ok: o.ok }))).toEqual([
+      { id: parent.id, ok: false },
+      { id: child.id, ok: false },
+    ])
+    expect(host.announceRestored).not.toHaveBeenCalled()
+    expect((await manifest.list()).map((row) => row.id).sort()).toEqual([parent.id, child.id].sort())
+  })
+
+  it('超水位批量恢复：首段摘除成功、次段失败时仅回滚次段并只为首段发恢复通告', async () => {
+    const NOW = Date.UTC(2026, 8, 30, 14, 2, 0)
+    const total = MANIFEST_BATCH_FLUSH_SIZE + 2
+    const rows = Array.from({ length: total }, (_, i) =>
+      trashEntry(makeEntryId(NOW + i, `session-w-${i}`), {
+        sessionId: `session-w-${i}`,
+        wasArchived: true,
+        deletedAt: NOW + i,
+        title: `W-${i}`,
+        sizeBytes: 10,
+      }),
+    )
+    const { deps: d, host, manifest } = createFakeDeps({ seed: rows, fs: { exists: () => true, size: 0 } })
+    const originalRemoveMany = manifest.removeMany
+    let flushCalls = 0
+    manifest.removeMany = vi.fn(async (ids: readonly string[]) => {
+      flushCalls += 1
+      if (flushCalls === 1) {
+        await originalRemoveMany(ids)
+        return
+      }
+      throw new Error('second chunk failed')
+    })
+    const outcomes = await applyActions(
+      d,
+      'restore',
+      rows.map((r) => r.id),
+    )
+    const okCount = outcomes.filter((o) => o.ok).length
+    const failedCount = outcomes.filter((o) => !o.ok).length
+    expect(okCount).toBe(MANIFEST_BATCH_FLUSH_SIZE)
+    expect(failedCount).toBe(2)
+    expect(host.announceRestored).toHaveBeenCalledTimes(1)
+    const announced = host.announceRestored.mock.calls[0]?.[0] ?? []
+    expect(announced).toHaveLength(MANIFEST_BATCH_FLUSH_SIZE)
+    expect(await manifest.list()).toHaveLength(2)
   })
 })

@@ -29,6 +29,7 @@ import {
   ownershipFromCollected,
   projectCollectedRows,
   projectionReadOf,
+  tryControllerItems,
   WORKSPACE_MISSING_MESSAGE,
 } from './host-collect.js'
 import type { HostPort } from './host-port.js'
@@ -416,25 +417,17 @@ export function createHostPort(ctx: unknown): HostPort {
 
     /** 提问时间表：`sessionController.list()` 逐条 `sessionId`/`updatedAt`（正数才收；0 不是「1970 年提问过」）；服务缺席或抛错 ⇒ `{available:false}`。 */
     async sessionActivity() {
-      try {
-        const controller = host.get('sessionController') as { list?: () => Promise<unknown> } | null | undefined
-        if (controller === undefined || controller === null || typeof controller.list !== 'function') {
-          return { available: false }
-        }
-        const listed = await controller.list()
-        const items = (Array.isArray(listed) ? listed : (listed as { items?: unknown } | null)?.items) as
-          | readonly { readonly sessionId?: unknown; readonly updatedAt?: unknown }[]
-          | undefined
-        const out = new Map()
-        for (const row of items ?? []) {
-          if (typeof row.sessionId !== 'string') continue
-          if (typeof row.updatedAt !== 'number' || !Number.isFinite(row.updatedAt) || row.updatedAt <= 0) continue
-          out.set(row.sessionId, row.updatedAt)
-        }
-        return { available: true, value: out }
-      } catch {
-        return { available: false }
+      const items = await tryControllerItems(host)
+      if (items === undefined) return { available: false }
+      const out = new Map<string, number>()
+      for (const item of items) {
+        if (typeof item !== 'object' || item === null) continue
+        const row = item as { readonly sessionId?: unknown; readonly updatedAt?: unknown }
+        if (typeof row.sessionId !== 'string') continue
+        if (typeof row.updatedAt !== 'number' || !Number.isFinite(row.updatedAt) || row.updatedAt <= 0) continue
+        out.set(row.sessionId, row.updatedAt)
       }
+      return { available: true, value: out }
     },
 
     /** 持久化字节表：`sessionPersistence.list()` 的 `sizeBytes`（缺席 = 没有可信读数）。服务缺席 ⇒ `{ available: false }`；

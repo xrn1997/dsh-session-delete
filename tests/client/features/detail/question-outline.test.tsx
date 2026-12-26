@@ -200,6 +200,17 @@ describe('窄面板：药丸 + 抽屉', () => {
     expect(screen.getByRole('button', { name: zhTranslate('detail.outline.open') })).toHaveFocus()
   })
 
+  it('补页中再次点击同一条未加载提问：补页落定后抽屉仍自动收起', () => {
+    const view = renderOutline(narrow)
+    fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.outline.open') }))
+    fireEvent.click(pick(entries(), 2))
+    view.rerenderOutline({ busyId: '30' })
+    // 补页在飞时重复点击同一项，不把等待落定的状态洗回未见 busy。
+    fireEvent.click(pick(entries(), 2))
+    view.rerenderOutline({ activeId: '30', busyId: null })
+    expect(screen.queryByRole('navigation')).toBeNull()
+  })
+
   it('「太远」留在抽屉里读完再关，不随收起一起凭空消失', () => {
     const view = renderOutline(narrow)
     fireEvent.click(screen.getByRole('button', { name: zhTranslate('detail.outline.open') }))

@@ -9,28 +9,18 @@
 import type { ExportMode } from '../../../shared/routes.js'
 import type { ExportMarkdownWire, TrashDetailAttachmentWire } from '../../../shared/wire.js'
 import type { CoreDeps } from '../../deps.js'
-import type { CorpusEvent, CorpusLogRead } from '../../adapters/ports/host-port.js'
 import { failureText, verbErrorText } from '../../errors.js'
 import { bareSessionId } from '../domain/closure.js'
-import {
-  MAX_SESSION_LOG_BYTES,
-  pickSessionLog,
-  readWholeSessionLog,
-  walkSessionLog,
-  type SessionRecord,
-} from '../log/session-log.js'
-import { assertArchiveReadable } from './archive-detail.js'
-import { attachmentWires, clip, type ContentPart, type DetailDeps } from './detail-blocks.js'
-import { descriptorLabelOf } from './detail-names.js'
-import { trashDirOf, trashEntryOf } from './entry.js'
-import { contentText, userPromptCommandText } from './search-text.js'
+import { walkSessionLog, type SessionRecord } from '../log/session-log.js'
+import { readArchiveLog } from './archive-detail.js'
+import { clip, type DetailDeps } from './detail-blocks.js'
+import { createSessionEventFold, visitHostSession } from './detail-fold.js'
+import { readTrashEntryLog } from './detail-read.js'
 
 /** 导出正文总字符上限（约 10M 字符），防巨型会话撑爆 JSON 序列化或浏览器 Blob。 */
 export const MAX_EXPORT_CHARS = 10_000_000
 /** `full` 模式下单条工具参数或结果的字符上限（对话正文不吃这一刀）。 */
 export const MAX_EXPORT_TOOL_CHARS = 64_000
-
-const SESSION_QUERY_SESSION_NOT_FOUND = 'SESSION_QUERY_SESSION_NOT_FOUND'
 
 export interface ExportLimits {
   readonly maxChars?: number
@@ -227,23 +217,24 @@ function renderBlock(block: ExportBlock, userTurn: number): string {
   }
 }
 
+/** 按码点边界截到不超过 `budget` 个 UTF-16 码元（`.length <= budget`），绝不切坏代理对。 */
+function clipToUtf16Budget(text: string, budget: number): string {
+  const cap = Math.max(0, budget)
+  if (text.length <= cap) return text
+  if (cap === 0) return ''
+  const last = text.charCodeAt(cap - 1)
+  const next = text.charCodeAt(cap)
+  const end = last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff ? cap - 1 : cap
+  return text.slice(0, end)
+}
+
 /** 逐记录折叠成完整 Markdown（回收站与归档共用，不截断分页）。 */
 export function createMarkdownExportFold(mode: ExportMode = 'dialogue', limits: ExportLimits = {}): ExportFold {
   const maxChars = Math.max(1000, limits.maxChars ?? MAX_EXPORT_CHARS)
   const maxToolChars = Math.max(256, limits.maxToolChars ?? MAX_EXPORT_TOOL_CHARS)
   const includeSteps = mode === 'full'
 
-  let cwd = ''
-  let createdAt = 0
-  let lastActivity = 0
-  let logTitle = ''
-  let ownLabel = ''
-  let ownParentSession = false
-  let turnCount = 0
   let userMessageCount = 0
-  let assistantMessageCount = 0
-  let toolCallCount = 0
-  const models = new Set<string>()
   const blocks: ExportBlock[] = []
   const toolByCallId = new Map<string, ExportToolBlock[]>()
 
@@ -258,148 +249,80 @@ export function createMarkdownExportFold(mode: ExportMode = 'dialogue', limits: 
     blocks.push({ kind, time, text, attachments })
   }
 
-  return {
-    add(r: SessionRecord): void {
-      if (typeof r.time === 'number' && Number.isFinite(r.time) && r.time > lastActivity) lastActivity = r.time
-      const data = (r.data ?? {}) as Record<string, unknown>
-      const time = r.time ?? 0
-      switch (r.type) {
-        case 'session': {
-          if (typeof r.cwd === 'string') cwd = r.cwd
-          if (typeof r.createdAt === 'number') createdAt = r.createdAt
-          if (typeof r.parentSession === 'string' && r.parentSession !== '') ownParentSession = true
-          return
-        }
-        case 'session/title': {
-          if (typeof data.title === 'string') logTitle = data.title
-          return
-        }
-        case 'subagent/descriptor': {
-          ownLabel = descriptorLabelOf(data)
-          return
-        }
-        case 'turn/start': {
-          turnCount += 1
-          return
-        }
-        case 'user/message': {
-          const source = (data.source ?? {}) as Record<string, unknown>
-          const sourceKind = typeof source.kind === 'string' ? source.kind : ''
-          const text = contentText(data.content)
-          const attachments = attachmentWires(data.content)
-          if (sourceKind === 'user') {
-            if (text.trim() !== '' || attachments.length > 0) {
-              userMessageCount += 1
-              pushText('user', time, text, attachments)
-            }
-            return
-          }
-          if (includeSteps) {
-            const trimmed = text.trim()
-            if (trimmed !== '' || attachments.length > 0) {
-              blocks.push({ kind: 'injection', time, sourceKind, text: trimmed, attachments })
-            }
-          }
-          return
-        }
-        case 'command/run': {
-          const text = userPromptCommandText(data)
-          if (text !== '') {
-            userMessageCount += 1
-            pushText('user', time, text, [])
-          }
-          return
-        }
-        case 'assistant/message': {
-          assistantMessageCount += 1
-          const message = (data.message ?? {}) as Record<string, unknown>
-          const source = (message.source ?? {}) as Record<string, unknown>
-          if (typeof source.model === 'string') models.add(source.model)
-          const parts = Array.isArray(message.content) ? (message.content as Array<ContentPart | null>) : []
-          let pendingText: string[] = []
-          let pendingAttachments: TrashDetailAttachmentWire[] = []
-          const flush = (): void => {
-            pushText('assistant', time, pendingText.join('\n'), pendingAttachments)
-            pendingText = []
-            pendingAttachments = []
-          }
-          for (const part of parts) {
-            if (part?.type === 'text' && typeof part.text === 'string') {
-              pendingText.push(part.text)
-              continue
-            }
-            if (part?.type === 'reasoning' && typeof part.text === 'string') {
-              if (includeSteps) {
-                flush()
-                pushText('reasoning', time, part.text, [])
-              }
-              continue
-            }
-            if (part?.type === 'image' || part?.type === 'file') {
-              pendingAttachments.push(...attachmentWires([part]))
-            }
-          }
-          flush()
-          return
-        }
-        case 'tool/call': {
-          toolCallCount += 1
-          if (!includeSteps) return
-          const callId = typeof data.callId === 'string' ? data.callId : ''
-          const name = typeof data.name === 'string' ? data.name : ''
-          const args = clip(typeof data.arguments === 'string' ? data.arguments : '', maxToolChars)
-          const block: ExportToolBlock = {
-            kind: 'tool',
-            time,
-            callId,
-            name,
-            status: 'unfinished',
-            args: args.text,
-            argsTruncated: args.truncated,
-            result: '',
-            resultTruncated: false,
-            attachments: [],
-          }
-          blocks.push(block)
-          if (callId !== '') {
-            const list = toolByCallId.get(callId)
-            if (list === undefined) toolByCallId.set(callId, [block])
-            else list.push(block)
-          }
-          return
-        }
-        case 'tool/result': {
-          if (!includeSteps) return
-          const message = (data.message ?? {}) as Record<string, unknown>
-          const callId = typeof message.toolCallId === 'string' ? message.toolCallId : ''
-          if (callId === '') return
-          const queued = toolByCallId.get(callId)
-          const block = queued?.find((candidate) => candidate.status === 'unfinished')
-          if (block === undefined) return
-          const result = clip(contentText(message.content).trim(), maxToolChars)
-          block.result = result.text
-          block.resultTruncated = result.truncated
-          block.status = message.isError === true ? 'error' : 'ok'
-          block.attachments = attachmentWires(message.content)
-          return
-        }
-        case 'system/message': {
-          if (!includeSteps) return
-          const message = (data.message ?? {}) as Record<string, unknown>
-          pushText('system', time, contentText(message.content), attachmentWires(message.content))
-          return
-        }
-        case 'compaction/summary': {
-          if (!includeSteps) return
-          pushText('compaction', time, contentText(data.summary), [])
-          return
-        }
-        case undefined:
-        default:
-          return
+  const events = createSessionEventFold({
+    includeSteps,
+    onUser(time, text, attachments) {
+      if (text.trim() !== '' || attachments.length > 0) {
+        userMessageCount += 1
+        pushText('user', time, text, attachments)
       }
     },
+    onInjection(time, sourceKind, text, attachments) {
+      const trimmed = text.trim()
+      if (trimmed !== '' || attachments.length > 0) {
+        blocks.push({ kind: 'injection', time, sourceKind, text: trimmed, attachments })
+      }
+    },
+    onAssistant(time, text, attachments) {
+      pushText('assistant', time, text, attachments)
+    },
+    onReasoning(time, text) {
+      pushText('reasoning', time, text, [])
+    },
+    onToolCall(time, callId, name, rawArgs) {
+      const args = clip(rawArgs, maxToolChars)
+      const block: ExportToolBlock = {
+        kind: 'tool',
+        time,
+        callId,
+        name,
+        status: 'unfinished',
+        args: args.text,
+        argsTruncated: args.truncated,
+        result: '',
+        resultTruncated: false,
+        attachments: [],
+      }
+      blocks.push(block)
+      if (callId !== '') {
+        const list = toolByCallId.get(callId)
+        if (list === undefined) toolByCallId.set(callId, [block])
+        else list.push(block)
+      }
+    },
+    onToolResult(callId, text, isError, attachments) {
+      const queued = toolByCallId.get(callId)
+      const block = queued?.find((candidate) => candidate.status === 'unfinished')
+      if (block === undefined) return
+      const result = clip(text.trim(), maxToolChars)
+      block.result = result.text
+      block.resultTruncated = result.truncated
+      block.status = isError ? 'error' : 'ok'
+      block.attachments = attachments
+    },
+    onSystem(time, text, attachments) {
+      pushText('system', time, text, attachments)
+    },
+    onCompaction(time, text) {
+      pushText('compaction', time, text, [])
+    },
+  })
+
+  return {
+    add: (r) => events.add(r),
     finish(ctx: MarkdownExportContext): ExportMarkdownWire {
+      const {
+        cwd,
+        createdAt,
+        lastActivity,
+        logTitle,
+        ownLabel,
+        ownParentSession,
+        models,
+        turnCount,
+        assistantMessageCount,
+        toolCallCount,
+      } = events.summary()
       const ownName = ownLabel !== '' ? ownLabel : ownParentSession ? logTitle : ''
       const title =
         ownName !== ''
@@ -415,7 +338,7 @@ export function createMarkdownExportFold(mode: ExportMode = 'dialogue', limits: 
         `- **Export Mode**: ${mode}`,
       ]
       if (cwd !== '') metaLines.push(`- **Project**: ${inlineCode(cwd)}`)
-      if (models.size > 0) metaLines.push(`- **Models**: ${[...models].join(', ')}`)
+      if (models.length > 0) metaLines.push(`- **Models**: ${models.join(', ')}`)
       const createdIso = isoTime(createdAt)
       if (createdIso !== '') metaLines.push(`- **Created**: ${createdIso}`)
       const lastActivityIso = isoTime(lastActivity)
@@ -431,9 +354,6 @@ export function createMarkdownExportFold(mode: ExportMode = 'dialogue', limits: 
       const header = `# ${title.replace(/\r?\n/gu, ' ')}\n\n${metaLines.join('\n')}`
       const separator = '\n\n---\n\n'
       const notice = '\n\n---\n\n> [Export truncated: output reached size limit]'
-      // 按码点截到不超过预算个 UTF-16 码元；拼回后的长度只会更短，不会切坏代理对。
-      const clipToBudget = (text: string, budget: number): string =>
-        Array.from(text).slice(0, Math.max(0, budget)).join('')
       const noticeBudget = maxChars - notice.length - 1
       let truncated = false
       let content: string
@@ -441,7 +361,7 @@ export function createMarkdownExportFold(mode: ExportMode = 'dialogue', limits: 
       if (header.length > maxChars - 1) {
         // 标题 / cwd / 模型等 header 字段本身也能把总长顶过闸——不能绕过截断标记。
         truncated = true
-        content = clipToBudget(header, noticeBudget)
+        content = clipToUtf16Budget(header, noticeBudget)
       } else {
         const chunks: string[] = [header]
         let length = header.length
@@ -460,7 +380,7 @@ export function createMarkdownExportFold(mode: ExportMode = 'dialogue', limits: 
           length += separator.length + rendered.length
         }
         content = chunks.join(separator)
-        if (truncated && content.length > noticeBudget) content = clipToBudget(content, noticeBudget)
+        if (truncated && content.length > noticeBudget) content = clipToUtf16Budget(content, noticeBudget)
       }
 
       const markdown = `${content}${truncated ? notice : ''}\n`
@@ -478,42 +398,11 @@ export function exportTrashMarkdown(deps: DetailDeps, limits?: ExportLimits) {
     entryId: string,
     mode: ExportMode = 'dialogue',
   ): Promise<ExportMarkdownWire> {
-    const all = await deps.rows()
-    const record = trashEntryOf(all, entryId)
-    const dir = trashDirOf(record.id, deps.home)
-    if (!(await deps.fs.exists(dir))) {
-      throw verbErrorText('io', failureText('trash-dir-missing', { path: dir }), `回收站目录不在：${dir}`)
-    }
-    const names = await deps.fs.listFiles(dir)
-    const logName = pickSessionLog(names)
-    if (logName === undefined) {
-      throw verbErrorText(
-        'io',
-        failureText('log-unreadable', { cause: dir }),
-        `回收站目录里没有会话日志：${dir}（里面有：${names.join(', ') || '空目录'}）`,
-      )
-    }
-    const logPath = `${dir}/${logName}`
-    const read = await readWholeSessionLog(deps.fs, logPath)
-    if (!read.ok) {
-      if (read.kind === 'too-large') {
-        throw verbErrorText(
-          'io',
-          failureText('log-too-large', { bytes: read.size, max: MAX_SESSION_LOG_BYTES }),
-          `会话日志 ${read.size} 字节超过整本读取上限 ${MAX_SESSION_LOG_BYTES} 字节：${logPath}`,
-        )
-      }
-      throw verbErrorText(
-        'io',
-        failureText('log-unreadable', { cause: String(read.cause) }),
-        `读会话日志失败：${String(read.cause)}`,
-        read.cause,
-      )
-    }
+    const { record, raw } = await readTrashEntryLog(deps, entryId)
 
     const fold = createMarkdownExportFold(mode, limits)
     try {
-      walkSessionLog(read.raw, (r) => {
+      walkSessionLog(raw, (r) => {
         fold.add(r)
       })
     } catch (error) {
@@ -539,39 +428,10 @@ export function exportArchiveMarkdown(deps: CoreDeps, limits?: ExportLimits) {
     mode: ExportMode = 'dialogue',
     rootSessionId?: string,
   ): Promise<ExportMarkdownWire> {
-    await assertArchiveReadable(deps, sessionId, rootSessionId)
-    let session: CorpusLogRead['session']
-    let events: readonly CorpusEvent[]
-    try {
-      const read = await deps.host.readSession(sessionId)
-      session = read.session
-      events = read.events
-    } catch (error) {
-      if ((error as { readonly code?: unknown }).code === SESSION_QUERY_SESSION_NOT_FOUND) {
-        throw verbErrorText(
-          'not-found',
-          failureText('session-missing', { id: sessionId }),
-          `归档里没有这一条：${sessionId}`,
-          error,
-        )
-      }
-      throw verbErrorText(
-        'io',
-        failureText('archive-unreadable', { id: sessionId }),
-        error instanceof Error ? `读归档日志失败：${error.message}` : `读归档日志失败：${String(error)}`,
-        error,
-      )
-    }
+    const { log } = await readArchiveLog(deps, sessionId, rootSessionId)
 
     const fold = createMarkdownExportFold(mode, limits)
-    const header: SessionRecord = {
-      type: 'session',
-      ...(typeof session.createdAt === 'number' ? { createdAt: session.createdAt } : {}),
-      ...(typeof session.cwd === 'string' ? { cwd: session.cwd } : {}),
-      ...(typeof session.parentSession === 'string' ? { parentSession: session.parentSession } : {}),
-    }
-    fold.add(header)
-    for (const event of events) fold.add({ type: event.type, time: event.time, data: event.data })
+    visitHostSession(log, (record) => fold.add(record))
 
     const fallbackTitle = await deps.host.titleOf(sessionId)
     return fold.finish({

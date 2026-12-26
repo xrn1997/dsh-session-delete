@@ -17,9 +17,9 @@ import {
   normalizeLooseDate,
   parseLooseDate,
   toIsoDate,
-  type FilterMoveView,
   type LocalDateParts,
-} from './use-filter-move.js'
+} from './filter-criteria.js'
+import type { FilterMoveView } from './use-filter-move.js'
 
 interface YearMonth {
   readonly year: number
@@ -388,7 +388,7 @@ export function DateRangePicker({
           onBlur={() => {
             const normalized = normalizeLooseDate(filter.activityAfter)
             if (normalized !== filter.activityAfter) {
-              filter.setActivityAfter(normalized)
+              filter.normalizeDates()
               syncViewTo(normalized)
             }
           }}
@@ -429,7 +429,7 @@ export function DateRangePicker({
           onBlur={() => {
             const normalized = normalizeLooseDate(filter.activityBefore)
             if (normalized !== filter.activityBefore) {
-              filter.setActivityBefore(normalized)
+              filter.normalizeDates()
               syncViewTo(normalized)
             }
           }}

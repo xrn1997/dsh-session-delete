@@ -73,7 +73,7 @@ export interface MeasuredMember {
 }
 
 /** 只测量目录与字节，跳过缺席的成员。预览不需要账本归属，逐个查归属会增加宿主调用，查询失败还会阻断预览。 */
-export async function measureMembers(
+async function measureMembers(
   deps: CoreDeps,
   members: readonly { readonly sessionId: string; readonly projectDir: string }[],
   race: DirRacePolicy,
@@ -91,6 +91,30 @@ export async function measureMembers(
     { ...(signal === undefined ? {} : { signal }) },
   )
   return results.filter((item): item is MeasuredMember => item !== undefined)
+}
+
+/** 拍平并有界并发测量多组成员目录，再按原组号分桶返回；`measureGroups` 与 `loadOrphanGroups` 共用。 */
+export async function measureMemberGroups<M extends { readonly sessionId: string; readonly projectDir: string }, R>(
+  deps: CoreDeps,
+  groups: readonly (readonly M[])[],
+  race: DirRacePolicy,
+  project: (member: M, measured: MeasuredMemberDir | undefined) => R | undefined,
+  signal?: AbortSignal,
+): Promise<R[][]> {
+  const flat = groups.flatMap((group, groupIndex) => group.map((member) => ({ groupIndex, member })))
+  const measured = await mapLimit(
+    flat,
+    16,
+    async ({ member }) => project(member, await measureMemberDir(deps, member, race)),
+    { ...(signal === undefined ? {} : { signal }) },
+  )
+  const buckets: R[][] = groups.map(() => [])
+  flat.forEach(({ groupIndex }, index) => {
+    const item = measured[index]
+    const bucket = buckets[groupIndex]
+    if (item !== undefined && bucket !== undefined) bucket.push(item)
+  })
+  return buckets
 }
 
 /** 把一组成员折成删除计划：`measureMembers` 之外**逐成员补账本归属**（`workspaceOf`）——executor 摘账本要用。 */
@@ -322,24 +346,14 @@ export async function measureGroups(
     { ...(signal === undefined ? {} : { signal }) },
   )
   // 拍平测：成员候选合成一张任务表走同一道上限（16），不叠成 8×16×sizeOfDir(16) 的乘积并发。
-  const flatMembers = candidates.flatMap((group, groupIndex) => group.map((member) => ({ groupIndex, member })))
-  const measuredMembers = await mapLimit(
-    flatMembers,
-    16,
-    async ({ member }): Promise<MeasuredMember | undefined> => {
-      const measured = await measureMemberDir(deps, member, 'absent')
-      return measured === undefined
-        ? undefined
-        : { sessionId: member.sessionId, projectDir: member.projectDir, ...measured }
-    },
-    { ...(signal === undefined ? {} : { signal }) },
+  const memberGroups = await measureMemberGroups<SubagentMember, MeasuredMember>(
+    deps,
+    candidates,
+    'absent',
+    (member, dir) =>
+      dir === undefined ? undefined : { sessionId: member.sessionId, projectDir: member.projectDir, ...dir },
+    signal,
   )
-  const memberGroups: MeasuredMember[][] = candidates.map(() => [])
-  flatMembers.forEach(({ groupIndex }, index) => {
-    const item = measuredMembers[index]
-    const bucket = memberGroups[groupIndex]
-    if (item !== undefined && bucket !== undefined) bucket.push(item)
-  })
   let offset = 0
   return selected.map(({ root, kids }, index) => {
     const trash = measured.slice(offset, offset + 1 + kids.length)
@@ -441,7 +455,7 @@ export async function planTrashRemoval(
     externalCopies,
     trash,
     members,
-    unarchive: [...targets.map((entry) => entry.sessionId), ...members.map((member) => member.sessionId)],
+    unarchive: [...new Set([...targets.map((entry) => entry.sessionId), ...members.map((member) => member.sessionId)])],
     bytes: totalBytes(trash) + totalBytes(members),
     attachmentDirs,
   }
@@ -499,7 +513,7 @@ export async function planOrphanRemoval(
     ...(externalCopies ? { externalCopies } : {}),
     trash: [],
     members: present,
-    unarchive: members.map((member) => member.sessionId),
+    unarchive: [...new Set(members.map((member) => member.sessionId))],
     bytes: totalBytes(present),
     attachmentDirs: present.map((member) => member.dir),
   }

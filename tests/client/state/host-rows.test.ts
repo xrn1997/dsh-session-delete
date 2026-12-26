@@ -150,6 +150,12 @@ describe('readVisibleSelectableRows', () => {
     registerHostRowInfo('a', { title: 'A', live: false })
     expect(readVisibleSelectableRows()).toEqual([{ sessionId: 'a', title: 'A' }])
   })
+
+  it('第二颗槽位晚挂载且标题为空串时不抹掉已登记的非空标题', () => {
+    registerHostRowInfo('a', { title: '已就绪标题', live: false })
+    registerHostRowInfo('a', { title: '', live: false })
+    expect(readVisibleSelectableRows()).toEqual([{ sessionId: 'a', title: '已就绪标题' }])
+  })
 })
 
 describe('selectAllVisible', () => {

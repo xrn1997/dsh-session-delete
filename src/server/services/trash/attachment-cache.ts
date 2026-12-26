@@ -4,9 +4,8 @@
  * `dsh-attachment-local` 0.2.2-rc.2（request-image-v6）与 0.3.0-rc.4（request-image-v7）。
  */
 import type { FsReferenceScanPort, FsReferenceScanRemovalPort } from '../../adapters/ports/fs-port.js'
-import { mapLimit } from '../domain/map-limit.js'
 import { isMissing } from './attachment-refs.js'
-import { assertStorePath } from './attachment-store.js'
+import { assertStorePath, isMatchingHex64, walkHexBuckets } from './attachment-store.js'
 
 export interface RequestImageCacheDeps {
   readonly fs: Pick<FsReferenceScanPort, 'exists' | 'listDirs' | 'listFiles' | 'statFile' | 'realpath'>
@@ -28,9 +27,6 @@ export interface RequestImageCacheCleanup {
   readonly failed: number
 }
 
-const HEX2 = /^[0-9a-f]{2}$/u
-const HEX64 = /^[0-9a-f]{64}$/u
-
 /** 请求图片缓存的唯一根；只走 `$DSH_HOME/cache/attachments/request-images`，不碰 `cache/` 下其他内容。 */
 export function requestImageCacheRootOf(home: string): string {
   return `${home}/cache/attachments/request-images`
@@ -49,14 +45,8 @@ interface CacheListing {
 
 /** 只认宿主最终缓存文件的规范形状；`.tmp`（写入中）与其他名字一律跳过，避免和宿主 rename 打架。 */
 async function listCacheFiles(deps: RequestImageCacheDeps): Promise<CacheListing> {
-  const root = requestImageCacheRootOf(deps.home)
-  if (!(await deps.fs.exists(root))) return { files: [], unreadable: 0 }
-  await assertStorePath(deps, root)
-  const prefixes = (await deps.fs.listDirs(root)).filter((name) => HEX2.test(name))
-  const parts = await mapLimit(prefixes, 16, async (prefix) => {
-    const dir = `${root}/${prefix}`
-    await assertStorePath(deps, dir)
-    const files = (await deps.fs.listFiles(dir)).filter((name) => HEX64.test(name) && name.startsWith(prefix))
+  const parts = await walkHexBuckets(deps, requestImageCacheRootOf(deps.home), async (dir, prefix) => {
+    const files = (await deps.fs.listFiles(dir)).filter((name) => isMatchingHex64(name, prefix))
     const out: CacheFile[] = []
     let unreadable = 0
     for (const name of files) {

@@ -2,7 +2,7 @@
  * 「其他」仅在切入时挂载并自动读清单，离开即取消。宿主变化只提示刷新，写完异步重读，不占用撤销的写闸。
  * 选择只保留在当前筛选内，确认后把看过的版本与会话 id 一起送回，服务端负责最终复核。
  */
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { IntegrationSourceWire, SegmentNotesWire, TrashRowWire } from '../../../shared/wire.js'
 import { moveFitsRequest } from '../../api/remote.js'
 import type { Translate } from '../../lib/copy.js'
@@ -206,6 +206,13 @@ export function IntegrationsView({
     previewOpen: !split && detailMounted,
   })
 
+  const aliveRef = useRef(true)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
   async function move() {
     if (!guard || writeBlocked || tooLarge || !ids.length) return
     const run = await deleteSessionsFromBatch(
@@ -215,15 +222,16 @@ export function IntegrationsView({
       undefined,
       () => {
         // 刷新期间不占用写闸，撤销横幅可立即使用。
-        refresh()
+        if (aliveRef.current) refresh()
       },
       scene,
       guard,
     )
     if (run.kind === 'blocked') return
-    setFailures(run.value)
-    // 不从回执数推算清册总数。只要有条目落地，就主动重读一次更新回收站角标。
+    // 不从回执数推算清册总数。只要有条目落地，即使中途切走页签也须重读一次更新回收站角标。
     if (run.value.size < ids.length) reloadTrash()
+    if (!aliveRef.current) return
+    setFailures(run.value)
     if (run.value.size === 0) {
       // 这些筛选会让刚入站的对话消失；保留其他条件，重读后仍可直接核对同一组。
       exitSelect()

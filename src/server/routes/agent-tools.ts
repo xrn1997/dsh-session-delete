@@ -133,19 +133,20 @@ async function previewMetaOf(deps: DeleteDeps, ids: readonly string[]): Promise<
       ? queried.rows.filter((row) => wanted.has(row.sessionId)).map((row) => [row.sessionId, row])
       : [],
   )
-  // 语料缺席或回退未命中某条时，仍尽力从 `persistedSizes` 补齐 `sizeBytes`（与改前独立三路读一致）。
-  const needsFallbackSizes =
-    queried.status === 'corpus-missing' || (queried.source === 'fallback' && ids.some((id) => !rowsById.has(id)))
+  // 语料缺席或缓存/回退未命中某条时，仍尽力从 `persistedSizes` 补齐 `sizeBytes`（且不丢已取到的 workspaceId / archived）。
+  const needsFallbackSizes = queried.status === 'corpus-missing' || ids.some((id) => !rowsById.has(id))
   const fallbackSizes = needsFallbackSizes
     ? await deps.host.persistedSizes().catch(() => ({ available: false as const }))
     : undefined
   for (const id of ids) {
     const row = rowsById.get(id)
-    if (queried.status === 'ready' && queried.source === 'cache' && row === undefined) continue
     const workspaceId = workspaces.get(id)
     const rawSize =
       row !== undefined ? row.sizeBytes : fallbackSizes?.available ? fallbackSizes.value.get(id) : undefined
     const sizeBytes = typeof rawSize === 'number' && Number.isFinite(rawSize) ? rawSize : undefined
+    if (row === undefined && workspaceId === undefined && sizeBytes === undefined && archived.get(id) !== true) {
+      continue
+    }
     out.set(id, {
       ...(row?.projectDir === undefined ? {} : { projectDir: row.projectDir }),
       ...(workspaceId === undefined ? {} : { workspaceId }),
@@ -296,115 +297,99 @@ interface ToolContext {
   dispatch: AgentDispatcher
 }
 
-async function executeTool(
-  { action, name, description, label, access, lifetime, approval, questions, deps, dispatch }: ToolContext,
-  args: unknown,
-  exec: Execution,
-) {
-  const signal = AbortSignal.any([lifetime, exec.signal])
-  signal.throwIfAborted()
-  const check = () => {
-    signal.throwIfAborted()
-    const current = deps.config.agent
-    if (!current?.enabled || current[action] !== access) throw new AgentScopeError('工具权限已变化，请重新发起操作')
+interface ActionRuntime {
+  readonly access: ToolAccess
+  readonly lifetime: AbortSignal
+  readonly signal: AbortSignal
+  readonly agent: NonNullable<Execution['agent']> & { readonly id: string }
+  readonly deps: DeleteDeps
+  readonly dispatch: AgentDispatcher
+  readonly questions: () => UserQuestionsService | undefined
+  readonly check: () => void
+  readonly ask: (scope?: string, display?: string) => Promise<void>
+}
+
+async function executeListAction(runtime: ActionRuntime, args: unknown) {
+  const page = parseArgs(listArgs, args)
+  if (runtime.access === 'ask') await runtime.ask()
+  runtime.check()
+  const result = await listTrash(runtime.dispatch, runtime.signal, page)
+  runtime.check()
+  return result
+}
+
+async function executePreviewAction(runtime: ActionRuntime, ids: readonly string[]) {
+  const { deps, access, agent, signal, check, ask } = runtime
+  const call = { action: 'preview' as const, ids, caller: agent.id, signal }
+  const { targets } = await agentScope(deps, call, false)
+  const foundIds = targets.filter((target) => target.members.length > 0).map((target) => target.id)
+  let branches = await previewBranchesOf(deps, foundIds)
+  if (access === 'ask') {
+    const branchSnap = (map: ReadonlyMap<string, PreviewBranchGroup>) =>
+      [...map.entries()].map(([id, group]) => [
+        id,
+        group.total,
+        group.items.map(({ sessionId, title }) => [sessionId, title]),
+      ])
+    const approved = JSON.stringify({ targets, branches: branchSnap(branches) })
+    await ask(
+      approvalLines(targets, false) + branchApprovalLines(branches, false),
+      approvalLines(targets, true) + branchApprovalLines(branches, true),
+    )
+    // 预览不经过写队列。交付标题前在此复核调用者、整组范围与独立分支。
+    const current = await agentScope(deps, call, false)
+    const currentFoundIds = current.targets.filter((target) => target.members.length > 0).map((target) => target.id)
+    branches = await previewBranchesOf(deps, currentFoundIds)
+    if (JSON.stringify({ targets: current.targets, branches: branchSnap(branches) }) !== approved)
+      throw new AgentScopeError('操作范围已变化，请重新请求批准')
   }
   check()
-  const agent = exec.agent
-  if (typeof agent?.id !== 'string' || !agent.id) throw new AgentScopeError('缺少调用会话身份')
-  const ask = async (scope = '', display = scope) => {
-    check()
-    const reason = description + scope
-    const service = approval()
-    if (!service) throw new AgentScopeError('宿主没有审批服务，无法取得批准，请在回收站界面手动处理')
-    const policy = approvalPolicy(service, agent)
-    const answer = await service.request({
-      agent,
-      signal,
-      callId: exec.callId,
-      toolName: name,
-      reason,
-      displayReason: { en: description + display, zh: label + display },
-    })
-    check()
-    requireApproval(answer, policy)
-  }
-  if (action === 'list') {
-    const page = parseArgs(listArgs, args)
-    if (access === 'ask') await ask()
-    check()
-    const result = await listTrash(dispatch, signal, page)
-    check()
-    return result
-  }
-  const ids = [...new Set(parseArgs(withIds, args).ids)]
-  const call = { action, ids, caller: agent.id, signal }
-  if (action === 'preview') {
-    const { targets } = await agentScope(deps, call, false)
-    const foundIds = targets.filter((target) => target.members.length > 0).map((target) => target.id)
-    let branches = await previewBranchesOf(deps, foundIds)
-    if (access === 'ask') {
-      const branchSnap = (map: ReadonlyMap<string, PreviewBranchGroup>) =>
-        [...map.entries()].map(([id, group]) => [
-          id,
-          group.total,
-          group.items.map(({ sessionId, title }) => [sessionId, title]),
-        ])
-      const approved = JSON.stringify({ targets, branches: branchSnap(branches) })
-      await ask(
-        approvalLines(targets, false) + branchApprovalLines(branches, false),
-        approvalLines(targets, true) + branchApprovalLines(branches, true),
-      )
-      // 预览不经过写队列。交付标题前在此复核调用者、整组范围与独立分支。
-      const current = await agentScope(deps, call, false)
-      const currentFoundIds = current.targets.filter((target) => target.members.length > 0).map((target) => target.id)
-      branches = await previewBranchesOf(deps, currentFoundIds)
-      if (JSON.stringify({ targets: current.targets, branches: branchSnap(branches) }) !== approved)
-        throw new AgentScopeError('操作范围已变化，请重新请求批准')
-    }
-    check()
-    const missingIds = targets.filter((target) => target.members.length === 0).map((target) => target.id)
-    const [meta, liveTargets, trashedIds] = await Promise.all([
-      previewMetaOf(deps, foundIds),
-      liveTargetsOf(deps, targets),
-      trashedSessionIdsOf(deps, missingIds),
-    ])
-    // 元数据补读是异步窗口：返回标题与元数据前再核一次权限与信号，撤权途中不交付。
-    check()
-    return targets.map(({ id, members }) => {
-      if (!members.length)
-        return {
-          id,
-          ok: false,
-          error: {
-            code: SESSION_DELETE_CODES['not-found'],
-            reason: trashedIds.has(id) ? 'session-in-trash' : 'session-missing',
-          },
-        }
-      const item = meta.get(id)
-      const projectDir = item?.projectDir ?? members[0]?.projectDir
-      const branchGroup = branches.get(id)
+  const missingIds = targets.filter((target) => target.members.length === 0).map((target) => target.id)
+  const [meta, liveTargets, trashedIds] = await Promise.all([
+    previewMetaOf(deps, foundIds),
+    liveTargetsOf(deps, targets),
+    trashedSessionIdsOf(deps, missingIds),
+  ])
+  // 元数据补读是异步窗口：返回标题与元数据前再核一次权限与信号，撤权途中不交付。
+  check()
+  return targets.map(({ id, members }) => {
+    if (!members.length)
       return {
         id,
-        ok: true,
-        members: members.map(({ sessionId, title }) => ({ sessionId, title })),
-        ...(projectDir === undefined ? {} : { projectDir }),
-        ...(item?.workspaceId === undefined ? {} : { workspaceId: item.workspaceId }),
-        ...(item?.createdAt === undefined ? {} : { createdAt: item.createdAt }),
-        ...(item?.lastPromptAt === undefined ? {} : { lastPromptAt: item.lastPromptAt }),
-        ...(item?.sizeBytes === undefined ? {} : { sizeBytes: item.sizeBytes }),
-        ...(item?.isSeeded === undefined ? {} : { isSeeded: item.isSeeded }),
-        ...(item?.parentSessionId === undefined ? {} : { parentSessionId: item.parentSessionId }),
-        ...(item?.archived ? { archived: true } : {}),
-        ...(liveTargets.has(id) ? { live: true } : {}),
-        ...(branchGroup === undefined
-          ? {}
-          : {
-              independentBranches: branchGroup.items,
-              ...(branchGroup.total > branchGroup.items.length ? { independentBranchCount: branchGroup.total } : {}),
-            }),
+        ok: false,
+        error: {
+          code: SESSION_DELETE_CODES['not-found'],
+          reason: trashedIds.has(id) ? 'session-in-trash' : 'session-missing',
+        },
       }
-    })
-  }
+    const item = meta.get(id)
+    const projectDir = item?.projectDir ?? members[0]?.projectDir
+    const branchGroup = branches.get(id)
+    return {
+      id,
+      ok: true,
+      members: members.map(({ sessionId, title }) => ({ sessionId, title })),
+      ...(projectDir === undefined ? {} : { projectDir }),
+      ...(item?.workspaceId === undefined ? {} : { workspaceId: item.workspaceId }),
+      ...(item?.createdAt === undefined ? {} : { createdAt: item.createdAt }),
+      ...(item?.lastPromptAt === undefined ? {} : { lastPromptAt: item.lastPromptAt }),
+      ...(item?.sizeBytes === undefined ? {} : { sizeBytes: item.sizeBytes }),
+      ...(item?.isSeeded === undefined ? {} : { isSeeded: item.isSeeded }),
+      ...(item?.parentSessionId === undefined ? {} : { parentSessionId: item.parentSessionId }),
+      ...(item?.archived ? { archived: true } : {}),
+      ...(liveTargets.has(id) ? { live: true } : {}),
+      ...(branchGroup === undefined
+        ? {}
+        : {
+            independentBranches: branchGroup.items,
+            ...(branchGroup.total > branchGroup.items.length ? { independentBranchCount: branchGroup.total } : {}),
+          }),
+    }
+  })
+}
+
+async function executeWriteAction(runtime: ActionRuntime, action: AgentWriteCall['action'], ids: readonly string[]) {
+  const { deps, dispatch, access, lifetime, signal, agent, questions, check, ask } = runtime
   const writeCall: AgentWriteCall = { action, ids, caller: agent.id, signal }
   let approved: string | undefined
   // 仅发码也会异步读取组成员，离场监听须覆盖从读清册到签发清单码的整个窗口。
@@ -451,6 +436,56 @@ async function executeTool(
   } finally {
     watcher?.dispose()
   }
+}
+
+async function executeTool(
+  { action, name, description, label, access, lifetime, approval, questions, deps, dispatch }: ToolContext,
+  args: unknown,
+  exec: Execution,
+) {
+  const signal = AbortSignal.any([lifetime, exec.signal])
+  signal.throwIfAborted()
+  const check = () => {
+    signal.throwIfAborted()
+    const current = deps.config.agent
+    if (!current?.enabled || current[action] !== access) throw new AgentScopeError('工具权限已变化，请重新发起操作')
+  }
+  check()
+  const agent = exec.agent
+  if (typeof agent?.id !== 'string' || !agent.id) throw new AgentScopeError('缺少调用会话身份')
+  const verifiedAgent = agent as NonNullable<Execution['agent']> & { readonly id: string }
+  const ask = async (scope = '', display = scope) => {
+    check()
+    const reason = description + scope
+    const service = approval()
+    if (!service) throw new AgentScopeError('宿主没有审批服务，无法取得批准，请在回收站界面手动处理')
+    const policy = approvalPolicy(service, verifiedAgent)
+    const answer = await service.request({
+      agent: verifiedAgent,
+      signal,
+      callId: exec.callId,
+      toolName: name,
+      reason,
+      displayReason: { en: description + display, zh: label + display },
+    })
+    check()
+    requireApproval(answer, policy)
+  }
+  const runtime: ActionRuntime = {
+    access,
+    lifetime,
+    signal,
+    agent: verifiedAgent,
+    deps,
+    dispatch,
+    questions,
+    check,
+    ask,
+  }
+  if (action === 'list') return executeListAction(runtime, args)
+  const ids = [...new Set(parseArgs(withIds, args).ids)]
+  if (action === 'preview') return executePreviewAction(runtime, ids)
+  return executeWriteAction(runtime, action, ids)
 }
 
 /** 工具与 UI 共用一次装配的 dispatcher。卸载同时撤回未决审批，旧定义即使被宿主缓存也不能再执行。 */

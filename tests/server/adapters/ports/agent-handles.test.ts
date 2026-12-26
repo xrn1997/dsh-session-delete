@@ -551,4 +551,151 @@ describe('captureAgentHandles', () => {
     await store.dispose('s1')
     expect(calls).toBe(1)
   })
+
+  it('启动时 agents 已在场：仍通过 inject 追踪后续热重载，且 child.effect 卸载不锁死换代重绑', async () => {
+    const disposed: string[] = []
+    let deliver:
+      | ((child: {
+          get(name: string): unknown
+          effect?(execute: () => () => unknown, label?: string): unknown
+        }) => void)
+      | undefined
+    const childCleanups: (() => unknown)[] = []
+    const rootCleanups: (() => unknown)[] = []
+    const originalFirstResume = async () => ({
+      agent: { id: 's1' },
+      dispose: async () => {
+        disposed.push('s1')
+      },
+    })
+    const first = { resume: originalFirstResume }
+    const second = {
+      resume: async () => ({
+        agent: { id: 's2' },
+        dispose: async () => {
+          disposed.push('s2')
+        },
+      }),
+    }
+    const store = captureAgentHandles({
+      get: (name) => (name === 'agents' ? first : undefined),
+      inject: (_names, callback) => {
+        deliver = callback
+      },
+      effect: (execute) => {
+        rootCleanups.push(execute())
+      },
+    })
+    expect(deliver).toBeDefined()
+    expect(first.resume).not.toBe(originalFirstResume)
+    const notify = must(deliver, 'boot-time inject callback')
+    // 宿主交付首代服务对应的 child 上下文时必须补挂 child.effect；卸载首代后应立即还原首代包装。
+    notify({
+      get: () => first,
+      effect: (execute) => {
+        childCleanups.push(execute())
+      },
+    })
+    expect(childCleanups).toHaveLength(1)
+    for (const cleanup of childCleanups.splice(0)) await cleanup()
+    expect(first.resume).toBe(originalFirstResume)
+    notify({
+      get: () => second,
+      effect: (execute) => {
+        childCleanups.push(execute())
+      },
+    })
+    expect(childCleanups).toHaveLength(1)
+    const handle2 = await second.resume()
+    await store.dispose('s2')
+    expect(disposed).toEqual(['s2'])
+    expect(handle2.agent.id).toBe('s2')
+    // 插件级卸载效果只注册一份，不会随服务重载叠加。
+    expect(rootCleanups).toHaveLength(1)
+    for (const cleanup of rootCleanups) await cleanup()
+  })
+
+  it('句柄表以 WeakRef 持有 agent 引用，不形成强引用闭环阻断 FinalizationRegistry', async () => {
+    const agent = { id: 's-weak' }
+    const agents: Record<PropertyKey, unknown> = {
+      resume: async () => ({ agent, dispose: async () => {} }),
+    }
+    captureAgentHandles({ get: (name) => (name === 'agents' ? agents : undefined) })
+    await (agents.resume as () => Promise<unknown>)()
+    const table = Reflect.get(agents, HANDLES) as Map<string, unknown>
+    const stored = table.get('s-weak')
+    expect(stored).toBeInstanceOf(WeakRef)
+    expect((stored as WeakRef<object>).deref()).toBe(agent)
+  })
+
+  it('Cordis traceable Proxy 每次 get 返回不同包装：解开 cordis.original 判同实例，保留首帧已捕获句柄并只包装一次', async () => {
+    const CORDIS_ORIGINAL = Symbol.for('cordis.original')
+    const wrapTraceable = <T extends object>(target: T): T =>
+      new Proxy(target, {
+        get(obj, prop, receiver) {
+          if (prop === CORDIS_ORIGINAL) return obj
+          return Reflect.get(obj, prop, receiver)
+        },
+      })
+    const disposed: string[] = []
+    let deliver:
+      | ((child: {
+          get(name: string): unknown
+          effect?(execute: () => () => unknown, label?: string): unknown
+        }) => void)
+      | undefined
+    const childCleanups: (() => unknown)[] = []
+    const originalFirstResume = async () => ({
+      agent: { id: 's-early' },
+      dispose: async () => {
+        disposed.push('s-early')
+      },
+    })
+    const first = { resume: originalFirstResume }
+    const second = {
+      resume: async () => ({
+        agent: { id: 's-reloaded' },
+        dispose: async () => {
+          disposed.push('s-reloaded')
+        },
+      }),
+    }
+    const store = captureAgentHandles({
+      get: (name) => (name === 'agents' ? wrapTraceable(first) : undefined),
+      inject: (_names, callback) => {
+        deliver = callback
+      },
+    })
+    const wrappedOnce = first.resume
+    expect(wrappedOnce).not.toBe(originalFirstResume)
+    // 在 inject 回调交付 child 之前已捕获的句柄，不能被不同 Proxy 身份误判为换代而清空。
+    await first.resume()
+
+    const notify = must(deliver, 'traceable inject callback')
+    notify({
+      get: () => wrapTraceable(first),
+      effect: (execute) => {
+        childCleanups.push(execute())
+      },
+    })
+    expect(first.resume).toBe(wrappedOnce)
+    expect(childCleanups).toHaveLength(1)
+
+    await store.dispose('s-early')
+    expect(disposed).toEqual(['s-early'])
+
+    // child.effect 卸载后应正确还原首代服务，并允许热重载绑定二代 Proxy。
+    for (const cleanup of childCleanups.splice(0)) await cleanup()
+    expect(first.resume).toBe(originalFirstResume)
+
+    notify({
+      get: () => wrapTraceable(second),
+      effect: (execute) => {
+        childCleanups.push(execute())
+      },
+    })
+    await second.resume()
+    await store.dispose('s-reloaded')
+    expect(disposed).toEqual(['s-early', 's-reloaded'])
+  })
 })

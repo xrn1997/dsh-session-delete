@@ -65,9 +65,12 @@ export function createHostRowsScene(): HostRowsScene {
       return
     }
     current.owners += 1
-    if (info !== undefined && (current.info.title !== info.title || current.info.live !== info.live)) {
-      current.info = info
-      visibleRows.invalidate()
+    if (info !== undefined) {
+      const title = info.title === '' ? current.info.title : info.title
+      if (current.info.title !== title || current.info.live !== info.live) {
+        current.info = { title, live: info.live }
+        visibleRows.invalidate()
+      }
     }
   }
 

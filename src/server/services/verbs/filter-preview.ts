@@ -202,20 +202,23 @@ function matchesRowMetrics(
   return true
 }
 
-/** 旧宿主回退路的行合并：逐行面折出的标题覆盖行上的值，但**空标题不抹掉行上已有的**——冷行可以带
- *  predecessor 标题（投影读面的低代次回退），把它抹成「未命名」是信息损失。 */
+/** 把折出的标题 / label 合并到行上：空标题不抹掉行上已有的（保留 predecessor 标题信息）。 */
+function applyRowFact(
+  row: CachedSessionRow,
+  fact: { readonly title: string; readonly label?: string } | undefined,
+): CachedSessionRow {
+  if (fact === undefined) return row
+  return {
+    ...row,
+    title: fact.title === '' ? row.title : fact.title,
+    ...(fact.label === undefined ? {} : { label: fact.label }),
+  }
+}
+
+/** 旧宿主回退路的行合并：逐行面折出的标题覆盖行上的值，但空标题不抹掉行上已有的。 */
 function mergeFacts(rows: readonly CachedSessionRow[], facts: readonly SessionRowFact[]): readonly CachedSessionRow[] {
   const byId = new Map(facts.map((fact) => [fact.sessionId, fact]))
-  return rows.map((row) => {
-    const fact = byId.get(row.sessionId)
-    return fact === undefined
-      ? row
-      : {
-          ...row,
-          title: fact.title === '' ? row.title : fact.title,
-          ...(fact.label === undefined ? {} : { label: fact.label }),
-        }
-  })
+  return rows.map((row) => applyRowFact(row, byId.get(row.sessionId)))
 }
 
 /** 冷行的逐行读目标：`createdAt` 是「读不到提问时间时回落什么」，`wantsLabel` 决定要不要读 label。 */
@@ -253,24 +256,11 @@ async function warmColdRows(
         ),
   )
   const coldIds = new Set(cold.map((row) => row.sessionId))
-  return rows.map((row) => {
-    if (!coldIds.has(row.sessionId)) return row
-    const filled = batch.values.get(row.sessionId)
-    if (filled !== undefined) {
-      return {
-        ...row,
-        title: filled.title === '' ? row.title : filled.title,
-        ...(filled.label === undefined ? {} : { label: filled.label }),
-      }
-    }
-    const fact = byFallback.get(row.sessionId)
-    if (fact === undefined) return row
-    return {
-      ...row,
-      title: fact.title === '' ? row.title : fact.title,
-      ...(fact.label === undefined ? {} : { label: fact.label }),
-    }
-  })
+  return rows.map((row) =>
+    coldIds.has(row.sessionId)
+      ? applyRowFact(row, batch.values.get(row.sessionId) ?? byFallback.get(row.sessionId))
+      : row,
+  )
 }
 
 /** 执行一次纯读筛选预览，返回完整待处理 id 列表、聚合读数与前 `FILTER_PREVIEW_LIMIT` 条预览样本。 */

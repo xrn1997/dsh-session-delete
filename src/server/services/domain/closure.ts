@@ -62,12 +62,9 @@ export function dependentChainOf(parents: ReadonlyMap<string, string>, id: strin
   return chain
 }
 
-/** 有效工作区归属的 bare id 集合：直接归账的会话，加上沿依赖子会话父链可回溯到归账祖先的后代。
- *  子代理与 side 不是宿主工作区账本的一员；它的归属从祖先继承。 */
-export function ownedBaresOf(owned: Iterable<string>, nodes: readonly OwnershipNode[]): Set<string> {
-  const out = new Set<string>()
-  for (const id of owned) out.add(bareSessionId(id))
-  const children = new Map<string, OwnershipNode[]>()
+/** 依赖子会话的 `父(bare) → 孩子` 索引：`ownedBaresOf` 与 `orphanRootsOf` 共用同一份建表逻辑。 */
+function dependentChildrenOf<N extends OwnershipNode>(nodes: readonly N[]): Map<string, N[]> {
+  const children = new Map<string, N[]>()
   for (const node of nodes) {
     if (!isDependentSession(node)) continue
     const parent = node.parentSessionId
@@ -77,6 +74,15 @@ export function ownedBaresOf(owned: Iterable<string>, nodes: readonly OwnershipN
     if (list === undefined) children.set(key, [node])
     else list.push(node)
   }
+  return children
+}
+
+/** 有效工作区归属的 bare id 集合：直接归账的会话，加上沿依赖子会话父链可回溯到归账祖先的后代。
+ *  子代理与 side 不是宿主工作区账本的一员；它的归属从祖先继承。 */
+export function ownedBaresOf(owned: Iterable<string>, nodes: readonly OwnershipNode[]): Set<string> {
+  const out = new Set<string>()
+  for (const id of owned) out.add(bareSessionId(id))
+  const children = dependentChildrenOf(nodes)
   for (const root of [...out]) {
     for (const descendant of closureOf(children, root)) out.add(bareSessionId(descendant.sessionId))
   }
@@ -131,16 +137,7 @@ export function orphanRootsOf<
   const knownBares = new Set<string>()
   for (const id of known) knownBares.add(bareSessionId(id))
 
-  const children = new Map<string, N[]>()
-  for (const session of corpus) {
-    const parent = session.parentSessionId
-    if (parent === undefined) continue
-    if (!isDependentSession(session)) continue
-    const key = bareSessionId(parent)
-    const list = children.get(key)
-    if (list === undefined) children.set(key, [session])
-    else list.push(session)
-  }
+  const children = dependentChildrenOf(corpus)
 
   const claimed = new Set<string>()
   const groups: { root: N; parentSessionId: string; members: readonly [N, ...N[]] }[] = []

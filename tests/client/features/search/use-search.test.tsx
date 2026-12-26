@@ -424,6 +424,11 @@ describe('useSearch', () => {
         vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS * 2)
       })
       expect(search).not.toHaveBeenCalled()
+      // 失活档位下即使外部显式调用 refresh() 也不得发出检索请求。
+      act(() => {
+        view.result.current.refresh()
+      })
+      expect(search).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }

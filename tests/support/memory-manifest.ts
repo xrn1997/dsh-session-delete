@@ -23,7 +23,7 @@ export function createMemoryManifest(seed: TrashEntry[] = []): ManifestPort {
     async removeMany(ids) {
       for (const id of ids) rows.delete(id)
     },
-    beginBatch: () => createManifestBatch(port),
+    beginBatch: (options) => createManifestBatch(port, options),
   }
   return port
 }
@@ -31,14 +31,14 @@ export function createMemoryManifest(seed: TrashEntry[] = []): ManifestPort {
  *  批的失败面是整份计划（一次落盘），注入点因此是 flush，而不是某一行。 */
 export function failBatchRemove(manifest: ManifestPort, shouldFail: (id: string) => boolean, message = 'boom'): void {
   const begin = manifest.beginBatch.bind(manifest)
-  manifest.beginBatch = () => {
-    const batch = begin()
+  manifest.beginBatch = (options) => {
+    const batch = begin(options)
     let hit = false
     return {
       ...batch,
-      async remove(id: string) {
+      async remove(id: string, onFailure?: (error: unknown) => void) {
         if (shouldFail(id)) hit = true
-        await batch.remove(id)
+        await batch.remove(id, onFailure)
       },
       async flush() {
         if (hit) throw new Error(message)

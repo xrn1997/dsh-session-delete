@@ -8,7 +8,7 @@ import { annotations, chatImports, workspaceArchives } from './annotations.js'
 import { botGroups, botMainSessions, botSessionRemovals, botSupergroups } from './botgroup.js'
 import { auraBot, auraReceipts, createAuraBotReader, dshIm } from './bindings.js'
 import { dsBot, dsBotPrivacy } from './ds-bot.js'
-import { type IntegrationGroup, type IntegrationSource, opaqueId } from './model.js'
+import { type IntegrationGroup, type IntegrationSource, createBoundedCache, opaqueId } from './model.js'
 import { installations, type Installations } from './profiles.js'
 import { directoryLookup, instances, MAX_INDEX_BYTES, readIndex, statIndex } from './snapshot.js'
 import { qingzhouArchive } from './storage-indexes.js'
@@ -214,11 +214,7 @@ async function sourceLayouts(directory: ReturnType<typeof directoryLookup>): Pro
 // 副实例空间属于多个模块。只按 UUID 枚举，先验证归属再打开映射，两个文件同时参与身份复核。
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u
 const ownerSchema = z.object({ packageName: z.string() })
-const ownerCache = new Map<string, { stamp: string; isChat: boolean }>()
-function cacheOwner(path: string, value: { stamp: string; isChat: boolean }) {
-  if (ownerCache.size >= 256 && !ownerCache.has(path)) ownerCache.clear()
-  ownerCache.set(path, value)
-}
+const ownerCache = createBoundedCache<{ stamp: string; isChat: boolean }>(256)
 type Index = Awaited<ReturnType<typeof statIndex>>
 interface Scanned {
   layout: Layout
@@ -249,7 +245,7 @@ async function scan(home: string, directory: ReturnType<typeof directoryLookup>,
         } else {
           const data = await readIndex(home, parts, 'owner.json', owner)
           isChat = ownerSchema.parse(data).packageName === '@aurabot-plugin/chat'
-          cacheOwner(owner.path, { stamp: owner.stamp, isChat })
+          ownerCache.set(owner.path, { stamp: owner.stamp, isChat })
         }
         if (!isChat) return { layout: instance, dirs: target, index: 'missing' as const }
         return { layout: instance, dirs: target, index, owner }

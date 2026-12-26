@@ -122,7 +122,7 @@ export function PopupMenu({
     }
   }, [menuOpen, align])
 
-  const onKeyDown = (event: KeyboardEvent<HTMLSpanElement | HTMLDivElement>): void => {
+  const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>): void => {
     if (!menuOpen) return
     if ((event.nativeEvent as { isComposing?: boolean }).isComposing === true) return
     if (event.key === 'Escape') {
@@ -135,7 +135,7 @@ export function PopupMenu({
     const items = [...(menu.current?.querySelectorAll<HTMLElement>('button') ?? [])]
     if (items.length === 0) return
     event.preventDefault()
-    // Portal 的事件仍沿 React 树冒泡到锚点 span：收住已处理的键，否则方向键会被两处各移动一格。
+    // Portal 的事件沿 React 树冒泡到锚点 span 后在此收口，不再继续传给外层 React 祖先。
     event.stopPropagation()
     const current = items.findIndex((item) => item === document.activeElement)
     const next =
@@ -193,7 +193,6 @@ export function PopupMenu({
               className={`sd-menu${align === 'end' ? ' sd-menu-end' : ''}`}
               role="menu"
               aria-label={menuLabel}
-              onKeyDown={onKeyDown}
               style={{ position: 'fixed', top: 0, left: 0, right: 'auto', visibility: 'hidden' }}
             >
               {options.map((option) => (

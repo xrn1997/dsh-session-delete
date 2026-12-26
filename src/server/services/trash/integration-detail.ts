@@ -108,13 +108,16 @@ function stale() {
 export class IntegrationReader {
   private targets = new Map<string, LocatedLog>()
   private privacy?: string
+  private listSeq = 0
+  private committedSeq = 0
 
   async list(deps: CoreDeps, entries: readonly TrashEntry[] | undefined, signal: AbortSignal) {
+    const seq = ++this.listSeq
     const privacy = await privacyStamp(deps.home)
     const snapshot = await integrationSnapshot(deps, entries, { mode: 'list', signal })
     if (privacy !== (await privacyStamp(deps.home))) throw stale()
     signal.throwIfAborted()
-    // 只在列表读取成功时整体替换。正文定位不参与写入版本，写前复核也不会覆盖列表。
+    // 只在新于已提交序号时整体替换：晚到的旧 list 不覆盖新清单，且中途取消/失败的新请求不会阻断有效清单提交。
     const targets = new Map<string, LocatedLog>()
     for (const preview of snapshot.previews) {
       const { row } = preview
@@ -125,8 +128,11 @@ export class IntegrationReader {
       row.readSource = log.source
       targets.set(log.readKey, log)
     }
-    this.targets = targets
-    this.privacy = privacy
+    if (seq > this.committedSeq) {
+      this.committedSeq = seq
+      this.targets = targets
+      this.privacy = privacy
+    }
     return snapshot.report
   }
 

@@ -264,7 +264,7 @@ export function createSearchWorkerPool(options: SearchWorkerPoolOptions): Search
     if (job.cancel !== undefined) Atomics.store(job.cancel, 0, CANCEL_REQUESTED)
     // 在跑：先给 worker 宽限，让它自己停在批边界；超了才 terminate 这一个线程。
     job.graceTimer = setTimeout(() => {
-      hardStop(job, new Error('检索 worker 取消超时'))
+      hardStop(job, new WorkerTaskFailureError('timeout', '检索 worker 取消超时'))
     }, graceMs)
     job.graceTimer.unref()
   }

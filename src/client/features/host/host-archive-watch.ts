@@ -86,11 +86,11 @@ function watchList(list: WorkspacesListLike): () => void {
 
 /** 服务迟到时的 scoped 等待：装在 child 上，服务就绪才安装观察；条目卸载时随 child 一起收。 */
 function waitForWorkspaces(client: ClientContextLike): (() => void) | undefined {
-  if (typeof client.inject !== 'function') return undefined
   let off: unknown
   let lateDisposer: (() => void) | undefined
   let disposed = false
   try {
+    if (typeof client.inject !== 'function') return undefined
     off = client.inject(['workspaces'], (child: ClientContextLike) => {
       if (disposed) return
       // child 的生命周期 = 这次等待的生命周期：观察挂在 child.effect 上，服务再来一遍就重装。

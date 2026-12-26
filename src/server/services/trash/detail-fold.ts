@@ -57,65 +57,67 @@ export function visitHostSession({ session, events }: CorpusLogRead, consume: (r
 }
 
 /**
- * 折叠核心的工厂。**`before` 在构造时给**：它决定分页窗口的右边界（`PageBuilder.end`），只在收尾才说就晚了——所以 `finish` 不再收参数。
+ * 逐记录折叠的统一事件状态机（回收站详情、归档详情、第三方预览与 Markdown 导出共用）：
+ * 统一解析 10 类会话日志事件、元信息、计数器与 `assistant/message` 分段；调用方只提供块接收器 `SessionFoldSink`。
  */
-export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?: number): DetailFold {
-  const detail: SessionDetailWire = {
-    cwd: '',
-    createdAt: 0,
-    lastActivity: 0,
-    logTitle: '',
-    models: [],
-    turnCount: 0,
-    userMessageCount: 0,
-    assistantMessageCount: 0,
-    toolCallCount: 0,
-    injectedCount: 0,
-    blocks: [],
-    olderCursor: null,
-  }
-  const models = new Set<string>()
-  /** 这条会话**自己**的 descriptor label（独立子会话没有父日志可查时的兜底）。与宿主 `subagent` 投影同一语义：每遇一条就覆盖，
-   *  空 label 重置——fork 种子里的祖先 descriptor 必须被子会话自己的那条覆盖，坏/空的后写不保留祖先的名字。 */
+export interface SessionFoldSink {
+  readonly includeSteps?: boolean
+  onUser(time: number, text: string, attachments: TrashDetailAttachmentWire[]): void
+  onInjection?(time: number, sourceKind: string, text: string, attachments: TrashDetailAttachmentWire[]): void
+  onAssistant(time: number, text: string, attachments: TrashDetailAttachmentWire[]): void
+  onReasoning?(time: number, text: string): void
+  onToolCall?(time: number, callId: string, name: string, rawArgs: string): void
+  onToolResult?(callId: string, text: string, isError: boolean, attachments: TrashDetailAttachmentWire[]): void
+  onSystem?(time: number, text: string, attachments: TrashDetailAttachmentWire[]): void
+  onCompaction?(time: number, text: string): void
+}
+
+export interface SessionFoldSummary {
+  readonly cwd: string
+  readonly createdAt: number
+  readonly lastActivity: number
+  readonly logTitle: string
+  readonly ownLabel: string
+  readonly ownParentSession: boolean
+  readonly models: string[]
+  readonly turnCount: number
+  readonly assistantMessageCount: number
+  readonly toolCallCount: number
+}
+
+export interface SessionEventFold {
+  add(record: SessionRecord): void
+  summary(): SessionFoldSummary
+}
+
+export function createSessionEventFold(sink: SessionFoldSink): SessionEventFold {
+  const includeSteps = sink.includeSteps !== false
+  let cwd = ''
+  let createdAt = 0
+  let lastActivity = 0
+  let logTitle = ''
   let ownLabel = ''
-  /** 这条会话的 header 带 `parentSession`：它是子会话（fork / subagent），自己的日志标题才是当前名字；主会话没有这一格，仍按清册快照优先。 */
   let ownParentSession = false
-  /** 整条会话的提问索引：与分页无关，只在首次读时过线（见 `SessionDetailWire.prompts`）。 */
-  const prompts: TrashDetailPromptWire[] = []
-  // 游标的合法性（非负整数）只在契约那一处判（`src/shared/wire.ts` 字段组的 `optionalCursor` 格 + `route-table.ts` 的通用解析手）；这里再兜一层就是第二份抄本。
-  const end = before ?? Number.POSITIVE_INFINITY
-  const page = new PageBuilder(
-    end,
-    Math.max(1, limits.pageBlocks),
-    limits.perBlockChars,
-    Math.max(1, limits.pageChars ?? PAGE_CHAR_LIMIT),
-  )
-  const addUserBlock = (time: number, text: string, attachments: TrashDetailAttachmentWire[]): void => {
-    const block = textBlock('user', time, text, attachments, limits.perBlockChars)
-    if (block === undefined) return
-    detail.userMessageCount += 1
-    // 序号来自 `add`（这块不一定进本页，但序号是整条日志的那一格）：提问目录拿它当锚点；索引只在首次读过线，翻页时连建都不建。
-    const id = page.add(block)
-    // 只有**带正文**的提问入目录：页级附件闸可能把「只有附件、没有正文」的 user 块挤成空块并整块不出线，目录里留一格却永远跳不过去。
-    // 跨页也判不出哪一块会被收（每块只出现在一页里），所以判据只能取"有没有正文"；这类消息仍在正文里，只是不占目录一格。
-    if (before === undefined && text !== '') prompts.push({ id, at: time, preview: promptPreview(text) })
-  }
+  let turnCount = 0
+  let assistantMessageCount = 0
+  let toolCallCount = 0
+  const models = new Set<string>()
 
   return {
     add(r: SessionRecord): void {
-      if (typeof r.time === 'number' && r.time > detail.lastActivity) detail.lastActivity = r.time
+      if (typeof r.time === 'number' && Number.isFinite(r.time) && r.time > lastActivity) lastActivity = r.time
       const data = (r.data ?? {}) as Record<string, unknown>
       const time = r.time ?? 0
       switch (r.type) {
         case 'session': {
           // `cwd` / `createdAt` 挂在**记录根**上（不是 `data` 里）
-          if (typeof r.cwd === 'string') detail.cwd = r.cwd
-          if (typeof r.createdAt === 'number') detail.createdAt = r.createdAt
+          if (typeof r.cwd === 'string') cwd = r.cwd
+          if (typeof r.createdAt === 'number') createdAt = r.createdAt
           if (typeof r.parentSession === 'string' && r.parentSession !== '') ownParentSession = true
           return
         }
         case 'session/title': {
-          if (typeof data.title === 'string') detail.logTitle = data.title
+          if (typeof data.title === 'string') logTitle = data.title
           return
         }
         case 'subagent/descriptor': {
@@ -124,7 +126,7 @@ export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?:
           return
         }
         case 'turn/start': {
-          detail.turnCount += 1
+          turnCount += 1
           return
         }
         case 'user/message': {
@@ -134,25 +136,21 @@ export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?:
           const text = contentText(data.content)
           const attachments = attachmentWires(data.content)
           if (sourceKind === 'user') {
-            addUserBlock(time, text, attachments)
+            sink.onUser(time, text, attachments)
             return
           }
-          const block = injectionBlock(time, sourceKind, text, attachments, limits.perBlockChars)
-          if (block !== undefined) {
-            detail.injectedCount += 1
-            page.add(block)
-          }
+          if (includeSteps) sink.onInjection?.(time, sourceKind, text, attachments)
           return
         }
         case 'command/run': {
           // 斜杠命令是用户原话（`/goal <objective>` 等）的唯一留存处：不立块就会在详情与提问目录里整条消失。
           const text = userPromptCommandText(data)
-          if (text !== '') addUserBlock(time, text, [])
+          if (text !== '') sink.onUser(time, text, [])
           return
         }
         case 'assistant/message': {
           // 每一条 assistant/message 都算；正文块可能一条都没有（只带 tool-call 的那种）。
-          detail.assistantMessageCount += 1
+          assistantMessageCount += 1
           const message = (data.message ?? {}) as Record<string, unknown>
           const source = (message.source ?? {}) as Record<string, unknown>
           if (typeof source.model === 'string') models.add(source.model)
@@ -160,8 +158,7 @@ export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?:
           let pendingText: string[] = []
           let pendingAttachments: TrashDetailAttachmentWire[] = []
           const flush = (): void => {
-            const block = textBlock('assistant', time, pendingText.join('\n'), pendingAttachments, limits.perBlockChars)
-            if (block !== undefined) page.add(block)
+            sink.onAssistant(time, pendingText.join('\n'), pendingAttachments)
             pendingText = []
             pendingAttachments = []
           }
@@ -171,9 +168,10 @@ export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?:
               continue
             }
             if (part?.type === 'reasoning' && typeof part.text === 'string') {
-              flush()
-              const block = textBlock('reasoning', time, part.text, [], limits.perBlockChars)
-              if (block !== undefined) page.add(block)
+              if (includeSteps) {
+                flush()
+                sink.onReasoning?.(time, part.text)
+              }
               continue
             }
             if (part?.type === 'image' || part?.type === 'file') {
@@ -186,48 +184,36 @@ export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?:
           return
         }
         case 'tool/call': {
-          detail.toolCallCount += 1
+          toolCallCount += 1
+          if (!includeSteps) return
           const callId = typeof data.callId === 'string' ? data.callId : ''
           const name = typeof data.name === 'string' ? data.name : ''
           // 真实日志里 `arguments` 是 JSON 字符串；不认对象形态，别把未知形状硬编码成 [object Object]。
-          const args = clip(typeof data.arguments === 'string' ? data.arguments : '', limits.perBlockChars)
-          page.add({
-            kind: 'tool',
-            id: '',
-            time,
-            callId,
-            name,
-            status: 'unfinished',
-            args: args.text,
-            argsTruncated: args.truncated,
-            result: '',
-            resultTruncated: false,
-            attachments: [],
-          })
+          sink.onToolCall?.(time, callId, name, typeof data.arguments === 'string' ? data.arguments : '')
           return
         }
         case 'tool/result': {
+          if (!includeSteps) return
           const message = (data.message ?? {}) as Record<string, unknown>
           const callId = typeof message.toolCallId === 'string' ? message.toolCallId : ''
           if (callId === '') return
-          page.result(callId, contentText(message.content), message.isError === true, attachmentWires(message.content))
+          sink.onToolResult?.(
+            callId,
+            contentText(message.content),
+            message.isError === true,
+            attachmentWires(message.content),
+          )
           return
         }
         case 'system/message': {
+          if (!includeSteps) return
           const message = (data.message ?? {}) as Record<string, unknown>
-          const block = textBlock(
-            'system',
-            time,
-            contentText(message.content),
-            attachmentWires(message.content),
-            limits.perBlockChars,
-          )
-          if (block !== undefined) page.add(block)
+          sink.onSystem?.(time, contentText(message.content), attachmentWires(message.content))
           return
         }
         case 'compaction/summary': {
-          const block = textBlock('compaction', time, contentText(data.summary), [], limits.perBlockChars)
-          if (block !== undefined) page.add(block)
+          if (!includeSteps) return
+          sink.onCompaction?.(time, contentText(data.summary))
           return
         }
         case undefined:
@@ -236,17 +222,120 @@ export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?:
           return
       }
     },
+    summary(): SessionFoldSummary {
+      return {
+        cwd,
+        createdAt,
+        lastActivity,
+        logTitle,
+        ownLabel,
+        ownParentSession,
+        models: [...models],
+        turnCount,
+        assistantMessageCount,
+        toolCallCount,
+      }
+    },
+  }
+}
+
+/**
+ * 折叠核心的工厂。**`before` 在构造时给**：它决定分页窗口的右边界（`PageBuilder.end`），只在收尾才说就晚了——所以 `finish` 不再收参数。
+ */
+export function createDetailFold(limits: DetailLimits = DEFAULT_LIMITS, before?: number): DetailFold {
+  let userMessageCount = 0
+  let injectedCount = 0
+  /** 整条会话的提问索引：与分页无关，只在首次读时过线（见 `SessionDetailWire.prompts`）。 */
+  const prompts: TrashDetailPromptWire[] = []
+  // 游标的合法性（非负整数）只在契约那一处判（`src/shared/wire.ts` 字段组的 `optionalCursor` 格 + `route-table.ts` 的通用解析手）；这里再兜一层就是第二份抄本。
+  const end = before ?? Number.POSITIVE_INFINITY
+  const page = new PageBuilder(
+    end,
+    Math.max(1, limits.pageBlocks),
+    limits.perBlockChars,
+    Math.max(1, limits.pageChars ?? PAGE_CHAR_LIMIT),
+  )
+
+  const events = createSessionEventFold({
+    onUser(time, text, attachments) {
+      const block = textBlock('user', time, text, attachments, limits.perBlockChars)
+      if (block === undefined) return
+      userMessageCount += 1
+      // 序号来自 `add`（这块不一定进本页，但序号是整条日志的那一格）：提问目录拿它当锚点；索引只在首次读过线，翻页时连建都不建。
+      const id = page.add(block)
+      // 只有**带正文**的提问入目录：页级附件闸可能把「只有附件、没有正文」的 user 块挤成空块并整块不出线，目录里留一格却永远跳不过去。
+      // 跨页也判不出哪一块会被收（每块只出现在一页里），所以判据只能取"有没有正文"；这类消息仍在正文里，只是不占目录一格。
+      if (before === undefined && text !== '') prompts.push({ id, at: time, preview: promptPreview(text) })
+    },
+    onInjection(time, sourceKind, text, attachments) {
+      const block = injectionBlock(time, sourceKind, text, attachments, limits.perBlockChars)
+      if (block !== undefined) {
+        injectedCount += 1
+        page.add(block)
+      }
+    },
+    onAssistant(time, text, attachments) {
+      const block = textBlock('assistant', time, text, attachments, limits.perBlockChars)
+      if (block !== undefined) page.add(block)
+    },
+    onReasoning(time, text) {
+      const block = textBlock('reasoning', time, text, [], limits.perBlockChars)
+      if (block !== undefined) page.add(block)
+    },
+    onToolCall(time, callId, name, rawArgs) {
+      const args = clip(rawArgs, limits.perBlockChars)
+      page.add({
+        kind: 'tool',
+        id: '',
+        time,
+        callId,
+        name,
+        status: 'unfinished',
+        args: args.text,
+        argsTruncated: args.truncated,
+        result: '',
+        resultTruncated: false,
+        attachments: [],
+      })
+    },
+    onToolResult(callId, text, isError, attachments) {
+      page.result(callId, text, isError, attachments)
+    },
+    onSystem(time, text, attachments) {
+      const block = textBlock('system', time, text, attachments, limits.perBlockChars)
+      if (block !== undefined) page.add(block)
+    },
+    onCompaction(time, text) {
+      const block = textBlock('compaction', time, text, [], limits.perBlockChars)
+      if (block !== undefined) page.add(block)
+    },
+  })
+
+  return {
+    add: (r) => events.add(r),
     finish(): SessionDetailWire {
+      const summary = events.summary()
       const finished = page.finish()
-      detail.blocks = finished.blocks
-      detail.olderCursor = finished.olderCursor
+      const detail: SessionDetailWire = {
+        cwd: summary.cwd,
+        createdAt: summary.createdAt,
+        lastActivity: summary.lastActivity,
+        logTitle: summary.logTitle,
+        models: summary.models,
+        turnCount: summary.turnCount,
+        userMessageCount,
+        assistantMessageCount: summary.assistantMessageCount,
+        toolCallCount: summary.toolCallCount,
+        injectedCount,
+        blocks: finished.blocks,
+        olderCursor: finished.olderCursor,
+      }
       // 提问索引只在首次读时过线：它不随分页变化，带 `before` 的翻页再搬一遍就是白花带宽。
       if (before === undefined) detail.prompts = prompts
-      detail.models = [...models]
       // 自己的显示名随详情过线：descriptor label 优先；没有 descriptor 的子会话（fork）用它自己日志的当前标题
       // ——父详情够不到它，清册标题又可能是主会话那套起名法留下的错名字。
-      // `ownParentSession` 由 `add`（走帧）写入；删了这条 fork 兜底，子会话就只剩主会话那套快照标题。
-      const ownDisplayName = ownLabel !== '' ? ownLabel : ownParentSession ? detail.logTitle : ''
+      const ownDisplayName =
+        summary.ownLabel !== '' ? summary.ownLabel : summary.ownParentSession ? summary.logTitle : ''
       if (ownDisplayName !== '') detail.label = ownDisplayName
       return detail
     },

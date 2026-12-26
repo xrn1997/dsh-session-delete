@@ -196,6 +196,14 @@ describe('createMarkdownExportFold', () => {
       const out = fold.finish({ source: 'archive', sessionId: 's-boundary' })
       expect(out.markdown.length, `titleLength=${titleLength}`).toBeLessThanOrEqual(1000)
     }
+
+    // 代理对（emoji 等非 BMP 字符）占 2 个 UTF-16 码元：截断后 .length 仍须 <= maxChars 且不切坏代理对。
+    const astral = createMarkdownExportFold('dialogue', { maxChars: 1000 })
+    astral.add({ type: 'session/title', data: { title: '🔥'.repeat(1200) } })
+    const astralOut = astral.finish({ source: 'archive', sessionId: 's-astral' })
+    expect(astralOut.truncated).toBe(true)
+    expect(astralOut.markdown.length).toBeLessThanOrEqual(1000)
+    expect(astralOut.markdown).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
   })
 
   it('dialogue 模式下交错 reasoning 不拆断同一条助手消息，且越界时间戳与 </details> / 反引号安全处理', () => {

@@ -17,7 +17,7 @@ import type { ApplyAction } from '../../../shared/routes.js'
 import type { RemovalStats } from './permanent-removal.js'
 import type { TrashEntry } from '../trash/entry.js'
 
-export function assembleOutcome<A extends ApplyAction>(
+function assembleOutcome<A extends ApplyAction>(
   outcome: unknown,
   action: A,
   id: string,
@@ -152,7 +152,7 @@ export async function runWave<T>(chains: readonly (readonly T[])[], settle: (ite
 }
 
 /** delete / restore 的 per-id 收口槽（回执合成前的中间形）：carried 幂等 null、failed 带原始错误、done 带
- *  这一条自己的清册行（restore 另带这一组的会话 id 供批尾通告；delete 不用那一格）。 */
+ *  这一条自己的清册行与本组涉及的会话 id（delete 用来计 `movedCount` 与批尾回滚映射，restore 用来批尾通告）。 */
 export type EntrySlot =
   | { readonly kind: 'carried' }
   | { readonly kind: 'failed'; readonly error: unknown }
@@ -181,7 +181,7 @@ export function entryReceipts(
   })
 }
 
-/** 批级实况读缺席（语料看不见 / 真读失败）时的组判据：人人同一个键 ⇒ 整批退成一条组（串行）。 */
+/** purge / orphan-clean 的 per-id 收口槽：carried 幂等零、failed 带原始错误、done 带执行统计。 */
 export type IdSlot =
   | { readonly kind: 'carried' }
   | { readonly kind: 'failed'; readonly error: unknown }

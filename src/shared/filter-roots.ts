@@ -33,7 +33,7 @@ export function foldCoveredRoots(
       }
     }
   }
-  for (const id of ids) if (!covered.has(id)) take(id)
+  for (const id of ids) if (!covered.has(id) && !reached.has(id)) take(id)
   for (const id of ids) if (!reached.has(id)) take(id)
   return roots
 }

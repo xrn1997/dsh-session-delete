@@ -16,10 +16,18 @@ const archive = z.object({
 })
 
 export function qingzhouArchive(value: unknown): IntegrationGroup[] {
-  return archive.parse(value).entries.map(({ sessionId, workspace, title }) => ({
-    id: opaqueId(workspace, sessionId),
-    label: sessionId,
-    members: [{ role: 'binding', sessionId }],
-    archive: { projectDir: workspace, title: title?.replace(/\s+/gu, ' ').trim().slice(0, 120) ?? '' },
-  }))
+  const seen = new Set<string>()
+  const groups: IntegrationGroup[] = []
+  for (const { sessionId, workspace, title } of archive.parse(value).entries) {
+    const id = opaqueId(workspace, sessionId)
+    if (seen.has(id)) continue
+    seen.add(id)
+    groups.push({
+      id,
+      label: sessionId,
+      members: [{ role: 'binding', sessionId }],
+      archive: { projectDir: workspace, title: title?.replace(/\s+/gu, ' ').trim().slice(0, 120) ?? '' },
+    })
+  }
+  return groups
 }

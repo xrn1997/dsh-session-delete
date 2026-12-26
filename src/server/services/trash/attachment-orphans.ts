@@ -5,7 +5,7 @@ import { failureText } from '../../../shared/failure-text.js'
 import { ATTACHMENT_SKIPPED_SEPARATOR } from '../../../shared/wire-envelope.js'
 import type { AttachmentCleanupWire } from '../../../shared/wire.js'
 import { mapLimit } from '../domain/map-limit.js'
-import { hasAttachmentRef, type AttachmentKind } from './attachment-refs.js'
+import { hasAttachmentRef, isMissing, type AttachmentKind } from './attachment-refs.js'
 import { clearRequestImageCache } from './attachment-cache.js'
 import { listAttachmentObjectIds, listFileAliasIds, probeAttachmentObject } from './attachment-store.js'
 import {
@@ -102,7 +102,10 @@ async function cleanOrphanAttachmentObjects(deps: AttachmentRemovalDeps): Promis
   let bytes = 0
   for (const probe of probes) {
     if (hasAttachmentRef(scanned.refs.refs, probe.candidate.kind, probe.candidate.id)) continue
-    if (!probe.ok) return skippedClean(`读不到附件对象列表，无法判定孤儿：${String(probe.error)}`, 'orphan-objects')
+    if (!probe.ok) {
+      if (isMissing(probe.error)) continue
+      return skippedClean(`读不到附件对象列表，无法判定孤儿：${String(probe.error)}`, 'orphan-objects')
+    }
     entries.push(probe.candidate)
     bytes += probe.candidate.bytes
   }

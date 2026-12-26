@@ -66,21 +66,40 @@ function isAborted(signal: AbortSignal | undefined): boolean {
   return signal !== undefined && signal.aborted
 }
 
-/** 扫一条会话的 worker 路线与主线程回退：仅池基础设施不可用时回落同步实现，
- *  毒任务（超时 / 崩溃 / 序列化失败）与已取消、池已关闭绝不回落主线程。 */
+/** ADR-0128 统一 worker 执行与回退闸：仅池基础设施不可用时回落同步实现，
+ *  毒任务（超时 / 崩溃 / 序列化失败）、池已关闭与已取消绝不回落主线程。 */
+async function runSearchTask(
+  deps: CoreDeps,
+  task: ScanRawTask | ScanEventsTask | PreviewRawTask | PreviewEventsTask,
+  fallback: (shouldAbort?: () => boolean) => SearchScanOutcome,
+  signal?: AbortSignal,
+): Promise<
+  { readonly ok: true; readonly outcome: SearchScanOutcome } | { readonly ok: false; readonly aborted: boolean }
+> {
+  try {
+    return { ok: true, outcome: await deps.searchScan.scan(task, signal) }
+  } catch (error) {
+    if (isAborted(signal)) return { ok: false, aborted: true }
+    if (error instanceof WorkerTaskFailureError || error instanceof WorkerPoolDisposedError) {
+      return { ok: false, aborted: false }
+    }
+  }
+  return { ok: true, outcome: fallback(signal === undefined ? undefined : () => isAborted(signal)) }
+}
+
+/** 扫一条会话的 worker 路线与主线程回退。 */
 async function scanWithWorker(
   deps: CoreDeps,
   task: ScanRawTask | ScanEventsTask,
   signal?: AbortSignal,
 ): Promise<ScanOutcome> {
-  try {
-    return mapScanOutcome(await deps.searchScan.scan(task, signal))
-  } catch (error) {
-    if (isAborted(signal)) return { ok: true, lastHitIndex: -1, hits: [], hasMore: false, cancelled: true }
-    if (error instanceof WorkerTaskFailureError || error instanceof WorkerPoolDisposedError)
-      return { ok: false, reason: 'unreadable' }
+  const ran = await runSearchTask(deps, task, (shouldAbort) => scanBody(task, shouldAbort), signal)
+  if (!ran.ok) {
+    return ran.aborted
+      ? { ok: true, lastHitIndex: -1, hits: [], hasMore: false, cancelled: true }
+      : { ok: false, reason: 'unreadable' }
   }
-  return mapScanOutcome(scanBody(task, signal === undefined ? undefined : () => isAborted(signal)))
+  return mapScanOutcome(ran.outcome)
 }
 
 /** `/search-preview` 与 `/archive-search-preview` 的请求。 */
@@ -552,17 +571,10 @@ async function runPreview(
   signal?: AbortSignal,
 ): Promise<SearchPreviewWire> {
   if (isAborted(signal)) throwPreviewFailure('unreadable')
-  let remote: SearchScanOutcome
-  try {
-    remote = await deps.searchScan.scan(task, signal)
-  } catch (error) {
-    if (error instanceof WorkerTaskFailureError || error instanceof WorkerPoolDisposedError || isAborted(signal))
-      throwPreviewFailure('unreadable')
-    remote = readPreview(task, signal === undefined ? undefined : () => isAborted(signal))
-  }
+  const ran = await runSearchTask(deps, task, (shouldAbort) => readPreview(task, shouldAbort), signal)
   // worker 发出消息后，主线程收到消息前，连接仍可能断开。
-  if (isAborted(signal)) throwPreviewFailure('unreadable')
-  return unwrapPreviewOutcome(remote)
+  if (!ran.ok || isAborted(signal)) throwPreviewFailure('unreadable')
+  return unwrapPreviewOutcome(ran.outcome)
 }
 
 /** 回收站档的命中预览（段名 `/search-preview`）：寻址只认清册行（外部输入进不了文件系统）。 */

@@ -27,7 +27,6 @@ import {
   TITLE_LINE,
 } from './detail-style.js'
 import { VIEW_MODES, type ViewMode } from './block-render.js'
-import { isDisclosureBlock } from './detail-blocks.js'
 import { QUIET_DANGER } from '../../ui/recipe.js'
 import { inertProps } from '../../ui/inert.js'
 import {
@@ -42,11 +41,12 @@ import { PopupMenu } from '../../ui/PopupMenu.js'
 import type { DetailFrame } from './use-detail-frame.js'
 import { initialReading, ReadyBody, type ReadingState } from './ready-body.js'
 import { SessionInfoModal, type DetailInfoRow } from './session-info-modal.js'
-export type { DetailInfoRow } from './session-info-modal.js'
 import { SubagentSection, type SubagentList } from './subagent-section.js'
 import { useDetailChrome } from './detail-chrome.js'
 import { ExportAction, type ExportFeedback, type ExportMarkdownFn } from './export-action.js'
 import type { SessionDetailWire } from '../../../shared/wire.js'
+
+export type { DetailInfoRow } from './session-info-modal.js'
 
 /** 详情的导航面（孩子视图的开与回）：类型定义在这里（控制器 `import type` 避免环）；孩子一律按 id 交接。 */
 export interface DetailNav {
@@ -143,10 +143,8 @@ export function SessionDetail<S, D extends SessionDetailWire>({
   const viewMode = reading.mode
   const setViewMode = (mode: ViewMode): void => {
     if (mode === viewMode || (state.kind !== 'ready' && state.kind !== 'holding')) return
-    let open = reading.open
-    if (mode === 'verbose') open = new Set(state.detail.blocks.filter(isDisclosureBlock).map((block) => block.id))
-    else if (viewMode === 'verbose') open = new Set()
-    setReading({ ...reading, mode, open })
+    const open = mode === 'verbose' || viewMode === 'verbose' ? new Set<string>() : reading.open
+    setReading({ ...reading, mode, open, closed: new Set() })
   }
   const chrome = useDetailChrome()
   const outlineControl = chrome?.outline ?? null

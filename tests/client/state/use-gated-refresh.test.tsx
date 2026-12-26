@@ -665,4 +665,38 @@ describe('useGatedRefresh · 门与单飞的边界（review C1/I1/I2 回归）',
     await flush(calls)
     m.unmount()
   })
+
+  it('markConsumed 后迟到的旧修订渲染不倒回游标、不触发冗余刷新', async () => {
+    const onInvalidate = vi.fn()
+    const { refresh, calls } = controllableRefresh()
+    const m = mountGated(refresh, {
+      active: true,
+      revisions: { a: 0 },
+      onInvalidate,
+    })
+    await flush(calls)
+
+    act(() => {
+      m.result.current.markConsumed({ a: 2 })
+    })
+    // 模拟在途渲染先提交了旧修订 a:1，随后再提交 a:2：两者都不应触发作废或重读。
+    m.set({ revisions: { a: 1 } })
+    await flush(calls)
+    expect(onInvalidate).not.toHaveBeenCalled()
+    expect(calls.length).toBe(0)
+
+    m.set({ revisions: { a: 2 } })
+    await flush(calls)
+    expect(onInvalidate).not.toHaveBeenCalled()
+    expect(calls.length).toBe(0)
+
+    // 真正更晚的 a:3 仍正常触发。
+    m.set({ revisions: { a: 3 } })
+    await flush(calls)
+    expect(onInvalidate).toHaveBeenCalledTimes(1)
+    expect(calls.length).toBe(1)
+    calls[0]?.resolve()
+    await flush(calls)
+    m.unmount()
+  })
 })

@@ -104,7 +104,16 @@ export function Tooltip({
       element.style.visibility = 'visible'
     }
     const observer = new ResizeObserver((entries) => {
-      size = entries[0]?.borderBoxSize[0]
+      // 旧版 WebView / polyfill 可能省略 `borderBoxSize` 或返回空数组，统一回退到 `getBoundingClientRect()`。
+      const rawBorder = (entries[0] as { readonly borderBoxSize?: readonly ResizeObserverSize[] } | undefined)
+        ?.borderBoxSize
+      const border = rawBorder !== undefined && rawBorder.length > 0 ? rawBorder[0] : undefined
+      if (border !== undefined) {
+        size = border
+      } else {
+        const box = element.getBoundingClientRect()
+        size = { inlineSize: box.width, blockSize: box.height }
+      }
       fit()
     })
     observer.observe(element, { box: 'border-box' })

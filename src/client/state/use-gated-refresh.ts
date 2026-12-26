@@ -22,8 +22,7 @@ export interface GatedRefreshPolicy {
   readonly coalesceMs?: number
 }
 
-/** 修订号集合：一格一源、**具名**。签名按名字排序拼（声明顺序变了不算一次修订）；
- *  `markConsumed` 与 `revisions` 共用同一个键集（`K` 由入参对象推断，少一格/多一格都是编译错）。 */
+/** 修订号集合：一格一源、**具名**。`markConsumed` 与 `revisions` 共用同一个键集（`K` 由入参对象推断，少一格/多一格都是编译错）。 */
 export type RevisionMap<K extends string = string> = Readonly<Record<K, number>>
 
 function signatureOf<K extends string>(revisions: RevisionMap<K>): string {
@@ -31,6 +30,28 @@ function signatureOf<K extends string>(revisions: RevisionMap<K>): string {
     .sort()
     .map((key) => `${key}:${String(revisions[key as K])}`)
     .join('|')
+}
+
+function hasAdvanced<K extends string>(current: RevisionMap<K>, seen: Readonly<Record<string, number>>): boolean {
+  for (const key of Object.keys(current)) {
+    const next = current[key as K]
+    const prev = seen[key]
+    if (prev === undefined || next > prev) return true
+  }
+  return false
+}
+
+function mergeMonotonic<K extends string>(
+  current: RevisionMap<K>,
+  seen: Readonly<Record<string, number>> | null,
+): Record<string, number> {
+  const merged: Record<string, number> = seen === null ? {} : { ...seen }
+  for (const key of Object.keys(current)) {
+    const next = current[key as K]
+    const prev = merged[key]
+    merged[key] = prev === undefined ? next : Math.max(prev, next)
+  }
+  return merged
 }
 
 export interface GatedRefreshHandle<K extends string = string> {
@@ -73,8 +94,10 @@ export function useGatedRefresh<K extends string>(input: {
   const pending = useRef<{ cancel?(): void } | null>(null)
   /** 排读/撤票的换代票：微任务不可取消，靠它认出「已被换掉」而认输（原语住 `state/value-store.ts`）。 */
   const [epoch] = useState(createLatestWins)
-  /** 已处理过的修订签名：null = 还没跑过挂载那一拍（挂载不算修订）。 */
-  const seenSignature = useRef<string | null>(null)
+  /** 已处理过的各源修订号（单调递增）：null = 还没跑过挂载那一拍（挂载不算修订）。
+   *  按数值单调比较而非字符串全等，防止 `markConsumed` 后迟到的旧修订渲染把游标倒回并触发冗余重读。 */
+  const seenRevisions = useRef<Record<string, number> | null>(null)
+  const latestRevisions = useLatest(input.revisions)
 
   const cancelPending = useCallback((): void => {
     pending.current?.cancel?.()
@@ -151,12 +174,15 @@ export function useGatedRefresh<K extends string>(input: {
     schedule()
   }
 
-  // 修订到达（挂载那一拍只记签名，不算修订）：先同步作废（失效必达），再按门排读。
+  // 修订到达（挂载那一拍只记基线，不算修订）：先同步作废（失效必达），再按门排读。
   useEffect(() => {
-    if (signature === seenSignature.current) return
-    const mounted = seenSignature.current === null
-    seenSignature.current = signature
-    if (mounted) return
+    const current = latestRevisions.current
+    if (seenRevisions.current === null) {
+      seenRevisions.current = mergeMonotonic(current, null)
+      return
+    }
+    if (!hasAdvanced(current, seenRevisions.current)) return
+    seenRevisions.current = mergeMonotonic(current, seenRevisions.current)
     invalidate.current?.()
     dirty.current = true
     maybeSchedule()
@@ -200,7 +226,7 @@ export function useGatedRefresh<K extends string>(input: {
 
   const markConsumed = useCallback(
     (revisions: RevisionMap<K>): void => {
-      seenSignature.current = signatureOf(revisions)
+      seenRevisions.current = mergeMonotonic(revisions, seenRevisions.current)
       dirty.current = false
       cancelPending()
     },

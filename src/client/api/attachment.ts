@@ -38,9 +38,7 @@ export async function fetchAttachment(
   const binary = attachment.kind === 'file' ? type === 'application/octet-stream' : type.startsWith('image/')
   if (!response.ok || !binary) {
     // 非 JSON 的非成功响应（401/403 纯文本等）走与取数通道同一条诊断：鉴权 / 来源 / 非信封各有本地化原文。
-    let message = response.ok
-      ? t('detail.attachment.unavailable')
-      : localizedFailure(diagnosticFailure(response.status))
+    let message = response.ok ? t('detail.attachment.unavailable') : diagnosticFailure(response.status).message
     if (type === 'application/json') {
       try {
         const body: unknown = await response.json()

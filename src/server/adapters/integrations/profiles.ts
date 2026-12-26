@@ -10,6 +10,7 @@ import type { IntegrationProvider } from '../../../shared/integration-catalog.js
 import type { IntegrationSourceWire } from '../../../shared/wire.js'
 import { mapLimit } from '../../services/domain/map-limit.js'
 import { isAbsentPath } from '../ports/fs-port.js'
+import { createBoundedCache } from './model.js'
 import { directoryLookup, instances, readIndex, statIndex } from './snapshot.js'
 
 const packages: Record<IntegrationProvider, string[]> = {
@@ -39,12 +40,7 @@ export interface Installations {
   status: (provider: IntegrationProvider) => Installation
 }
 
-const manifestCache = new Map<string, { stamp: string; matches: string[]; complete: boolean }>()
-
-function cacheManifest(path: string, value: { stamp: string; matches: string[]; complete: boolean }) {
-  if (manifestCache.size >= 128 && !manifestCache.has(path)) manifestCache.clear()
-  manifestCache.set(path, value)
-}
+const manifestCache = createBoundedCache<{ stamp: string; matches: string[]; complete: boolean }>(128)
 
 async function profile(home: string, dir: ReturnType<typeof directoryLookup>, name: string) {
   const parts = ['profiles', name]
@@ -74,7 +70,7 @@ async function profile(home: string, dir: ReturnType<typeof directoryLookup>, na
         }
         for (const bundle of data.dsh?.profile?.bundles ?? []) installed.add(bundle)
         complete = true
-        cacheManifest(index.path, {
+        manifestCache.set(index.path, {
           stamp: index.stamp,
           matches: names.filter((pkg) => installed.has(pkg)),
           complete: true,

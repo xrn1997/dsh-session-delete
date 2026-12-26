@@ -104,8 +104,8 @@ export async function scopeFromRows<D extends CoreDeps>(
           const title = await deps.host.titleOf(id)
           titles.set(id, title)
           members.push({ sessionId: id, projectDir, title })
-        } else if (action === 'preview') {
-          // 缺失的组根不能用残留子会话补位，也不把这些子会话的标题带入审批。
+        } else {
+          // 缺失的组根（preview / trash）不能用残留子会话补位，也不把这些子会话的标题带入审批。
           targets.push({ id, members })
           continue
         }

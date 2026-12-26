@@ -203,8 +203,6 @@ function SessionRowInner<R>({
 }: SessionRowProps<R>): ReactNode {
   // 档位名进 DOM、行 id 只编码——原始 entry id 是回收站目录名，不许改形（`trash/entry.ts` 往返契约）。
   const domId = `sd-${dom.kind}-${encodeURIComponent(view.id)}`
-  // Shift 只在 click 上有、onChange 带不出来 ⇒ click 记一笔、change 分派。
-  let rowShift = false
   return (
     <div
       id={domId}
@@ -246,12 +244,8 @@ function SessionRowInner<R>({
             checked={checked}
             disabled={checkDisabled}
             label={view.checkLabel}
-            onClick={(event) => {
-              rowShift = event.shiftKey
-            }}
-            onChange={() => {
-              if (rowShift) {
-                rowShift = false
+            onChange={(_next, shiftKey) => {
+              if (shiftKey) {
                 onRangeCheck(view.id)
                 return
               }

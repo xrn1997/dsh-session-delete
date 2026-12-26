@@ -252,8 +252,6 @@ async function activate(client: ClientContextLike): Promise<void> {
   // 跨槽位现场收在一份场景里：注册面装入进程（已装入则沿用：HMR 不丢现场；未装才现造），再由各贡献的
   // Provider 带给组件（宿主槽位之间没有共同父级，共享靠实例本身）。
   const scene = installClientScene()
-  bindMainView(client)
-  scene.panelNav.bind(client)
   // 探测是一次往返（有 5s 上限，但这道守卫不拿它当卸载信号）；期间宿主可能已经卸载本条目（HMR / 销毁）。
   // 卸载标记必须抢在探测之前登记，回来先看它——续拍再注册就是把贡献写进一个已销毁的注册表。
   let disposed = false
@@ -275,6 +273,9 @@ async function activate(client: ClientContextLike): Promise<void> {
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- 同上一行：`disposed` 的闭包写入 TS 看不见。
   if (disposed) return
   if (probeTicket.current && caps) scene.capabilities.applyProbe(caps)
+  // 通道探测通过且尚未卸载后才绑定宿主视图与面板导航服务，避免探测失败或早卸载残留订阅。
+  bindMainView(client)
+  scene.panelNav.bind(client)
   // 样式与指针模态归这次激活的 effect：条目卸载 / HMR 换代时由清理函数摘掉；探测不过时不装（没有 UI 要它，也不留全局监听）。
   if (typeof client.effect === 'function') {
     client.effect(() => installStyles(), 'session-delete: styles')

@@ -1,5 +1,4 @@
 import { bareSessionId, orphanRootsOf } from '../domain/closure.js'
-import { mapLimit } from '../domain/map-limit.js'
 import type { SessionIdentity } from '../../adapters/ports/host-port.js'
 import type { TrashEntry } from '../trash/entry.js'
 import { listTrashDirSessionIds } from '../trash/ledger.js'
@@ -7,7 +6,7 @@ import { externalPresenceSnapshot, verifiedCopies, type ExternalCopies } from '.
 import type { OrphanReportWire } from '../../../shared/wire.js'
 import type { CoreDeps } from '../../deps.js'
 import { failureText, verbErrorText } from '../../errors.js'
-import { measureMemberDir } from './permanent-removal.js'
+import { measureMemberGroups } from './permanent-removal.js'
 
 /** 组里一个人的盘上身份（字节是**扫描那一刻**量的，清理时按目录重量一次，不拿这份快照冒充准数）。 */
 export interface OrphanMember {
@@ -93,21 +92,16 @@ export async function loadOrphanGroups(
   const wanted = roots === undefined ? undefined : new Set(roots.map((root) => bareSessionId(root)))
   const groups = wanted === undefined ? all : all.filter((group) => wanted.has(bareSessionId(group.root.sessionId)))
   // 拍平测：组×成员合成一张任务表走同一道上限，不叠成 8×8×sizeOfDir(16) 的乘积并发。
-  const flatMembers = groups.flatMap((group, groupIndex) => group.members.map((member) => ({ groupIndex, member })))
-  const measured = await mapLimit(flatMembers, 16, async ({ member }): Promise<OrphanMember> => {
-    const dir = await measureMemberDir(deps, member, 'absent')
-    return {
+  const buckets = await measureMemberGroups<SessionIdentity, OrphanMember>(
+    deps,
+    groups.map((group) => group.members),
+    'absent',
+    (member, dir) => ({
       sessionId: member.sessionId,
       projectDir: member.projectDir,
       bytes: dir?.bytes ?? 0,
-    }
-  })
-  const buckets: OrphanMember[][] = groups.map(() => [])
-  flatMembers.forEach(({ groupIndex }, index) => {
-    const item = measured[index]
-    const bucket = buckets[groupIndex]
-    if (item !== undefined && bucket !== undefined) bucket.push(item)
-  })
+    }),
+  )
   return groups.map((group, groupIndex) => {
     const [root, ...rest] = buckets[groupIndex] ?? []
     if (root === undefined) {

@@ -266,3 +266,27 @@ it('任务、切换表、并行旧段、待交接输入和群成员里的空串�
   expect(groups.filter((g) => g.hidden).flatMap((g) => g.members.map((m) => m.sessionId))).toEqual(['old', 'via'])
   expect(groups.flatMap((g) => g.members.map((m) => m.sessionId))).toContain('member-old')
 })
+
+it('任务数字 id 与无 id 索引不撞组 id，且 retiredTaskSessions 与 agent.sessions 按 bare 去重不误标 shared', () => {
+  const groups = dsBot({
+    version: 1,
+    bots: {
+      demo: {
+        sessionId: 'bot-now',
+        tasks: [
+          { id: '1', status: 'done', sessionId: 'task-a' },
+          { status: 'done', sessionId: 'task-b' },
+        ],
+        retiredTaskSessions: ['retired-1', 'session-retired-1'],
+      },
+    },
+    agents: {
+      a1: { sessions: ['adopted-1', 'session-adopted-1'] },
+    },
+  })
+  expect(new Set(groups.map((g) => g.id)).size).toBe(groups.length)
+  const retired = groups.find((g) => g.label.includes('Retired'))
+  expect(retired?.members).toEqual([{ sessionId: 'retired-1', role: 'history' }])
+  const agent = groups.find((g) => g.label === 'Agent #1')
+  expect(agent?.members).toEqual([{ sessionId: 'adopted-1', role: 'binding' }])
+})

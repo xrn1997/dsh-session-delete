@@ -186,7 +186,7 @@ export function createBatchSelectionScene(): BatchSelectionScene {
       skippedLiveStore.update((current) => ({ count, seq: current.seq + 1 }))
     },
     useSkippedLiveNotice(): SkippedLiveNotice {
-      return skippedLiveStore.useSelector((value) => value)
+      return skippedLiveStore.use()
     },
     add(items: readonly PickItem[]): void {
       const currentAnchor = anchor

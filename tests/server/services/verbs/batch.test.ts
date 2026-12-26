@@ -66,14 +66,14 @@ function counting(manifest: ManifestPort): TrashLedger & {
     addMany: (entries) => manifest.addMany(entries),
     remove: (id) => manifest.remove(id),
     removeMany: (ids) => manifest.removeMany(ids),
-    beginBatch: () => {
-      const batch = manifest.beginBatch()
+    beginBatch: (options) => {
+      const batch = manifest.beginBatch(options)
       return {
         add: (entry, onFailure) => {
           batchAdds += 1
           return batch.add(entry, onFailure)
         },
-        remove: (id) => batch.remove(id),
+        remove: (id, onFailure) => batch.remove(id, onFailure),
         cancelRemove: (id) => batch.cancelRemove(id),
         discard: (id, mode) => batch.discard(id, mode),
         discardMany: (ids) => batch.discardMany(ids),

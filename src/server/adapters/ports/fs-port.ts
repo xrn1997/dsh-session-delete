@@ -65,35 +65,19 @@ export const FS_CORE_METHODS = [
 /** 删除能力（目录 / 单文件）：只挂在 `RemovalDeps` 与孤儿附件清理段上。 */
 export const FS_REMOVAL_METHODS = ['removeDir', 'removeFile'] as const
 
-/** 附件渲染：读一个文件的大小与有界头字节。 */
-export const FS_ATTACHMENT_METHODS = ['statFile', 'readFile', 'readFileHead'] as const
-
-/** 详情读取：目录在不在、挑日志文件、读日志（整本读取经 `readWholeSessionLog`，stat / 上限的顺序不在这里判）。 */
-export const FS_DETAIL_METHODS = ['exists', 'listFiles', 'readFile', 'statFile'] as const
-
-/** 对账：目录存在性、枚举、有界头读、量尺寸。**不读整本日志**——只要 header，`readFileHead` 就是为它长出来的口径。 */
-export const FS_RECONCILE_METHODS = ['exists', 'listDirs', 'listFiles', 'readFileHead', 'sizeOfDir'] as const
-
-export const FS_REFERENCE_SCAN_METHODS = [
-  'exists',
-  'listFiles',
-  'listDirs',
-  'readFile',
-  'readFileHead',
-  'statFile',
-  'realpath',
-  'verifyFileAlias',
-] as const
-
-export const FS_REFERENCE_SCAN_REMOVAL_METHODS = [...FS_REFERENCE_SCAN_METHODS, 'removeFile'] as const
-
 export type CoreFsPort = Pick<FsPort, (typeof FS_CORE_METHODS)[number]>
 export type RemovalFsPort = CoreFsPort & Pick<FsPort, (typeof FS_REMOVAL_METHODS)[number]>
-export type FsAttachmentPort = Pick<FsPort, (typeof FS_ATTACHMENT_METHODS)[number]>
-export type FsDetailPort = Pick<FsPort, (typeof FS_DETAIL_METHODS)[number]>
-export type FsReconcilePort = Pick<FsPort, (typeof FS_RECONCILE_METHODS)[number]>
-export type FsReferenceScanPort = Pick<FsPort, (typeof FS_REFERENCE_SCAN_METHODS)[number]>
-export type FsReferenceScanRemovalPort = Pick<FsPort, (typeof FS_REFERENCE_SCAN_REMOVAL_METHODS)[number]>
+/** 附件渲染：读一个文件的大小与有界头字节。 */
+export type FsAttachmentPort = Pick<FsPort, 'statFile' | 'readFile' | 'readFileHead'>
+/** 详情读取：目录在不在、挑日志文件、读日志（整本读取经 `readWholeSessionLog`，stat / 上限的顺序不在这里判）。 */
+export type FsDetailPort = Pick<FsPort, 'exists' | 'listFiles' | 'readFile' | 'statFile'>
+/** 对账：目录存在性、枚举、有界头读、量尺寸。**不读整本日志**——只要 header，`readFileHead` 就是为它长出来的口径。 */
+export type FsReconcilePort = Pick<FsPort, 'exists' | 'listDirs' | 'listFiles' | 'readFileHead' | 'sizeOfDir'>
+export type FsReferenceScanPort = Pick<
+  FsPort,
+  'exists' | 'listFiles' | 'listDirs' | 'readFile' | 'readFileHead' | 'statFile' | 'realpath' | 'verifyFileAlias'
+>
+export type FsReferenceScanRemovalPort = FsReferenceScanPort & Pick<FsPort, 'removeFile'>
 
 /** 按名单从全量端口切一片（复制方法引用；端口方法都是属性、不读 `this`）。**运行期真的只带这些方法**（收窄
  *  不是类型投影）；入参按 **K 的键集**收窄，`RemovalDeps` 那样已切过一片的面不必先长回全量面才能再切。 */
@@ -121,10 +105,21 @@ async function sizeOfDir(p: string): Promise<number> {
   return total
 }
 
-/** 路径在不在：只有缺席两种错误回 `false`，其余读错误照抛。`exists` 与 `rename` 的目标检查共用。 */
+/** 路径在不在：只有缺席两种错误回 `false`，其余读错误照抛。`exists` 跟随软链，用于判断目标内容是否存在。 */
 async function pathPresent(p: string): Promise<boolean> {
   try {
     await stat(p)
+    return true
+  } catch (error) {
+    if (isAbsentPath(error)) return false
+    throw error
+  }
+}
+
+/** `rename` 目标检查使用 `lstat`：断链也占着目标路径，同样按 `move-refused` 拒收而非放进底层 rename。 */
+async function destinationPresent(p: string): Promise<boolean> {
+  try {
+    await lstat(p)
     return true
   } catch (error) {
     if (isAbsentPath(error)) return false
@@ -142,7 +137,7 @@ export function createFsPort(): FsPort {
       // 目标已存在一律失败：Linux 的 rename 会静默替代**空目录**，Windows 不会——被替代 = 数据消失，把两个平台钉成同一个。
       // 检查与 rename 之间仍有一个窗口（Linux 上恰好此时长出空目录会被覆盖）；本机可信部署接受这一残余竞态，不加锁
       // ——加锁会把一次本地搬移变成跨进程协议。目标**读不出**也不搬：读不出不是"没有"（ADR-0039），抛错比冒险覆盖安全。
-      if (await pathPresent(to)) {
+      if (await destinationPresent(to)) {
         throw attachFailureText(new Error(`目标已存在，拒绝覆盖：${to}`), failureText('move-refused', { cause: to }))
       }
       try {

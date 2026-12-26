@@ -20,10 +20,12 @@ export interface ReadingState {
   readonly mode: ViewMode
   readonly openGroups: ReadonlySet<string>
   readonly open: ReadonlySet<string>
+  /** 完全展开档（`verbose`）中被读者手动折叠的块：补入更早页时新块默认保持展开，不再掉回折叠。 */
+  readonly closed: ReadonlySet<string>
 }
 
 export function initialReading(subjectId: string): ReadingState {
-  return { subjectId, mode: 'standard', openGroups: new Set(), open: new Set() }
+  return { subjectId, mode: 'standard', openGroups: new Set(), open: new Set(), closed: new Set() }
 }
 
 interface ReadyBodyProps<S, D extends SessionDetailWire> {
@@ -48,7 +50,7 @@ function ReadyBodyInner<S, D extends SessionDetailWire>({
   t,
 }: ReadyBodyProps<S, D>) {
   const { loadingOlder, olderFailure } = frame.pager
-  const { mode, openGroups, open } = reading
+  const { mode, openGroups, open, closed } = reading
   /** 手动「加载更早」、简洁档自动连翻与 prepend 后的滚动锚点整块住在 hook 里。 */
   const { loadOlder } = useDetailPager({
     blocks: detail.blocks,
@@ -86,13 +88,21 @@ function ReadyBodyInner<S, D extends SessionDetailWire>({
     return map
   }, [prompts, detail.blocks])
 
-  const toggleItem = (key: 'open' | 'openGroups', id: string): void => {
+  const toggleItem = (key: 'open' | 'openGroups' | 'closed', id: string): void => {
     const next = new Set(reading[key])
     if (next.has(id)) next.delete(id)
     else next.add(id)
     setReading({ ...reading, [key]: next })
   }
-  const toggle = (id: string) => toggleItem('open', id)
+  const effectiveOpen = useMemo(() => {
+    if (mode !== 'verbose') return open
+    const next = new Set<string>()
+    for (const block of detail.blocks) {
+      if (isDisclosureBlock(block) && !closed.has(block.id)) next.add(block.id)
+    }
+    return next
+  }, [mode, open, closed, detail.blocks])
+  const toggle = (id: string) => toggleItem(mode === 'verbose' ? 'closed' : 'open', id)
 
   /** 切进简洁档且当前页全是过程块时先自动前翻，不留白。 */
   const previousMode = useRef<ViewMode>(mode)
@@ -158,7 +168,9 @@ function ReadyBodyInner<S, D extends SessionDetailWire>({
               )
             : detail.blocks
                 .filter((block) => mode !== 'compact' || !isDisclosureBlock(block))
-                .map((block) => renderBlock(block, { open, toggle, probe, t, turn: turnOf.get(block.id) }))}
+                .map((block) =>
+                  renderBlock(block, { open: effectiveOpen, toggle, probe, t, turn: turnOf.get(block.id) }),
+                )}
           {/* 简洁档只画对话；当前页全是过程内容时按有无更早页改口，自动连翻在飞时不挂（按钮正停在「正在加载更早…」）。 */}
           {mode === 'compact' && detail.blocks.length > 0 && !hasDialogue(detail.blocks) && !loadingOlder ? (
             <div style={META_LINE}>
