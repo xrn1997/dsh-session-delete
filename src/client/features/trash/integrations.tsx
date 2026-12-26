@@ -2,7 +2,7 @@
  * 「其他」仅在切入时挂载并自动读清单，离开即取消。宿主变化只提示刷新，写完异步重读，不占用撤销的写闸。
  * 选择只保留在当前筛选内，确认后把看过的版本与会话 id 一起送回，服务端负责最终复核。
  */
-import { useCallback, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { IntegrationSourceWire, SegmentNotesWire, TrashRowWire } from '../../../shared/wire.js'
 import { moveFitsRequest } from '../../api/remote.js'
 import type { Translate } from '../../lib/copy.js'
@@ -97,6 +97,7 @@ export function IntegrationsView({
     })
   }, [])
   const [filters, setFilters] = useState(CLEAR_FILTERS)
+  const filterToggleRef = useRef<HTMLButtonElement>(null)
   const [pending, setPending] = useState<readonly Group[] | null>(null)
   const [checking, setChecking] = useState<Group | null>(null)
   const [manageError, setManageError] = useState<string | null>(null)
@@ -176,6 +177,11 @@ export function IntegrationsView({
     browser.reset()
   }
 
+  function resetFilters() {
+    change(CLEAR_FILTERS)
+    filterToggleRef.current?.focus()
+  }
+
   function refresh() {
     setChecking(null)
     setManageError(null)
@@ -251,6 +257,8 @@ export function IntegrationsView({
       searchInputRef={searchInputRef}
       filters={filters}
       change={change}
+      filterToggleRef={filterToggleRef}
+      onReset={resetFilters}
       refresh={refresh}
       busy={gate.busy || checking !== null}
       refreshing={refreshing}
@@ -303,7 +311,7 @@ export function IntegrationsView({
             title={t('maintenance.filter.none')}
             hint={t('integrations.query')}
           />
-          <Button size="sm" onClick={() => change(CLEAR_FILTERS)}>
+          <Button size="sm" onClick={resetFilters}>
             {t('maintenance.filter.reset')}
           </Button>
         </div>

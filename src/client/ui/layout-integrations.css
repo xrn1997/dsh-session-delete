@@ -14,10 +14,28 @@
   }
 }
 
+/* 窄栏放不下较长的译文时，整组操作换行，保留筛选名称、计数和清空入口。 */
+[data-dsh-session-delete="integrations-toolbar"] .sd-shelf-tools {
+  flex-wrap: wrap;
+}
+.sd-integration-filter-tools {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--sd-radius-lg);
+}
+.sd-integration-filter-tools:is([data-active="true"], :has([aria-expanded="true"])) {
+  background: color-mix(in srgb, var(--sd-link) 9%, transparent);
+}
+.sd-integration-filter-tools:is([data-active="true"], :has([aria-expanded="true"])) button {
+  color: var(--sd-link);
+}
 .sd-integration-filter-toggle {
   min-width: 0;
+  gap: 3px;
+  padding-inline: 5px;
 }
-.sd-integration-filter-toggle > span {
+.sd-integration-filter-toggle > span:first-of-type {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -25,28 +43,124 @@
 .sd-integration-filter-toggle svg {
   flex: none;
 }
-.sd-integration-filter-toggle[aria-expanded="true"] {
-  background: var(--sd-interactive-bg-hover);
-}
 .sd-integration-filter-toggle[aria-expanded="true"] > svg:last-child {
   transform: rotate(180deg);
 }
+.sd-integration-filter-count {
+  min-width: 16px;
+  line-height: 16px;
+  border-radius: var(--sd-radius-sm);
+  background: color-mix(in srgb, var(--sd-link) 13%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+}
+.sd-integration-filter-reset {
+  position: relative;
+  opacity: 1;
+}
+.sd-integration-filter-reset::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  height: 14px;
+  border-inline-start: 1px solid currentColor;
+  opacity: 0.25;
+}
 .sd-integration-filters {
+  margin: 0 12px 10px;
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--sd-radius-panel);
+  background: var(--dsw-alias-bg-base);
+}
+.sd-integration-filter {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px;
-  padding: 0 12px 10px;
+  gap: 7px;
+  position: relative;
+  min-height: 35px;
+  padding-inline: 11px;
+  color: var(--sd-label-secondary);
+  font-size: 13px;
 }
-.sd-integration-filters .sd-config-input {
-  min-width: 0;
-  width: 100%;
-  height: 30px;
-  font-size: 12px;
+.sd-integration-filter + .sd-integration-filter::before {
+  content: "";
+  position: absolute;
+  inset: 0 11px auto;
+  border-block-start: 1px solid var(--dsw-alias-border-l1);
+}
+.sd-integration-filter:hover {
+  background: var(--sd-interactive-bg-hover);
+}
+.sd-integration-filter-value {
+  text-align: end;
+  white-space: nowrap;
+  overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--sd-label-tertiary);
 }
-.sd-integration-filters .sd-button {
-  justify-self: end;
+.sd-integration-filter[data-active="true"] .sd-integration-filter-value {
+  color: color-mix(in srgb, var(--sd-link) 83%, var(--dsw-alias-label-primary));
+  font-weight: 550;
+}
+/* 原生选择器覆盖整行，单行省略仅用于回显，菜单中的长名称可以换行。 */
+.sd-integration-filter select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.sd-integration-filter:has(select:focus-visible) {
+  outline: 2px solid var(--sd-link);
+  outline-offset: -2px;
+  border-radius: var(--sd-radius-lg);
+}
+/* 支持自定义原生选择器时，菜单沿用宿主主题；其余浏览器保留系统选项列表。 */
+@supports (appearance: base-select) {
+  .sd-integration-filter select,
+  .sd-integration-filter select::picker(select) {
+    appearance: base-select;
+  }
+  .sd-integration-filter select::picker(select) {
+    max-height: min(360px, 60vh);
+    max-width: min(380px, 94vw);
+    padding: 4px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--sd-radius-panel);
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    box-shadow: var(--sd-elevation-prominent);
+  }
+  .sd-integration-filter option {
+    box-sizing: border-box;
+    padding: 6px 9px;
+    line-height: 18px;
+    min-height: 30px;
+    border-radius: var(--sd-radius-md);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .sd-integration-filter option:checked {
+    color: var(--sd-link);
+    background: color-mix(in srgb, var(--sd-link) 9%, var(--dsw-alias-bg-base));
+  }
+  .sd-integration-filter option:hover {
+    background: var(--sd-interactive-bg-hover);
+  }
+  .sd-integration-filter option:focus-visible {
+    outline: 1px solid var(--sd-link);
+    outline-offset: -1px;
+  }
+}
+@media (pointer: coarse) {
+  .sd-integration-filter,
+  .sd-integration-filter option {
+    min-height: 42px;
+  }
 }
 .sd-integration-guide {
   margin: 2px 8px 10px;
