@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rename, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, realpath, rename, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { DEFAULT_CONFIG } from '../../../src/server/config.js'
@@ -812,7 +812,8 @@ const recoveryRoot = join('dsh-bot-session-recovery', 'a'.repeat(64))
 async function external(w: IntegrationWorld, root: string, sessionId: string) {
   const path = await seedSession(w.home, { sessionId, projectDir: archiveProject })
   await mkdir(join(w.home, root), { recursive: true })
-  const target = join(w.home, root, sessionId)
+  // 与外部目录扫描使用同一个规范路径，避免 Windows 临时目录短名让 rename 故障注入失效。
+  const target = join(await realpath(w.home), root, sessionId)
   await rename(path, target)
   return { target, path }
 }
