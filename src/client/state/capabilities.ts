@@ -2,11 +2,18 @@
  * 宿主能力的现场：激活时探测一次，供各槽位读（问方法面，不问宿主版本）。
  * `undefined` = 未知（旧服务端没有 `/capabilities` 或缺少该字段，或探测失败）：
  * - `warm`：未知时保留既有入口（不假装不支持）；
+ * - `integrations`：数据迹象与入口偏好分开保存，重新检测不能覆盖用户刚保存的显示方式。
  * - `purgeSelection`：必须为 `true` 才显示「导入清单」，并在保存 Agent 权限后按服务端真实注册状态刷新。
  */
-import { createLatestWins, createStore, type LatestWinsTicket } from './value-store.js'
+import type { IntegrationDisplay, IntegrationProvider } from '../../shared/integration-catalog.js'
+import type { CapabilitiesWire } from '../../shared/wire.js'
+import { createLatestWins, createStore, type ClientStore, type LatestWinsTicket } from './value-store.js'
 
 export interface CapabilitiesScene {
+  readonly integrationDisplay: ClientStore<IntegrationDisplay | undefined>
+  useIntegrationSources(): readonly IntegrationProvider[] | undefined
+  applyProbe(value: CapabilitiesWire): void
+  useIntegrations(): boolean
   /** 宿主有没有冷日志回写面（补暖）；`undefined` = 还没探到。 */
   warm(): boolean | undefined
   setWarm(value: boolean | undefined): void
@@ -23,7 +30,35 @@ export function createCapabilitiesScene(): CapabilitiesScene {
   let warm: boolean | undefined
   const purgeSelection = createStore<boolean | undefined>(undefined)
   const probe = createLatestWins()
+  const integrations = createStore<{
+    detected: boolean
+    sources: readonly IntegrationProvider[] | undefined
+    display: IntegrationDisplay
+  }>({
+    detected: false,
+    sources: undefined,
+    display: 'auto',
+  })
+  // 表单生效值优先。宿主没有表单或尚未读到它时，每次成功探测都能恢复入口偏好。
+  const integrationDisplay = createStore<IntegrationDisplay | undefined>(undefined)
   return {
+    integrationDisplay,
+    useIntegrationSources: () => integrations.use().sources,
+    applyProbe(value) {
+      warm = value.warm
+      purgeSelection.set(value.purgeSelection)
+      // 旧端可能只报有第三方数据，具体产品未知。一次发布让顶栏与清单同步。
+      integrations.set({
+        display: value.integrationDisplay ?? 'auto',
+        detected: value.integrations === true || Boolean(value.integrationSources?.length),
+        sources: value.integrationSources ?? (value.integrations ? undefined : []),
+      })
+    },
+    useIntegrations() {
+      const { detected, display } = integrations.use()
+      const mode = integrationDisplay.use() ?? display
+      return mode === 'always' || (mode === 'auto' && detected)
+    },
     warm: () => warm,
     setWarm(value) {
       warm = value
@@ -38,6 +73,8 @@ export function createCapabilitiesScene(): CapabilitiesScene {
       probe.invalidate()
       warm = undefined
       purgeSelection.reset()
+      integrations.reset()
+      integrationDisplay.reset()
     },
   }
 }

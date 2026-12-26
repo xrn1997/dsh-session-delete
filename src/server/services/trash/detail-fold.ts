@@ -1,8 +1,9 @@
 /**
- * 详情折叠核心：逐记录折叠块 / 分页 / 计数 / label / 提问索引；回收站与归档两档共用。
+ * 详情折叠核心：逐记录折叠块 / 分页 / 计数 / label / 提问索引；所有来源共用。
  */
 import type { SessionDetailWire, TrashDetailAttachmentWire, TrashDetailPromptWire } from '../../../shared/wire.js'
 import { readTrashLog } from './log-read.js'
+import type { CorpusLogRead } from '../../adapters/ports/host-port.js'
 import type { SessionRecord } from '../log/session-log.js'
 import { descriptorLabelOf, displayNameOfLog } from './detail-names.js'
 import { contentText, userPromptCommandText } from './search-text.js'
@@ -39,8 +40,7 @@ export async function childDisplayNameOf(deps: DetailDeps, entry: TrashEntry): P
 }
 
 /**
- * 逐记录折叠详情基座：块 / 分页 / 计数 / label / 提问索引的**唯一实现**——回收站与归档两档共用（`readTrashDetail` 从 raw JSONL 喂它，
- * `readArchiveDetail` 从 `readSession` 的事件流喂它）。策略判据（②③④，见文件头注）全在这一处；`subagent/catalog` 不在这里：
+ * 逐记录折叠详情基座：块 / 分页 / 计数 / label / 提问索引的**唯一实现**，输入可来自原始日志或宿主事件流。`subagent/catalog` 不在这里：
  * 孩子显示名的登记只服务回收站子会话段，归 `readTrashDetail` 的 walk 拦截。
  */
 export interface DetailFold {
@@ -48,6 +48,12 @@ export interface DetailFold {
   add(record: SessionRecord): void
   /** 收尾：分页裁剪、models、label、提问索引（只在构造时 `before` 缺席才带上）。 */
   finish(): SessionDetailWire
+}
+
+/** 宿主回放缺少头记录，在这里统一补齐。调用方负责各入口自己的可读范围。 */
+export function visitHostSession({ session, events }: CorpusLogRead, consume: (record: SessionRecord) => void) {
+  consume({ ...session, type: 'session' })
+  for (const event of events) consume(event)
 }
 
 /**

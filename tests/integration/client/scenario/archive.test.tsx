@@ -63,6 +63,24 @@ function makeDeps(over: Partial<FakeRemote> = {}): FakeRemote {
 }
 
 describe('归档 → 移入回收站 → 撤销回归档', () => {
+  it('未命名会话的短名跳过共同前缀，移入仍发送完整会话 id', async () => {
+    const id = 'session-1234abcd-7890'
+    const rows = [archiveRow(id, { title: '' }), archiveRow('f96bba07-9988', { title: '' })]
+    const deps = makeDeps({
+      archiveList: vi
+        .fn()
+        .mockResolvedValueOnce(remoteOk(archivePage(rows)))
+        .mockResolvedValue(remoteOk(archivePage([]))),
+    })
+    renderWide(deps)
+    openArchive()
+    const line = await screen.findByRole('row', { name: /未命名 · 1234abcd/ })
+    expect(screen.getByRole('row', { name: /未命名 · f96bba07/ })).toBeInTheDocument()
+    fireEvent.click(within(line).getByRole('button', { name: '移入回收站' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('未命名 · 1234abcd')
+    expect(deps.applyOutcomes).toHaveBeenCalledWith('delete', [id])
+  })
+
   it('单行移入：横幅说撤销回「归档」；撤销后会话回到归档清单', async () => {
     const deps = makeDeps({
       archiveList: vi

@@ -3,10 +3,9 @@
  * 卸载即丢、不进 `trash-snapshot`（键域是会话 id，与回收站条目 id 不混）；孩子视图交 `topLevel: false`，
  * 读孩子时由 `rootOf` 带上已归档父会话供 `/archive-detail` 闭包校验。
  */
-import { useCallback, useRef } from 'react'
+import { useCallback } from 'react'
 import type { ArchiveSubagentWire } from '../../../shared/wire.js'
 import { useArchiveRevision } from '../../state/archive-store.js'
-import { writeDetail, type DetailLedger } from '../../state/detail-ledger.js'
 import type { ArchiveDetailLike, SessionDeleteRemote } from '../../api/remote.js'
 import { useDetailReader, type DetailReader } from './use-detail-reader.js'
 import { DEFAULT_REFRESH_COALESCE_MS, useGatedRefresh } from '../../state/use-gated-refresh.js'
@@ -44,23 +43,6 @@ export function useArchiveDetailReader(input: {
   /** 清单行（自己已归档）回 `undefined`；离清单的 id（含孩子视图尚未打开时的意图预取）带上清单选中行作只读根。 */
   rootOf: (sessionId: string) => string | undefined
 }): DetailReader<ArchiveDetailSubject, ArchiveDetailLike> {
-  // 惰性建一次（挂载内有效）；写入的挪队尾与淘汰与回收站那本同一条口径。
-  const ledgerRef = useRef<DetailLedger<ArchiveDetailLike> | null>(null)
-  if (ledgerRef.current === null) {
-    const map = new Map<string, ArchiveDetailLike>()
-    ledgerRef.current = {
-      read: (id) => map.get(id),
-      write: (id, detail) => {
-        writeDetail(map, id, detail)
-      },
-      forget: (id) => {
-        map.delete(id)
-      },
-      clear: () => {
-        map.clear()
-      },
-    }
-  }
   const { deps, rootOf } = input
   // undefined 的键由通道 adapter 统一省略（`remote.ts`），这里不再按缺席分支。
   const fetch = useCallback(
@@ -69,7 +51,6 @@ export function useArchiveDetailReader(input: {
   )
   const reader = useDetailReader<ArchiveDetailSubject, ArchiveDetailLike>({
     fetch,
-    ledger: ledgerRef.current,
     subject: input.subject,
     idOf: sessionIdOf,
     topLevel: input.topLevel,

@@ -290,6 +290,32 @@ describe('集成 · 附件只随永久删除清独占副本（真盘）', () => 
     for (const path of [object, a, b]) expect(await pathExists(path)).toBe(false)
   })
 
+  it('DS-Bot 长消息账本仍能回读的文件须保留，同摘要图片及派生缓存不扩大保护范围', async () => {
+    const w = await world({ host: hostOptions([sessionA()]) })
+    const image = await seedImage(w.home, EXCLUSIVE)
+    const file = await seedFile(attachmentPathOf(w.home, 'file', EXCLUSIVE), 'exclusive')
+    const ledger = await seedFile(
+      join(w.home, 'bot', 'ledger', 'pair-alpha-beta.jsonl'),
+      JSON.stringify({
+        id: 'msg',
+        from: 'alpha',
+        to: 'beta',
+        time: 1,
+        role: 'assistant',
+        length: 9,
+        text: '…',
+        files: [{ id: EXCLUSIVE, name: 'long.txt', bytes: 9 }],
+      }) + '\n',
+    )
+    const entry = await trashSession(w, sessionA({ images: [EXCLUSIVE], files: [{ id: EXCLUSIVE, name: 'long.txt' }] }))
+    expect((await purge(w, entry.id)).attachments).toMatchObject({ removed: 1 })
+    expect(await pathExists(image)).toBe(false)
+    expect(await pathExists(file)).toBe(true)
+    expect(await pathExists(ledger)).toBe(true)
+    const report = okValue(await w.request(ROUTES.attachmentOrphans.path)) as AttachmentOrphanReportWire
+    expect(report).toMatchObject({ count: 0 })
+  })
+
   it('普通文件附件随独占删除清掉对象与 files 别名；v2 / tmp 不碰', async () => {
     const w = await world({ host: hostOptions([sessionA()]) })
     const imagePath = await seedImage(w.home, EXCLUSIVE)

@@ -21,13 +21,20 @@ export interface SearchInputRef {
 }
 
 export interface SearchBoxProps {
+  readonly label?: string | undefined
   readonly query: string
   readonly onQuery: (next: string) => void
   readonly inputRef: SearchInputRef
   readonly t: Translate
 }
 
-export function SearchBox({ query, onQuery, inputRef, t }: SearchBoxProps): ReactElement {
+export function SearchBox({
+  query,
+  onQuery,
+  inputRef,
+  t,
+  label = t('search.placeholder'),
+}: SearchBoxProps): ReactElement {
   const binding = useClientScene().searchBinding.use()
   return (
     <span className="sd-search-box" data-dsh-session-delete="search-box">
@@ -40,8 +47,8 @@ export function SearchBox({ query, onQuery, inputRef, t }: SearchBoxProps): Reac
         className="sd-search-input sd-search-field"
         value={query}
         maxLength={SEARCH_QUERY_MAX}
-        placeholder={t('search.placeholder')}
-        aria-label={t('search.placeholder')}
+        placeholder={label}
+        aria-label={label}
         aria-keyshortcuts={binding?.aria}
         onChange={(event) => {
           onQuery(event.target.value)

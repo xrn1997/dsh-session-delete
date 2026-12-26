@@ -59,12 +59,14 @@ export interface HostPresencePort {
 }
 export interface SessionIdentity {
   readonly sessionId: string
+  /** 仅按请求从已有投影取名；缺席时不回放正文。 */
+  readonly title?: string
   readonly parentSessionId?: string
   readonly projectDir: string
   readonly subagent: boolean
   /** `origin === 'side'`：宿主侧栏隐藏、跟随源会话的 side conversation。组员与孤儿扫描与 `subagent` 同口径收。 */
   readonly side?: boolean
-  /** 会话此刻在宿主内存里（`sessionQuery.listSessions()` 的 `live`）。只对「引用源」有意义：
+  /** 会话此刻在宿主内存里（`sessionQuery.listSessions()` 的 `live`）。
    *  活会话当前事件流可能还没落盘，附件独占判定必须能读到它。 */
   readonly live?: boolean
   /** `header.createdAt`（归档行「创建于」回退与排序的原料）；header 上真缺席或非正数 ⇒ **不落键**（不拿 0 冒充 1970）。 */

@@ -54,6 +54,17 @@ const flush = async (): Promise<void> => {
 }
 
 describe('归档清单查询（use-archive-query）', () => {
+  it('卸载后不再发起排队中的读或迟到的写后重读', async () => {
+    const archiveList = vi.fn(async () => ready([]))
+    const m = mountQuery(archiveList, false)
+    const reload = m.result.current.reload
+    const scheduled = reload()
+    m.unmount()
+    await scheduled
+    await reload()
+    expect(archiveList).not.toHaveBeenCalled()
+  })
+
   it('active=false 只置脏不读；切到 active 那一拍才读', async () => {
     const archiveList = vi.fn(async () => ready([]))
     const m = mountQuery(archiveList, false)

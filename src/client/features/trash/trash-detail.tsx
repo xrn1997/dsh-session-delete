@@ -6,7 +6,7 @@ import type { TrashEntryWire } from '../../../shared/wire.js'
 import type { SessionDeleteRemote, TrashDetailLike } from '../../api/remote.js'
 import { fileSizeText } from '../../lib/format.js'
 import {
-  timeText,
+  sessionInfoRows,
   SessionDetail,
   rowName,
   type DetailInfoRow,
@@ -33,20 +33,8 @@ function headerName(entry: TrashEntryWire, detail: TrashDetailLike | undefined, 
 
 /** 回收站信息表的行集（七行，顺序 = 决策相关性）；归档档的行集归 `archive-detail.tsx`，两档不共用。 */
 function trashInfoRows(entry: TrashEntryWire, detail: TrashDetailLike, t: Translate): DetailInfoRow[] {
-  const project = detail.cwd === '' ? t('trash.project.unknown') : detail.cwd
-  const models = detail.models.join(', ') || '—'
   return [
-    { label: t('detail.field.project'), value: project, title: project, copyable: detail.cwd !== '' },
-    { label: t('detail.field.models'), value: models, title: models, copyable: detail.models.length > 0 },
-    { label: t('detail.field.created'), value: timeText(detail.createdAt) },
-    { label: t('detail.field.lastActivity'), value: timeText(detail.lastActivity) },
-    {
-      label: t('detail.field.sessionId'),
-      value: entry.sessionId,
-      title: entry.sessionId,
-      code: true,
-      copyable: true,
-    },
+    ...sessionInfoRows(entry.sessionId, detail, t),
     { label: t('detail.field.trashDir'), value: entry.id, title: entry.id, code: true, copyable: true },
     { label: t('detail.field.wasArchived'), value: entry.wasArchived ? t('detail.value.yes') : t('detail.value.no') },
   ]
@@ -59,10 +47,6 @@ export function TrashDetail({ frame, exportTrash, ...shell }: TrashDetailProps) 
   const entry = state.kind === 'idle' ? null : state.subject
   const detail = state.kind === 'ready' || state.kind === 'holding' ? state.detail : undefined
   const title = entry === null ? '' : headerName(entry, detail, t)
-  const project = detail === undefined || detail.cwd === '' ? t('trash.project.unknown') : detail.cwd
-  const models = detail === undefined || detail.models.length === 0 ? undefined : detail.models.join(', ')
-  const facts = detail === undefined ? undefined : { project, ...(models === undefined ? {} : { models }) }
-
   const subagents = {
     rows: (detail?.subagents ?? []).map((child) => ({
       id: child.id,
@@ -80,7 +64,6 @@ export function TrashDetail({ frame, exportTrash, ...shell }: TrashDetailProps) 
       frame={frame}
       subjectId={shownId ?? ''}
       head={{ displayName: title, sizeText: entry === null ? null : fileSizeText(entry.sizeBytes) }}
-      {...(facts === undefined ? {} : { facts })}
       infoRows={entry === null || detail === undefined ? [] : trashInfoRows(entry, detail, t)}
       subagents={subagents}
       {...(exportTrash === undefined || entry === null

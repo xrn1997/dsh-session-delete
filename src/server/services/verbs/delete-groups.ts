@@ -15,7 +15,7 @@ import type { FilterMoveGuard } from '../../../shared/routes.js'
 
 export interface FilterMoveChecks {
   admit(id: string): void
-  recheck(id: string, workspaceId: string | undefined): Promise<void>
+  recheck(id: string, workspaceId: string | undefined, projectDir: string, stamp: string): Promise<void>
 }
 
 export function filterChanged(id: string) {

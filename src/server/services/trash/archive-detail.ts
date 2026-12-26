@@ -12,10 +12,9 @@
  */
 import type { CoreDeps } from '../../deps.js'
 import type { ArchiveDetailWire, ArchiveSubagentWire } from '../../../shared/wire.js'
-import type { SessionRecord } from '../log/session-log.js'
-import type { CorpusEvent, CorpusLogRead } from '../../adapters/ports/host-port.js'
+import type { CorpusLogRead } from '../../adapters/ports/host-port.js'
 import { bareSessionId } from '../domain/closure.js'
-import { createDetailFold, type DetailLimits } from './detail.js'
+import { visitHostSession, createDetailFold, type DetailLimits } from './detail.js'
 import { mapLimit } from '../domain/map-limit.js'
 import { ROW_READ_CONCURRENCY, querySubagentRows } from './session-rows.js'
 import { displayedSubagentCount, summarizeSubagents } from './detail.js'
@@ -38,12 +37,9 @@ export function readArchiveDetail(deps: CoreDeps, limits?: DetailLimits) {
     // 不先读正文）。返回值同时决定子会话段装配：仅凭根放行（false）的主体不装配那一段。
     const selfArchived = await assertArchiveReadable(deps, sessionId, rootSessionId)
 
-    let session: CorpusLogRead['session']
-    let events: readonly CorpusEvent[]
+    let log: CorpusLogRead
     try {
-      const read = await deps.host.readSession(sessionId)
-      session = read.session
-      events = read.events
+      log = await deps.host.readSession(sessionId)
     } catch (error) {
       if ((error as { readonly code?: unknown }).code === SESSION_QUERY_SESSION_NOT_FOUND) {
         throw notInArchive(sessionId, error)
@@ -57,16 +53,7 @@ export function readArchiveDetail(deps: CoreDeps, limits?: DetailLimits) {
     }
 
     const fold = createDetailFold(limits, before)
-    // 合成头：与 raw JSONL 的 `{"type":"session", …}` 同形（字段缺席就不带），先喂。
-    const header: SessionRecord = {
-      type: 'session',
-      ...(typeof session.createdAt === 'number' ? { createdAt: session.createdAt } : {}),
-      ...(typeof session.cwd === 'string' ? { cwd: session.cwd } : {}),
-      ...(typeof session.parentSession === 'string' ? { parentSession: session.parentSession } : {}),
-    }
-    fold.add(header)
-    for (const event of events) fold.add({ type: event.type, time: event.time, data: event.data })
-
+    visitHostSession(log, (record) => fold.add(record))
     const detail: ArchiveDetailWire = { sessionId, archived: selfArchived, ...fold.finish() }
     // 子会话段是**只读投影**：它读不出只让它自己不画，正文照旧（孩子的元信息不许能坏正文）。
     // 仅凭根放行的读（主体自己未归档、只进得来孩子视图）不装配这一段：客户端对这种主体

@@ -14,7 +14,11 @@ let user: Record<string, unknown> = {}
 const snapshot = () => ({ status: 'ready' as const, writable: true, revision, value, user, base: DEFAULT_CONFIG })
 let held = snapshot()
 const listeners = new Set<() => void>()
-installClientScene().settings.set({
+const scene = installClientScene()
+const integrations = new URLSearchParams(location.search).has('integrations')
+const detected = integrations ? { integrations, integrationSources: ['ds-bot' as const] } : {}
+scene.capabilities.applyProbe({ warm: true, purgeSelection: false, ...detected })
+scene.settings.set({
   describe: () => ({ getSnapshot: () => ({ error: null }), subscribe: () => () => {}, ensure: async () => {} }),
   get: () => ({
     getSnapshot: () => held,
@@ -49,9 +53,12 @@ if (root === null) throw new Error('台架缺少 #root')
 
 const remote = {
   ...fakeRemote,
+  integrations: integrations
+    ? fakeRemote.integrations.bind(fakeRemote)
+    : async () => ({ ok: true as const, value: { revision: '0'.repeat(64), sources: [] } }),
   capabilities: async () => ({
     ok: true as const,
-    value: { warm: true, purgeSelection: value.agent.enabled && value.agent.purge !== 'deny' },
+    value: { warm: true, purgeSelection: value.agent.enabled && value.agent.purge !== 'deny', ...detected },
   }),
 }
 

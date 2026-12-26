@@ -192,7 +192,10 @@ export function displayNameOf(
   t: Translate,
 ): string {
   const name = preferredNameOf(row)
-  return name === '' ? t('archive.unnamed', { id: row.sessionId.slice(0, 8) }) : name
+  if (name !== '') return name
+  // 部分宿主的公共前缀正好占满八位。只在短名中略去前缀，定位和写请求仍使用原 id。
+  const id = row.sessionId.replace(/^session-/, '') || row.sessionId
+  return t('archive.unnamed', { id: id.slice(0, 8) })
 }
 
 /** 详情标题排的显示名次序（两档共用）：行 label → 详情 label → 行标题 → 日志标题 → 调用方兜底；

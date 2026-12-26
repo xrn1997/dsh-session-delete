@@ -2,6 +2,7 @@
  *  传输适配器只有 `connection-route.ts` 一个（ADR-0033）；这里收已解析的请求，做查表 → 按段注入窄面 → 跑处理。
  *  请求本身不对用 4xx；操作失败回 200 + 信封；`chained` 请求串行执行。 */
 import { createProgressScope } from '../services/verbs/write-progress.js'
+import { IntegrationReader } from '../services/trash/integration-detail.js'
 import { applyActions } from '../services/verbs/batch.js'
 import type { VerifiedDeleteScope } from '../services/verbs/delete-groups.js'
 import { SESSION_DELETE_API_PREFIX } from '../../shared/routes.js'
@@ -131,6 +132,7 @@ export function createDispatcher(
   const { issue, find, invalidate, watch } = createPurgeSelections(() => deps.now())
   deps.ledger.onRemoved?.(invalidate)
   const selections = { find, invalidate }
+  const integrations = new IntegrationReader()
   const withProgress = createProgressScope()
   /** 到达序串行链：`tail` 永不 reject（任务失败留在交回给请求的那个 promise 上），一次失败不卡死链。 */
   let tail: Promise<void> = Promise.resolve()
@@ -157,13 +159,13 @@ export function createDispatcher(
       const context: RouteContext = {
         signal,
         selections,
+        integrations,
         ...(options?.purgeSelectionAvailable ? { purgeSelectionAvailable: options.purgeSelectionAvailable } : {}),
       }
       if (spec.read === 'none') return spec.run(rowDeps, body, context)
       let rowsPromise: ReturnType<RouteRead['rows']> | undefined
       const read: RouteRead = {
-        signal,
-        selections,
+        ...context,
         rows() {
           rowsPromise ??= spec.read === 'list' ? deps.ledger.list() : deps.ledger.raw()
           return rowsPromise

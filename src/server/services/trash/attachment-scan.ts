@@ -6,6 +6,7 @@ import type { HostCorpusPort } from '../../adapters/ports/host-port.js'
 import type { SessionDeleteConfig } from '../../config.js'
 import type { AttachmentScopeOption } from '../../deps.js'
 import { trashRootOf } from './entry.js'
+import { externalAttachmentSnapshot } from './external-sessions.js'
 import { mapLimit } from '../domain/map-limit.js'
 import {
   isCanonicalSessionLogName,
@@ -230,7 +231,7 @@ function isHiddenDirName(name: string): boolean {
   return name.startsWith('.')
 }
 
-/** 读全部剩余引用源；任何一处读不出都记进 `unreadable`。 */
+/** 读宿主和本插件回收站的剩余引用，外部来源由 remainingRefsFailClosed 在本轮扫描前后核对。 */
 async function collectRemainingAttachmentRefs(
   deps: AttachmentReadDeps,
   input: {
@@ -362,11 +363,13 @@ export async function remainingRefsFailClosed(
   reasonLabel: string,
 ): Promise<{ ok: true; refs: RemainingAttachmentRefs } | { ok: false; reason: string }> {
   try {
+    const verifyExternal = await externalAttachmentSnapshot(deps.home)
     const refs = await collectRemainingAttachmentRefs(deps, { sessionRoot: `${deps.home}/sessions`, excludeDirs })
     if (refs.unreadable.length > 0) {
       const more = refs.unreadable.length > 1 ? `（另有 ${refs.unreadable.length - 1} 处）` : ''
       return { ok: false, reason: `${reasonLabel}：${refs.unreadable[0]}${more}` }
     }
+    addAttachmentRefSets(refs.refs, await verifyExternal())
     return { ok: true, refs }
   } catch (error) {
     return { ok: false, reason: `${reasonLabel}：${String(error)}` }

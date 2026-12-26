@@ -1,5 +1,6 @@
 /** 宿主共享快照负责生效值。面板仅保留逐字段草稿和保存状态。 */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { IntegrationDisplay } from '../../../shared/integration-catalog.js'
 import {
   AGENT_OFF,
   AGENT_PERMISSIONS,
@@ -15,7 +16,8 @@ import { ENTRY_ID } from '../../lib/plugin.js'
 
 export type ConfigFieldKey = keyof typeof CONFIG_LIMITS
 type AgentKey = keyof AgentPermissions
-type Field = ConfigFieldKey | AgentKey
+export type SettingsPage = 'config' | 'agent' | 'integrations'
+type Field = ConfigFieldKey | AgentKey | 'integrationDisplay'
 
 export const CONFIG_FIELDS: readonly {
   readonly key: ConfigFieldKey
@@ -27,8 +29,9 @@ export const CONFIG_FIELDS: readonly {
   { key: 'maxJsonRefBytes', label: 'config.maxJsonRefBytes', unit: 'config.unit.bytes' },
 ]
 
-const numbers = CONFIG_VALUE.omit({ agent: true })
+const numbers = CONFIG_VALUE.omit({ agent: true, integrationDisplay: true })
 const permissions = CONFIG_VALUE.pick({ agent: true })
+const display = CONFIG_VALUE.pick({ integrationDisplay: true })
 const agentKeys = Object.keys(AGENT_OFF) as AgentKey[]
 type Draft = Partial<Record<Field, { value: string | boolean; unset: boolean; revision: number }>>
 type Save =
@@ -40,8 +43,14 @@ function record(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }
 
-export function useConfigSettings(forms: ConfigForms, agentMode: boolean, t: Translate, onAgentSaved?: () => void) {
+function displayMode(value: unknown): IntegrationDisplay | undefined {
+  const parsed = display.safeParse(value)
+  return parsed.success ? (parsed.data.integrationDisplay ?? 'auto') : undefined
+}
+
+export function useConfigSettings(forms: ConfigForms, page: SettingsPage, t: Translate, onAgentSaved?: () => void) {
   const scene = useClientScene()
+  const agentMode = page === 'agent'
   const { form, mirror } = useMemo(() => ({ form: forms.get(ENTRY_ID), mirror: forms.describe() }), [forms])
   const snapshot = useSyncExternalStore(
     useCallback((notify) => form.subscribe(notify), [form]),
@@ -70,15 +79,20 @@ export function useConfigSettings(forms: ConfigForms, agentMode: boolean, t: Tra
   }, [notifyDropped])
 
   const { status, value, revision, writable } = snapshot
+  // 只同步宿主已经接受的值，切换单选框或预览继承不会改变顶栏。
+  const effective = page === 'integrations' && status === 'ready' ? displayMode(value) : undefined
+  useEffect(() => {
+    if (effective !== undefined) scene.capabilities.integrationDisplay.set(effective)
+  }, [effective, scene])
   const retry = () => {
     void mirror.ensure()
   }
   if (status === 'loading' && !error) return { kind: 'loading' } as const
 
   // 只校验当前页拥有的字段，异常数值不妨碍撤权。
-  const config = agentMode ? undefined : numbers.safeParse(value).data
+  const config = page === 'config' ? numbers.safeParse(value).data : undefined
   const access = agentMode ? permissions.safeParse(value).data : undefined
-  if (status !== 'ready' || revision === undefined || (!config && !access)) {
+  if (status !== 'ready' || revision === undefined || (!config && !access && !effective)) {
     return {
       kind: 'failed',
       message: error ?? t('config.unavailable'),
@@ -89,6 +103,9 @@ export function useConfigSettings(forms: ConfigForms, agentMode: boolean, t: Tra
   const base = record(snapshot.base)
   const user = record(snapshot.user)
   const inherited = AGENT_PERMISSIONS.partial().safeParse(base.agent).data ?? {}
+  const inheritedDisplay = CONFIG_VALUE.shape.integrationDisplay.safeParse(base.integrationDisplay)
+  const displayBase = inheritedDisplay.success ? (inheritedDisplay.data ?? 'auto') : undefined
+  let integrationDisplay = effective ?? 'auto'
   const original = access?.agent ?? AGENT_OFF
   const agent = { ...original }
   const text: Partial<Record<ConfigFieldKey, string>> = {}
@@ -106,6 +123,17 @@ export function useConfigSettings(forms: ConfigForms, agentMode: boolean, t: Tra
       const parsed = numbers.shape[key].safeParse(Number(raw))
       if (!/^\d+$/.test(raw) || !parsed.success) invalid.add(key)
       else ops.push(change.unset ? { op: 'unset', path: [key] } : { op: 'set', path: [key], value: parsed.data })
+    }
+  } else if (effective) {
+    const change = draft.integrationDisplay
+    if (change) {
+      conflict = change.revision !== revision
+      const next = CONFIG_VALUE.shape.integrationDisplay.safeParse(change.unset ? displayBase : change.value)
+      if (next.success && next.data !== undefined) {
+        integrationDisplay = next.data
+        const path = ['integrationDisplay']
+        ops.push(change.unset ? { op: 'unset', path } : { op: 'set', path, value: next.data })
+      }
     }
   } else {
     for (const key of agentKeys) {
@@ -142,6 +170,9 @@ export function useConfigSettings(forms: ConfigForms, agentMode: boolean, t: Tra
   const editAgent = <K extends AgentKey>(key: K, next: AgentPermissions[K], unset = false) => {
     edit(key, next, unset, next === original[key])
   }
+  const editDisplay = (next: IntegrationDisplay, unset = false) => {
+    edit('integrationDisplay', next, unset, next === effective)
+  }
   const disableAll = () => {
     // 显式禁止每一项。即使当前已经关闭，也不能让上层今后的授权生效。
     if (!writable || saving.current) return
@@ -149,7 +180,7 @@ export function useConfigSettings(forms: ConfigForms, agentMode: boolean, t: Tra
     setDraft(Object.fromEntries(agentKeys.map((key) => [key, { value: AGENT_OFF[key], unset: false, revision }])))
   }
   const disabled = save.kind === 'saving' || !writable
-  const canSave = !disabled && dirty && !invalid.size && !(agentMode && conflict)
+  const canSave = !disabled && dirty && ops.length > 0 && !invalid.size && !(agentMode && conflict)
   const submit = (overwrite = false) => {
     if (saving.current || !canSave || (conflict && !overwrite)) return
     const latest = form.getSnapshot()
@@ -162,9 +193,16 @@ export function useConfigSettings(forms: ConfigForms, agentMode: boolean, t: Tra
         // 由宿主按版本校验并写入。直接改 profile 会绕过覆盖规则，提前报成功会掩盖宿主拒绝（ADR-0125、ADR-0127）。
         accepted = await form.mutate(ops, revision)
         if (accepted) {
+          const saved = form.getSnapshot()
           setDraft({})
-          setSave({ kind: 'saved', revision: form.getSnapshot().revision })
+          setSave({ kind: 'saved', revision: saved.revision })
           if (agentMode) onAgentSaved?.()
+          // 切走后订阅已卸载。回执到达时宿主可能已有更新的设置，优先采用它。
+          if (effective) {
+            const current =
+              saved.status === 'ready' && saved.revision !== revision ? displayMode(saved.value) : undefined
+            scene.capabilities.integrationDisplay.set(current ?? integrationDisplay)
+          }
         } else {
           setSave({ kind: 'failed', message: t('config.rejected') })
         }
@@ -207,6 +245,9 @@ export function useConfigSettings(forms: ConfigForms, agentMode: boolean, t: Tra
     alert: conflict || save.kind === 'failed',
     overwrite: conflict && !agentMode,
     editNumber,
+    integrationDisplay,
+    displayBase,
+    editDisplay,
     editAgent,
     disableAll,
     submit,

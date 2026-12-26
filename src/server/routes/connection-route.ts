@@ -5,6 +5,7 @@ import { failureText, routeError, toRemoteFailure } from '../errors.js'
 import {
   ATTACHMENT_SCOPE,
   ATTACHMENT_SCOPE_HEADER,
+  JSON_BODY_MAX_BYTES,
   OFFICIAL_SESSION_DELETE_API_PREFIX,
   PARAMS,
   ROUTES,
@@ -12,9 +13,6 @@ import {
 } from '../../shared/routes.js'
 import { ROUTE_TABLE, type BinaryResponse, type JsonBody } from './route-table.js'
 import type { ApiResult, Dispatch } from './dispatch.js'
-
-/** 请求体字节上限：这条通道只收几个 id，1MiB 是"够用且不给自己开一条内存放大器"的量级。 */
-export const JSON_BODY_MAX_BYTES = 1024 * 1024
 
 /** 请求体文本 → JSON 对象；空体 `null`；非对象 / 非法 JSON 抛 400。 */
 function parseJsonBody(text: string): JsonBody {

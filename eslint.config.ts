@@ -78,6 +78,7 @@ const ELEMENT_TYPES = [
   { type: 'server-search', pattern: 'src/server/services/search', partialMatch: false },
   { type: 'server-verbs', pattern: 'src/server/services/verbs', partialMatch: false },
   { type: 'server-ports', pattern: 'src/server/adapters/ports', partialMatch: false },
+  { type: 'server-ports', pattern: 'src/server/adapters/integrations', partialMatch: false },
   ...CLIENT_DIR_NAMES.map((dir) => ({
     type: `client/${dir}`,
     pattern: `src/client/${dir}`,
@@ -186,6 +187,10 @@ export default tseslint.config(
       'node_modules/**',
       '.qoder/**',
       'docs/**',
+      // Playwright 启动时会重建输出目录，并发 lint 不能遍历这些瞬态产物。
+      'test-results/**',
+      'playwright-report/**',
+      'blob-report/**',
       // 本机过程工件与隔离工作区（见 .gitignore）：不是仓库事实，也不是类型感知语料的输入。
       // 少了这几条，按 AGENTS.md 的约定把采样脚本放进 .superpowers/.task-scratch 会让 `eslint .` 在
       // 规则加载阶段直接崩，`pnpm gates` 红；.worktrees/ 与 .agents/ 则会把整棵第二工作树当源码扫。

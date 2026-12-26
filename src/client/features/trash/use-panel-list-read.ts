@@ -1,6 +1,6 @@
 /**
- * 两档清单读数共用的**读一趟**生命周期：latest-wins 票、挂载归属（`alive`）、`refreshing` 标记、
- * 失败落面与首帧初值；两档取数形状各由 adapter 折成 {@link PanelReadOutcome}，生命周期只住这一处。
+ * 各档清单读数共用的**读一趟**生命周期：latest-wins 票、挂载归属（`alive`）、`refreshing` 标记、
+ * 失败落面与首帧初值；取数形状各由 adapter 折成 {@link PanelReadOutcome}，生命周期只住这一处。
  * **排读节奏不在这里**：`use-gated-refresh.ts` 拥有「什么时候排读」，本 hook 只暴露 `reload()`。
  * 合并窗两档不同、是**行为差异**：归档档同一拍的多次 `reload` 共享一个微任务，回收站每次各自发一趟。
  */
@@ -14,7 +14,7 @@ export type PanelReadOutcome<R, M> =
   | { readonly kind: 'absent' }
   | { readonly kind: 'failure'; readonly message: string }
 
-/** 读数的三态 + 缺席态：两档的渲染侧各自从这一份派生自己的旧形状（见两个 query 包装）。 */
+/** 读数的三态 + 缺席态，渲染侧按各档语义解读。 */
 export type PanelListState<R, M> =
   | { readonly status: 'loading' }
   | { readonly status: 'ready'; readonly rows: readonly R[]; readonly meta: M }
@@ -74,6 +74,8 @@ export function usePanelListRead<R, M>(spec: PanelListReadSpec<R, M>): PanelList
 
   /** 一次读：签到一张票再发请求；输给后发的读时这一次什么都不落地。 */
   const doRead = useCallback(async (): Promise<void> => {
+    // 排队的微任务和写入完成回调可能晚于清单卸载，此时不再启动请求。
+    if (!alive.current) return
     const readTicket = ticket.issue()
     setRefreshing(true)
     abortRef.current?.abort()
@@ -85,7 +87,7 @@ export function usePanelListRead<R, M>(spec: PanelListReadSpec<R, M>): PanelList
     } finally {
       if (abortRef.current === controller) abortRef.current = null
     }
-    if (!alive.current || !readTicket.current) return
+    if (controller.signal.aborted || !readTicket.current) return
     setRefreshing(false)
     if (outcome.kind === 'failure') {
       latest.current.onFailure?.(outcome.message)

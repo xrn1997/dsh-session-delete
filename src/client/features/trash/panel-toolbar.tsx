@@ -1,5 +1,5 @@
 /**
- * 两档工具行的**唯一内容**：检索框、回收站的清单导入、排序开关、折叠/多选开关。检索框在多选态也
+ * 内容档共用检索框、排序或筛选、折叠和多选开关。检索框在多选态也
  * 留着——筛选是清单的一种读法，不是另一套「批量心智」，用户要能边搜边勾；「全选」三态框住底部批量条。
  * 回收站的「仅看已选 / 显示全部」也是清单读法的开关，与「退出多选」同住工具行右侧，不混进底部批量动作。
  *
@@ -13,7 +13,7 @@ import type { SearchInputRef } from '../search/index.js'
 import { SortSwitch, ViewSwitches } from './view-switches.js'
 import type { ListSortMode } from '../../ui/trash-view.js'
 
-/** 工具行要的选择面几格（两档的 `ListSelection` 都满足；不整份传，保持这一层的面窄）。 */
+/** 工具行只接收需要的选择状态和操作。 */
 export interface PanelToolbarSelection {
   readonly selectMode: boolean
   readonly allCollapsed: boolean
@@ -23,16 +23,17 @@ export interface PanelToolbarSelection {
 }
 
 export interface PanelToolbarProps {
-  readonly importAction?: ReactNode
+  /** 档内独有的动作，例如导入清单或刷新。 */
+  readonly action?: ReactNode
   /** 回收站档的「仅看已选 / 显示全部」；只在多选态与检索框下方的工具行一起画。归档档不传。 */
   readonly reviewAction?: ReactNode
   readonly selection: PanelToolbarSelection
-  readonly sortMode: ListSortMode
-  readonly onSelectSort: (mode: ListSortMode) => void
+  readonly tools: { sortMode: ListSortMode; onSelectSort: (mode: ListSortMode) => void } | { filters: ReactNode }
+  readonly searchLabel?: string
   readonly searchQuery: string
   readonly onSearchQuery: (next: string) => void
   readonly searchInputRef: SearchInputRef
-  /** 平铺方式没有组可折叠；两档按自己的行集与排序方式给。 */
+  /** 各档根据行集和分组方式决定能否折叠。 */
   readonly collapseDisabled: boolean
   /** 没东西可选时不进多选，但已经进来的要能自己退出去。 */
   readonly selectDisabled: boolean
@@ -40,11 +41,11 @@ export interface PanelToolbarProps {
 }
 
 export function PanelToolbar({
-  importAction,
+  action,
   reviewAction,
   selection,
-  sortMode,
-  onSelectSort,
+  tools,
+  searchLabel,
   searchQuery,
   onSearchQuery,
   searchInputRef,
@@ -56,22 +57,24 @@ export function PanelToolbar({
     <>
       {/* 检索行：搜索框在货架最上面；多选态也保留，筛选是当前清单的一种读法。 */}
       <div className="sd-shelf-search">
-        <SearchBox query={searchQuery} onQuery={onSearchQuery} inputRef={searchInputRef} t={t} />
+        <SearchBox query={searchQuery} onQuery={onSearchQuery} inputRef={searchInputRef} label={searchLabel} t={t} />
       </div>
-      {/* 工具行：非多选态是「当前排序 + 导入/折叠/多选」，多选态是「多选中 + 导入/仅看已选/退出多选」。 */}
+      {/* 多选时仍可修改本地筛选，排序入口由多选提示替代。 */}
       <div className="sd-shelf-tools">
-        {selection.selectMode ? (
+        {'filters' in tools ? (
+          tools.filters
+        ) : selection.selectMode ? (
           <span className="sd-shelf-select-label">{t('list.select.active')}</span>
         ) : (
-          <SortSwitch mode={sortMode} onSelect={onSelectSort} t={t} />
+          <SortSwitch mode={tools.sortMode} onSelect={tools.onSelectSort} t={t} />
         )}
         <div className="sd-shelf-tools-end">
-          {importAction}
+          {action}
           {selection.selectMode ? reviewAction : null}
           <ViewSwitches
             allCollapsed={selection.allCollapsed}
             selectMode={selection.selectMode}
-            showCollapse={sortMode === 'folder' && searchQuery.trim() === ''}
+            showCollapse={'filters' in tools || (tools.sortMode === 'folder' && searchQuery.trim() === '')}
             collapseDisabled={collapseDisabled}
             selectDisabled={selectDisabled}
             onToggleAll={() => {

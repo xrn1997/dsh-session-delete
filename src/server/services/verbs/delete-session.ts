@@ -23,6 +23,7 @@ import {
   type JournalStep,
 } from './member-move.js'
 import { assertNoLive } from './live-admission.js'
+import { checkBindings, confirmHistory } from './integration-admission.js'
 import type { PresenceCapability } from '../../adapters/ports/presence-port.js'
 import type { SubagentMember } from '../../adapters/ports/host-port.js'
 import { writeProgress } from './write-progress.js'
@@ -224,10 +225,12 @@ export async function applyDelete(
     filterGuard !== undefined,
     verifiedScope,
   )
-  const confirm =
+  let confirm =
     filterGuard === undefined
       ? undefined
       : confirmedMove(wanted, filterGuard, await deps.host.workspaceSessionIds(), ownership, deps.host)
+  if (confirm && filterGuard?.integrationRevision !== undefined)
+    confirm = await confirmHistory(deps, filterGuard.integrationRevision, confirm)
   const manifestBatch = wanted.length > 1 ? deps.ledger.beginBatch() : undefined
   const deferred = wanted.length > 1 ? { gone: new Set<string>(), back: new Set<string>() } : undefined
   let trashBareIds: Set<string> | undefined
@@ -280,7 +283,11 @@ export async function applyDelete(
         return
       }
       const kids = scan.kidsByParent?.get(id)
-      if (confirm !== undefined && kids === undefined) throw filterChanged(id)
+      if (
+        confirm !== undefined &&
+        (kids === undefined || (filterGuard?.integrationRevision !== undefined && kids.length > 0))
+      )
+        throw filterChanged(id)
       const { entry, movedSessionIds } = await moveOneSession(deps, id, {
         ensureTrashRoot,
         projects,
@@ -412,8 +419,9 @@ async function memberMove(
         entry.sizeBytes = await deps.fs.sizeOfDir(sessionDir)
         // 第一笔写之前的复查（计划期与首笔写前双准入）：查完到搬目录之间可能被 resume 起来；
         // 这里不通过就整组回滚，不替用户终止活体。
+        const stamp = await checkBindings(deps, recheckIds)
+        if (batch.confirm !== undefined) await batch.confirm.recheck(sessionId, workspaceId, projectDir, stamp)
         await assertNoLive(deps.host, recheckIds)
-        if (batch.confirm !== undefined) await batch.confirm.recheck(sessionId, workspaceId)
       },
     },
     ...(workspaceId === undefined

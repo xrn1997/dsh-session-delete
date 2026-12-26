@@ -6,6 +6,7 @@ import { PARAMS, ROUTES, type ApplyAction, type RouteName } from '../../shared/r
 import { isAgentActionEnabled } from '../../shared/wire.js'
 import { routeError } from '../errors.js'
 import { applyActions } from '../services/verbs/batch.js'
+import { detectedIntegrations } from '../services/trash/integrations.js'
 import { runEmptyBatch } from '../services/verbs/permanent-removal.js'
 import { reportOrphans, loadOrphanGroups } from '../services/verbs/orphan-subagents.js'
 import { readWriteProgress } from '../services/verbs/write-progress.js'
@@ -108,11 +109,32 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     purity: 'pure',
     read: 'none',
     response: 'json',
-    // 能力探测：只问端口方法面与当前工具注册状态，不读盘；旧宿主没有这一面时客户端按「未知」处理。
-    run: async (deps, _body, context) => ({
-      warm: await deps.host.warmAvailable(),
-      purgeSelection: context.purgeSelectionAvailable?.() ?? isAgentActionEnabled(deps.config.agent, 'purge'),
-    }),
+    // 第三方只探测已知位置，不读索引正文，不触发维护扫描。
+    run: async (deps, _body, context) => {
+      const sources = await detectedIntegrations(deps.home)
+      const display = deps.config.integrationDisplay ?? 'auto'
+      return {
+        ...(sources.length ? { integrations: true, integrationSources: sources } : {}),
+        ...(display === 'auto' ? {} : { integrationDisplay: display }),
+        warm: await deps.host.warmAvailable(),
+        purgeSelection: context.purgeSelectionAvailable?.() ?? isAgentActionEnabled(deps.config.agent, 'purge'),
+      }
+    },
+  }),
+  integrations: defineRoute('integrations', {
+    slice: 'core',
+    purity: 'pure',
+    read: 'raw',
+    response: 'json',
+    run: async (deps, _body, read) =>
+      read.integrations.list(deps, await read.rows().catch(() => undefined), read.signal),
+  }),
+  integrationDetail: defineRoute('integrationDetail', {
+    slice: 'core',
+    purity: 'pure',
+    read: 'none',
+    response: 'json',
+    run: (deps, body, context) => context.integrations.detail(deps, body, context.signal),
   }),
   attachment: defineRoute('attachment', {
     slice: 'attachment',
@@ -180,6 +202,8 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     run: async (deps, body, context) => {
       const fields = body
       let scoped = deps
+      if (fields.filterGuard?.integrationRevision !== undefined && fields.action !== 'delete')
+        throw routeError('bad-request', 400, '该动作不接受第三方移入预览')
       if (fields.selectionCode !== undefined) {
         if (fields.action !== 'purge' && fields.action !== 'restore')
           throw routeError('bad-request', 400, '该动作不接受清单码')

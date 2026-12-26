@@ -68,7 +68,9 @@ export type BatchSessionSnapshotRead =
  */
 export interface HostCorpusPort {
   /** 整个会话语料（live ∪ persisted）的只读身份表。**服务缺席是显式的**：不拿空数组冒充“这个家没有会话”。 */
-  listSessions(): Promise<CorpusRead<readonly SessionIdentity[]>>
+  listSessions(options?: {
+    readonly titleFor: (id: string) => boolean
+  }): Promise<CorpusRead<readonly SessionIdentity[]>>
   /** 单趟缓存投影读：优先一趟读 `sessionPersistence.list()` + `sessions.list()` 并从内存投影缓存读出标题、label、最后提问时间与大小，零逐条日志重放；`ids` 缺席表示全量语料。 */
   cachedSessionRows(ids: readonly string[] | undefined, policy: CachedSessionRowsPolicy): Promise<CachedSessionRowsRead>
   /** 批级会话快照：同一次语料采集（`sessionPersistence.list()` + `sessions.list()`，缺持久化侧时回退 `listSessions`）

@@ -378,6 +378,7 @@ describe('宿主端口的归档读面（窄镜像）', () => {
       events,
     })
 
+    await expect(port.readSession('session-b')).rejects.toThrow(/readSession/)
     const oldHost = createHostPort(makeCtx({ sessionQuery: closingQuery([]) }))
     await expect(oldHost.readSession('session-a')).rejects.toThrow(/readSession/)
 
@@ -899,4 +900,23 @@ describe('投影读面的两代桥（ADR-0104）', () => {
     await expect(port.coldFillProjectionRow('session-a')).resolves.toEqual({ status: 'unavailable' })
     expect(open).not.toHaveBeenCalled()
   })
+})
+
+it('列举关联会话时只为请求的 ID 取缓存标题，不读其他标题或回放正文', async () => {
+  const cachedSnapshot = vi.fn((header: { id: string }) => ({ values: { title: '标题 ' + header.id } }))
+  const readTitleSnapshots = vi.fn()
+  const headers = [{ header: { id: 'wanted' } }, { header: { id: 'skip' } }]
+  const port = createHostPort(
+    makeCtx({
+      sessionQuery: { listSessions: async () => headers, readTitleSnapshots },
+      projectionCache: { cachedSnapshot, cachedPredecessorTitle: () => undefined },
+    }),
+  )
+  const corpus = await port.listSessions({ titleFor: (id) => id === 'wanted' })
+  expect(corpus).toMatchObject({
+    available: true,
+    value: [{ sessionId: 'wanted', title: '标题 wanted' }, { sessionId: 'skip' }],
+  })
+  expect(cachedSnapshot).toHaveBeenCalledTimes(1)
+  expect(readTitleSnapshots).not.toHaveBeenCalled()
 })

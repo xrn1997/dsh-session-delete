@@ -9,6 +9,7 @@ import type { AttachmentsPort } from '../adapters/ports/attachments-port.js'
 import type { TrashEntry } from '../services/trash/entry.js'
 import { routeError } from '../errors.js'
 import type { PurgeSelections } from './purge-selections.js'
+import type { IntegrationReader } from '../services/trash/integration-detail.js'
 
 /** 请求体：`json` 才读下来（GET 一律不读；读两遍会把流消费掉）。 */
 export type BodyKind = 'none' | 'json'
@@ -35,6 +36,7 @@ export interface BinaryResponse {
 /** 不带清册读面的段也可读取请求的取消信号。 */
 export interface RouteContext {
   readonly signal: AbortSignal
+  readonly integrations: IntegrationReader
   readonly selections: Pick<PurgeSelections, 'find' | 'invalidate'>
   /** 仅装配层传入：真实 `dsd_purge` 工具注册状态（含宿主 `tools` 服务在场）。 */
   readonly purgeSelectionAvailable?: () => boolean

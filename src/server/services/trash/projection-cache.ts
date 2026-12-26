@@ -1,6 +1,6 @@
 /**
  * 宿主**投影缓存**（`session_projcache`）的孤儿判定、手动清理与永久删除收尾。缓存是宿主的派生数据（一条会话一份记录，`storages/session_projcache/sessions/`）；
- * 宿主只写不删，所以永久删除必须自己把对应记录带走。孤儿判据：缓存里的 id −（会话语料/持久化 ∪ 清册 raw 行 ∪ `session-trash/` 目录）。
+ * 宿主只写不删，永久删除时由调用方排除仍有外部副本的记录。孤儿判据：缓存里的 id −（会话语料/持久化 ∪ 清册 raw 行 ∪ `session-trash/` 目录 ∪ 已识别外部会话）。
  * id 按 `bareSessionId` 比较：`session-x` 与 `x` 是同一个会话的两代写法，不归一就会把还在册的会话误报成孤儿。
  *
  * 判据只读调用方交来的 **raw 清册行**与**目录名**：**不对账、不写清册**。`ledger.list()` 会把目录不在的幽灵行摘掉，而幽灵行正是本判据要保护的面（ADR-0062）。
@@ -12,6 +12,7 @@
 import { bareSessionId, sessionIdShapes } from '../domain/closure.js'
 import type { TrashEntry } from './entry.js'
 import { listTrashDirSessionIds } from './ledger.js'
+import { externalPresenceSnapshot } from './external-sessions.js'
 import { type ProjectionCacheCleanupWire, type ProjectionCacheOrphanReportWire } from '../../../shared/wire.js'
 import type { CoreDeps, RemovalDeps } from '../../deps.js'
 import type { CorpusRead, SessionIdentity } from '../../adapters/ports/host-port.js'
@@ -24,6 +25,7 @@ import { failureText, verbErrorText } from '../../errors.js'
  */
 async function protectedBareIds(deps: CoreDeps, trash: readonly TrashEntry[]): Promise<Set<string>> {
   const protectedIds = new Set<string>()
+  const verifyExternal = await externalPresenceSnapshot(deps.home)
   let corpus: CorpusRead<readonly SessionIdentity[]>
   try {
     corpus = await deps.host.listSessions()
@@ -73,6 +75,7 @@ async function protectedBareIds(deps: CoreDeps, trash: readonly TrashEntry[]): P
     throw verbErrorText('io', failureText('corpus-unavailable'), '读取回收站目录失败，无法判断投影缓存是否孤儿', error)
   }
   for (const sessionId of trashDirSessionIds) protectedIds.add(bareSessionId(sessionId))
+  for (const sessionId of await verifyExternal()) protectedIds.add(bareSessionId(sessionId))
   return protectedIds
 }
 

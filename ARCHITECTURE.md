@@ -31,6 +31,7 @@ src/server/{config,deps,errors}.ts 横切声明面：配置归一、能力切片
 src/server/routes/                 段名表、dispatch、字段闸、读模型、连接适配器
 src/server/services/               业务域：verbs / search / trash / log / domain
 src/server/adapters/ports/         外部边界：宿主端口窄镜像、fs、附件、检索、路径
+src/server/adapters/integrations/  第三方索引的只读探测、校验和关联提取
 src/shared/                        两端契约（零 Node / DOM 依赖）
 ```
 
@@ -43,7 +44,7 @@ src/shared/                        两端契约（零 Node / DOM 依赖）
 | `server/services/trash` | trash、log、ports、domain、shared |
 | `server/services/search` | search、trash、log、ports、domain、shared |
 | `server/services/log` | log、ports |
-| `server/adapters/ports` | ports、domain、shared |
+| `server/adapters/ports`、`server/adapters/integrations` | ports、domain、shared |
 | `server/services/domain` | 无（零仓内依赖） |
 | `shared` | shared |
 
@@ -79,7 +80,14 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 
 ## 4. 核心契约（按流程）
 
-只写触发、契约与不变量：段名与动作名不抄在这里（事实源见「双半与契约」一节），步骤细节以测试为准。
+只写触发、契约与不变量。段名与动作名的事实源见「双半与契约」一节，步骤细节以测试为准。
+
+**其他会话**。激活和「重新检测」只探测已知位置，`/capabilities` 返回来源键与入口偏好。两端共用 `src/shared/integration-catalog.ts`。「维护 → 设置 → 其他会话」始终可用，`integrationDisplay` 只决定顶栏入口。切入「其他」自动加载列表，离开取消请求。`src/server/services/trash/integrations.ts` 汇合宿主语料、清册快照、目录与关联，不写外部状态。`src/client/features/trash/integrations.tsx` 复用分栏、分组网格、选择与导航。实例按 `provider` 归入插件，同会话的关联合并，独立副本分行，勾选与确认按会话去重。宿主修订变化只禁用勾选与移入，刷新后才能再次操作。
+
+- `src/server/adapters/integrations/registry.ts` 登记 DS-Bot 分段与 Agent、dsh-im 部分渠道、AuraBot 绑定、hkkz9522 的会话批注与 dsh-chat-import 导入来源。只读已知默认位置，不跟随目录联接，不解析配置文件。探测到文件不等于插件在运行。
+- 读取与写入独立。列表只取已缓存的宿主标题和外部日志头，点行才读正文。回收站先按 `entryId` 核实归属。其余由 `src/server/services/trash/integration-detail.ts` 经 `/integration-detail` 核对清单的 `readKey` 与精确会话 ID。每个分发器只保留最近一份清单的定位表。宿主无清册接口时只按索引查会话头。宿主优先回放，回放缺席或未命中时只读同一项目的原日志。外部副本逐份核对文件身份。同 ID 的宿主原件与插件副本由 `readSource` 区分，歧义关联不猜位置。各来源按序提供记录，共用详情折叠、分页和提问目录。
+- `src/server/services/verbs/integration-admission.ts` 在移入、永久删除（含清空、孤儿清理）首笔写前检查绑定和共享引用。普通操作逐文件核实，只拦有证据的关联，列表容量不限制保护范围。「其他」只允许可核实的独立归档历史段，写队列内重算确认范围，宿主缺创建时间时核对日志文件身份。来源不完整时不派生操作。跨插件没有共享锁，复核后仍有并发窗口。
+- `src/server/services/trash/external-sessions.ts` 识别轻舟、dream12347 回收站和 MJ-CJM 恢复目录内的 v4 会话。外部同 ID 副本保护宿主分支与投影缓存，阻断孤儿清理和永久删除的连带清理，本插件的条目仍可删除。外部日志与 DS-Bot 账本中的明确文件引用只增加附件保护，读不全或扫描期间有变化时放弃本轮对象清理。
 
 **移入回收站（可恢复）**
 菜单 / 批量 / 拖放触发写动作 → 活体准入（任一在跑整组拒绝、零副作用）→ 组计划 → 写清册行 + 目录 rename 进 `session-trash/` → 摘 agent handle → 通告宿主 → 撤销即恢复。I1–I3。
@@ -102,13 +110,13 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 
 `src/server/routes/agent-tools.ts` 按当前 profile 的总开关与逐项授权注册独立工具。宿主提供调用身份、取消信号与一次性审批。工具不再按调用会话的工作区限制目标，清单按全部回收站条目分页，与写入一同复用 UI 的 dispatcher，不暴露任意路由、配置、清空或维护动作。
 
-可调项与权限按条目订阅宿主 `configForms`，保存时按版本一次提交逐字段变更。过期草稿可放弃，数值须明确覆盖，权限须重新选择。`src/server/config.ts` 只标记叶子为 volatile，未知子键不参与授权。插件入口收到 `loader/volatile-update` 后更新工具注册，执行时及审批后复核当前授权。
+可调项、「其他」入口与权限按条目订阅宿主 `configForms`，保存时按版本一次提交逐字段变更。过期草稿可放弃，数值和入口偏好须明确覆盖，权限须重新选择。`src/server/config.ts` 只标记叶子为 volatile，未知子键不参与授权。插件入口收到 `loader/volatile-update` 后更新工具注册，执行时及审批后复核当前授权。
 `src/server/services/verbs/agent-scope.ts` 用原有闭包与清册分组展开成员。审批在写队列外等待，进入队列后复核范围并将同一份成员和清册快照交给写动作。调用者保护覆盖组内成员和永久删除涉及的盘上后代，卸载撤回待审批请求。
 
 `agent.purge` 默认 `deny`，只有三档（`deny` / `confirm` / `manual`）；0.23.0 保存的旧值 `ask` 在宿主校验与激活归一都按 `confirm` 读回。`manual` 只核对范围并生成清单码，不请求确认、不进写队列。`confirm` 通过宿主 `userQuestions` 的 approval 问题卡确认，不经过 `ApprovalService` 因而不受会话审批策略影响，也不产生宿主 `approval/*` 审计；关闭、超时、没有问题界面或调用者是子代理时转为发码，明确拒绝不删除也不发码。确认卡以紧凑格式完整展示每组目标、本地移入时间（含 UTC 偏移）、分组合计与清册总计；组数、成员数或详情字数超出展示上限时直接短路为 `manual-required` 并带 `reason`，插件侧另有 5 分钟兜底与契约错误告警。`dsd_preview` 只预览活会话；已进回收站的会话逐项回 `ok:false`（not-found / `session-in-trash`），其余缺失回 `session-missing`。它附宿主可得的轻量辨识元数据（含 `isSeeded`、`archived`、`live` 与经 `parentSession` 记录的非依赖分支 `independentBranches`），不改变 fork / rewind 独立生命周期。等待确认使用整组范围快照且不占写队列，确认后再核对权限和范围。`src/server/routes/purge-selections.ts` 按 dispatcher 限量、限时暂存组快照摘要，权限切换即失效。查码只读，导入只替换勾选；客户端导入后清除检索并自动切到「仅看已选」，已选项不再被折叠或组窗口藏住，点「显示全部」回到完整清单并可继续增选；「导入清单」入口仅在 `/capabilities` 确认 `purgeSelection` 为真（`tools` 就绪、`agent.enabled` 且 `purge` 非 `deny`）时显示，保存 Agent 权限后按服务端重探一次。会话内回执卡提供复制清单码与直达回收站入口；直达码必须由回收站重新向服务端校验，失效、部分失效或已有勾选时落回导入框确认。用户确认仍走 `/apply`，须显式传入条目 ID，清单码仅用于入队后拒绝过期或范围已变的操作，不授予执行权限。
 
 **维护与可调项（全手动）**
-按条件移入（支持 ID 前缀、标题、项目、闲置天数、活动日期范围、日志体积下限与来源范围）/ 孤儿会话 / 孤儿附件（图片、普通文件）与请求图片缓存 / 投影缓存 / 可调项都只在主面板「维护」档手动触发；挂载与切进「维护」档不启动扫描、请求或轮询（切进「可调项」或「Agent 权限」时订阅当前值）；清理前先检查并内联预览，确认后才执行。I4。
+按条件移入（支持 ID 前缀、标题、项目、闲置天数、活动日期范围、日志体积下限与来源范围）/ 孤儿会话 / 孤儿附件（图片、普通文件）与请求图片缓存 / 投影缓存 / 可调项都只在主面板「维护」档手动触发；挂载与切进「维护」档不启动扫描、请求或轮询（切进设置子页时订阅当前值）；清理前先检查并内联预览，确认后才执行。I4。
 
 **单条导出 Markdown**
 回收站与归档详情均支持按需导出整本会话日志为 Markdown（仅对话 / 完整记录两档，不受详情分页与单块截断影响；带总字符闸与工具参数/结果闸）；归档导出与归档详情共用同一寻址边界，均为纯读段、零落盘写。
@@ -118,7 +126,7 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 1. **I1 归档解耦**：移入 / 恢复不碰归档；解除归档不是它们的副作用（旧条目迁移例外见 `src/server/services/verbs/restore-session.ts`）。
 2. **I2 活体摘除**：移入必须同时摘 session 与 agent handle；恢复走冷 resume，不靠重启宿主。
 3. **I3 附件独占**：永久删除 / 孤儿清理只删 `.dsh` 内独占的图片与普通文件副本（含已核实的 `files` 别名）。剩余引用源读不出就跳过附件对象清理，不阻止删除会话目录。工作区源文件与共享附件保留。删掉独占图片或手动清理请求图片缓存时，该缓存整体失效。
-4. **I4 手动维护**：孤儿会话 / 孤儿附件与请求图片缓存 / 孤儿投影缓存只在维护档手动触发；永久删除逐条带走被删会话的缓存；禁止定时维护与轮询。客户端激活时只接入可选设置服务，不发维护请求。
+4. **I4 手动维护**：孤儿会话 / 孤儿附件与请求图片缓存 / 孤儿投影缓存只在维护档手动触发；永久删除逐条清理无外部副本的会话缓存；禁止定时维护与轮询。客户端激活时只接入可选设置服务，不发维护请求。
 5. **I5 契约单源**：段名 / 方法 / 请求体 schema 只住 `routes.ts`；信封 / 失败码 / 判形只住 `wire.ts`；值形状只住 zod schema；失败文案码只住 `failure-text.ts`。
 6. **I6 前缀**：对外注册名一律带插件专属前缀（路由前缀 / 工具名 / locale 命名空间 / 插件 key / DOM 标记 / 服务名）。
 7. **I7 同卷与产物**：回收站与 `sessions/` 同卷（整目录 rename）；`lib/` 是构建产物且不入库。
@@ -140,9 +148,9 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 - **条目 / 清册 / 对账**：回收站一行 / 宿主 storage 域内的索引 / 把索引与 `session-trash/` 目录拉平。条目 id = `<UTC 时刻>-<会话目录段>`（`src/server/services/trash/entry.ts` 的 `makeEntryId`），回收站目录名就是它。
 - **数据根（home）**：`$DSH_HOME`（环境变量，空白视为未设 > `~/.dsh`）；唯一实现 `src/server/adapters/ports/home.ts` 的 `resolveHome`，只镜像宿主解析器的后两级（显式配置级对插件不可得，后果见其头注）。禁用「数据目录」。
 - **会话 / 附件 / 附件库 / 附件引用**：宿主持久化的一条对话 / 消息里指向附件库的内容寻址对象 / `$DSH_HOME/attachments/v1` 下的内容寻址对象库（图片与普通文件分目录，布局以宿主为准）/ 会话消息 `content[]` 里指向附件库的 `image`、`file` block，`attachmentId` 是唯一寻址依据。本插件只删独占的图片与普通文件副本（含文件名别名）；删掉图片时请求图片缓存作为纯派生缓存整体失效；工作区源文件不删。
-- **剩余引用源**：判断附件是否独占的全部引用面——宿主当前会话语料（含活体会话的只读快照）、`sessions/` 下的会话项目日志与 `session-trash/` 下的条目目录；这两处根下 `.` 开头的目录是其它程序的日志 / 暂存（如 dsh-go 的 `.dsh-go-lifecycle`），不算会话语料。宿主没有会话语料读面时回退 `storages/`、`cache/` 下的 JSON 保守扫描（ADR-0131）。
+- **剩余引用源**：判断附件是否独占的全部引用面——宿主当前会话语料（含活体会话的只读快照）、`sessions/` 下的会话项目日志与 `session-trash/` 下的条目目录，以及上文登记的外部会话日志与 DS-Bot 消息账本文件引用；这两处根下 `.` 开头的目录是其它程序的日志 / 暂存（如 dsh-go 的 `.dsh-go-lifecycle`），不算会话语料。宿主没有会话语料读面时回退 `storages/`、`cache/` 下的 JSON 保守扫描（ADR-0131）。
 - **组 / 组根 / 会话闭包**：一次移入带进来的父与在册孩子；接得住孩子的只有组根；闭包按 `origin:"subagent" | "side"` 判组员。
-- **盘上后代 / 无主子会话**：跟着父被移入却没进回收站、仍在 `sessions/` 的后代；父不在语料也不在回收站（清册行或 `session-trash/` 目录）的子会话（维护档「孤儿会话」手动清）。
+- **盘上后代 / 无主子会话**：跟着父被移入却没进回收站、仍在 `sessions/` 的后代；语料、回收站（清册行或 `session-trash/` 目录）和已识别外部会话目录中均无父的子会话（维护档「孤儿会话」手动清）。
 - **活体 / 活体准入**：宿主内存里 attach 着的会话；写前问活动，任一有就整组拒绝。
 - **冷行 / 补暖**：宿主投影缓存里没有当前代记录的派生标记；按游标交宿主单条补暖面。
 - **同源取数闸 / 信封 / 落地面**：附件字节段的浏览器同源判据 / `{ok,value|error}` / 浏览器半唯一解包结果。
@@ -154,5 +162,5 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 - **按条件筛选预览**：维护档里按 id 前缀 / 标题 / 项目 / 闲置天数 / 活动日期范围 / 日志体积下限 / 来源范围先算命中与聚合读数，确认后才分块移入。
 - **清单码**：`dsd_purge` 仅发码或会话确认降级时签发的一次性导入码（限时限量、权限切换即失效）；只定位回收站组并还原勾选，不是授权。wire 字段 `selectionCode`，界面动作「导入清单」。
 - **归档档 / 解除归档**：宿主归档集的只读档 / 解除归档是显式写动作（动作名以 `src/shared/apply-actions.ts` 为准）；禁用「恢复」指解除归档。
-- **维护档**：主面板第三档；禁用「设置页」（插件设置页入口已取消，ADR-0099）。
+- **维护档**：主面板手动维护与设置入口（ADR-0099）。
 - **端口 / 适配器 / 动词**：宿主能力的本地窄镜像 / 端口在宿主侧的实现边界 / 按写动作切分的业务域（动作名以 `src/shared/apply-actions.ts` 为准）。

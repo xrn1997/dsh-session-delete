@@ -21,7 +21,7 @@ export interface TrashNavInput<R> {
   drillEnabled: boolean
   drilled: boolean
   /** 动作都是**属性声明**：被摘下来交接，实现体不读 `this`；方法简写会被 `unbound-method` 报成可疑。 */
-  select: (row: R, options?: { drill?: boolean }) => Promise<void>
+  select: (row: R, options?: { drill?: boolean }) => void | Promise<void>
   toggleCheck: (rowId: string) => void
   /** 多选态 Shift+↑/↓ 范围勾选。 */
   rangeCheck: (rowId: string) => void

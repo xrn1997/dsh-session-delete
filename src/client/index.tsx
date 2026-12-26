@@ -274,10 +274,7 @@ async function activate(client: ClientContextLike): Promise<void> {
   const caps = await probeCapabilities(deps)
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- 同上一行：`disposed` 的闭包写入 TS 看不见。
   if (disposed) return
-  if (probeTicket.current) {
-    scene.capabilities.setWarm(caps?.warm)
-    scene.capabilities.setPurgeSelection(caps?.purgeSelection)
-  }
+  if (probeTicket.current && caps) scene.capabilities.applyProbe(caps)
   // 样式与指针模态归这次激活的 effect：条目卸载 / HMR 换代时由清理函数摘掉；探测不过时不装（没有 UI 要它，也不留全局监听）。
   if (typeof client.effect === 'function') {
     client.effect(() => installStyles(), 'session-delete: styles')

@@ -6,6 +6,7 @@
 import { z } from 'zod'
 import type { ApplyAction } from './routes.js'
 import { APPLY_VALUE_SCHEMAS } from './apply-values.js'
+import { INTEGRATION_DISPLAY, type IntegrationDisplay } from './integration-catalog.js'
 
 export const AGENT_ACCESS = ['deny', 'ask', 'allow'] as const
 /** 彻底删除只提供三档：禁止、会话问题卡确认（推荐）、仅在回收站核对。
@@ -54,6 +55,8 @@ export function isAgentActionEnabled(agent: AgentPermissions | undefined, action
 
 /** 配置的线上形状；`SessionDeleteConfig` 是它的别名，默认值与归一在 `src/server/config.ts`。 */
 export interface SessionDeleteConfigWire {
+  /** 只决定「其他」档是否可见，老配置缺席时沿用自动探测。 */
+  integrationDisplay?: IntegrationDisplay | undefined
   /** 老版本回执缺席时视为关闭。 */
   agent?: AgentPermissions | undefined
   /** 「维护」档「孤儿附件」预览清单最多列多少条（数量与字节仍按全量报告）。 */
@@ -64,29 +67,31 @@ export interface SessionDeleteConfigWire {
   maxJsonRefBytes: number
 }
 
+type NumericKey = {
+  [K in keyof SessionDeleteConfigWire]-?: SessionDeleteConfigWire[K] extends number ? K : never
+}[keyof SessionDeleteConfigWire]
+
 /** 数值字段的整数闭区间供表单和激活校验共用（ADR-0110）。分开维护会让表单放行的值在激活时越界。 */
 export const CONFIG_LIMITS = {
   orphanPreviewLimit: { min: 1, max: 10_000 },
   maxAttachmentBytes: { min: 1, max: 200 * 1024 * 1024 },
   maxJsonRefBytes: { min: 1, max: 100 * 1024 * 1024 },
-} as const satisfies Record<
-  Exclude<keyof SessionDeleteConfigWire, 'agent'>,
-  { readonly min: number; readonly max: number }
->
+} as const satisfies Record<NumericKey, { readonly min: number; readonly max: number }>
 
 /** 共享配置校验与服务端归一共用同一条范围提示。 */
-export function configIntegerError(key: Exclude<keyof SessionDeleteConfigWire, 'agent'>): string {
+export function configIntegerError(key: NumericKey): string {
   const { min, max } = CONFIG_LIMITS[key]
   return `配置项 ${key} 需为 ${min}..${max} 的整数`
 }
 
-function configInteger(key: Exclude<keyof SessionDeleteConfigWire, 'agent'>) {
+function configInteger(key: NumericKey) {
   const { min, max } = CONFIG_LIMITS[key]
   const error = configIntegerError(key)
   return z.number({ error }).int({ error }).min(min, { error }).max(max, { error })
 }
 
 export const CONFIG_VALUE = z.object({
+  integrationDisplay: z.enum(INTEGRATION_DISPLAY).optional(),
   agent: AGENT_PERMISSIONS.optional(),
   orphanPreviewLimit: configInteger('orphanPreviewLimit'),
   maxAttachmentBytes: configInteger('maxAttachmentBytes'),

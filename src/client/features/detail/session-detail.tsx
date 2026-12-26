@@ -91,20 +91,27 @@ export interface SessionDetailProps<S, D extends SessionDetailWire> extends Deta
   subjectId: string
   /** 标题与大小与**选中行**配对：列表行给 display name 与大小，详情不重算。 */
   head: { readonly displayName: string; readonly sizeText: string | null }
-  /** 元信息行的定位读数（项目 / 模型）：由来源投影从已就绪的详情里折出；缺席 = 这条详情没有可展示的元信息。 */
-  facts?: { readonly project: string; readonly models?: string }
-  /** 完整属性表（七行 / 五行），在「会话信息」弹层里渲染；首屏只保留元信息行。 */
+  /** 完整属性表，在「会话信息」弹层里渲染；首屏只保留元信息行。 */
   infoRows: readonly DetailInfoRow[]
   subagents?: SubagentList
   /** 可选：单条导出 Markdown 动作（两档投影各自绑定到 `/export` 或 `/archive-export`）。 */
   onExport?: ExportMarkdownFn | undefined
 }
 
+export function DetailBack({ onBack, t }: { onBack: () => void; t: Translate }) {
+  return (
+    <div data-dsh-session-delete="session-detail-backbar" className="sd-headline-back">
+      <button type="button" className="sd-sub-btn" style={{ fontSize: 13 }} onClick={onBack}>
+        {t('detail.back')}
+      </button>
+    </div>
+  )
+}
+
 export function SessionDetail<S, D extends SessionDetailWire>({
   frame,
   subjectId,
   head,
-  facts,
   infoRows,
   subagents,
   onExport,
@@ -256,6 +263,8 @@ export function SessionDetail<S, D extends SessionDetailWire>({
   }
 
   const detail = state.kind === 'ready' || state.kind === 'holding' ? state.detail : undefined
+  const project = detail?.cwd || t('trash.project.unknown')
+  const models = detail?.models.join(', ')
   const body =
     detail === undefined ? null : (
       <ReadyBody
@@ -310,14 +319,7 @@ export function SessionDetail<S, D extends SessionDetailWire>({
     </>
   )
 
-  const backbar =
-    !wide && parentContext === undefined ? (
-      <div data-dsh-session-delete="session-detail-backbar" className="sd-headline-back">
-        <button type="button" className="sd-sub-btn" style={{ fontSize: 13 }} onClick={onBack}>
-          {t('detail.back')}
-        </button>
-      </div>
-    ) : null
+  const backbar = !wide && parentContext === undefined ? <DetailBack onBack={onBack} t={t} /> : null
   const childbar =
     parentContext === undefined ? null : (
       <div data-dsh-session-delete="session-detail-childbar" className="sd-headline-back">
@@ -354,7 +356,7 @@ export function SessionDetail<S, D extends SessionDetailWire>({
         ) : null}
       </div>
       {/* 元信息与视图工具同进退，独立布局。完整信息表与计量收进「会话信息」。 */}
-      {detail !== undefined && facts !== undefined ? (
+      {detail !== undefined ? (
         <div data-dsh-session-delete="session-detail-meta" className="sd-metadata">
           <div style={HEAD_META}>
             <span
@@ -362,15 +364,15 @@ export function SessionDetail<S, D extends SessionDetailWire>({
               style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, maxWidth: '38%' }}
             >
               <IconFolderOutlineRegular size={14} aria-hidden="true" />
-              <span style={HEAD_META_FACT} title={facts.project}>
-                {facts.project}
+              <span style={HEAD_META_FACT} title={project}>
+                {project}
               </span>
             </span>
-            {facts.models === undefined || facts.models === '' ? null : (
+            {models === undefined || models === '' ? null : (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="sd-meta-model" style={HEAD_META_FACT} title={facts.models}>
-                  {facts.models}
+                <span className="sd-meta-model" style={HEAD_META_FACT} title={models}>
+                  {models}
                 </span>
               </>
             )}
@@ -498,7 +500,7 @@ export function SessionDetail<S, D extends SessionDetailWire>({
     <>
       {headSlot === null ? header : createPortal(header, headSlot)}
       {bodyNode}
-      {detail !== undefined && facts !== undefined ? (
+      {detail !== undefined ? (
         <SessionInfoModal
           open={infoOpen}
           onClose={() => {

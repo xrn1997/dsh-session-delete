@@ -243,6 +243,17 @@ export function cachedTitleOf(
   return typeof title === 'string' ? title : ''
 }
 
+/** 只取已有投影。缺失或损坏的缓存不能触发回放，也不影响其他会话。 */
+export function cachedNameOf(read: ProjectionRead | undefined, header: SessionHeaderLike, live?: unknown): string {
+  if (!read) return ''
+  try {
+    const snapshot = live == null ? read.cached(header, PROJECTION_ROW_KEYS) : read.live(live, PROJECTION_ROW_KEYS)
+    return subagentLabelOf(snapshot?.values.subagent) || cachedTitleOf(read, header, snapshot, live != null)
+  } catch {
+    return ''
+  }
+}
+
 /** `storageDomain` facility 的最小面：`get(name)` 取**已经打开**的域。官方 `.d.ts` 把它标成 diagnostic surface；但缓存服务自己没有
  *  删除面，这是当前唯一一条仍走域写链的落盘入口。`session_projcache` 由宿主的缓存服务以 `per-record` 布局打开，本插件只 `get`、不 `open`
  *  （同名域第二次 `open` 会抛 `already-open`）。 */

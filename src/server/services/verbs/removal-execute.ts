@@ -4,8 +4,10 @@
 import type { RemovalDeps } from '../../deps.js'
 import { isSessionDeleteCodeError } from '../../../shared/wire.js'
 import { dropDeletedSessionsCache } from '../trash/projection-cache.js'
+import { bareSessionId } from '../domain/closure.js'
 import { attachFailureText, failureText, verbErrorText, rollbackReason, withRollbackFailures } from '../../errors.js'
 import { assertNoLive } from './live-admission.js'
+import { checkBindings } from './integration-admission.js'
 import { writeProgress } from './write-progress.js'
 import type { PlannedMemberRemoval, PlannedTrashRow, RemovalPlan } from './removal-plan.js'
 
@@ -58,9 +60,7 @@ export async function executeRemoval(
    *  （`/empty` 的 total 只数行）。批驱动按 id tick 自己的条目级进度、不传这一格，杜绝双计。 */
   options?: { onRowDone?: () => void },
 ): Promise<RemovalStats> {
-  // 计划→执行的窗口由附件引用扫描撑开；动第一笔写前重查同一份名单（理由见函数头注）。
-  await assertNoLive(deps.host, plan.unarchive)
-  // 步骤 tick（只加观测，下同）：首笔写前的复查成了，进执行段。
+  // 归档预读、第三方绑定与活体复查都属于首笔写前的检查。
   writeProgress.step('checking')
   const presence = deps.presence
   let removed = 0
@@ -109,6 +109,9 @@ export async function executeRemoval(
       if (await deps.host.isArchived(sessionId)) archivedBefore.add(sessionId)
     })
   }
+  await checkBindings(deps, plan.unarchive)
+  // 扫描索引时会话仍可能恢复活动，活体复查必须放在这些异步读取之后。
+  await assertNoLive(deps.host, plan.unarchive)
   /** 走到过 `unarchive` 这一步的 id（含失败那一条）：失败时按它回滚。 */
   const unarchived: string[] = []
   /** 计划时目录还在的 id：只有这些会话还有本体可挂归档；名字在 `unarchive` 里但目录缺席的没有可回滚的。 */
@@ -140,7 +143,9 @@ export async function executeRemoval(
     evicted.add(sessionId)
   }
   const dropCacheOnce = async (sessionIds: readonly string[]): Promise<void> => {
-    const pending = sessionIds.filter((sessionId) => !cacheDropped.has(sessionId))
+    const pending = sessionIds.filter(
+      (sessionId) => !cacheDropped.has(sessionId) && !plan.externalCopies?.has(bareSessionId(sessionId)),
+    )
     if (pending.length === 0) return
     for (const sessionId of pending) cacheDropped.add(sessionId)
     await dropDeletedSessionsCache(deps, pending)

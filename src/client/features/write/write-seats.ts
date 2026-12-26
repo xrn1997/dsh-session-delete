@@ -100,11 +100,13 @@ export async function deleteSessionsFromBatch(
   failureSink?: FailureSink,
   refresh?: () => void | Promise<void>,
   scene?: ClientScene,
+  guard?: FilterMoveGuard,
 ): Promise<GateRun<ReadonlyMap<string, string>>> {
   const outcome = await runWrite({
     deps,
     action: 'delete',
     ids,
+    guard,
     scene,
     presentation: {
       invalidate: () => {

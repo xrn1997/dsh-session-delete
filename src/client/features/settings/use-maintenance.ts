@@ -84,7 +84,14 @@ function scanText<R>(outcome: RemoteOutcome<R>, text: (message: string) => strin
   return outcome.ok ? outcome : { ok: false, text: text(outcome.failure.message) }
 }
 
-export type MaintenancePaneId = 'filter' | 'orphans' | 'attachments' | 'projection' | 'config' | 'agent'
+export type MaintenancePaneId =
+  | 'filter'
+  | 'orphans'
+  | 'attachments'
+  | 'projection'
+  | 'config'
+  | 'agent'
+  | 'integrations'
 
 export interface MaintenancePanelState {
   readonly activePane: MaintenancePaneId

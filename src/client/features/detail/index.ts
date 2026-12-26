@@ -10,12 +10,14 @@ export { outlineIsNarrow, QuestionOutline, type OutlineControlHandle } from './q
 export { CopyAction } from './copy-action.js'
 export { DetailChromeContext, type DetailChrome, type OutlineControl } from './detail-chrome.js'
 export {
+  DetailBack,
   SessionDetail,
   type DetailInfoRow,
   type DetailJump,
   type DetailNav,
   type DetailShellProps,
 } from './session-detail.js'
+export { sessionInfoRows } from './session-info-modal.js'
 export { timeText } from './detail-text.js'
 export { rowName } from './subagent-section.js'
 export {
@@ -30,5 +32,5 @@ export {
   type DetailOutline,
   type OutlineDetailLike,
 } from './use-detail-frame.js'
-export { type DetailBody, type DetailReader, type DetailState } from './use-detail-reader.js'
+export { useDetailReader, type DetailBody, type DetailReader, type DetailState } from './use-detail-reader.js'
 export { useTrashDetailReader } from './use-trash-detail-reader.js'

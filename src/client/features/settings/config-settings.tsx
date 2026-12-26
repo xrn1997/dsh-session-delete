@@ -1,4 +1,4 @@
-/** 两份设置表单按需挂载。宿主服务缺席时保留导航和文件配置指引。 */
+/** 只挂载当前设置表单。宿主服务缺席时，支持清单和文件配置指引仍可用。 */
 import { useId } from 'react'
 import type { ReactElement } from 'react'
 import { assertNever } from '../../../shared/assert-never.js'
@@ -8,25 +8,28 @@ import type { ConfigForms } from '../../scene.js'
 import { useClientScene } from '../../scene.js'
 import { Button } from '../../ui/Button.js'
 import { AgentSettings } from './agent-settings.js'
+import { IntegrationControls } from './integration-settings.js'
 import { PaneHeader } from './maintenance-parts.js'
-import { CONFIG_FIELDS, useConfigSettings } from './use-config-settings.js'
+import { CONFIG_FIELDS, useConfigSettings, type SettingsPage } from './use-config-settings.js'
 
 interface ConfigCardProps {
-  readonly agentMode: boolean
+  readonly page: SettingsPage
+  readonly catalog?: ReactElement | undefined
   readonly forms: ConfigForms
   readonly onAgentSaved?: (() => void) | undefined
   readonly t: Translate
 }
 
-function ConfigCard({ forms, t, agentMode, onAgentSaved }: ConfigCardProps): ReactElement {
+function ConfigCard({ forms, t, page, catalog, onAgentSaved }: ConfigCardProps): ReactElement {
   const idPrefix = useId()
-  const state = useConfigSettings(forms, agentMode, t, onAgentSaved)
+  const state = useConfigSettings(forms, page, t, onAgentSaved)
   switch (state.kind) {
     case 'loading':
       return (
         <div className="sd-maint-scroll">
           <div className="sd-maint-body">
             <div className="sd-maint-note">{t('config.loading')}</div>
+            {catalog}
           </div>
         </div>
       )
@@ -44,6 +47,7 @@ function ConfigCard({ forms, t, agentMode, onAgentSaved }: ConfigCardProps): Rea
                 </Button>
               </div>
             )}
+            {catalog}
           </div>
         </div>
       )
@@ -60,7 +64,9 @@ function ConfigCard({ forms, t, agentMode, onAgentSaved }: ConfigCardProps): Rea
         >
           <div className="sd-maint-scroll">
             <div className="sd-maint-body">
-              {agentMode ? (
+              {page === 'integrations' ? (
+                <IntegrationControls state={state} t={t} />
+              ) : page === 'agent' ? (
                 <AgentSettings
                   revision={state.revision}
                   stale={state.stalePermissions}
@@ -125,11 +131,12 @@ function ConfigCard({ forms, t, agentMode, onAgentSaved }: ConfigCardProps): Rea
                   )
                 })
               )}
+              {catalog}
             </div>
           </div>
 
           <div className="sd-maint-actionbar">
-            {agentMode && (
+            {page === 'agent' && (
               <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={state.disableAll}>
                 {t('agent.reset')}
               </Button>
@@ -165,25 +172,36 @@ function ConfigCard({ forms, t, agentMode, onAgentSaved }: ConfigCardProps): Rea
 }
 
 export interface ConfigSettingsProps {
-  readonly agentMode?: boolean
+  readonly page?: SettingsPage
+  readonly catalog?: ReactElement
   readonly onAgentSaved?: () => void
   readonly t?: Translate
 }
 
-export function ConfigPane({ agentMode = false, onAgentSaved, t = zhTranslate }: ConfigSettingsProps): ReactElement {
+export function ConfigPane({
+  page = 'config',
+  catalog,
+  onAgentSaved,
+  t = zhTranslate,
+}: ConfigSettingsProps): ReactElement {
   const forms = useClientScene().settings.use()
   return (
     <section data-dsh-session-delete="config-card" className="sd-maint-pane">
       <PaneHeader
-        title={t(agentMode ? 'agent.title' : 'config.title')}
-        hint={t(agentMode ? 'agent.hint' : 'config.hint')}
+        title={t(`${page}.title`)}
+        hint={t(page === 'integrations' ? 'integrations.settings.hint' : `${page}.hint`)}
       />
       {forms ? (
-        <ConfigCard agentMode={agentMode} forms={forms} onAgentSaved={onAgentSaved} t={t} />
+        <ConfigCard page={page} catalog={catalog} forms={forms} onAgentSaved={onAgentSaved} t={t} />
       ) : (
-        <p role="status" className="sd-maint-note">
-          {t('config.unavailable')}
-        </p>
+        <div className="sd-maint-scroll">
+          <div className="sd-maint-body">
+            <p role="status" className="sd-maint-note">
+              {t('config.unavailable')}
+            </p>
+            {catalog}
+          </div>
+        </div>
       )}
     </section>
   )

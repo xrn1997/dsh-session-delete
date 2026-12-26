@@ -1,5 +1,5 @@
 /**
- * 一档的版面：**清单货架 / 详情 / 页脚**。两档共用容器与分栏/下钻分支，视图件只交槽位与布局事实。
+ * 一档的版面：**清单货架 / 详情 / 页脚**。内容档共用容器与分栏/下钻分支，视图件只交槽位与布局事实。
  * 版面事实：搜索、工具、清单与页脚同住浅色货架；只有列表在货架内滚动，搜索/工具/页脚不随长清单滚走。
  * 两栏成立时清单可拖定宽、详情吃余下，否则铺满。工具行**不是常驻格**：清单没有行时整条不画
  * （{@link toolbarVisible}），视图交 `null`，本组件连容器一起不渲染。
@@ -138,8 +138,19 @@ export function toolbarVisible({ hasRows, selectMode, searchQuery }: ToolbarVisi
 }
 
 /** 总勾选框只算可见行。若有隐藏勾选，另列取消入口，合计与写入名单保持一致。 */
-export function SelectionFooterLead<R>({ selection, t }: { selection: ListSelection<R>; t: Translate }): ReactElement {
-  const { checkedIds, ordered, hiddenCheckedIds } = selection
+export function SelectionFooterLead<R>({
+  selection,
+  t,
+  allLabel,
+  disabled,
+}: {
+  selection: ListSelection<R>
+  t: Translate
+  allLabel?: string
+  disabled?: boolean
+}): ReactElement {
+  const { checkedIds, hiddenCheckedIds } = selection
+  const ordered = selection.choices?.visible ?? selection.ordered
   const checkedCount = checkedIds.length
   const visibleCount = ordered.length
   const hiddenCount = hiddenCheckedIds.length
@@ -152,8 +163,8 @@ export function SelectionFooterLead<R>({ selection, t }: { selection: ListSelect
           <Checkbox
             checked={allVisibleChecked}
             indeterminate={visibleChecked > 0 && !allVisibleChecked}
-            disabled={visibleCount === 0}
-            label={allVisibleChecked ? t('list.select.unselectAll') : t('list.select.all')}
+            disabled={disabled || visibleCount === 0}
+            label={allLabel ?? (allVisibleChecked ? t('list.select.unselectAll') : t('list.select.all'))}
             onChange={() => selection.toggleVisible(ordered)}
           />
         </span>
@@ -185,13 +196,13 @@ interface PanelSelectionShortcutsInput<R> {
   readonly searchQuery: string
   readonly onSearchQuery: (next: string) => void
   readonly onRun: () => void
-  readonly onAlt: () => void
+  readonly onAlt?: () => void
   /** 窄档多选态打开了行内预览详情：Esc 先由下钻层返回清单，不退出多选。 */
   readonly previewOpen: boolean
 }
 
 /**
- * 面板两档共用的多选态快捷键：Esc 分层退出、Ctrl/⌘+A 全选可见、Delete 删除侧动作、Ctrl/⌘+Enter 恢复侧动作。
+ * 内容档共用的多选态快捷键：Esc 分层退出、Ctrl/⌘+A 全选可见、Delete 删除侧动作，按需接恢复侧动作。
  * 冒泡顺序是控件 → document 上的面板 → window 上的侧栏浮条，已处理的键由 preventDefault 标记。
  */
 export function usePanelSelectionShortcuts<R>(input: PanelSelectionShortcutsInput<R>): void {
@@ -220,12 +231,12 @@ export function usePanelSelectionShortcuts<R>(input: PanelSelectionShortcutsInpu
       }
       if (busy) return
       if (intent === 'all') {
-        current.toggleVisible(current.ordered)
+        current.toggleVisible(current.choices?.visible ?? current.ordered)
         return
       }
       if (current.checkedIds.length === 0) return
       if (intent === 'run') onRun()
-      else onAlt()
+      else onAlt?.()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => {
@@ -234,7 +245,7 @@ export function usePanelSelectionShortcuts<R>(input: PanelSelectionShortcutsInpu
   }, [selectMode, scope, busy, searchQuery, onSearchQuery, onRun, onAlt, previewOpen])
 }
 
-/** 详情格的槽位：外壳由帧统一画，调用方只交外壳要的四格（档位、滚动容器、目录接线、正文）。 */
+/** 同一种语料的正文与检索预览共用详情外壳。 */
 export interface PanelTabDetail {
   readonly kind: ListDom['kind']
   readonly scrollRef: RefObject<HTMLDivElement | null>
@@ -250,28 +261,26 @@ export interface PanelTabFrameLayout {
   readonly handleProps: ColumnResizeHandleProps
 }
 
-export interface PanelTabFrameProps extends PanelTabFrameLayout {
+export interface PanelTabFrameProps extends Omit<PanelTabFrameLayout, 'panelWidth'> {
   /** 两栏成立（宽槽 + 清单有行）。 */
   readonly split: boolean
   /** 窄档下详情栏在 DOM 里（宽档恒真，本组件按 `split` 先用）。 */
   readonly detailMounted: boolean
-  /** 工具行的 DOM 身份（回收站档 `trash-toolbar`、归档档 `archive-toolbar`）：两档都交给帧这一层带，
+  /** 工具行的 DOM 身份由帧这一层带，
    *  档自己的视图件只交内容——再包一层自宽 flex 会按内容宽收缩，把检索框与视图开关压窄。 */
   readonly toolbarAttr?: string
   /** 工具行内容；`null` = 这一帧不画工具行（{@link toolbarVisible} 判为退场）——容器一并省掉，
    *  不留一条空行。 */
   readonly toolbar: ReactNode | null
   readonly list: ReactNode
-  readonly detail: PanelTabDetail
+  readonly detail: ReactNode
   readonly footer: ReactNode
-  readonly t: Translate
 }
 
 /** 四格版面本体。`split` 时清单定宽 + 把手 + 详情；否则 `detailMounted` 时详情铺满，其余清单铺满。 */
 export function PanelTabFrame({
   split,
   detailMounted,
-  panelWidth,
   listHidden,
   listWidth,
   handleProps,
@@ -280,13 +289,7 @@ export function PanelTabFrame({
   list,
   detail,
   footer,
-  t,
 }: PanelTabFrameProps) {
-  const detailNode = (
-    <DetailPane panelWidth={panelWidth} kind={detail.kind} scrollRef={detail.scrollRef} outline={detail.outline} t={t}>
-      {detail.children}
-    </DetailPane>
-  )
   const shelf = (
     <div
       className="sd-shelf"
@@ -323,10 +326,10 @@ export function PanelTabFrame({
         <>
           {shelf}
           {listHidden ? null : <span className="sd-width-handle" {...handleProps} />}
-          {detailNode}
+          {detail}
         </>
       ) : detailMounted ? (
-        detailNode
+        detail
       ) : (
         // 单列时铺满 BODY：不给 flex，这一列会按内容宽缩在行的左边（空态时约 390px）
         shelf
@@ -565,11 +568,10 @@ export function PanelTabShell<Row, Saved, Q, S, D extends OutlineDetailLike, C e
 
   const toolbar = toolbarVisible({ hasRows, selectMode: selection.selectMode, searchQuery }) ? (
     <PanelToolbar
-      importAction={importAction}
+      action={importAction}
       reviewAction={reviewAction}
       selection={selection}
-      sortMode={tab.sortMode}
-      onSelectSort={tab.setSortMode}
+      tools={{ sortMode: tab.sortMode, onSelectSort: tab.setSortMode }}
       searchQuery={searchQuery}
       onSearchQuery={onSearchQuery}
       searchInputRef={searchInputRef}
@@ -594,9 +596,18 @@ export function PanelTabShell<Row, Saved, Q, S, D extends OutlineDetailLike, C e
           {searchReady && listRows !== null ? <SearchPageFooter controller={search.controller} t={t} /> : null}
         </>
       }
-      detail={detail}
+      detail={
+        <DetailPane
+          panelWidth={layout.panelWidth}
+          kind={detail.kind}
+          scrollRef={detail.scrollRef}
+          outline={detail.outline}
+          t={t}
+        >
+          {detail.children}
+        </DetailPane>
+      }
       footer={footer}
-      t={t}
     />
   )
 }

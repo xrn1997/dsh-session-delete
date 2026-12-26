@@ -2,6 +2,7 @@
  * 回收站中央面板（main 槽占用者）：页面骨架、档位平级分段、布局几何，以及各档的互斥。
  * 一档的装配线住 `use-panel-tab.ts`，四格版面住 `panel-tab.tsx`，视图件与 adapter 住 `trash-tab.tsx`
  * / `archive-pane.tsx`。两个 `usePanelTab` 无条件调用（ADR-0065）：回收站 / 归档两档常驻挂载、同一次挂载内切档保留已读缓存。
+ * 「其他」进入时才挂载，分栏、清单和阅读器与常驻档共用，筛选条件只作用于插件关联。
  */
 import {
   useCallback,
@@ -14,11 +15,13 @@ import {
   type ReactNode,
 } from 'react'
 import { useClientScene } from '../../scene.js'
+import type { SessionDeleteRemote } from '../../api/remote.js'
 import { useBusyGate } from '../write/index.js'
 import { zhTranslate, type Translate } from '../../lib/copy.js'
 import { Notice } from '../../ui/notice.js'
 import { hasTopLayer } from '../../ui/top-layer.js'
 import { ArchiveTabView, useArchiveTab, type ArchiveSearchView } from './archive-pane.js'
+import { IntegrationsView, type IntegrationSummary } from './integrations.js'
 import { TrashConfirm } from './trash-confirm.js'
 import { TrashTabView, useTrashTab, type TrashSearchView } from './trash-tab.js'
 import { useColumnResize } from './use-column-resize.js'
@@ -28,6 +31,7 @@ import { MaintenanceView, useMaintenancePanel, type MaintenanceDeps } from '../s
 import {
   IconArchiveOutlineRegular,
   IconFeedbackOutlineRegular,
+  IconLinkOutlineRegular,
   IconToolsOutlineRegular,
   IconTrashOutlineRegular,
 } from '../../ui/icons.js'
@@ -45,7 +49,11 @@ const PANEL_PAGE: CSSProperties = {
 
 /** 面板的依赖面：两个读 + 一段 `apply` + 清空 + 归档两读 + 维护；可调项与 Agent 权限的读写走宿主设置服务。
  *  无主子会话等检查是「维护」档的手动动作（ADR-0099），面板挂载与切档不自动扫。 */
-export type TrashPanelDeps = PanelTabDeps & MaintenanceDeps
+export type TrashPanelDeps = PanelTabDeps &
+  MaintenanceDeps &
+  Pick<SessionDeleteRemote, 'integrations' | 'integrationDetail'>
+
+type TrackId = 'trash' | 'archive' | 'integrations' | 'maintenance'
 
 export interface TrashPanelProps {
   deps: TrashPanelDeps
@@ -82,6 +90,11 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
    */
   const [searchQuery, setSearchQuery] = useState('')
   const [collapsed, setCollapsed] = useState(false)
+  const [integrationSummary, setIntegrationSummary] = useState<IntegrationSummary | null>(null)
+  const onIntegrationSummary = useCallback((summary: IntegrationSummary | null) => {
+    setIntegrationSummary(summary)
+    if (summary && !summary.canCollapse) setCollapsed(false)
+  }, [])
   const focusAfterExpand = useRef(false)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   /** 两档各自的「进入检索前」还原点：查询与它同住面板壳，切档卸载后仍活着。 */
@@ -134,7 +147,12 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   })
 
   // 回收站 / 归档 / 维护状态机在面板壳上常驻挂载（切档保留已读缓存与已查报告）；可调项只在点进左栏对应项时读宿主设置。
-  const [tab, setTab] = useState<'trash' | 'archive' | 'maintenance'>('trash')
+  const integrations = scene.capabilities.useIntegrations()
+  const [requestedTab, setTab] = useState<TrackId>('trash')
+  const tab = !integrations && requestedTab === 'integrations' ? 'trash' : requestedTab
+  useEffect(() => {
+    if (requestedTab !== tab) setTab(tab)
+  }, [requestedTab, tab])
   const trashTab = useTrashTab({
     deps,
     gate,
@@ -157,21 +175,24 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   const entries = trashTab.view.rows
   /** 视图件要的布局事实在面板现拼（几何只有一个来源：断点与列宽都在本文件）。 */
   const activeTab = tab === 'trash' ? trashTab : tab === 'archive' ? archiveTab : null
-  const canCollapse = activeTab?.split === true && !activeTab.selection.selectMode
+  const canCollapse =
+    tab === 'integrations'
+      ? wide && integrationSummary?.canCollapse === true
+      : activeTab?.split === true && !activeTab.selection.selectMode
   const listHidden = canCollapse && collapsed
   const listLabel = listHidden ? t('list.expand') : t('list.collapse')
   const layout = { panelWidth: width, listHidden, listWidth: resize.listWidth, handleProps: resize.handleProps }
 
   /** 档注册表：分段按钮与视图只按这一份描述画；加一档 = 加一条，不再改三处 ternary。 */
   interface TrackDescriptor {
-    readonly id: 'trash' | 'archive' | 'maintenance'
+    readonly id: TrackId
     readonly label: string
     readonly icon: ReactNode
     readonly count: number | null
     readonly view: ReactNode
     deactivate(): void
   }
-  const tracks: readonly TrackDescriptor[] = [
+  const registered: readonly TrackDescriptor[] = [
     {
       id: 'trash',
       label: t('trash.title'),
@@ -221,6 +242,29 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
       },
     },
     {
+      id: 'integrations',
+      label: t('integrations.tab'),
+      icon: <IconLinkOutlineRegular size={16} />,
+      count: integrationSummary?.count ?? null,
+      view: (
+        <IntegrationsView
+          deps={deps}
+          gate={gate}
+          t={t}
+          wide={wide}
+          layout={layout}
+          scope={rootRef}
+          searchInputRef={searchInputRef}
+          onSummary={onIntegrationSummary}
+          onSettings={() => {
+            maintenance.setActivePane('integrations')
+            switchTab('maintenance')
+          }}
+        />
+      ),
+      deactivate: () => {},
+    },
+    {
       id: 'maintenance',
       label: t('maintenance.title'),
       icon: <IconToolsOutlineRegular size={16} />,
@@ -229,9 +273,10 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
       deactivate: () => {},
     },
   ]
+  const tracks = registered.filter((track) => integrations || track.id !== 'integrations')
 
   /** 切档 = 两台选择面**双向清空**（跨档不带名单）；折叠集天然按档独立（各是各的实例）。 */
-  const switchTab = (next: 'trash' | 'archive' | 'maintenance'): void => {
+  const switchTab = (next: TrackId): void => {
     if (tab === next) return
     for (const track of tracks) track.deactivate()
     setCollapsed(false)

@@ -14,6 +14,9 @@ export const SESSION_DELETE_API_PREFIX = '/dsh-session-delete-api'
 /** 唯一的取数基础路径：宿主 `/api` + 插件前缀；全部段名与附件 URL 都从它起。 */
 export const OFFICIAL_SESSION_DELETE_API_PREFIX = `/api${SESSION_DELETE_API_PREFIX}`
 
+/** JSON 请求体按 UTF-8 字节计。整份确认名单须在一趟请求内送达。 */
+export const JSON_BODY_MAX_BYTES = 1024 * 1024
+
 /** 请求体线上形状：`none` 无字段、`query` 查询串，其余是 JSON 字段组（字段清单见 {@link BODY_SCHEMAS}）。
  *  名单从 {@link ROUTES} 的 `body` 格派生，不另写一份字面量；Node 半按它决定是否预读 JSON。 */
 export type RouteBody = (typeof ROUTES)[keyof typeof ROUTES]['body']
@@ -29,6 +32,9 @@ export const ROUTES = {
   ping: { path: '/ping', method: 'GET', body: 'none' },
   /** 只读能力探测（不暴露宿主版本）：启动时与 `/ping` 各问一次，UI 据此隐藏当前宿主永远做不了的动作。 */
   capabilities: { path: '/capabilities', method: 'GET', body: 'none' },
+  integrations: { path: '/integrations', method: 'GET', body: 'none' },
+  /** 其他会话的纯读入口。只接受清单发出的定位键，不接受路径、项目或工作区。 */
+  integrationDetail: { path: '/integration-detail', method: 'POST', body: 'integrationDetail' },
   /** 单条详情（读回收站目录里那条会话自己的日志）。 */
   detail: { path: '/detail', method: 'POST', body: 'entry' },
   /** 纯读：单条回收站会话导出为 Markdown（整本日志，不截断分页）。 */
@@ -104,6 +110,7 @@ export const PARAMS = {
   entryId: 'entryId',
   /** `/archive-detail` 的寻址键（红线：路径字段不过线）。 */
   sessionId: 'sessionId',
+  readKey: 'readKey',
   /** 归档详情的只读根：看未归档子会话时带上已归档父会话的 id；给了也只用于校验闭包归属。 */
   rootSessionId: 'rootSessionId',
   /** `/detail` 的分页游标：只取这个块序号之前的块。缺省 = 从尾部取。 */
@@ -196,8 +203,12 @@ const idArray = (field: string): z.ZodArray<z.ZodString> => {
   return z.array(z.string({ error: message }).min(1, message), { error: message }).min(1, message)
 }
 
-/** 维护移入只允许带走本块所选 id 和已确认的随行成员，工作区会话另须在警告范围内。 */
+/** 确认范围限制本块所选 id、随行成员与工作区归属。第三方历史段另带报告版本供写队列复核。 */
 export const FILTER_MOVE_GUARD = z.object({
+  integrationRevision: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/u)
+    .optional(),
   extraIds: z.array(z.string().min(1)),
   ownedIds: z.array(z.string().min(1)),
 })
@@ -211,10 +222,17 @@ export const SELECTION_CODE = z
   .regex(/^[A-HJ-NP-Z2-9]{4}-?[A-HJ-NP-Z2-9]{4}$/u, '清单码格式无效')
   .transform((code) => (code.length === 8 ? code.slice(0, 4) + '-' + code.slice(4) : code))
 
+export const INTEGRATION_READ_KEY = z.string().regex(/^[a-f0-9]{64}$/u)
+
 export const BODY_SCHEMAS = {
   none: null,
   query: null,
   purgeSelection: z.object({ [PARAMS.selectionCode]: SELECTION_CODE }),
+  integrationDetail: z.strictObject({
+    [PARAMS.readKey]: INTEGRATION_READ_KEY,
+    [PARAMS.sessionId]: requiredString(PARAMS.sessionId),
+    [PARAMS.before]: optionalCursor(PARAMS.before),
+  }),
   entry: z.object({
     [PARAMS.entryId]: requiredString(PARAMS.entryId),
     [PARAMS.before]: optionalCursor(PARAMS.before),

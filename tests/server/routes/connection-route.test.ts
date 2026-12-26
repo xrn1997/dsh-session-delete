@@ -3,13 +3,9 @@
 // 鉴权不在这层测：`connection.fetch.register` 的路由由宿主 `/api` bridge 在 handler 之前做
 // Host/Origin/浏览器认证；这里只钉插件自己的分发与响应形状。
 import { describe, expect, it, vi } from 'vitest'
-import {
-  JSON_BODY_MAX_BYTES,
-  registerConnectionRoutes,
-  type ConnectionFetchRouteLike,
-} from '../../../src/server/routes/connection-route.js'
+import { registerConnectionRoutes, type ConnectionFetchRouteLike } from '../../../src/server/routes/connection-route.js'
 import { createDispatcher } from '../../../src/server/routes/dispatch.js'
-import { OFFICIAL_SESSION_DELETE_API_PREFIX, PARAMS } from '../../../src/shared/routes.js'
+import { JSON_BODY_MAX_BYTES, OFFICIAL_SESSION_DELETE_API_PREFIX, PARAMS } from '../../../src/shared/routes.js'
 import { makeConnectionService, type ConnectionHarness } from '../../support/connection.js'
 import { createFakeDeps } from '../../support/fake-deps.js'
 
@@ -32,6 +28,8 @@ describe('connection exact Fetch 路由 · 注册', () => {
       ['/list', 'GET'],
       ['/ping', 'GET'],
       ['/capabilities', 'GET'],
+      ['/integrations', 'GET'],
+      ['/integration-detail', 'POST'],
       ['/detail', 'POST'],
       ['/export', 'POST'],
       ['/entry', 'POST'],

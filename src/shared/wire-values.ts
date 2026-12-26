@@ -6,8 +6,9 @@
  */
 import { z } from 'zod'
 import { TRASH_ENTRY_SCHEMA } from './apply-values.js'
-import { FILTER_MOVE_GUARD } from './routes.js'
+import { FILTER_MOVE_GUARD, INTEGRATION_READ_KEY } from './routes.js'
 import { FILTER_DELETE_CHUNK_SIZE } from './apply-actions.js'
+import { INTEGRATION_DISPLAY, INTEGRATION_PROVIDERS } from './integration-catalog.js'
 
 const FINITE = z.number()
 
@@ -194,7 +195,7 @@ export const TRASH_DETAIL_PROMPT_SCHEMA = z.object({
 })
 export type TrashDetailPromptWire = z.infer<typeof TRASH_DETAIL_PROMPT_SCHEMA>
 
-/** 会话详情公共基座（回收站 / 归档两档共用）：块按页给，计数按整条日志。 */
+/** 所有会话详情共用：块按页给，计数按整条日志。 */
 export const SESSION_DETAIL_BASE_SCHEMA = z.object({
   /** 日志 header 里的原串（无损）。 */
   cwd: z.string(),
@@ -217,6 +218,13 @@ export const SESSION_DETAIL_BASE_SCHEMA = z.object({
   prompts: z.array(TRASH_DETAIL_PROMPT_SCHEMA).optional(),
 })
 export type SessionDetailWire = z.infer<typeof SESSION_DETAIL_BASE_SCHEMA>
+
+const INTEGRATION_LOG_SOURCE = z.enum(['session', 'external'])
+export const INTEGRATION_DETAIL_SCHEMA = SESSION_DETAIL_BASE_SCHEMA.extend({
+  sessionId: z.string(),
+  source: INTEGRATION_LOG_SOURCE,
+})
+export type IntegrationDetailWire = z.infer<typeof INTEGRATION_DETAIL_SCHEMA>
 
 export const TRASH_DETAIL_SCHEMA = SESSION_DETAIL_BASE_SCHEMA.extend({
   entryId: z.string(),
@@ -251,11 +259,46 @@ export const EXPORT_MARKDOWN_SCHEMA = z.object({
 export type ExportMarkdownWire = z.infer<typeof EXPORT_MARKDOWN_SCHEMA>
 
 export const CAPABILITIES_SCHEMA = z.object({
+  integrationDisplay: z.enum(INTEGRATION_DISPLAY).optional(),
+  integrationSources: z.array(z.enum(INTEGRATION_PROVIDERS)).optional(),
+  integrations: z.boolean().optional(),
   warm: z.boolean(),
   purgeSelection: z.boolean().optional(),
 })
 /** `/capabilities` 回包：只报本插件用到的宿主能力，不报宿主版本（能力按方法面探测，不按版本猜）。 */
 export type CapabilitiesWire = z.infer<typeof CAPABILITIES_SCHEMA>
+
+/** 归档位独立于目录位置。一个实体可同时出现在多个分组中，操作资格由服务端汇合所有来源后给出。 */
+const INTEGRATION_ROW = z.object({
+  sessionId: z.string(),
+  role: z.enum(['current', 'shared', 'history', 'binding', 'annotation', 'external']),
+  order: z.number().int().nonnegative().optional(),
+  location: z.enum(['session', 'trash', 'external', 'missing', 'conflict']),
+  /** 对应一份已定位的正文，和下方移入资格相互独立。回收站仍凭 entryId 读。 */
+  readKey: INTEGRATION_READ_KEY.optional(),
+  /** 存在同 ID 副本时，位置可冲突，但预览会明确指向其中一份。 */
+  readSource: INTEGRATION_LOG_SOURCE.optional(),
+  archived: z.boolean(),
+  title: z.string().optional(),
+  entryId: z.string().optional(),
+  reason: z.enum(['protected', 'incomplete', 'dependent', 'unavailable']).optional(),
+  movable: z.boolean(),
+})
+const INTEGRATION_SOURCE = z.object({
+  id: z.string(),
+  /** 实例 id 不解析。多渠道、多机器人共用插件键，旧版响应可按来源单列。 */
+  provider: z.enum(INTEGRATION_PROVIDERS).optional(),
+  label: z.string(),
+  status: z.enum(['ok', 'unreadable', 'unsupported']),
+  groups: z.array(z.object({ id: z.string(), label: z.string(), members: z.array(INTEGRATION_ROW) })),
+})
+export const INTEGRATIONS_SCHEMA = z.object({
+  revision: z.string().regex(/^[a-f0-9]{64}$/u),
+  sources: z.array(INTEGRATION_SOURCE),
+})
+export type IntegrationRowWire = z.infer<typeof INTEGRATION_ROW>
+export type IntegrationSourceWire = z.infer<typeof INTEGRATION_SOURCE>
+export type IntegrationsWire = z.infer<typeof INTEGRATIONS_SCHEMA>
 
 /** 摘录内的高亮区间：坐标是 UTF-16 码元下标（客户端可直接 slice），start 非负且 end 大于 start。 */
 export const SEARCH_RANGE_SCHEMA = z.tuple([FINITE.nonnegative(), FINITE]).refine(([start, end]) => end > start)

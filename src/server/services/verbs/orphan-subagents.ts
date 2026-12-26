@@ -3,6 +3,7 @@ import { mapLimit } from '../domain/map-limit.js'
 import type { SessionIdentity } from '../../adapters/ports/host-port.js'
 import type { TrashEntry } from '../trash/entry.js'
 import { listTrashDirSessionIds } from '../trash/ledger.js'
+import { externalPresenceSnapshot } from '../trash/external-sessions.js'
 import type { OrphanReportWire } from '../../../shared/wire.js'
 import type { CoreDeps } from '../../deps.js'
 import { failureText, verbErrorText } from '../../errors.js'
@@ -30,7 +31,7 @@ interface RawGroup {
 }
 
 /**
- * 无主子会话 = `origin:"subagent"` 或 `origin:"side"`、父**既不在当前语料（live ∪ persisted）也不在回收站（清册行或 `session-trash/` 目录）里**的会话。
+ * 无主子会话 = `origin:"subagent"` 或 `origin:"side"`、父在当前语料（live ∪ persisted）、回收站（清册行或 `session-trash/` 目录）与已识别外部会话中均缺席的会话。
  * 回收站里的父不算孤儿（那是 **stranded**：孩子本该跟父一起恢复或一起永久删除，组语义见 `src/server/services/trash/groups.ts`）——
  * 把它的根当孤儿删掉就是替用户做了没人点过的决定；父被彻底删掉才是孤儿唯一的来路。
  *
@@ -38,9 +39,9 @@ interface RawGroup {
  * 同一条记录只归一组（`claimed`）——数据里真出现环时结果是"少数一条"，不是把一个会话删两遍。
  * 归堆与去重**两边都去 `session-` 前缀**：同一个父在两代宿主里写法不同。
  */
-export function orphanGroupsOf(corpus: readonly SessionIdentity[], trashSessionIds: readonly string[]): RawGroup[] {
-  // 薄包装：known 的口径（语料里的父 + 回收站里的父）留在这里，闭包、防环与成组次序都在纯核心里。
-  const known = [...corpus.map((session) => session.sessionId), ...trashSessionIds]
+export function orphanGroupsOf(corpus: readonly SessionIdentity[], otherSessionIds: readonly string[]): RawGroup[] {
+  // 语料、回收站与外部会话共同保护父。闭包、防环与成组次序都在纯核心里。
+  const known = [...corpus.map((session) => session.sessionId), ...otherSessionIds]
   return orphanRootsOf(corpus, known)
 }
 
@@ -55,6 +56,7 @@ export async function loadOrphanGroups(
   /** 只要这些根（两边都去 `session-` 前缀再比）；缺席 = 全量扫描。 */
   roots?: readonly string[],
 ): Promise<readonly OrphanGroup[]> {
+  const verifyExternal = await externalPresenceSnapshot(deps.home)
   const read = await deps.host.listSessions()
   if (!read.available) {
     throw verbErrorText(
@@ -77,7 +79,15 @@ export async function loadOrphanGroups(
       error,
     )
   }
-  const all = orphanGroupsOf(corpus, [...trash.map((entry) => entry.sessionId), ...trashDirSessionIds])
+  // 同 ID 的宿主副本可能也缺上游父。把这个节点留作在场依据，但不让孤儿闭包穿过它带走孩子和投影。
+  const externalIds = await verifyExternal()
+  const external = new Set(externalIds.map(bareSessionId))
+  const candidates = external.size ? corpus.filter((row) => !external.has(bareSessionId(row.sessionId))) : corpus
+  const all = orphanGroupsOf(candidates, [
+    ...trash.map((entry) => entry.sessionId),
+    ...trashDirSessionIds,
+    ...externalIds,
+  ])
   const wanted = roots === undefined ? undefined : new Set(roots.map((root) => bareSessionId(root)))
   const groups = wanted === undefined ? all : all.filter((group) => wanted.has(bareSessionId(group.root.sessionId)))
   // 拍平测：组×成员合成一张任务表走同一道上限，不叠成 8×8×sizeOfDir(16) 的乘积并发。

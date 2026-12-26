@@ -562,6 +562,116 @@ describe('面板维护与设置 · 用户场景', () => {
     expect(within(pane).queryByRole('button', { name: '清理这些记录' })).toBeNull()
   })
 
+  it('其他会话设置始终可达，保存显示方式后立即切换入口，隐藏时保留支持列表', async () => {
+    const deps = makeDeps()
+    renderWide(deps)
+    const tab = () => screen.queryByRole('button', { name: '其他' })
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('其他会话')
+    const choice = (name: string) => screen.getByRole('radio', { name })
+    expect(choice('自动检测')).toBeChecked()
+    expect(tab()).toBeNull()
+    for (const label of [
+      'DS-Bot',
+      'dsh-im',
+      'AuraBot',
+      'dsh-chat-import',
+      'dsh-session-manager · hkkz9522',
+      'dream12347 · dsh-session-manager',
+      'MJ-CJM · DSH-Bot',
+      'TsubasaKotori · dsh-qingzhou',
+    ]) {
+      expect(screen.getByText(label)).toBeInTheDocument()
+    }
+    expect(deps.capabilities).not.toHaveBeenCalled()
+    expect(deps.integrations).not.toHaveBeenCalled()
+    fireEvent.click(choice('始终显示'))
+    expect(tab()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(tab()).toBeInTheDocument())
+    expect(deps.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['integrationDisplay'], value: 'always' }], 0)
+    clickMaintNav('可调项')
+    clickMaintNav('其他会话')
+    expect(choice('始终显示')).toBeChecked()
+    act(() => getDefaultClientScene().capabilities.applyProbe({ warm: true, integrations: true }))
+    fireEvent.click(choice('隐藏'))
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(tab()).toBeNull())
+    expect(screen.getByText('DS-Bot')).toBeInTheDocument()
+    expect(deps.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['integrationDisplay'], value: 'hidden' }], 1)
+    fireEvent.click(screen.getByRole('button', { name: /恢复继承/ }))
+    expect(choice('自动检测')).toBeChecked()
+    expect(tab()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(tab()).toBeInTheDocument())
+    expect(deps.mutate).toHaveBeenLastCalledWith([{ op: 'unset', path: ['integrationDisplay'] }], 2)
+  })
+
+  it('入口设置被拒时只保留草稿，迟到的保存回执也不能覆盖更新的宿主设置', async () => {
+    const deps = makeDeps()
+    let finish = (_accepted: boolean) => {}
+    deps.mutate.mockResolvedValueOnce(false).mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve
+        }),
+    )
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('其他会话')
+    const always = screen.getByRole('radio', { name: '始终显示' })
+    fireEvent.click(always)
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('宿主未接受修改')
+    expect(always).toBeChecked()
+    expect(screen.queryByRole('button', { name: '其他' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    clickMaintNav('可调项')
+    act(() => deps.publish({ revision: 2, value: { ...DEFAULT_CONFIG, integrationDisplay: 'hidden' } }))
+    await act(async () => finish(true))
+    expect(screen.queryByRole('button', { name: '其他' })).toBeNull()
+  })
+
+  it('刷新数据迹象更新自动入口，不扫描会话，失败时保留上次结果', async () => {
+    const deps = makeDeps()
+    deps.capabilities
+      .mockResolvedValueOnce(remoteOk({ warm: true, integrations: true, integrationSources: ['dsh-im'] }))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(remoteOk({ warm: true }))
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('其他会话')
+    const detect = () => fireEvent.click(screen.getByRole('button', { name: '重新检测' }))
+    detect()
+    expect(await screen.findByRole('button', { name: '其他' })).toBeInTheDocument()
+    expect(screen.getByText('发现数据')).toBeInTheDocument()
+    detect()
+    await screen.findByText(/检测失败/)
+    expect(screen.getByRole('button', { name: '其他' })).toBeInTheDocument()
+    detect()
+    await waitFor(() => expect(screen.queryByRole('button', { name: '其他' })).toBeNull())
+    expect(deps.integrations).not.toHaveBeenCalled()
+    expect(deps.mutate).not.toHaveBeenCalled()
+  })
+
+  it('缺少宿主表单时仍能查看支持范围，重新检测按服务端偏好恢复入口', async () => {
+    const deps = makeDeps()
+    deps.capabilities
+      .mockResolvedValueOnce(remoteOk({ warm: true, integrationDisplay: 'always' }))
+      .mockResolvedValueOnce(remoteOk({ warm: true, integrations: true, integrationDisplay: 'hidden' }))
+    getDefaultClientScene().settings.set(null)
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('其他会话')
+    expect(screen.getByText(/cordis.patch.yml/)).toBeInTheDocument()
+    expect(screen.getByText('AuraBot')).toBeInTheDocument()
+    const detect = screen.getByRole('button', { name: '重新检测' })
+    fireEvent.click(detect)
+    expect(await screen.findByRole('button', { name: '其他' })).toBeInTheDocument()
+    fireEvent.click(detect)
+    await waitFor(() => expect(screen.queryByRole('button', { name: '其他' })).toBeNull())
+  })
+
   it('Agent 权限：默认关闭，开启和免询问写入分别确认，彻底删除不提供始终允许', async () => {
     const deps = makeDeps()
     renderWide(deps)

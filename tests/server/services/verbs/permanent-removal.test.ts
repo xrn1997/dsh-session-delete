@@ -945,7 +945,7 @@ describe('executeRemoval：执行器', () => {
 
   // 步骤级 tick（写入进度）：映射住 `src/server/services/verbs/write-progress.ts`，这里钉成可观察的序列——放行闸挂在各动作点
   // 的替身上，放行点读 `readWriteProgress().step`（不给记录器加测试专用状态）。
-  it('步骤序列：measuring（计划）→ checking（复查后）→ deleting（退归档集）→ ledger（摘账本）→ deleting（删目录）→ ledger（摘清册行）→ finishing（清缓存）→ attachments（批尾入口）', async () => {
+  it('步骤序列：measuring（计划）→ checking（复查）→ deleting（退归档集）→ ledger（摘账本）→ deleting（删目录）→ ledger（摘清册行）→ finishing（清缓存）→ attachments（批尾入口）', async () => {
     resetWriteProgress()
     const root = entry('session-p')
     const x = member('session-x')
@@ -971,7 +971,7 @@ describe('executeRemoval：执行器', () => {
     await at(heldMeasure) // 计划期量目录进门：measuring
     const plan = await planned
     const run = executeRemoval(deps, plan)
-    await at(heldCheck, 2) // 首笔写前复查后的归档预读（名单两人）：checking
+    await at(heldCheck, 2) // 首笔写前的归档预读（名单两人）：checking
     await at(heldUnarchive, 2) // 退归档集段：deleting
     await at(heldDetach) // 摘账本：ledger
     await at(heldRemoveDir) // 回收站行删目录：deleting
@@ -1125,6 +1125,20 @@ describe('executeRemoval：执行器', () => {
     const plan = await planTrashRemoval(deps, [root], [root])
     // 计划期准入已通过；模拟附件引用全 home 扫描期间用户 resume 了这条会话。
     deps.host.isLive = vi.fn(async (id: string) => id === 'session-p')
+
+    await expect(executeRemoval(deps, plan)).rejects.toMatchObject({ code: 'sessiondelete/live' })
+    expect(deps.host.unarchive).not.toHaveBeenCalled()
+    expect(deps.fs.removeDir).not.toHaveBeenCalled()
+  })
+
+  it('归档预读或绑定检查期间重新开始活动，首笔写之前仍能拦住整组', async () => {
+    const root = entry('session-p')
+    const { deps } = execWorld({ rows: [root], sizes: { [trashDirOf(root.id, HOME)]: 100 } })
+    const plan = await planTrashRemoval(deps, [root], [root])
+    deps.host.isArchived.mockImplementationOnce(async () => {
+      deps.host.isLive.mockResolvedValue(true)
+      return true
+    })
 
     await expect(executeRemoval(deps, plan)).rejects.toMatchObject({ code: 'sessiondelete/live' })
     expect(deps.host.unarchive).not.toHaveBeenCalled()

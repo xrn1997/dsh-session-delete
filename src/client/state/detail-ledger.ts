@@ -28,3 +28,16 @@ export function writeDetail<D>(map: Map<string, D>, id: string, detail: D): void
     map.delete(oldest)
   }
 }
+
+/** 面板内的默认账本。跨槽位共享的回收站另行提供自己的账本。 */
+export function createDetailLedger<D>(): DetailLedger<D> {
+  const map = new Map<string, D>()
+  return {
+    read: (id) => map.get(id),
+    write: (id, detail) => writeDetail(map, id, detail),
+    forget: (id) => {
+      map.delete(id)
+    },
+    clear: () => map.clear(),
+  }
+}

@@ -11,12 +11,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type TrashEntryWire } from '../../../src/shared/wire.js'
 import {
   ATTACHMENT_SCOPE_HEADER,
+  JSON_BODY_MAX_BYTES,
   PARAMS,
   ROUTES,
   OFFICIAL_SESSION_DELETE_API_PREFIX,
 } from '../../../src/shared/routes.js'
 import {
   createHttpRemote,
+  moveFitsRequest,
   probeChannel,
   CHANNEL_SHAPE_MESSAGE,
   type RemoteOutcome,
@@ -24,6 +26,14 @@ import {
   type TrashDetailLike,
 } from '../../../src/client/api/remote.js'
 import { pick } from '../../support/fixture.js'
+
+it('移入名单按包含确认范围的整份 JSON 计 UTF-8 字节，恰好到上限仍可提交', () => {
+  const guard = { extraIds: [], ownedIds: ['界'], integrationRevision: 'a'.repeat(64) }
+  const body = JSON.stringify({ action: 'delete', ids: ['界'], filterGuard: guard })
+  const padding = 'a'.repeat(JSON_BODY_MAX_BYTES - new TextEncoder().encode(body).byteLength)
+  expect(moveFitsRequest(['界' + padding], guard)).toBe(true)
+  expect(moveFitsRequest(['界' + padding + 'a'], guard)).toBe(false)
+})
 
 /** 齐全的回收站单条详情：信封判形要求基座字段到场（少一格 ⇒ 通道按形状不对落地）。 */
 const DETAIL_VALUE: TrashDetailLike = {

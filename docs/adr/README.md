@@ -107,6 +107,6 @@
 | [`0128`](./0128-search-scan-and-preview-share-worker.md) | 生效中 | 扫描和预览共用 worker 通道，`mode` 区分操作，`raw` 与 `events` 区分来源，两种来源共用命中和预览判据 |
 | [`0129`](./0129-agent-tools-drop-workspace-scope.md) | 生效中 | Agent 工具取消工作区范围校验，仍按逐工具授权与确认并保护调用会话；取代 `0124` 的工作区范围部分 |
 | [`0130`](./0130-dependent-child-includes-side.md) | 生效中 | 依赖子会话的组员含 `origin:'side'`，与 subagent 同生命周期；普通 fork / rewind 仍不跟随 |
-| [`0131`](./0131-session-owned-attachment-lifecycle.md) | 生效中 | 剩余引用源改用会话语料，删除路径清普通文件副本与请求图片缓存；维护档只查漏 |
+| [`0131`](./0131-session-owned-attachment-lifecycle.md) | 生效中 | 剩余引用源改用会话语料，删除路径清普通文件副本与请求图片缓存，维护档只查漏。第三方存储的排除范围收窄，已核实的外部引用只用于保留对象，见 [架构说明](../../ARCHITECTURE.md) |
 
 </details>

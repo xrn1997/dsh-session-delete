@@ -21,12 +21,14 @@ import layoutListCss from './layout-list.css'
 import layoutDetailCss from './layout-detail.css'
 import layoutOverlayCss from './layout-overlay.css'
 import layoutMaintenanceCss from './layout-maintenance.css'
+import layoutIntegrationsCss from './layout-integrations.css'
 
-/** layout 四段按原序拼回：清单 → 详情 / 检索 → 浮层控件 → 维护面板（顺序即级联顺序，拆文件不改先后）。 */
+/** 布局样式按级联顺序拼回。 */
 const layoutCss = `${layoutListCss}
 ${layoutDetailCss}
 ${layoutOverlayCss}
-${layoutMaintenanceCss}`
+${layoutMaintenanceCss}
+${layoutIntegrationsCss}`
 import markdownCss from './markdown.css'
 
 /** 本插件样式表的识别标记：同标记的旧表在新一次激活时被替换，清理只负责自己那一枚。 */

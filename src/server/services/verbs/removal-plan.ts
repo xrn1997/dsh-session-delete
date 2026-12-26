@@ -4,7 +4,8 @@
  */
 import { sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
 import type { TrashGroupView } from '../trash/groups.js'
-import type { HostCorpusPort, SubagentMember } from '../../adapters/ports/host-port.js'
+import type { SubagentMember } from '../../adapters/ports/host-port.js'
+import { externalCopyIds } from '../trash/external-sessions.js'
 import { isMissing } from '../trash/attachments.js'
 import { failureText, verbErrorText } from '../../errors.js'
 import { mapLimit } from '../domain/map-limit.js'
@@ -187,6 +188,43 @@ export function strandedMembersFrom(
   return strandedBuckets(read, manifestIds, [parentIds])[0] ?? []
 }
 
+/** 外部仍有同名父时，宿主里的孩子不能随本插件副本清理。无后代的清单不必读取外部目录。 */
+export async function unsharedDescendants(
+  deps: CoreDeps,
+  children: Record<string, readonly SubagentMember[]>,
+  copies?: ReadonlySet<string>,
+  signal?: AbortSignal,
+) {
+  if (!Object.values(children).some((members) => members.length)) return children
+  const retained = copies ?? (await externalCopyIds(deps.home, signal))
+  if (!retained.size) return children
+  // 宿主只交扁平闭包。中间节点也可能有外部副本，单独查这些节点的后代，避免误删该分支。
+  const shared = new Set<string>()
+  for (const [id, members] of Object.entries(children)) {
+    if (retained.has(bareSessionId(id))) continue
+    for (const member of members) {
+      if (retained.has(bareSessionId(member.sessionId))) shared.add(member.sessionId)
+    }
+  }
+  const protectedIds = new Set(retained)
+  if (shared.size) {
+    const nested = await deps.host.subagentMembersOf([...shared])
+    for (const id of shared) {
+      if (!nested.available || !Object.hasOwn(nested.value, id))
+        throw verbErrorText('io', failureText('integration-unavailable'), '无法核实外部副本的关联子会话')
+      for (const member of nested.value[id] ?? []) protectedIds.add(bareSessionId(member.sessionId))
+    }
+  }
+  return Object.fromEntries(
+    Object.entries(children).map(([id, members]) => [
+      id,
+      protectedIds.has(bareSessionId(id))
+        ? []
+        : members.filter((member) => !protectedIds.has(bareSessionId(member.sessionId))),
+    ]),
+  )
+}
+
 /**
  * 盘上后代的选择判据（`/list` 与 purge 共用）：`subagentMembersOf` 一次问全部父，再按 `bareSessionId` **排除全部清册 id**，
  * 同一个 bare id 只认**遍历顺序里第一次**出现的那条（去重口径住 `firstByBare`）。语料看不见 ⇒ 每个根按空成员收（盘上残留留给 `GET /orphans`）。
@@ -196,13 +234,15 @@ export function strandedMembersFrom(
  * ⇒ 那条的 `releaseBytes` 与 `freedBytes` 在共享后代上可以不等（全部可见行之和与 `/empty` 的回执仍相等）。数据有环或两代写法混杂才撞上。
  */
 async function selectStrandedMembers(
-  host: Pick<HostCorpusPort, 'subagentMembersOf'>,
+  deps: CoreDeps,
   manifestIds: ReadonlySet<string>,
   groups: readonly (readonly string[])[],
+  copies?: ReadonlySet<string>,
+  signal?: AbortSignal,
 ): Promise<SubagentMember[][]> {
-  const read = await host.subagentMembersOf([...new Set(groups.flat())])
+  const read = await deps.host.subagentMembersOf([...new Set(groups.flat())])
   if (!read.available) return groups.map(() => [])
-  return strandedBuckets(read.value, manifestIds, groups)
+  return strandedBuckets(await unsharedDescendants(deps, read.value, copies, signal), manifestIds, groups)
 }
 
 /** 列表读的一组：只有计数与清册快照合计（O(行)），零递归 `sizeOfDir`。
@@ -224,7 +264,7 @@ export async function planGroups(
   groups: readonly TrashGroupView[],
 ): Promise<GroupPlan[]> {
   const manifestIds = manifestSessionIds(rows)
-  const candidates = await selectStrandedMembers(deps.host, manifestIds, groups.map(groupParentIds))
+  const candidates = await selectStrandedMembers(deps, manifestIds, groups.map(groupParentIds))
   const strandedCounts = await mapLimit(candidates, VISIBLE_MEASURE_CONCURRENCY, async (members) => {
     let count = 0
     for (const member of members) {
@@ -272,7 +312,7 @@ export async function measureGroups(
   signal?.throwIfAborted()
   const manifestIds = manifestSessionIds(rows)
   const selected = ids === undefined ? groups : selectGroupsByIds(groups, ids)
-  const candidates = await selectStrandedMembers(deps.host, manifestIds, selected.map(groupParentIds))
+  const candidates = await selectStrandedMembers(deps, manifestIds, selected.map(groupParentIds), undefined, signal)
   signal?.throwIfAborted()
   const measured = await mapLimit(
     selected.flatMap(({ root, kids }) => [root, ...kids]),
@@ -339,6 +379,8 @@ function selectGroupsByIds(groups: readonly TrashGroupView[], ids: readonly stri
  *  失败时交不交部分回执：`trash` 不带、`orphan` 带 `{removed, freedBytes, failedSessionId}`——回执与 `kind` 在生产里 1:1，
  *  所以由它派生，不另存一份会跟它漂移的字段。 */
 export interface RemovalPlan {
+  /** 仍有外部副本的会话保留投影。整批共用同一份集合。 */
+  readonly externalCopies?: ReadonlySet<string>
   readonly kind: 'trash' | 'orphan'
   readonly trash: readonly PlannedTrashRow[]
   readonly members: readonly PlannedMemberRemoval[]
@@ -374,13 +416,15 @@ export async function planTrashRemoval(
   manifestIds: ReadonlySet<string> = manifestSessionIds(rows),
   /** 批级预读的盘上后代（`strandedMembersFrom` 按本组切好）；缺席 = 本组自己问宿主。 */
   candidates?: readonly SubagentMember[],
+  copies?: ReadonlySet<string>,
 ): Promise<RemovalPlan> {
   // 步骤 tick（只加观测）：计划期量目录进门报 measuring。**只在写路径计划函数进门处报**——
   // `measureGroups` 与 `loadOrphanGroups` 是读路径共用面，读也在别人的在飞写记录上 tick 就是假进度。
   writeProgress.step('measuring')
+  const externalCopies = copies ?? (await externalCopyIds(deps.home))
   const stranded =
     candidates ??
-    (await selectStrandedMembers(deps.host, manifestIds, [targets.map((entry) => entry.sessionId)])).flat()
+    (await selectStrandedMembers(deps, manifestIds, [targets.map((entry) => entry.sessionId)], externalCopies)).flat()
   // 准入住在计划里、量目录与任何写之前（判据与那句原文住 `verbs/live-admission.ts`）。
   await assertNoLive(deps.host, [
     ...targets.map((entry) => entry.sessionId),
@@ -393,6 +437,7 @@ export async function planTrashRemoval(
   const attachmentDirs = [...trash.map((row) => row.dir), ...members.map((member) => member.dir)]
   return {
     kind: 'trash',
+    ...(externalCopies.size ? { externalCopies } : {}),
     trash,
     members,
     unarchive: [...targets.map((entry) => entry.sessionId), ...members.map((member) => member.sessionId)],
@@ -415,11 +460,12 @@ export async function plannedAttachmentDirs(
   targets: readonly TrashEntry[],
   /** 同 `planTrashRemoval`：批量入口一次算好传进来。 */
   manifestIds: ReadonlySet<string> = manifestSessionIds(rows),
+  copies?: ReadonlySet<string>,
 ): Promise<{ readonly dirs: readonly string[]; readonly complete: boolean }> {
   const dirs = targets.map((entry) => trashDirOf(entry.id, deps.home))
   try {
     const candidates = (
-      await selectStrandedMembers(deps.host, manifestIds, [targets.map((entry) => entry.sessionId)])
+      await selectStrandedMembers(deps, manifestIds, [targets.map((entry) => entry.sessionId)], copies)
     ).flat()
     const members = await measureMembers(deps, candidates, 'throw')
     return { dirs: [...dirs, ...members.map((member) => member.dir)], complete: true }

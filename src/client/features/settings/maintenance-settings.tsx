@@ -25,6 +25,7 @@ import {
 } from '../../ui/icons.js'
 import { projectLabel } from '../../ui/trash-view.js'
 import { ConfigPane } from './config-settings.js'
+import { IntegrationCatalog } from './integration-settings.js'
 import { FilterMovePane } from './filter-move.js'
 import {
   filterStatus,
@@ -413,6 +414,18 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
       pane: <ConfigPane key="config" t={t} />,
     },
     {
+      id: 'integrations',
+      label: t('integrations.title'),
+      icon: <IconLinkOutlineRegular size={16} />,
+      group: 'config',
+      hint: t('integrations.settings.nav'),
+      title: t('integrations.settings.hint'),
+      status: null,
+      pane: (
+        <ConfigPane key="integrations" page="integrations" catalog={<IntegrationCatalog deps={deps} t={t} />} t={t} />
+      ),
+    },
+    {
       id: 'agent' as const,
       label: t('agent.title'),
       icon: <IconSparkOutlineRegular size={16} />,
@@ -423,13 +436,12 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
       pane: (
         <ConfigPane
           key="agent"
-          agentMode
+          page="agent"
           onAgentSaved={() => {
             const ticket = scene.capabilities.issueProbe()
             void probeCapabilities(deps).then((caps) => {
               if (!ticket.current || caps === undefined) return
-              scene.capabilities.setWarm(caps.warm)
-              scene.capabilities.setPurgeSelection(caps.purgeSelection)
+              scene.capabilities.applyProbe(caps)
             })
           }}
           t={t}

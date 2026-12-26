@@ -136,12 +136,29 @@ const archiveDetailOf = (sessionId: string): ArchiveDetailLike => ({
   lastActivity: Date.now() - 3_600_000,
   logTitle: '',
   models: [],
-  turnCount: 0,
-  userMessageCount: 0,
-  assistantMessageCount: 0,
+  turnCount: 1,
+  userMessageCount: 1,
+  assistantMessageCount: 1,
   toolCallCount: 0,
   injectedCount: 0,
-  blocks: [],
+  blocks: [
+    {
+      kind: 'user',
+      id: 'delivery',
+      time: Date.now() - 3_610_000,
+      text: '发布前还要检查哪些内容？',
+      truncated: false,
+      attachments: [],
+    },
+    {
+      kind: 'assistant',
+      id: 'checklist',
+      time: Date.now() - 3_600_000,
+      text: '先检查安装包能否加载，再验证移入回收站、恢复和撤销。最后核对移动端的会话列表与详情。',
+      truncated: false,
+      attachments: [],
+    },
+  ],
   olderCursor: null,
 })
 
@@ -164,6 +181,115 @@ function applyOutcome(action: ApplyAction, id: string): ApplyOutcome {
 export const fakeRemote: SessionDeleteRemote = {
   ping: async () => ok('pong'),
   capabilities: async () => ok({ warm: true }),
+  integrations: async () =>
+    ok({
+      revision: '0'.repeat(64),
+      sources: [
+        {
+          id: 'ds-bot',
+          provider: 'ds-bot' as const,
+          label: 'DS-Bot',
+          status: 'ok' as const,
+          groups: [
+            {
+              id: 'assistant',
+              label: '开发助手',
+              members: [
+                {
+                  sessionId: 'active',
+                  readKey: 'a'.repeat(64),
+                  title: '本周工作',
+                  role: 'current' as const,
+                  location: 'session' as const,
+                  archived: false,
+                  movable: false,
+                  reason: 'protected' as const,
+                },
+                ...archive.map((row) => ({
+                  sessionId: row.sessionId,
+                  readKey: 'c'.repeat(64),
+                  title: row.title,
+                  role: 'history' as const,
+                  location: 'session' as const,
+                  archived: true,
+                  movable: true,
+                })),
+                {
+                  sessionId: 'first',
+                  title: '早期需求记录',
+                  role: 'history' as const,
+                  location: 'missing' as const,
+                  archived: false,
+                  movable: false,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'im-qq-1',
+          provider: 'dsh-im' as const,
+          label: 'dsh-im · QQ #1',
+          status: 'ok' as const,
+          groups: [
+            {
+              id: 'group',
+              label: '项目群',
+              members: [
+                {
+                  sessionId: 'qq-weekly',
+                  readKey: 'b'.repeat(64),
+                  title: '项目周报',
+                  role: 'binding' as const,
+                  location: 'session' as const,
+                  archived: false,
+                  movable: false,
+                  reason: 'protected' as const,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'dsh-qingzhou',
+          provider: 'dsh-qingzhou' as const,
+          label: '轻舟',
+          status: 'ok' as const,
+          groups: [
+            {
+              id: 'archive',
+              label: '团队归档',
+              members: [
+                {
+                  sessionId: 'external-report',
+                  readKey: 'd'.repeat(64),
+                  title: '外部项目复盘',
+                  role: 'external' as const,
+                  location: 'external' as const,
+                  archived: false,
+                  movable: false,
+                  reason: 'unavailable' as const,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+  integrationDetail: async (sessionId) => {
+    const detail = archiveDetailOf(sessionId)
+    const external = sessionId === 'external-report'
+    const reply = external
+      ? '历史版本已保存在项目归档中，后续可按周对照。'
+      : sessionId === 'active'
+        ? '先汇总本周的工作，再整理下周计划。'
+        : undefined
+    return ok({
+      ...detail,
+      source: external ? ('external' as const) : ('session' as const),
+      blocks: detail.blocks.map((block) => (reply && block.kind === 'assistant' ? { ...block, text: reply } : block)),
+    })
+  },
   list: async () => ok(trash),
   purgeSelection: async (code) =>
     code === 'K7M9-X2PF'
@@ -248,7 +374,14 @@ export const fakeRemote: SessionDeleteRemote = {
     if (action === 'restore' || action === 'purge') {
       trash = trash.filter((row) => !ids.includes(row.id))
     }
-    if (action === 'unarchive') {
+    if (action === 'delete') {
+      trash = trash.concat(
+        ...archive
+          .filter((row) => ids.includes(row.sessionId))
+          .map((row) => rowOf('entry-' + row.sessionId, row.title)),
+      )
+    }
+    if (action === 'unarchive' || action === 'delete') {
       archive = archive.filter((row) => !ids.includes(row.sessionId))
     }
     return ok(ids.map((id) => applyOutcome(action, id)))

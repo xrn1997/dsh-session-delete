@@ -1,6 +1,6 @@
 /** 「会话信息」弹层（从 session-detail.tsx 拆出）：属性表与计量读数。 */
 import type { ReactElement } from 'react'
-import { spanText } from './detail-text.js'
+import { spanText, timeText } from './detail-text.js'
 import { META_CODE, META_LABEL, META_ROW, META_VALUE, METRIC_LABEL, METRIC_VALUE } from './detail-style.js'
 import { CopyAction } from './copy-action.js'
 import { Modal } from '../../ui/Modal.js'
@@ -15,6 +15,19 @@ export interface DetailInfoRow {
   readonly title?: string
   readonly code?: boolean
   readonly copyable?: boolean
+}
+
+/** 会话日志本身提供的字段。存储位置与操作状态由各自的详情补充。 */
+export function sessionInfoRows(sessionId: string, detail: SessionDetailWire, t: Translate): DetailInfoRow[] {
+  const project = detail.cwd || t('trash.project.unknown')
+  const models = detail.models.join(', ') || '—'
+  return [
+    { label: t('detail.field.project'), value: project, title: project, copyable: detail.cwd !== '' },
+    { label: t('detail.field.models'), value: models, title: models, copyable: detail.models.length > 0 },
+    { label: t('detail.field.created'), value: timeText(detail.createdAt) },
+    { label: t('detail.field.lastActivity'), value: timeText(detail.lastActivity) },
+    { label: t('detail.field.sessionId'), value: sessionId, title: sessionId, code: true, copyable: true },
+  ]
 }
 
 function Meta({

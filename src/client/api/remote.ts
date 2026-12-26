@@ -32,6 +32,8 @@ import {
   type AttachmentCleanupWire,
   type AttachmentOrphanReportWire,
   type CapabilitiesWire,
+  type IntegrationsWire,
+  type IntegrationDetailWire,
   type ExportMarkdownWire,
   type FilterPreviewWire,
   type OrphanReportWire,
@@ -51,13 +53,37 @@ import {
   type WireValueGuard,
   type WriteProgressWire,
 } from '../../shared/wire.js'
-import { PARAMS, ROUTES, type ApplyAction, type ExportMode, type FilterMoveGuard } from '../../shared/routes.js'
+import {
+  JSON_BODY_MAX_BYTES,
+  PARAMS,
+  ROUTES,
+  type ApplyAction,
+  type ExportMode,
+  type FilterMoveGuard,
+} from '../../shared/routes.js'
 
 /** 下面这些只读面都是 `shared/wire.ts` 的别名：形状的家只在那边（`ADR-0003`）。 */
 export type TrashEntryLike = TrashRowWire
 
 export type PurgeResultLike = PurgeStatsWire
 export type ApplyGuard = FilterMoveGuard | { readonly selectionCode: string }
+
+function applyBody(action: ApplyAction, ids: readonly string[], guard?: ApplyGuard) {
+  return {
+    [PARAMS.action]: action,
+    [PARAMS.ids]: ids,
+    ...(guard === undefined
+      ? {}
+      : 'selectionCode' in guard
+        ? { [PARAMS.selectionCode]: guard.selectionCode }
+        : { [PARAMS.filterGuard]: guard }),
+  }
+}
+
+/** 「其他」的版本约束覆盖整份清单，分批会让第二批拿着已经失效的版本。 */
+export function moveFitsRequest(ids: readonly string[], guard: FilterMoveGuard): boolean {
+  return new TextEncoder().encode(JSON.stringify(applyBody('delete', ids, guard))).byteLength <= JSON_BODY_MAX_BYTES
+}
 
 /** 回收站单条详情：线上只有日志里读出来的那几件，清册已有字段不过线（组件按 `entryId` 与手上清单配对）；
  *  例外是 `subagents`——孩子不在客户端清单里，只能随详情过线（单级随详情带出）；摘要只供展示，
@@ -96,6 +122,13 @@ export interface SessionDeleteRemote {
   /** 只读能力探测：启动时与 `/ping` 各问一次；服务端没有这一段（旧版本 404）时调用方按「未知」处理。
    *  `signal` 由探测方给——可选读不能把 `activate` 吊住。 */
   capabilities(signal?: AbortSignal): Promise<RemoteOutcome<CapabilitiesWire>>
+  integrations(signal?: AbortSignal): Promise<RemoteOutcome<IntegrationsWire>>
+  integrationDetail(
+    sessionId: string,
+    readKey: string,
+    before?: number,
+    signal?: AbortSignal,
+  ): Promise<RemoteOutcome<IntegrationDetailWire>>
   list(signal?: AbortSignal): Promise<RemoteOutcome<TrashEntryLike[]>>
   purgeSelection(selectionCode: string, signal?: AbortSignal): Promise<RemoteOutcome<PurgeSelectionWire>>
   /** 纯读：确认框打开时现测选中组的「将释放」字节；缺席的 id = 测不到（客户端落「无法测量」）。 */
@@ -213,6 +246,21 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
     ping: (signal) => requestOutcome<string>(ROUTES.ping, {}, WIRE_VALUE_GUARDS.ping, timeoutMs, signal),
     capabilities: (signal) =>
       requestOutcome<CapabilitiesWire>(ROUTES.capabilities, {}, WIRE_VALUE_GUARDS.capabilities, timeoutMs, signal),
+    integrations: (signal) =>
+      requestOutcome<IntegrationsWire>(ROUTES.integrations, {}, WIRE_VALUE_GUARDS.integrations, slowTimeoutMs, signal),
+    integrationDetail: (sessionId, readKey, before, signal) =>
+      requestOutcome<IntegrationDetailWire>(
+        ROUTES.integrationDetail,
+        {
+          [PARAMS.sessionId]: sessionId,
+          [PARAMS.readKey]: readKey,
+          ...(before === undefined ? {} : { [PARAMS.before]: before }),
+        },
+        (value): value is IntegrationDetailWire =>
+          WIRE_VALUE_GUARDS.integrationDetail(value) && value.sessionId === sessionId,
+        slowTimeoutMs,
+        signal,
+      ),
     // 清单测量工作量随回收站会话数量线性变长，大批量移入后需走慢请求档防 30s 超时。
     list: (signal) => requestOutcome<TrashEntryLike[]>(ROUTES.list, {}, WIRE_VALUE_GUARDS.list, slowTimeoutMs, signal),
     purgeSelection: (selectionCode, signal) =>
@@ -394,17 +442,9 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
     applyOutcomes: (action, ids, guard, signal) =>
       requestOutcome<ApplyOutcome[]>(
         ROUTES.apply,
-        {
-          [PARAMS.action]: action,
-          [PARAMS.ids]: [...ids],
-          ...(guard === undefined
-            ? {}
-            : 'selectionCode' in guard
-              ? { [PARAMS.selectionCode]: guard.selectionCode }
-              : { [PARAMS.filterGuard]: guard }),
-        },
+        applyBody(action, ids, guard),
         WIRE_VALUE_GUARDS.apply,
-        isSlowApplyRequest(action, ids.length) ? slowTimeoutMs : timeoutMs,
+        isSlowApplyRequest(action, ids.length) || (guard && 'integrationRevision' in guard) ? slowTimeoutMs : timeoutMs,
         signal,
       ),
     emptyTrash: () => requestOutcome<PurgeResultLike>(ROUTES.empty, {}, WIRE_VALUE_GUARDS.empty, slowTimeoutMs),

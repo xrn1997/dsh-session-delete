@@ -117,6 +117,9 @@ const DEFAULTS: SessionDeleteRemote = {
   ping: async () => remoteOk('pong'),
   // 缺省「有能力」：既有用例都在补暖区里点按钮；要测隐藏就覆盖成 `{ warm: false }`。
   capabilities: async () => remoteOk({ warm: true }),
+  integrations: async () => remoteOk({ revision: '0'.repeat(64), sources: [] }),
+  integrationDetail: async (sessionId) =>
+    remoteOk({ ...ARCHIVE_DETAIL_FIXTURE, sessionId, source: 'session' as const }),
   list: async () => remoteOk([]),
   purgeSelection: async () => remoteOk({ total: 0, entries: [] }),
   // 缺省测不到：确认框落「无法测量」；用例自己覆盖成具体字节。
@@ -168,6 +171,10 @@ export function createFakeRemote(over: Partial<FakeRemote> = {}): FakeRemote {
   const defaults: FakeRemote = {
     ping: vi.fn(async () => DEFAULTS.ping()),
     capabilities: vi.fn(async () => DEFAULTS.capabilities()),
+    integrations: vi.fn(async () => DEFAULTS.integrations()),
+    integrationDetail: vi.fn(async (sessionId: string, readKey: string, before?: number, signal?: AbortSignal) =>
+      DEFAULTS.integrationDetail(sessionId, readKey, before, signal),
+    ),
     list: vi.fn(async () => DEFAULTS.list()),
     purgeSelection: vi.fn(async (code: string, signal?: AbortSignal) => DEFAULTS.purgeSelection(code, signal)),
     releasePreview: vi.fn(async (ids: readonly string[], signal?: AbortSignal) => DEFAULTS.releasePreview(ids, signal)),

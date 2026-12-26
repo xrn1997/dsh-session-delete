@@ -1,10 +1,10 @@
 /**
- * 清单的分组 / 平铺列（回收站/归档共用，各交一份行视图）：grid 容器与 ARIA、组头、行壳与三格、非就绪的三张卡。
+ * 会话清单的分组 / 平铺列。各档提供行视图，共用 grid 容器与 ARIA、组头、行壳和状态卡。
  *
  * 只有真有行才挂 grid 与它的 aria（ADR-0028）：失败/加载/空是一块普通内容；`aria-busy` 在容器上（刷新不是第四态）。
  * 底色（详情正画这一条）与 `aria-selected`（勾选集）是两套判据，互不冒充；行 id 在这侧编码，原始身份留 `dom.idAttr`。
  */
-import { memo, useCallback, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { memo, useCallback, useMemo, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { CARD, ROW, type ProjectGroup } from '../../ui/trash-view.js'
 import type { ListSelection } from './use-list-selection.js'
 import type { TrashNav } from './trash-nav.js'
@@ -94,9 +94,9 @@ const COLUMN_COUNT = 2
 
 /** 一档清单进 DOM 的身份：档位名与行身份属性成对出现（`useRowFocus` 也读它）。 */
 export interface ListDom {
-  /** 档位名前缀：拼容器/行/组头的 `data-dsh-session-delete` 与 DOM id（`sd-trash-` / `sd-archive-`）。 */
-  readonly kind: 'trash' | 'archive'
-  /** 行原始身份写进哪个属性（条目 id / 会话 id 本是两种东西，不混名）。 */
+  /** 档位名前缀用于拼容器、行、组头的 `data-dsh-session-delete` 与 DOM id。 */
+  readonly kind: 'trash' | 'archive' | 'integrations'
+  /** 行键的 DOM 属性，各档独立命名。 */
   readonly idAttr: string
 }
 
@@ -119,7 +119,7 @@ export function useRowFocus(listRef: RefObject<HTMLDivElement | null>, idAttr: s
 
 /** 一行的可见读数；勾选 / 活动行 / tab 落点是清单态，由本模块自己算。 */
 export interface SessionRowView {
-  /** 行的原始身份（回收站 = 条目 id，归档 = 会话 id）：DOM 属性、`aria-selected` 判定都走它。 */
+  /** 回收站按条目、归档按会话、其他按插件与会话定位。多选可另用勾选键。 */
   readonly id: string
   readonly title: string
   /** 标题悬停的全文；`null` ⇒ 不挂 `title`（未命名行没有可展开的原文）。 */
@@ -151,7 +151,10 @@ export interface SessionListProps<R> {
   selection: ListSelection<R>
   nav: TrashNav
   /** hover / focus 的延时预取：四件事的接线只在这一处。 */
-  prefetch: DelayedPrefetch<R>
+  prefetch?: DelayedPrefetch<R>
+  disabled?: boolean
+  /** 清单过期时单独禁用勾选，预览仍按来源复核。 */
+  selectionDisabled?: boolean
   /** 当前活动行（选中行，或窄档方向键的光标）：底色与 `aria-activedescendant` 读它。 */
   activeId: string | null
   rowOf: (row: R) => SessionRowView
@@ -166,7 +169,9 @@ interface SessionRowProps<R> {
   readonly selected: boolean
   readonly selectMode: boolean
   readonly tabStop: boolean
-  readonly prefetch: DelayedPrefetch<R>
+  readonly prefetch: DelayedPrefetch<R> | undefined
+  readonly checkDisabled: boolean
+  readonly disabled: boolean
   /** 选择面的两条动作恒稳（否则整列 memo 失效）：一条行只重画自己的勾选 / 底色。 */
   readonly onToggleCheck: (id: string) => void
   readonly onRangeCheck: (id: string) => void
@@ -182,6 +187,8 @@ function SessionRowInner<R>({
   row,
   view,
   checked,
+  checkDisabled,
+  disabled,
   selected,
   selectMode,
   tabStop,
@@ -198,6 +205,7 @@ function SessionRowInner<R>({
       id={domId}
       role="row"
       aria-selected={selectMode ? checked : selected}
+      aria-disabled={disabled || undefined}
       tabIndex={tabStop ? 0 : -1}
       data-dsh-session-delete={`${dom.kind}-row`}
       className="sd-session-row"
@@ -206,15 +214,17 @@ function SessionRowInner<R>({
       data-checked={selectMode && checked ? 'true' : undefined}
       {...{ [dom.idAttr]: view.id }}
       style={selectMode ? { ...ROW, paddingLeft: 33, paddingRight: 12 } : ROW}
-      {...intentPrefetchHandlers(prefetch, row)}
+      {...(prefetch ? intentPrefetchHandlers(prefetch, row) : {})}
       onMouseDown={(event) => {
         // 浏览器原生 Shift+点选字发生在 mousedown；多选态拦住它以免拉出大面积文字选中。
         if (selectMode && event.shiftKey) event.preventDefault()
       }}
       onClick={(event) => {
+        if (disabled) return
         // 多选态下点行是「勾上/取消这一条」，不再切详情。
         // Shift+点 = 范围勾选（锚点→本行整段对齐锚点勾选态）。
         if (selectMode) {
+          if (checkDisabled) return
           if (event.shiftKey) {
             onRangeCheck(view.id)
             return
@@ -229,6 +239,7 @@ function SessionRowInner<R>({
         <div role="gridcell" className="sd-row-check-cell" style={CHECK_CELL}>
           <Checkbox
             checked={checked}
+            disabled={checkDisabled}
             label={view.checkLabel}
             onClick={(event) => {
               rowShift = event.shiftKey
@@ -267,6 +278,7 @@ function SessionRowInner<R>({
             type="button"
             className="sd-tool-text sd-row-preview"
             aria-label={view.previewLabel}
+            disabled={disabled}
             title={view.previewLabel}
             onClick={(event) => {
               event.stopPropagation()
@@ -291,7 +303,7 @@ function SessionRowInner<R>({
 const SessionRow = memo(SessionRowInner) as typeof SessionRowInner
 
 /** 分组列本体：`notice` 在场时容器仍渲染（焦点与滚动要它），但 grid 的 role 与 aria 不挂。 */
-export function SessionList<R>({
+export function SessionList<R extends object>({
   listRef,
   dom,
   gridLabel,
@@ -300,42 +312,24 @@ export function SessionList<R>({
   groups,
   selection,
   nav,
+  disabled = false,
+  selectionDisabled = false,
   prefetch,
   activeId,
   rowOf,
   t,
 }: SessionListProps<R>) {
-  const { isCollapsed, visibleRowsOf } = selection
-  /**
-   * 行读数按**行对象身份**缓存：`rowOf` 恒稳时选中 / 多选态变化不再逐行重算（字符串与翻译是这里的大头）。
-   * 折叠或未展开页外的行直接跳过，不白算隐藏行的格式化与翻译。
-   */
-  /** 逐行读数缓存按 `rowOf` 版本隔离：折叠 / 显示更多触发重算时命中缓存回同一对象，SessionRow 的 memo 不击穿。 */
-  const viewCacheRef = useRef<{
-    readonly rowOf: (row: R) => SessionRowView
-    readonly map: Map<R, SessionRowView>
-  } | null>(null)
-  const views = useMemo(() => {
-    let entry = viewCacheRef.current
-    if (entry === null || entry.rowOf !== rowOf) {
-      entry = { rowOf, map: new Map<R, SessionRowView>() }
-      viewCacheRef.current = entry
+  // 只在渲染可见行时格式化。按行对象复用视图，筛选或重读换掉的旧行可随源对象一起释放。
+  const viewOf = useMemo(() => {
+    const cache = new WeakMap<R, SessionRowView>()
+    return (row: R) => {
+      const cached = cache.get(row)
+      if (cached) return cached
+      const view = rowOf(row)
+      cache.set(row, view)
+      return view
     }
-    const cache = entry.map
-    const map = new Map<R, SessionRowView>()
-    for (const group of groups) {
-      if (isCollapsed(group.projectDir)) continue
-      for (const row of visibleRowsOf(group)) {
-        let view = cache.get(row)
-        if (view === undefined) {
-          view = rowOf(row)
-          cache.set(row, view)
-        }
-        map.set(row, view)
-      }
-    }
-    return map
-  }, [groups, rowOf, isCollapsed, visibleRowsOf])
+  }, [rowOf])
   const domIdOf = (id: string): string => `sd-${dom.kind}-${encodeURIComponent(id)}`
   const gridActive = notice === null && groups.length > 0
   return (
@@ -366,18 +360,24 @@ export function SessionList<R>({
             const collapsed = selection.isCollapsed(group.projectDir)
             const visibleRows = collapsed ? [] : selection.visibleRowsOf(group)
             const remaining = group.rows.length - visibleRows.length
+            const targets =
+              selection.choices && selection.selectMode ? { rows: selection.choices.inGroup(visibleRows) } : group
+            const groupLabel = t('list.select.group', { project: group.label, count: targets.rows.length })
             const rowsNode = collapsed
               ? null
               : visibleRows.map((row) => {
                   // 读数命中缓存（同一个行对象只在 `rowOf` 换版时重算）；行组件再按读数 + 勾选/活动 memo。
-                  const view = views.get(row) ?? rowOf(row)
+                  const view = viewOf(row)
+                  const checkId = selection.choices ? selection.choices.idOf(row) : view.id
                   return (
                     <SessionRow
                       key={view.id}
                       dom={dom}
                       row={row}
                       view={view}
-                      checked={selection.checked.has(view.id)}
+                      checked={checkId !== null && selection.checked.has(checkId)}
+                      disabled={disabled}
+                      checkDisabled={disabled || selectionDisabled || checkId === null}
                       selected={view.id === activeId}
                       selectMode={selection.selectMode}
                       tabStop={view.id === nav.tabStopId}
@@ -438,15 +438,22 @@ export function SessionList<R>({
                 >
                   {/* 组头一格收勾选框与折叠钮：row 的直接子代必须是 cell，colspan 与条目行对齐。 */}
                   <div role="gridcell" aria-colspan={COLUMN_COUNT} style={GROUP_CELL}>
-                    {selection.selectMode ? (
-                      <Tooltip label={t('list.select.groupHint', { count: group.rows.length })} side="right" portal>
+                    {selection.selectMode && targets.rows.length > 0 ? (
+                      <Tooltip
+                        label={
+                          selection.choices ? groupLabel : t('list.select.groupHint', { count: targets.rows.length })
+                        }
+                        side="right"
+                        portal
+                      >
                         <span style={{ display: 'inline-flex', alignItems: 'center' }}>
                           <Checkbox
-                            checked={selection.groupFullyChecked(group)}
-                            indeterminate={selection.groupPartiallyChecked(group)}
-                            label={t('list.select.group', { project: group.label, count: group.rows.length })}
+                            checked={selection.groupFullyChecked(targets)}
+                            disabled={disabled || selectionDisabled}
+                            indeterminate={selection.groupPartiallyChecked(targets)}
+                            label={groupLabel}
                             onChange={() => {
-                              selection.toggleGroupCheck(group)
+                              selection.toggleGroupCheck(targets)
                             }}
                           />
                         </span>

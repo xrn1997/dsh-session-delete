@@ -1,5 +1,5 @@
 /**
- * 清单上的**选择面**（通用；两档各一台实例）：多选态、折叠组、勾选集合与派生只读。
+ * 清单上的**选择面**（各档独立）：多选态、折叠组、勾选集合与派生只读。
  * 两条承重规矩：**勾选顺序 = 清单从上往下**（不是点击顺序，折叠组里的行也算）；**清单换了就把已不
  * 存在的勾选剔掉**（清单未知 ≠ 没了）。行身份由 `idOf` 取，`groups` 由面板算好传进来。
  */
@@ -14,7 +14,31 @@ export const GROUP_PAGE_SIZE = 100
  *  `ui/trash-view.ts` 的 `ProjectGroup`）。 */
 const collapsibleGroup = <R>(group: ProjectGroup<R>): boolean => group.flat !== true
 
+/** 允许同一个实体出现多行。行键只用于导航和范围锚点，返回 null 的行不可勾选。 */
+type CheckIdOf<R> = (row: R) => string | null
+
+interface CheckableRows<R> {
+  idOf: CheckIdOf<R>
+  visible: readonly R[]
+  inGroup: (visible: readonly R[]) => readonly R[]
+}
+
+function hasId(ids: ReadonlySet<string>, id: string | null) {
+  return id !== null && ids.has(id)
+}
+
+function selectableRows<R>(rows: readonly R[], checkIdOf: CheckIdOf<R>) {
+  const distinct = new Map<string, R>()
+  for (const row of rows) {
+    const id = checkIdOf(row)
+    if (id !== null && !distinct.has(id)) distinct.set(id, row)
+  }
+  return distinct
+}
+
 export interface ListSelection<R> {
+  /** 有独立勾选键时，组选与全选只覆盖展开窗口内可勾选的实体。 */
+  readonly choices: CheckableRows<R> | undefined
   /** 多选模式：入口在工具排（「多选」/「退出多选」），模式内点行说的是"勾/取消"。 */
   readonly selectMode: boolean
   readonly checked: ReadonlySet<string>
@@ -47,6 +71,8 @@ export interface ListSelection<R> {
   exitSelect: () => void
   toggleGroup: (projectDir: string) => void
   toggleAllGroups: () => void
+  /** 本地筛选换了范围，从展开的第一批重新开始。 */
+  resetGroups: () => void
   toggleCheck: (id: string) => void
   /** Shift+点 / Shift+↑↓：按 `ordered`（可见行）序将「锚点→id」整段对齐到锚点当前状态
    *  （Gmail 规则：锚点勾着就整段勾上，取消着就整段取消）；锚点缺失/不在 `ordered` ⇒ 退化
@@ -78,11 +104,13 @@ export function useListSelection<R>({
   rows,
   groups,
   idOf,
+  checkIdOf,
   pageSize: rawPageSize,
 }: {
   rows: readonly R[] | null
   groups: readonly ProjectGroup<R>[]
   idOf: (row: R) => string
+  checkIdOf?: CheckIdOf<R>
   pageSize?: number
 }): ListSelection<R> {
   const pageSize = Math.max(1, Math.floor(rawPageSize ?? GROUP_PAGE_SIZE))
@@ -96,6 +124,16 @@ export function useListSelection<R>({
   /** `idOf` 允许调用方内联传箭头（逐渲染换新引用）：经 `useLatest` 归一成恒稳回调（判据住 `state/value-store.ts`）。 */
   const idOfLatest = useLatest(idOf)
   const keyOf = useCallback((row: R): string => idOfLatest.current(row), [idOfLatest])
+  const selectionKey = checkIdOf ?? keyOf
+  const idsByRow = useMemo(() => {
+    if (!checkIdOf) return null
+    return new Map(rows?.map((row) => [keyOf(row), checkIdOf(row)]))
+  }, [checkIdOf, rows, keyOf])
+  const checkKey = useCallback((id: string) => (idsByRow === null ? id : (idsByRow.get(id) ?? null)), [idsByRow])
+  const checkKeys = useCallback(
+    (items: readonly R[]) => (checkIdOf ? [...selectableRows(items, checkIdOf).keys()] : items.map(keyOf)),
+    [checkIdOf, keyOf],
+  )
   /**
    * 折叠起来的组（键 = `projectDir`）；只活在面板这次打开——视图偏好，而宿主 webview 的 origin 是
    * 不透明的 `null`，`localStorage` 那条路在真机上大概率直接抛。
@@ -110,20 +148,24 @@ export function useListSelection<R>({
   // 这一拍只是不知道，勾选留着；读数回来 effect 会再跑一次，把真不在的行剔掉。
   useEffect(() => {
     if (rows === null) return
-    const alive = new Set(rows.map(keyOf))
-    if (anchorRef.current !== null && !alive.has(anchorRef.current)) anchorRef.current = null
+    const alive = new Set(checkKeys(rows))
+    if (anchorRef.current !== null && !hasId(alive, checkKey(anchorRef.current))) anchorRef.current = null
     setSelectionState((current) => {
       if (current.checked.size === 0) return current
       const next = new Set([...current.checked].filter((id) => alive.has(id)))
       return next.size === current.checked.size ? current : withChecked(current, next)
     })
-  }, [rows, keyOf])
+  }, [rows, checkKeys, checkKey])
 
+  const selectable = useMemo(() => {
+    const items = groups.flatMap((group) => group.rows)
+    return checkIdOf ? [...selectableRows(items, checkIdOf).values()] : items
+  }, [groups, checkIdOf])
   const checkedRows = useMemo(
-    () => groups.flatMap((group) => group.rows).filter((row) => checked.has(keyOf(row))),
-    [groups, checked, keyOf],
+    () => selectable.filter((row) => hasId(checked, selectionKey(row))),
+    [selectable, checked, selectionKey],
   )
-  const checkedIds = useMemo(() => checkedRows.map(keyOf), [checkedRows, keyOf])
+  const checkedIds = useMemo(() => checkKeys(checkedRows), [checkedRows, checkKeys])
 
   // 勾选清空或当前清单中已无已选项时立即派生关闭，不闪一帧空清单；同时同步复位内部开关，避免后续新勾选自动跳回“仅看已选”。
   const selectedOnly = selectedOnlyState && checked.size > 0 && (rows === null || checkedIds.length > 0)
@@ -215,29 +257,34 @@ export function useListSelection<R>({
     () => visibleGroups.filter((group) => !collapsedOf(group)).flatMap((group) => visibleRowsOf(group)),
     [visibleGroups, collapsedOf, visibleRowsOf],
   )
+  const choices = useMemo(() => {
+    if (!checkIdOf) return undefined
+    const inGroup = (items: readonly R[]) => [...selectableRows(items, checkIdOf).values()]
+    return { idOf: checkIdOf, visible: inGroup(ordered), inGroup }
+  }, [ordered, checkIdOf])
   const hiddenCheckedIds = useMemo(() => {
     if (checkedIds.length === 0) return checkedIds
-    const visible = new Set(ordered.map(keyOf))
+    const visible = new Set(checkKeys(ordered))
     return checkedIds.filter((id) => !visible.has(id))
-  }, [checkedIds, ordered, keyOf])
+  }, [checkedIds, ordered, checkKeys])
 
   const groupFullyChecked = useCallback(
     (group: { rows: readonly R[] }): boolean =>
-      group.rows.length > 0 && group.rows.every((row) => checked.has(keyOf(row))),
-    [checked, keyOf],
+      group.rows.length > 0 && group.rows.every((row) => hasId(checked, selectionKey(row))),
+    [checked, selectionKey],
   )
   const groupPartiallyChecked = useCallback(
     (group: { rows: readonly R[] }): boolean =>
-      !groupFullyChecked(group) && group.rows.some((row) => checked.has(keyOf(row))),
-    [groupFullyChecked, checked, keyOf],
+      !groupFullyChecked(group) && group.rows.some((row) => hasId(checked, selectionKey(row))),
+    [groupFullyChecked, checked, selectionKey],
   )
   /** 组头和底栏只差行的范围。批量切换改掉锚点的勾选态时清锚。 */
   const toggleRows = useCallback(
     (rows: readonly R[]): void => {
-      if (rows.length === 0) return
-      const ids = rows.map(keyOf)
+      const ids = checkKeys(rows)
+      if (ids.length === 0) return
       const clear = ids.every((id) => checked.has(id))
-      const anchor = anchorRef.current
+      const anchor = anchorRef.current === null ? null : checkKey(anchorRef.current)
       if (anchor !== null && ids.includes(anchor) && checked.has(anchor) === clear) anchorRef.current = null
       setSelectionState((current) => {
         const next = new Set(current.checked)
@@ -248,25 +295,31 @@ export function useListSelection<R>({
         return withChecked(current, next)
       })
     },
-    [checked, keyOf],
+    [checked, checkKeys, checkKey],
   )
 
   /** 单条翻转（`toggleCheck` 与 `rangeCheck` 的退化支共用）：翻哪条，锚点就落在哪条。 */
-  const flipCheck = useCallback((id: string): void => {
-    anchorRef.current = id
-    setSelectionState((current) => {
-      const next = new Set(current.checked)
-      if (next.delete(id)) return withChecked(current, next)
-      next.add(id)
-      return { checked: next, imported: current.imported }
-    })
-  }, [])
+  const flipCheck = useCallback(
+    (rowId: string): void => {
+      const id = checkKey(rowId)
+      if (id === null) return
+      anchorRef.current = rowId
+      setSelectionState((current) => {
+        const next = new Set(current.checked)
+        if (next.delete(id)) return withChecked(current, next)
+        next.add(id)
+        return { checked: next, imported: current.imported }
+      })
+    },
+    [checkKey],
+  )
 
   const orderedLatest = useLatest(ordered)
 
   /** 行组件是 memo 的：这条会被逐行传下去，身份必须恒稳（折叠组或扩页改变 ordered 时不触发全量重画）。 */
   const rangeCheck = useCallback(
     (id: string): void => {
+      if (checkKey(id) === null) return
       const order = orderedLatest.current.map(keyOf)
       const currentAnchor = anchorRef.current
       const from = currentAnchor === null ? -1 : order.indexOf(currentAnchor)
@@ -277,9 +330,11 @@ export function useListSelection<R>({
         return
       }
       const [lo, hi] = from <= to ? [from, to] : [to, from]
-      const slice = order.slice(lo, hi + 1)
+      const anchorKey = checkKey(currentAnchor)
+      if (anchorKey === null) return
+      const slice = checkKeys(orderedLatest.current.slice(lo, hi + 1))
       setSelectionState((current) => {
-        const shouldSelect = current.checked.has(currentAnchor)
+        const shouldSelect = current.checked.has(anchorKey)
         const next = new Set(current.checked)
         let changed = false
         for (const item of slice) {
@@ -295,31 +350,52 @@ export function useListSelection<R>({
         return changed ? withChecked(current, next) : current
       })
     },
-    [orderedLatest, keyOf, flipCheck],
+    [orderedLatest, keyOf, flipCheck, checkKey, checkKeys],
   )
 
-  const uncheckIds = useCallback((ids: readonly string[]): void => {
-    if (ids.length === 0) return
-    const drop = new Set(ids)
-    if (anchorRef.current !== null && drop.has(anchorRef.current)) anchorRef.current = null
-    setSelectionState((current) => {
-      if (current.checked.size === 0) return current
-      const next = new Set([...current.checked].filter((id) => !drop.has(id)))
-      return next.size === current.checked.size ? current : withChecked(current, next)
-    })
-  }, [])
+  const uncheckIds = useCallback(
+    (ids: readonly string[]): void => {
+      if (ids.length === 0) return
+      const drop = new Set(ids)
+      if (anchorRef.current !== null && hasId(drop, checkKey(anchorRef.current))) anchorRef.current = null
+      setSelectionState((current) => {
+        if (current.checked.size === 0) return current
+        const next = new Set([...current.checked].filter((id) => !drop.has(id)))
+        return next.size === current.checked.size ? current : withChecked(current, next)
+      })
+    },
+    [checkKey],
+  )
 
-  const enterSelect = useCallback((seedId?: string): void => {
-    setSelectMode(true)
-    if (seedId === undefined) return
-    anchorRef.current = seedId
-    setSelectionState((current) =>
-      current.checked.has(seedId)
-        ? current
-        : { checked: new Set([...current.checked, seedId]), imported: current.imported },
-    )
-  }, [])
+  const enterSelect = useCallback(
+    (rowId?: string): void => {
+      const seedId = rowId === undefined ? undefined : checkKey(rowId)
+      if (seedId === null) return
+      setSelectMode(true)
+      if (seedId === undefined || rowId === undefined) return
+      anchorRef.current = rowId
+      setSelectionState((current) =>
+        current.checked.has(seedId)
+          ? current
+          : { checked: new Set([...current.checked, seedId]), imported: current.imported },
+      )
+    },
+    [checkKey],
+  )
 
+  const expandCheckedGroups = useCallback(
+    (ids: ReadonlySet<string>) => {
+      setCollapsedGroups((current) => {
+        const expanded = new Set(current)
+        for (const group of groups) {
+          if (expanded.has(group.projectDir) && group.rows.some((row) => hasId(ids, selectionKey(row))))
+            expanded.delete(group.projectDir)
+        }
+        return expanded
+      })
+    },
+    [groups, selectionKey],
+  )
   const replaceChecked = useCallback(
     (ids: readonly string[], code: string): void => {
       if (!ids.length) return
@@ -328,16 +404,9 @@ export function useListSelection<R>({
       const next = new Set(ids)
       setSelectionState({ checked: next, imported: { code, ids } })
       setSelectedOnly(true)
-      setCollapsedGroups((current) => {
-        const expanded = new Set(current)
-        for (const group of groups) {
-          if (expanded.has(group.projectDir) && group.rows.some((row) => next.has(keyOf(row))))
-            expanded.delete(group.projectDir)
-        }
-        return expanded
-      })
+      expandCheckedGroups(next)
     },
-    [groups, keyOf],
+    [expandCheckedGroups],
   )
   const toggleSelectedOnly = useCallback((): void => {
     if (selectedOnly) {
@@ -345,16 +414,9 @@ export function useListSelection<R>({
       return
     }
     if (checked.size === 0) return
-    setCollapsedGroups((current) => {
-      const expanded = new Set(current)
-      for (const group of groups) {
-        if (expanded.has(group.projectDir) && group.rows.some((row) => checked.has(keyOf(row))))
-          expanded.delete(group.projectDir)
-      }
-      return expanded
-    })
+    expandCheckedGroups(checked)
     setSelectedOnly(true)
-  }, [selectedOnly, checked, groups, keyOf])
+  }, [selectedOnly, checked, expandCheckedGroups])
   /** 退出模式并清空名单：多选态和选中集是同一次交互的两半，退出后不该留下看不见的名单。 */
   const exitSelect = useCallback((): void => {
     anchorRef.current = null
@@ -370,6 +432,10 @@ export function useListSelection<R>({
       return next
     })
   }, [])
+  const resetGroups = useCallback(() => {
+    setCollapsedGroups((current) => (current.size ? new Set() : current))
+    setGroupLimits((current) => (current.size ? new Map() : current))
+  }, [])
   const toggleAllGroups = useCallback((): void => {
     setCollapsedGroups(
       allCollapsed ? new Set() : new Set(groups.filter(collapsibleGroup).map((group) => group.projectDir)),
@@ -384,6 +450,7 @@ export function useListSelection<R>({
 
   return useMemo<ListSelection<R>>(
     () => ({
+      choices,
       selectMode,
       checked,
       checkedRows,
@@ -403,6 +470,7 @@ export function useListSelection<R>({
       exitSelect,
       toggleGroup,
       toggleAllGroups,
+      resetGroups,
       toggleCheck: flipCheck,
       rangeCheck,
       uncheckIds,
@@ -413,6 +481,7 @@ export function useListSelection<R>({
       groupPartiallyChecked,
     }),
     [
+      choices,
       selectMode,
       checked,
       checkedRows,
@@ -432,6 +501,7 @@ export function useListSelection<R>({
       exitSelect,
       toggleGroup,
       toggleAllGroups,
+      resetGroups,
       flipCheck,
       rangeCheck,
       uncheckIds,

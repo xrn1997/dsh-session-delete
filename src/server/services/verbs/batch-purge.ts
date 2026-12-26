@@ -7,6 +7,7 @@ import type { ScopedRemovalDeps } from '../../deps.js'
 import { bareSessionId } from '../domain/closure.js'
 import type { SubagentMember } from '../../adapters/ports/host-port.js'
 import { sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
+import { externalCopyIds } from '../trash/external-sessions.js'
 import {
   beginBatchAttachmentCleanup,
   type BatchAttachmentGroup,
@@ -19,6 +20,7 @@ import {
   planTrashRemoval,
   plannedAttachmentDirs,
   strandedMembersFrom,
+  unsharedDescendants,
   createTrashScope,
   type RemovalPlan,
   type RemovalStats,
@@ -104,6 +106,7 @@ export async function runPurgeBatch(
   const claims = scope.claimAll(wanted)
   /** 整批只算一次「清册里的会话 id 集」：计划 / 挂起扫描都吃它，不再逐组重建（批量面的 n² 就在这里）。 */
   const manifestIds = manifestSessionIds(rows)
+  const copies = await externalCopyIds(deps.home)
   const slots = new Map<number, IdSlot>()
   const freshParents: string[] = []
   const seenParents = new Set<string>()
@@ -121,7 +124,7 @@ export async function runPurgeBatch(
   if (freshParents.length > 0) {
     try {
       const read = await deps.host.subagentMembersOf(freshParents)
-      if (read.available) batchMembers = read.value
+      if (read.available) batchMembers = await unsharedDescendants(deps, read.value, copies)
       else corpusMissing = true
     } catch {
       // 与逐组读同口径：这一趟读不出不整批炸，各组的计划会自己再问一次。
@@ -146,7 +149,7 @@ export async function runPurgeBatch(
       prepared.push({
         index,
         id: claim.id,
-        plan: await planTrashRemoval(deps, rows, claim.group, manifestIds, candidatesFor(claim.group)),
+        plan: await planTrashRemoval(deps, rows, claim.group, manifestIds, candidatesFor(claim.group), copies),
       })
     } catch (error) {
       closeSlot(slots, index, { kind: 'failed', error })
@@ -166,7 +169,7 @@ export async function runPurgeBatch(
       .join('\u0000')
     let complete = scannedGroups.get(key)
     if (complete === undefined) {
-      const planned = await plannedAttachmentDirs(deps, rows, group, manifestIds)
+      const planned = await plannedAttachmentDirs(deps, rows, group, manifestIds, copies)
       carriedScan.push({ id: claim.id, dirs: planned.dirs })
       complete = planned.complete
       scannedGroups.set(key, complete)
@@ -209,7 +212,7 @@ export async function runPurgeBatch(
           continue
         }
         try {
-          const plan = await planTrashRemoval(deps, rows, again.group, manifestIds)
+          const plan = await planTrashRemoval(deps, rows, again.group, manifestIds, undefined, copies)
           const removalDirs = [
             ...plan.trash.filter((row) => row.present).map((row) => row.dir),
             ...plan.members.map((member) => member.dir),

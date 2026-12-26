@@ -6,7 +6,7 @@ import { groupOf, indexGroups, visibleRoot } from '../trash/groups.js'
 import type { TrashEntry } from '../trash/entry.js'
 import { listTrashDirSessionIds } from '../trash/ledger.js'
 import type { VerifiedDeleteScope } from './delete-groups.js'
-import { manifestSessionIds, strandedMembersFrom } from './permanent-removal.js'
+import { manifestSessionIds, strandedMembersFrom, unsharedDescendants } from './permanent-removal.js'
 
 /** 只承载可交给模型的拒绝原因，不拼接宿主异常。 */
 export class AgentScopeError extends Error {}
@@ -81,7 +81,8 @@ export async function scopeFromRows<D extends CoreDeps>(
   if (!read.available || (action !== 'restore' && parents.some((id) => !Object.hasOwn(read.value, id)))) {
     throw new AgentScopeError('无法核对关联子会话，已停止操作')
   }
-  const children: Record<string, readonly SubagentMember[]> = read.value
+  const children: Record<string, readonly SubagentMember[]> =
+    action === 'purge' ? await unsharedDescendants(deps, read.value, undefined, signal) : read.value
   const known = manifestSessionIds(rows)
   const projects = new Map<string, string | undefined>()
   const titles = new Map<string, string>()

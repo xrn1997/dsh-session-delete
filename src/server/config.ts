@@ -1,6 +1,7 @@
 /** Config 的普通值和 Loader 活引用共用字段定义。未知键只在激活时剥离并告警。 */
 
 import Schema from '@deepseek-ai/schemastery'
+import { INTEGRATION_DISPLAY } from '../shared/integration-catalog.js'
 import {
   AGENT_ACCESS,
   AGENT_OFF,
@@ -15,6 +16,7 @@ import {
 export type SessionDeleteConfig = Readonly<SessionDeleteConfigWire>
 
 export const DEFAULT_CONFIG: SessionDeleteConfig = Object.freeze({
+  integrationDisplay: 'auto',
   agent: AGENT_OFF,
   orphanPreviewLimit: 200,
   maxAttachmentBytes: 20 * 1024 * 1024,
@@ -46,6 +48,7 @@ function configSchema(live: boolean) {
     return live && typeof capability.volatile === 'function' ? capability.volatile() : schema
   }
   return Schema.object({
+    integrationDisplay: field(Schema.union([...INTEGRATION_DISPLAY]).default('auto')),
     // 只有叶子可写（ADR-0125）。标记整个 agent 会使宿主在保存其他字段时覆盖未知子键。
     agent: Schema.object({
       enabled: field(Schema.boolean().default(false)),
@@ -135,7 +138,11 @@ export function normalizeConfig(value: unknown, options: NormalizeConfigOptions 
     const first = result.issues[0]
     const key = configKeyOf(first)
     // 字段错误回到 HTTP body 闸同一句中文；认不出的 issue 才落库自己的原文。
-    throw new Error(key === undefined || key === 'agent' ? (first?.message ?? '配置无效') : configIntegerError(key))
+    throw new Error(
+      key === undefined || key === 'agent' || key === 'integrationDisplay'
+        ? (first?.message ?? '配置无效')
+        : configIntegerError(key),
+    )
   }
   // 值校验通过后才告警：坏值本身就是响亮失败，不再叠一条「忽略了某键」的噪声。
   if (unknownKeys.length > 0) options.onUnknownKeys?.(unknownKeys)

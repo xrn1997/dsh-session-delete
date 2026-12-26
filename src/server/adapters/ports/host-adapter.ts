@@ -4,7 +4,8 @@
  */
 import { captureAgentHandles } from './agent-handles.js'
 import {
-  cachedTitleOf,
+  cachedNameOf,
+  liveSessionsOf,
   disposeAgentBestEffort,
   headerOf,
   liveSessionsProbe,
@@ -79,11 +80,7 @@ export function createHostPort(ctx: unknown): HostPort {
       try {
         const header = await headerOf(host, sessionId)
         if (header === undefined) return ''
-        const read = projectionReadOf(host)
-        const snapshot = read?.cached(header, ['title', 'subagent'])
-        const label = subagentLabelOf(snapshot?.values.subagent)
-        if (label !== '') return label
-        return cachedTitleOf(read, header, snapshot)
+        return cachedNameOf(projectionReadOf(host), header)
       } catch {
         return ''
       }
@@ -253,11 +250,13 @@ export function createHostPort(ctx: unknown): HostPort {
       if (typeof registry.unpinSession === 'function') await registry.unpinSession(sessionId)
     },
 
-    async listSessions() {
+    async listSessions(options) {
       const sessionQuery = host.get('sessionQuery') as SessionQueryLike | undefined
       if (typeof sessionQuery?.listSessions !== 'function') return { available: false }
       const records = await sessionQuery.listSessions()
       const out: SessionIdentity[] = []
+      const projection = options && projectionReadOf(host)
+      const liveStore = projection && liveSessionsOf(host)
       for (const record of records) {
         const id = record.header?.id
         // 活体的未落盘事件只能按 id 补读。丢掉这条记录会把不完整的引用面误报为可用。
@@ -267,7 +266,16 @@ export function createHostPort(ctx: unknown): HostPort {
         if (typeof id !== 'string' || id === '') continue
         const parent = record.header?.parentSession
         const cwd = record.header?.cwd
+        let title = ''
+        if (record.header && projection && options.titleFor(id)) {
+          try {
+            title = cachedNameOf(projection, record.header, record.live ? liveStore?.get(id) : undefined)
+          } catch {
+            // 活体刚好退出，身份仍以本次清单为准。
+          }
+        }
         out.push({
+          ...(title ? { title } : {}),
           sessionId: id,
           ...(typeof parent === 'string' && parent !== '' ? { parentSessionId: parent } : {}),
           projectDir: projectDirOfCwd(cwd),
@@ -449,13 +457,22 @@ export function createHostPort(ctx: unknown): HostPort {
     async readSession(sessionId) {
       const sessionQuery = host.get('sessionQuery') as SessionQueryLike | undefined
       if (typeof sessionQuery?.readSession !== 'function') {
-        throw new Error('session-delete: sessionQuery.readSession 缺席')
+        throw Object.assign(new Error('session-delete: sessionQuery.readSession 缺席'), {
+          code: 'SESSION_REPLAY_UNAVAILABLE',
+        })
       }
       const raw = (await sessionQuery.readSession(sessionId)) as {
-        readonly session?: { readonly createdAt?: number; readonly cwd?: string; readonly parentSession?: string }
+        readonly session?: {
+          readonly id?: unknown
+          readonly createdAt?: number
+          readonly cwd?: string
+          readonly parentSession?: string
+        }
         readonly events?: unknown
       } | null
       const head = raw?.session ?? {}
+      if (head.id !== undefined && head.id !== sessionId)
+        throw new Error('session-delete: sessionQuery.readSession 返回了其他会话')
       const listed = raw?.events
       if (!Array.isArray(listed)) {
         throw new Error('session-delete: sessionQuery.readSession 的事件流形状不符')
