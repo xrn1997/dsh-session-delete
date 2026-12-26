@@ -137,7 +137,8 @@ export function createDispatcher(
   /** 到达序串行链：`tail` 永不 reject（任务失败留在交回给请求的那个 promise 上），一次失败不卡死链。 */
   let tail: Promise<void> = Promise.resolve()
   const throughChain = <T>(task: () => Promise<T>): Promise<T> => {
-    const started = tail.then(task)
+    // 目录可能已经搬动而清册提交失败。等回滚结束后再提示宿主索引复查，下一批写入不能抢先。
+    const started = tail.then(task).finally(() => deps.presence.flushPersistenceChanges())
     tail = started.then(
       () => undefined,
       () => undefined,

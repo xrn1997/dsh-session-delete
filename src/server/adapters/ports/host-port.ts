@@ -20,7 +20,7 @@ export { isWorkspaceMissingError } from './host-collect.js'
 /** 复合别名：adapter（`createHostPort`）与调用方把五个角色的方法当一个端口用；角色是它的切面。 */
 export type HostPort = HostIdentityPort & HostPresencePort & HostCorpusPort & HostProjectionPort & HostColdFillPort
 
-/** 动词的宿主面：身份、语料、投影缓存**读面**与单条补暖面；不含在场三件，也不含投影缓存删除面。 */
+/** 动词的宿主面：身份、语料、投影缓存**读面**与单条补暖面；不含在场能力和投影缓存删除面。 */
 export type HostCorePort = HostIdentityPort & HostCorpusPort & HostProjectionReadPort & HostColdFillPort
 
 /** 永久删除的宿主面：核心面 + 投影缓存删除面。只给 `RemovalDeps`（执行器与维护卡清理段）。 */

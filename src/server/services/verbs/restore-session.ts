@@ -125,8 +125,11 @@ async function attachWorkspaceIfAvailable(
 /** 中断恢复的目录已回 sessions/，用户可能已重新归档或分配工作区。对账只能补挂缺失的归属。 */
 export async function completeInterruptedRestore(
   host: Pick<HostIdentityPort, 'workspaceExists' | 'attach'>,
+  presence: Pick<PresenceCapability, 'recordPersistenceChange'>,
   entry: TrashEntry,
 ): Promise<void> {
+  // 对账已确认目录在 sessions/，即使本次补挂工作区失败，宿主也应复查这条会话。
+  presence.recordPersistenceChange(entry.sessionId, 'restore')
   const workspaceId = await attachableWorkspaceId(host, entry)
   if (workspaceId !== undefined) {
     await attachWorkspaceIfAvailable(host, entry.sessionId, workspaceId, 'if-unassigned')
@@ -170,8 +173,13 @@ async function memberRestore(
           trashDir,
           sessionDir,
         )
+        presence.recordPersistenceChange(entry.sessionId, 'restore')
       },
-      undo: () => stepUndo('目录退回回收站失败', () => moveDirectoryWithRetry(deps.fs.rename, sessionDir, trashDir)),
+      undo: () =>
+        stepUndo('目录退回回收站失败', async () => {
+          await moveDirectoryWithRetry(deps.fs.rename, sessionDir, trashDir)
+          presence.recordPersistenceChange(entry.sessionId, 'remove')
+        }),
     },
     // ② 再挂账本（`workspaceId` 缺席 = 没有账本可挂）
     ...(workspaceId === undefined

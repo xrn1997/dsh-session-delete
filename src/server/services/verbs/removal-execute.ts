@@ -307,6 +307,8 @@ export async function executeRemoval(
     for (const member of plan.members) {
       try {
         writeProgress.step('deleting')
+        // 递归删除中途失败时日志可能已消失，仍让索引复查；成功回执和缓存清理只认完整删除。
+        presence.recordPersistenceChange(member.sessionId, 'remove')
         await deps.fs.removeDir(member.dir)
       } catch (error) {
         fail(memberLabel, error, member.sessionId)

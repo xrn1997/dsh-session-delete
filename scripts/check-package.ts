@@ -70,6 +70,7 @@ const TESTED_HOST_GENERATIONS = [
   '0.3.0-rc.4',
   '0.3.0-rc.5',
   '0.4.0-alpha.1',
+  '0.4.0-alpha.2',
 ]
 
 /** 支持地板取窗口内最早的实测宿主（ADR-0108）。 */
@@ -154,8 +155,13 @@ describe('展示元数据与 peer 声明', () => {
     // `.volatile()` 从 Schemastery 3.19.0 才有（0.2.2-rc.2 随宿主带 ~3.19.0）。
     // 下界不能退到 3.18.x：能装但激活即 `Schema(...).volatile is not a function`。
     if (peerRange !== undefined) {
-      expect(semver.satisfies('3.19.0', peerRange, { includePrerelease: true }), peerRange).toBe(true)
-      expect(semver.satisfies('3.18.2', peerRange, { includePrerelease: true }), peerRange).toBe(false)
+      // npm 的 peer 匹配只接纳显式列出同一主、次、补丁号的预发布代次。
+      for (const version of ['3.19.0', '3.20.0-alpha.3', '3.20.2-alpha.3', '3.20.2-alpha.4']) {
+        expect(semver.satisfies(version, peerRange), `宿主提供的 Schemastery ${version} 应满足 ${peerRange}`).toBe(true)
+      }
+      for (const version of ['3.18.2', '3.20.0-alpha.2', '4.0.0']) {
+        expect(semver.satisfies(version, peerRange), peerRange).toBe(false)
+      }
     }
     expect(manifest.peerDependenciesMeta?.['@deepseek-ai/schemastery']).toBeUndefined()
     expect(manifest.peerDependenciesMeta?.react?.optional).toBe(true)

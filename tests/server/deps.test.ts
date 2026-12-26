@@ -64,7 +64,7 @@ const deleteIsExhaustive: Exclude<
   ? true
   : false = true
 
-/** 能力闸：removeDir 只在永久删除的执行面；动词的 host 面不含在场三件（它们经 PresenceCapability）。 */
+/** 能力闸：removeDir 只在永久删除的执行面；动词经 PresenceCapability 使用在场能力。 */
 type CoreFsRemoveDir = 'removeDir' extends keyof CoreDeps['fs'] ? true : false
 const coreFsRemoveDir: CoreFsRemoveDir = false
 type DeleteSessionFsRemoveDir = 'removeDir' extends keyof DeleteSessionDeps['fs'] ? true : false
@@ -82,30 +82,27 @@ type RemovalFsRemoveFile = 'removeFile' extends keyof RemovalDeps['fs'] ? true :
 const removalFsRemoveFile: RemovalFsRemoveFile = true
 type DeleteFsRemoveFile = 'removeFile' extends keyof DeleteDeps['fs'] ? true : false
 const deleteFsRemoveFile: DeleteFsRemoveFile = true
-/** 按整个在场角色面拦，不列三个名字：端口将来多出第四条也不会漏进动词的 `host`。 */
+/** 检查整个在场接口，新增方法也不能漏进动词的 `host`。 */
 type CoreHostPresence = Extract<keyof CoreDeps['host'], keyof HostPresencePort>
 const coreHostHasNoPresence: CoreHostPresence extends never ? true : false = true
 
-/** 能力面恰好三条字符串方法：少一条或多一条都编译失败。品牌键是 symbol（只用于盖章、不承载语义），
- *  不算一条能力、也不进 `Object.keys`——这条闸按字符串键数。 */
+/** 能力面少一条或多一条都编译失败。品牌键只用于盖章，不进 Object.keys。 */
+const expectedPresenceKeys = [
+  'announceRemovedMany',
+  'announceRestored',
+  'evictOnly',
+  'flushPersistenceChanges',
+  'memberBack',
+  'memberGone',
+  'recordPersistenceChange',
+] as const satisfies readonly (keyof PresenceCapability)[]
 type PresenceKeys = Extract<keyof PresenceCapability, string>
-type PresenceKeysExact =
-  Exclude<
-    PresenceKeys,
-    'memberGone' | 'evictOnly' | 'announceRemovedMany' | 'memberBack' | 'announceRestored'
-  > extends never
-    ? Exclude<
-        'memberGone' | 'evictOnly' | 'announceRemovedMany' | 'memberBack' | 'announceRestored',
-        PresenceKeys
-      > extends never
-      ? true
-      : false
-    : false
+type PresenceKeysExact = Exclude<PresenceKeys, (typeof expectedPresenceKeys)[number]> extends never ? true : false
 const presenceKeysExact: PresenceKeysExact = true
 
 /** 这条类型级常量是同义反复（`createMemberPresence` 的声明返回面本就是 `PresenceCapability`），
  *  只把「仓内唯一盖章处」摆成一行可读证据；**承重的闸是下面用例里的 `@ts-expect-error` 伪造断言**——
- *  手拼的三件套形状再像也过不了品牌键，那行删掉 `pnpm typecheck` 就红。 */
+ *  手拼的能力形状再像也过不了品牌键，那行删掉 `pnpm typecheck` 就红。 */
 type OnlyMemberPresence = ReturnType<typeof createMemberPresence> extends PresenceCapability ? true : false
 const onlyMemberPresence: OnlyMemberPresence = true
 
@@ -184,13 +181,7 @@ it('核心切片必带检索 worker 面：收窄时丢掉会让 /search 静默�
 
 it('装配出的 deps 带在场能力', () => {
   const { deps } = createFakeDeps()
-  expect(Object.keys(deps.presence).sort()).toEqual([
-    'announceRemovedMany',
-    'announceRestored',
-    'evictOnly',
-    'memberBack',
-    'memberGone',
-  ])
+  expect(Object.keys(deps.presence).sort()).toEqual(expectedPresenceKeys)
   expect(presenceKeysExact).toBe(true)
 })
 
@@ -201,20 +192,15 @@ it('在场能力只认 createMemberPresence 盖过章的实现（品牌门，不
     },
     async announceRemoved() {},
     async announceRestored() {},
+    async announcePersistenceChanges() {},
   }
   const presence = createMemberPresence(host) satisfies PresenceCapability
   expect(onlyMemberPresence).toBe(true)
-  expect(Object.keys(presence).sort()).toEqual([
-    'announceRemovedMany',
-    'announceRestored',
-    'evictOnly',
-    'memberBack',
-    'memberGone',
-  ])
-  // 手拼的三件套形状再像也没有品牌键：这条赋值必须编译不过——`@ts-expect-error` 是闸，
-  // 删了它 `pnpm typecheck` 就红。
-  // @ts-expect-error 手拼的三件套没有品牌键：这条赋值必须编译不过
+  expect(Object.keys(presence).sort()).toEqual(expectedPresenceKeys)
+  // @ts-expect-error 手拼的能力没有品牌键：这条赋值必须编译不过
   const forged: PresenceCapability = {
+    recordPersistenceChange() {},
+    async flushPersistenceChanges() {},
     async memberGone() {},
     async evictOnly() {
       return 'unknown'
@@ -223,11 +209,5 @@ it('在场能力只认 createMemberPresence 盖过章的实现（品牌门，不
     async memberBack() {},
     async announceRestored() {},
   }
-  expect(Object.keys(forged).sort()).toEqual([
-    'announceRemovedMany',
-    'announceRestored',
-    'evictOnly',
-    'memberBack',
-    'memberGone',
-  ])
+  expect(Object.keys(forged).sort()).toEqual(expectedPresenceKeys)
 })

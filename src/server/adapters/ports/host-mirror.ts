@@ -131,6 +131,8 @@ export async function disposeAgentBestEffort(handles: AgentHandleStore, sessionI
  *  （快照 `header` 带 `cwd`）。它是 `workspaceRegistry` 的硬注入服务（标准组合必有），按 `ctx.get` 可选读、不进 inject。
  *  `list` 是批量快照读（`SessionPersistenceSnapshot` 带可选 `sizeBytes`——JSONL 后端给物理工件字节，其他后端可能不给）。 */
 export interface SessionPersistenceLike {
+  /** 0.4.0-alpha.2 起与 session-persistence/flush 一起提供，仅用于探测能力。 */
+  drainFlushed?(): void
   stat(id: string, options?: unknown): Promise<{ readonly header?: SessionHeaderLike } | undefined>
   list?(): Promise<readonly { readonly header?: SessionHeaderLike; readonly sizeBytes?: unknown }[]>
   /** 只读打开一本日志（补暖面用）；旧宿主或别的 composition 可能没有这一面。 */

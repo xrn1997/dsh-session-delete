@@ -26,6 +26,7 @@ import type {
  */
 function makeCtx(
   options: {
+    readonly emit?: (name: string, ...args: unknown[]) => void
     readonly sessionQuery?: unknown
     readonly sessionProjections?: unknown
     readonly projectionCache?: unknown
@@ -75,7 +76,7 @@ function makeCtx(
     },
     waterfall: async (_name: string, _args: object, next: () => Promise<readonly unknown[]>) => next(),
     get: (name: string) => services[name],
-    emit: () => {},
+    emit: options.emit ?? (() => {}),
   }
 }
 
@@ -93,6 +94,59 @@ function closingQuery(
     },
   }
 }
+
+describe('持久化变更通知', () => {
+  it('新版按整批 id 通知索引复查，不排空宿主自己的写入队列；旧版不发事件', async () => {
+    const emit = vi.fn()
+    const drainFlushed = vi.fn()
+    const ids = ['session-a', 'session-b']
+    const current = createHostPort(makeCtx({ emit, sessionPersistence: { drainFlushed } }))
+    await createHostPort(makeCtx({ emit, sessionPersistence: {} })).announcePersistenceChanges(ids, [])
+    await current.announcePersistenceChanges([], [])
+    await current.announcePersistenceChanges(ids, [])
+    expect(emit.mock.calls).toEqual([['session-persistence/flush', ids]])
+    expect(drainFlushed).not.toHaveBeenCalled()
+  })
+
+  it('单条恢复遇到宿主无法读取的日志时，保留移除通知，避免搜索不断重试坏日志', async () => {
+    const emit = vi.fn()
+    const stat = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('unsupported format'))
+      .mockResolvedValueOnce({ header: { id: 'ok' } })
+    const port = createHostPort(makeCtx({ emit, sessionPersistence: { drainFlushed() {}, stat } }))
+    await port.announcePersistenceChanges(['gone'], ['bad'])
+    await port.announcePersistenceChanges([], ['ok'])
+    expect(stat.mock.calls).toEqual([['bad'], ['ok']])
+    expect(emit.mock.calls).toEqual([
+      ['session-persistence/flush', ['gone']],
+      ['session-persistence/flush', ['ok']],
+    ])
+  })
+
+  it('批量恢复只核对一次宿主持久化清单，保留隐藏会话并跳过不支持的格式', async () => {
+    const emit = vi.fn()
+    const list = vi.fn().mockResolvedValue([{ header: { id: 'other' } }, { header: { id: 'side' } }])
+    const port = createHostPort(makeCtx({ emit, sessionPersistence: { drainFlushed() {}, list } }))
+    await port.announcePersistenceChanges([], ['bad', 'side'])
+    expect(list).toHaveBeenCalledOnce()
+    expect(emit.mock.calls).toEqual([['session-persistence/flush', ['side']]])
+  })
+
+  it('索引监听器抛错只记诊断，已完成的搬移仍成功', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const emit = () => {
+      throw new Error('index unavailable')
+    }
+    try {
+      const port = createHostPort(makeCtx({ emit, sessionPersistence: { drainFlushed() {} } }))
+      await port.announcePersistenceChanges(['session-a'], [])
+      expect(warn).toHaveBeenCalledOnce()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
 
 describe('宿主端口的角色接口', () => {
   it('createHostPort 的返回对象可赋给每个角色与复合别名，且五个角色拼回来仍是一个 HostPort', () => {

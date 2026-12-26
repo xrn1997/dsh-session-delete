@@ -844,10 +844,12 @@ it.each([
       { sessionId: id, location: 'external', projectDir: archiveProject, movable: true, sizeBytes: original.length },
     ])
     expect(await migrate(w, revision, [id], [group.id])).toMatchObject([{ ok: true }])
+    expect(w.host.announcePersistenceChanges).not.toHaveBeenCalled()
     expect(await pathExists(target)).toBe(false)
     const row = pick(await w.list(), 0)
     expect(row).toMatchObject({ sessionId: id, projectDir: archiveProject, wasArchived: false, workspaceId: '' })
     expect(await w.apply('restore', [row.id])).toMatchObject([{ ok: true }])
+    expect(w.host.announcePersistenceChanges.mock.calls).toEqual([[[], [id]]])
     expect(await readFile(join(path, 'session.v4.jsonl.zstd'))).toEqual(original)
     expect(await readFile(index, 'utf8')).toBe('{"retained":true}')
   } finally {
@@ -935,6 +937,8 @@ it.each([false, true])('迁移混合对话 · 末段写失败要保留可恢复�
     const results = await migrate(w, report.revision, ['current', 'old'], [group.id])
     expect(results).toMatchObject([{ ok: false }, { ok: false }])
     expect(await pathExists(hosted)).toBe(true)
+    // 只有外部归档目录动过，回滚通告不能让宿主索引复查外部会话。
+    expect(w.host.announcePersistenceChanges).not.toHaveBeenCalled()
     if (stuck) {
       expect(await w.list()).toMatchObject([{ sessionId: 'old', projectDir: archiveProject }])
       expect(pick(results, 0)).toMatchObject({ error: { details: { text: { code: 'rollback-incomplete' } } } })

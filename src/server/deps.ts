@@ -7,8 +7,8 @@ import type { SessionDeleteConfig } from './config.js'
 import type { TrashLedger } from './services/trash/ledger.js'
 import type { AttachmentScope } from '../shared/routes.js'
 
-/** Node 半的基础依赖面：`fs` 不含删除，`host` 不含在场三件与删除面——删目录走 {@link RemovalDeps}，
- *  在场三件走 {@link CoreDeps.presence}。`config` 是归一后的只读活值，读方从 deps 读。 */
+/** Node 半的基础依赖面：`fs` 不含删除，`host` 不含在场与删除面——删目录走 {@link RemovalDeps}，
+ *  在场能力走 {@link CoreDeps.presence}。`config` 是归一后的只读活值，读方从 deps 读。 */
 export interface CoreDeps {
   fs: CoreFsPort
   host: HostCorePort

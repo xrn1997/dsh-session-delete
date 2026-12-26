@@ -56,6 +56,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
   const home = resolveHome()
   const rawManifest = createHostStorageManifest(ctx)
   const host = createHostPort(ctx)
+  const presence = createMemberPresence(host)
   // 检索 worker：产物与 `lib/index.js` 同目录（`lib/search-worker.js`），只有打包后的产物能解析到该路径；
   // 源码直跑（`src/server/index.ts`）会落到不存在的 `src/lib/`，池连试两次后回落主线程同步扫描。
   // 懒启动：不检索的用户不付线程启动成本；产物缺失时池连试两次就判不可用。
@@ -67,12 +68,12 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     fs,
     host,
     ledger: createTrashLedger(rawManifest, fs, home, {
-      recover: (entry) => completeInterruptedRestore(host, entry),
+      recover: (entry) => completeInterruptedRestore(host, presence, entry),
       // 补完摘行后再批量通告，与正常恢复同一落地面：让仍在线的宿主客户端重新拿到这些行。
-      announce: (sessionIds) => host.announceRestored(sessionIds),
+      announce: (sessionIds) => presence.announceRestored(sessionIds),
     }),
     home,
-    presence: createMemberPresence(host),
+    presence,
     config,
     attachments: createAttachmentsPort(ctx),
     now: () => Date.now(),

@@ -33,6 +33,28 @@ import {
 } from './host-collect.js'
 import type { HostPort } from './host-port.js'
 
+/** 搜索服务会重试每个 stat 抛错的 id。手工放入回收站的日志可能损坏或版本过新，
+ *  恢复后仅通知宿主能读的会话。批量用一次持久化清单，避免逐条遍历所有项目目录。 */
+async function readableRestores(persistence: SessionPersistenceLike, ids: readonly string[]): Promise<string[]> {
+  if (ids.length > 1 && typeof persistence.list === 'function') {
+    try {
+      const stored = new Set((await persistence.list()).map((row) => row.header?.id))
+      return ids.filter((id) => stored.has(id))
+    } catch {
+      // 其他项目读失败时，仍可按本批 id 单独核实。
+    }
+  }
+  const readable: string[] = []
+  for (const id of ids) {
+    try {
+      if ((await persistence.stat(id))?.header?.id === id) readable.push(id)
+    } catch {
+      // 这一条暂时不能交给搜索服务，后续由宿主的常规扫描接手。
+    }
+  }
+  return readable
+}
+
 export function createHostPort(ctx: unknown): HostPort {
   const host = ctx as HostCtxLike
   const registry = host.workspaceRegistry
@@ -42,7 +64,7 @@ export function createHostPort(ctx: unknown): HostPort {
     registry.list().find((workspace) => workspace.sessionIds.includes(sessionId))?.id
 
   return {
-    /** 账本里记着这个会话的工作区：`registry.list()` 的实体 `sessionIds`（该 getter 已按 canonical cwd 过滤过）。 */
+    /** 工作区按实体的 sessionIds 认领会话。多个工作区可共用主目录，成员的 cwd 也可以不同。 */
     // eslint-disable-next-line @typescript-eslint/require-await -- 账本读面按 Promise 声明（与在场其余成员同形），这一问是 `registry.list()` 的同步 getter。
     async workspaceOf(sessionId) {
       return ownerOf(sessionId)
@@ -176,6 +198,20 @@ export function createHostPort(ctx: unknown): HostPort {
       } catch (error) {
         warnPresence(`evictLive failed for "${sessionId}"`, error)
         return 'unknown'
+      }
+    },
+
+    /** 直接搬目录绕过了持久化后端的写通知。搜索服务在下次查询时按这批 id 做 stat，包含没有活体的会话。
+     *  宿主契约见 https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.2/packages/session/session-persistence/src/index.ts */
+    async announcePersistenceChanges(removed, restored) {
+      if (removed.length === 0 && restored.length === 0) return
+      try {
+        const persistence = host.get('sessionPersistence') as SessionPersistenceLike | undefined
+        if (typeof persistence?.drainFlushed !== 'function') return
+        const readable = await readableRestores(persistence, restored)
+        if (removed.length || readable.length) host.emit('session-persistence/flush', [...removed, ...readable])
+      } catch (error) {
+        warnPresence('session-persistence/flush failed', error)
       }
     },
 

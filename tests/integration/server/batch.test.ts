@@ -375,6 +375,7 @@ describe('集成 · 批量写从路由入口走完真盘闭环', () => {
     expect(await pathExists(parentDir)).toBe(true)
     expect(await pathExists(sideDir)).toBe(true)
     expect(await pathExists(forkDir)).toBe(false)
+    expect(w.host.announcePersistenceChanges.mock.calls).toEqual([[[fork.sessionId], []]])
 
     // 父停止后移入父：形成单一可见组根，恢复父把 side 一起带回
     parentLive = false
@@ -397,6 +398,12 @@ describe('集成 · 批量写从路由入口走完真盘闭环', () => {
     expect(await pathExists(parentDir)).toBe(true)
     expect(await pathExists(sideDir)).toBe(true)
     expect((await w.list()).map((row) => row.sessionId)).toEqual([fork.sessionId])
+    // 宿主索引按实际搬过的目录复查，包含侧栏隐藏的 side；列表请求不重复通知。
+    expect(w.host.announcePersistenceChanges.mock.calls).toEqual([
+      [[fork.sessionId], []],
+      [[parent.sessionId, side.sessionId], []],
+      [[], [parent.sessionId, side.sessionId]],
+    ])
   })
 
   it.each([2, MANIFEST_BATCH_FLUSH_SIZE])(
@@ -488,6 +495,9 @@ describe('集成 · 批量写从路由入口走完真盘闭环', () => {
     expect(w.host.announceRemoved.mock.calls).toEqual([[ids[0]]])
     expect(w.host.attach.mock.calls).toEqual([[ids[1], WORKSPACE_ID, 'if-unassigned']])
     expect(w.host.announceRestored.mock.calls).toEqual([[[ids[1]]]])
+    // 批内发生过搬移的两个目录都要在回滚落定后复查，不能从成功回执推导。
+    expect(w.host.announcePersistenceChanges).toHaveBeenCalledTimes(1)
+    expect(w.host.announcePersistenceChanges).toHaveBeenCalledWith([ids[0]], [ids[1]])
   })
 
   it('清册写失败回滚时，保留用户在等待落盘期间改挂的工作区', async () => {

@@ -1,5 +1,5 @@
 /**
- * 在场能力：动词只拿到「成员离场 / 归位 / 一批归位」三条，不再拿到宿主的 `evictLive` / `announce*`。
+ * 在场能力：动词记录目录变动和成员离场 / 归位，宿主的 `evictLive` / `announce*` 由实现持有。
  * 生产实现住 `src/server/services/verbs/member-move.ts`，组合根装配一次挂在 `CoreDeps.presence`——「谁可以摘活体、谁可以发通告」由依赖面回答。
  * 品牌字段不导出：形状对了但没盖章的对象满足不了 `PresenceCapability`（`tests/server/deps.test.ts` 钉住），唯一盖章处是 `createMemberPresence`。
  */
@@ -12,9 +12,15 @@ export interface MemberBackFacts {
   readonly workspaceBack: boolean
 }
 
+export type PersistenceChange = 'remove' | 'restore'
+
 export interface PresenceCapability {
   /** 品牌字段：值不承载语义，只为让手拼对象满足不了这一面（键名是不导出的 unique symbol）；唯一的盖章处住 `src/server/services/verbs/member-move.ts`。 */
   readonly [PRESENCE_BRAND]: true
+  /** 登记 sessions/ 的变更方向。回滚后按最终落点覆盖。 */
+  recordPersistenceChange(sessionId: string, change: PersistenceChange): void
+  /** 到达序链上本批的操作与回滚都已结束，交宿主按 id 复查。 */
+  flushPersistenceChanges(): Promise<void>
   /** 成员已经不在宿主可见列表：摘活体；三态不是 unknown 时发 removed。`backInTrash:false`（恢复回滚失败）时什么都不做；
    *  `facts` 缺席按「正常退回」处理（`createMemberPresence` 的缺省）。 */
   memberGone(sessionId: string, facts?: { readonly backInTrash: boolean }): Promise<void>

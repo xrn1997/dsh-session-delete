@@ -7,7 +7,7 @@
  */
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeEntryId, sessionDirSegmentOf, trashDirOf } from '../../../src/server/services/trash/entry.js'
 import { NO_CWD_PROJECT_DIR } from '../../../src/shared/project-key.js'
 import { ROUTES } from '../../../src/shared/routes.js'
@@ -164,6 +164,10 @@ describe('集成 · /list 的真相读（对账）在真盘上的行为', () => 
     expect(w.host.attach).toHaveBeenCalledWith('session-a', WORKSPACE_ID, 'if-unassigned')
     expect(w.host.unarchive).not.toHaveBeenCalled()
     expect(w.host.announceRestored).toHaveBeenCalledWith(['session-a'])
+    expect(w.host.announcePersistenceChanges.mock.calls).toEqual([
+      [['session-a'], []],
+      [[], ['session-a']],
+    ])
   })
 
   it('手工放进回收站的目录长出清册行：身份从日志 header 重建、缺省格按文件侧事实降级', async () => {
@@ -230,6 +234,7 @@ describe('集成 · 路由边界的失败面（真盘零副作用）', () => {
     expect(outcome?.ok).toBe(false)
     if (outcome === undefined || outcome.ok) throw new Error('期望逐条失败回执')
     expect(outcome.error.code).toBe('sessiondelete/live')
+    expect(w.host.announcePersistenceChanges).not.toHaveBeenCalled()
     expect(await pathExists(dir)).toBe(true)
     expect(await namesIn(trashRootOfHome(w.home))).toEqual([])
     expect(await w.manifest.list()).toEqual([])
@@ -299,9 +304,34 @@ describe('集成 · 路由边界的失败面（真盘零副作用）', () => {
     ) as ReleasePreviewWire
     const purged = purgeOutcomeOf(pick(await w.apply('purge', [root.id]), 0))
     expect(purged.removed).toBe(3)
+    // 永久删除只从宿主会话库移除了孙会话；父子目录在移入时已经离开。
+    expect(w.host.announcePersistenceChanges.mock.calls).toEqual([
+      [['session-a', child.sessionId], []],
+      [[grand.sessionId], []],
+    ])
     expect(await pathExists(dir)).toBe(false)
     expect.soft(rows[0]?.strandedSubagents).toBe(1)
     expect(preview.groups).toMatchObject([{ id: root.id, bytes: purged.freedBytes }])
+  })
+
+  it('盘上后代的日志已删、目录删除中途失败，仍通知搜索复查，回执保留失败', async () => {
+    const child = { sessionId: 'session-child', projectDir: PROJECT_DIR }
+    const w = await world({
+      host: { ...hostOptions([sessionA(), child]), members: { 'session-a': [child] } },
+    })
+    await seedSession(w.home, sessionA())
+    const root = entryOutcomeOf(pick(await w.apply('delete', ['session-a']), 0))
+    const dir = await seedSession(w.home, child)
+    const remove = w.fs.removeDir
+    vi.spyOn(w.fs, 'removeDir').mockImplementation(async (path) => {
+      if (path !== dir) return remove(path)
+      await rm(join(dir, 'session.v4.jsonl.zstd'))
+      throw new Error('EBUSY')
+    })
+    const result = pick(await w.apply('purge', [root.id]), 0)
+    expect(result.ok).toBe(false)
+    expect(await namesIn(dir)).toEqual([])
+    expect(w.host.announcePersistenceChanges).toHaveBeenLastCalledWith([child.sessionId], [])
   })
 
   it('/release-preview 现测选中组：字节来自盘上目录，不是清册快照的算术', async () => {

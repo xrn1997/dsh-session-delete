@@ -49,6 +49,8 @@ export interface HostIdentityPort {
  * 这一组的方法按契约**不抛**（`evictLive` 三态、`announce*` 内部吞异常）：收尾失败不把已经完成的那件事翻成失败。
  */
 export interface HostPresencePort {
+  /** 宿主派生索引按 id 复查持久化状态。与是否在侧栏显示、能否取得摘要无关。 */
+  announcePersistenceChanges(removed: readonly string[], restored: readonly string[]): Promise<void>
   /** 尽力把会话从宿主**内存里的 live store** 摘掉；三态见 {@link EvictionOutcome}。**这是本仓走宿主内部入口的几处之一**：
    *  "磁盘上的持久化"我们搬得走，"内存里 attach 着的活体"只有这一条路能请掉。 */
   evictLive(sessionId: string): Promise<EvictionOutcome>

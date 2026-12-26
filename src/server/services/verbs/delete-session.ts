@@ -575,6 +575,7 @@ async function memberMove(
           trashDir,
         )
         moved = true
+        if (migration?.externalDir === undefined) presence.recordPersistenceChange(sessionId, 'remove')
         try {
           // 同一步里两格是两个动作点：搬完目录后写清册行前回到 ledger。
           writeProgress.step('ledger')
@@ -601,6 +602,7 @@ async function memberMove(
         const failures: string[] = [...directory.failures]
         if (directory.restored) {
           moved = false
+          if (batch.migration?.externalDir === undefined) presence.recordPersistenceChange(sessionId, 'restore')
           // 批尾提交失败：全部分块都已结算，把真正搬回的 id 交还批量层合并摘行。
           if (batch.restored !== undefined) {
             batch.restored.push(entry.id)

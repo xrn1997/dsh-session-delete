@@ -108,9 +108,10 @@ export async function createWorld(over: WorldOptions = {}): Promise<IntegrationW
   const domain = createMemoryDomain()
   const manifest = createStorageManifest(domain)
   const host = createFakeHost(over.host ?? {})
+  const presence = createMemberPresence(host)
   const ledger = createTrashLedger(manifest, fs, home, {
-    recover: (entry) => completeInterruptedRestore(host, entry),
-    announce: (sessionIds) => host.announceRestored(sessionIds),
+    recover: (entry) => completeInterruptedRestore(host, presence, entry),
+    announce: (sessionIds) => presence.announceRestored(sessionIds),
   })
   const clock = {
     value: over.now ?? FIXED_NOW,
@@ -123,7 +124,7 @@ export async function createWorld(over: WorldOptions = {}): Promise<IntegrationW
     host,
     ledger,
     home,
-    presence: createMemberPresence(host),
+    presence,
     config: over.config ?? DEFAULT_CONFIG,
     attachments: unavailableAttachments,
     now: () => clock.value,

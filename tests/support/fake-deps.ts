@@ -182,6 +182,9 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
       record('evictLive', [sessionId])
       return over.evicted ?? 'not-live'
     }),
+    announcePersistenceChanges: vi.fn(async (removed: readonly string[], restored: readonly string[]) => {
+      record('announcePersistenceChanges', [removed, restored])
+    }),
     announceRemoved: vi.fn(async (sessionId: string) => {
       record('announceRemoved', [sessionId])
     }),

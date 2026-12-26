@@ -8,7 +8,7 @@
 
 import { isSessionDeleteCodeError } from '../../../shared/wire.js'
 import { type HostPresencePort } from '../../adapters/ports/host-port.js'
-import { type PresenceCapability } from '../../adapters/ports/presence-port.js'
+import { type PersistenceChange, type PresenceCapability } from '../../adapters/ports/presence-port.js'
 import { failureText, rollbackReason, type VerbError, verbErrorText, withRollbackFailures } from '../../errors.js'
 
 const RETRYABLE_RENAME_CODES: ReadonlySet<string> = new Set(['EPERM', 'EBUSY', 'EACCES'])
@@ -205,16 +205,29 @@ function journalFailure(step: JournalStep, error: unknown): VerbError {
 /** 批量通告每多少条让出一拍：既让客户端有机会提交渲染，也不把一个几万条的通告做成一个超长任务。 */
 export const ANNOUNCE_REMOVED_CHUNK = 1000
 
-/** 本模块实际用到的三条宿主能力；`Pick` 是闸：端口多出第四条时这里不会被动跟着变宽。 */
-export type MemberPresenceHost = Pick<HostPresencePort, 'evictLive' | 'announceRemoved' | 'announceRestored'>
+export type MemberPresenceHost = Pick<
+  HostPresencePort,
+  'evictLive' | 'announceRemoved' | 'announceRestored' | 'announcePersistenceChanges'
+>
 
-/** 本仓**唯一**盖 `PresenceCapability` 品牌的地方：品牌是类型层的（unique symbol 不导出），手拼同样三件满足不了那个面
- *  （`tests/server/deps.test.ts` 钉住）；`announceRestored` 直接交宿主那一手，不再包转调。 */
+/** 本仓唯一盖 PresenceCapability 品牌的地方。每个分发器独享一份，批内并发共用待复查集合。 */
 export function createMemberPresence(host: MemberPresenceHost): PresenceCapability {
-  const impl: Pick<
-    PresenceCapability,
-    'memberGone' | 'evictOnly' | 'announceRemovedMany' | 'memberBack' | 'announceRestored'
-  > = {
+  const changed = new Map<string, PersistenceChange>()
+  const impl: Pick<PresenceCapability, Extract<keyof PresenceCapability, string>> = {
+    recordPersistenceChange(sessionId, change) {
+      changed.set(sessionId, change)
+    },
+    async flushPersistenceChanges() {
+      if (changed.size === 0) return
+      const removed: string[] = []
+      const restored: string[] = []
+      for (const [id, change] of changed) {
+        if (change === 'restore') restored.push(id)
+        else removed.push(id)
+      }
+      changed.clear()
+      await host.announcePersistenceChanges(removed, restored)
+    },
     async memberGone(sessionId, facts = { backInTrash: true }) {
       if (!facts.backInTrash) return
       const eviction = await host.evictLive(sessionId)
@@ -245,7 +258,7 @@ export function createMemberPresence(host: MemberPresenceHost): PresenceCapabili
     },
     announceRestored: host.announceRestored,
   }
-  // 盖章：三条方法先按结构类型（`Pick<PresenceCapability, …>`）逐字校验，`as` 只补品牌这一格。
+  // 方法已经按结构类型校验，`as` 只补品牌。
   return impl as PresenceCapability
 }
 

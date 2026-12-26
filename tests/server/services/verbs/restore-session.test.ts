@@ -55,12 +55,12 @@ describe('恢复动词', () => {
   it('恢复中断补完：按 if-unassigned 挂回账本，保留当前归档；工作区已删时跳过账本', async () => {
     const first = deps({ archived: true })
     const backup = { ...entry, wasArchived: false }
-    await completeInterruptedRestore(first.d.host, backup)
+    await completeInterruptedRestore(first.d.host, first.d.presence, backup)
     expect(first.calls).toEqual(['attach'])
     expect(first.host.attach).toHaveBeenCalledWith(backup.sessionId, backup.workspaceId, 'if-unassigned')
 
     const missing = deps({ workspaceExists: false, archived: false })
-    await completeInterruptedRestore(missing.d.host, backup)
+    await completeInterruptedRestore(missing.d.host, missing.d.presence, backup)
     expect(missing.calls).toEqual([])
   })
 
