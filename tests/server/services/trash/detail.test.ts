@@ -281,20 +281,20 @@ it('附件的两道闸：每块 20、每页 200；文本与计数照旧', async 
   expect(detail.blocks.every((block) => block.kind === 'user' && block.text.startsWith('第'))).toBe(true)
 })
 
-it('单块超限：正文、工具参数、工具结果各自截断并标 truncated', async () => {
+it('单块超限时正文、工具参数和结果按 UTF-16 码元计数，保留完整字符并各自标记截断', async () => {
   const log = body(
-    userLine(1, '0123456789'),
-    toolCallLine(2, 'c1', 'bash', '0123456789'),
-    toolResultLine(3, 'c1', '0123456789'),
+    userLine(1, '01234😀尾'),
+    toolCallLine(2, 'c1', 'bash', '0123😀尾'),
+    toolResultLine(3, 'c1', '01234😀尾'),
   )
   const detail = await readTrashDetail(makeDeps(log).deps, { perBlockChars: 6, pageBlocks: 30 })(id)
 
-  expect(detail.blocks[0]).toMatchObject({ kind: 'user', text: '012345', truncated: true })
-  expect(detail.blocks[1]).toMatchObject({
+  expect(pick(detail.blocks, 0)).toMatchObject({ kind: 'user', text: '01234', truncated: true })
+  expect(pick(detail.blocks, 1)).toMatchObject({
     kind: 'tool',
-    args: '012345',
+    args: '0123😀',
     argsTruncated: true,
-    result: '012345',
+    result: '01234',
     resultTruncated: true,
   })
 })

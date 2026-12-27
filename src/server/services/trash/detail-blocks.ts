@@ -76,9 +76,12 @@ export function attachmentWires(content: unknown): TrashDetailAttachmentWire[] {
   }))
 }
 
-/** 单块闸：超过上限就截一刀并置标记。 */
-export function clip(text: string, cap: number): { text: string; truncated: boolean } {
-  return text.length > cap ? { text: text.slice(0, cap), truncated: true } : { text, truncated: false }
+/** 详情与导出都按 UTF-16 码元计预算。若最后一格是代理对的开头，整对留在截断线外。 */
+export function clip(text: string, budget: number): { text: string; truncated: boolean } {
+  const cap = Math.max(0, Math.trunc(budget))
+  if (text.length <= cap) return { text, truncated: false }
+  const splitPair = (text.codePointAt(cap - 1) ?? 0) > 0xffff
+  return { text: text.slice(0, splitPair ? cap - 1 : cap), truncated: true }
 }
 
 /** 「这块有没有内容」的**唯一判据**：非空正文或至少一个附件。建块（`blockBody`）与出线收尾（`PageBuilder.finish`）都认这一支——判据写两遍就是两份会漂移的抄本。 */

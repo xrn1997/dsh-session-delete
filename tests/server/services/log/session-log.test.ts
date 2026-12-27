@@ -202,14 +202,24 @@ describe('readWholeSessionLog：整本读取的 seam', () => {
     expect(fs.readFile).toHaveBeenCalledWith('/h/session.v4.jsonl.zstd')
   })
 
-  it('超过上限：交回 too-large 与实测字节，一次 readFile 都不发', async () => {
-    const fs = wholeLogFs(() => ({ size: MAX_SESSION_LOG_BYTES + 1 }))
-    await expect(readWholeSessionLog(fs, '/h/huge.zstd')).resolves.toEqual({
+  it.each([
+    [MAX_SESSION_LOG_BYTES + 1, undefined],
+    [MAX_SESSION_LOG_BYTES + 1, MAX_SESSION_LOG_BYTES + 2],
+    [6, 5],
+  ] as const)('日志大小 %i 超过整本或本次上限 %s 时不读文件', async (size, maxBytes) => {
+    const fs = wholeLogFs(() => ({ size }))
+    await expect(readWholeSessionLog(fs, '/h/huge.zstd', maxBytes)).resolves.toEqual({
       ok: false,
       kind: 'too-large',
-      size: MAX_SESSION_LOG_BYTES + 1,
+      size,
     })
     expect(fs.readFile).not.toHaveBeenCalled()
+  })
+
+  it('恰好用完本次预算时仍可读整本', async () => {
+    const raw = Buffer.from('12345')
+    const fs = wholeLogFs(() => ({ size: raw.length }), raw)
+    await expect(readWholeSessionLog(fs, '/h/test.zstd', 5)).resolves.toEqual({ ok: true, raw })
   })
 })
 

@@ -25,6 +25,15 @@ describe('读一条回收站日志 · 三态', () => {
     expect(read).toMatchObject({ ok: false, reason: 'unreadable' })
   })
 
+  it.each(['statFile', 'readFile'] as const)('%s 失败时保留原始读错原因', async (step) => {
+    const { deps, fs } = createFakeDeps({ home: HOME, fs: { exists: true, files: () => ['session.v4.jsonl.zstd'] } })
+    const cause = new Error('access denied')
+    fs[step].mockRejectedValueOnce(cause)
+    const read = await readTrashLog(deps, { id: 'entry-a' }, HOME)
+    expect(read).toEqual({ ok: false, reason: 'unreadable', cause })
+    if (step === 'statFile') expect(fs.readFile).not.toHaveBeenCalled()
+  })
+
   it('maxBytes 是这一次读的上限：超过即 too-large，不为一份注定放弃的日志付解压', async () => {
     const { deps, fs } = createFakeDeps({
       home: HOME,

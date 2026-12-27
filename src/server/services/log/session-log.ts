@@ -45,18 +45,19 @@ export const MAX_SESSION_LOG_BYTES = 256 * 1024 * 1024
 /** 一条会话日志**整本**的读取结果。判别联合：调用方只映射落点，不必自己记得「先 stat 再 read」。 */
 export type WholeSessionLogRead =
   | { readonly ok: true; readonly raw: Buffer }
-  /** 超过 {@link MAX_SESSION_LOG_BYTES}：`size` 是 stat 读到的字节数；**一个字节都没读**。 */
+  /** 超过整本或本次上限时只返回 stat 读到的字节数，不读文件内容。 */
   | { readonly ok: false; readonly kind: 'too-large'; readonly size: number }
   /** stat 或 read 抛错；`stage` 区分是哪一步（详情两条原文不同，引用扫描同判「读不出」）。 */
   | { readonly ok: false; readonly kind: 'unreadable'; readonly stage: 'stat' | 'read'; readonly cause: unknown }
 
 /**
- * 会话日志整本读取的**唯一入口**：先 `statFile`、比上限、再 `readFile`——绕过它直接读会把一份没有宿主上限的日志整本压进内存。
- * 读错误**不折成缺席**（ADR-0039）：抛出原样进 `unreadable` 的 `cause`，由调用方按自己的落点翻译；上限**等于**时仍照常读。
+ * 整本读取先查大小，`maxBytes` 只能收紧全局上限，恰好达到上限时仍可读。
+ * 读错误不折成缺席（ADR-0039），保留失败步骤与原始异常供调用方翻译。
  */
 export async function readWholeSessionLog(
   fs: Pick<FsPort, 'statFile' | 'readFile'>,
   path: string,
+  maxBytes: number = MAX_SESSION_LOG_BYTES,
 ): Promise<WholeSessionLogRead> {
   let size: number
   try {
@@ -64,7 +65,7 @@ export async function readWholeSessionLog(
   } catch (cause) {
     return { ok: false, kind: 'unreadable', stage: 'stat', cause }
   }
-  if (size > MAX_SESSION_LOG_BYTES) return { ok: false, kind: 'too-large', size }
+  if (size > MAX_SESSION_LOG_BYTES || size > maxBytes) return { ok: false, kind: 'too-large', size }
   try {
     return { ok: true, raw: await fs.readFile(path) }
   } catch (cause) {
@@ -137,6 +138,8 @@ export function createRecordFeeder(
 /** 逐帧 walker 的选项：`tolerateTruncatedTail` 只给前缀读，`shouldStop` 只给可取消的检索扫描。 */
 export interface WalkSessionLogOptions {
   readonly tolerateTruncatedTail?: boolean
+  /** 首帧是否恰为一条带换行的非空行。读者可在首条记录前核实分帧，不影响跨帧拼行。 */
+  readonly onFirstFrame?: (singleLine: boolean) => void
   /** 取消位：帧边界与每喂一行各问一次；为 `true` 时按停机处理，后面的帧不再解。 */
   readonly shouldStop?: () => boolean
   /** 累计解压明文字节上限（防 zstd RLE 炸弹 OOM）；默认 {@link MAX_SESSION_LOG_BYTES}。 */
@@ -195,6 +198,7 @@ export function walkSessionLog(
       throw new Error(`回收站日志第 ${stats.frames} 帧解压超过上限（${maxDecompressed} 字节）`)
     }
     const firstNewline = plain.indexOf(NEWLINE)
+    if (stats.frames === 1) options.onFirstFrame?.(firstNewline > 0 && firstNewline === plain.length - 1)
     if (firstNewline === -1) {
       if (plain.length > 0) {
         // 整帧无换行：记成小块数组，等真正见到换行时一次 Buffer.concat，避免 O(K^2)。

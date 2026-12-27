@@ -1,10 +1,10 @@
 /**
  * 单条会话 Markdown 导出（回收站 `/export` 与归档 `/archive-export` 共用）：
- * 读整本会话日志（不分页、不沿用详情页 30 块 / 16KB 截断），按 `dialogue`（仅用户与助手）或
+ * 读整本会话日志（不分页、不沿用详情单块上限），按 `dialogue`（仅用户与助手）或
  * `full`（含思考、工具调用、系统与压缩摘要）输出纯 Markdown 文本留底。
  *
- * 有界保护：读取沿用整本上限 `MAX_SESSION_LOG_BYTES`；导出正文设 `MAX_EXPORT_CHARS` 总字符闸，
- * `full` 模式的单次工具参数/结果另设 `MAX_EXPORT_TOOL_CHARS` 闸；超闸诚实标 `truncated: true`。
+ * 读取沿用整本上限 `MAX_SESSION_LOG_BYTES`。仅超出全文预算 `MAX_EXPORT_CHARS` 时置 `truncated: true`。
+ * `full` 模式下工具参数和结果各受 `MAX_EXPORT_TOOL_CHARS` 限制，单项截断只在对应段落标明。
  */
 import type { ExportMode } from '../../../shared/routes.js'
 import type { ExportMarkdownWire, TrashDetailAttachmentWire } from '../../../shared/wire.js'
@@ -217,17 +217,6 @@ function renderBlock(block: ExportBlock, userTurn: number): string {
   }
 }
 
-/** 按码点边界截到不超过 `budget` 个 UTF-16 码元（`.length <= budget`），绝不切坏代理对。 */
-function clipToUtf16Budget(text: string, budget: number): string {
-  const cap = Math.max(0, budget)
-  if (text.length <= cap) return text
-  if (cap === 0) return ''
-  const last = text.charCodeAt(cap - 1)
-  const next = text.charCodeAt(cap)
-  const end = last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff ? cap - 1 : cap
-  return text.slice(0, end)
-}
-
 /** 逐记录折叠成完整 Markdown（回收站与归档共用，不截断分页）。 */
 export function createMarkdownExportFold(mode: ExportMode = 'dialogue', limits: ExportLimits = {}): ExportFold {
   const maxChars = Math.max(1000, limits.maxChars ?? MAX_EXPORT_CHARS)
@@ -361,7 +350,7 @@ export function createMarkdownExportFold(mode: ExportMode = 'dialogue', limits: 
       if (header.length > maxChars - 1) {
         // 标题 / cwd / 模型等 header 字段本身也能把总长顶过闸——不能绕过截断标记。
         truncated = true
-        content = clipToUtf16Budget(header, noticeBudget)
+        content = clip(header, noticeBudget).text
       } else {
         const chunks: string[] = [header]
         let length = header.length
@@ -380,7 +369,7 @@ export function createMarkdownExportFold(mode: ExportMode = 'dialogue', limits: 
           length += separator.length + rendered.length
         }
         content = chunks.join(separator)
-        if (truncated && content.length > noticeBudget) content = clipToUtf16Budget(content, noticeBudget)
+        if (truncated && content.length > noticeBudget) content = clip(content, noticeBudget).text
       }
 
       const markdown = `${content}${truncated ? notice : ''}\n`
