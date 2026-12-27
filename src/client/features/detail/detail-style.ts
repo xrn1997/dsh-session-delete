@@ -1,6 +1,6 @@
 /** 详情壳与对话块共用的版面常量。工作步骤的对齐、响应式布局与交互样式见 layout-*.css。 */
 import type { CSSProperties } from 'react'
-import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
+import { ELLIPSIS } from '../../ui/recipe.js'
 import { JUMP_SCROLL_MARGIN_PX } from './use-question-outline.js'
 
 export const JUMP_MISSING: CSSProperties = {
@@ -90,40 +90,6 @@ export const HOLD_NOTICE: CSSProperties = {
   lineHeight: '18px',
   color: 'var(--sd-label-tertiary)',
 }
-
-/** 会话信息弹层属性表的一行（标签 + 值）：值可换成多行完整显示，不靠悬停看全。 */
-export const META_LABEL = { color: 'var(--sd-label-tertiary)', whiteSpace: 'nowrap' } as CSSProperties
-
-/** 值单元格：正文吃满剩余宽度，右侧留给复制钮；`alignItems: flex-start` 让钮跟着首行走。 */
-export const META_ROW = {
-  display: 'flex',
-  alignItems: 'flex-start',
-  gap: 6,
-  margin: 0,
-  minWidth: 0,
-} as CSSProperties
-
-export const META_VALUE = {
-  ...TABULAR_NUMS,
-  flex: '1 1 auto',
-  minWidth: 0,
-  overflowWrap: 'anywhere',
-} as CSSProperties
-
-export const META_CODE = {
-  fontFamily: 'var(--ds-font-family-code)',
-  fontSize: 11,
-  color: 'var(--dsw-alias-label-secondary)',
-} as CSSProperties
-
-/** 会话信息弹层的计量网格格（标签 + 值）。 */
-export const METRIC_LABEL = { flex: 'none', color: 'var(--sd-label-tertiary)', whiteSpace: 'nowrap' } as CSSProperties
-
-export const METRIC_VALUE = {
-  ...ELLIPSIS,
-  ...TABULAR_NUMS,
-  minWidth: 0,
-} as CSSProperties
 
 /** 正文线程：块之间的留白由各块的边距与轮次分隔线给。 */
 export const THREAD: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 0, minWidth: 0 }

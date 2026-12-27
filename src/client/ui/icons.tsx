@@ -410,6 +410,16 @@ export function IconFeedbackOutlineRegular({ size }: IconProps): ReactElement {
   )
 }
 
+/** 会话信息的对话轮数。 */
+export function IconConversationOutlineRegular({ size }: IconProps): ReactElement {
+  return (
+    <DesignFrame size={size}>
+      <path d="M5 3h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2z" />
+      <path d="M9 16v.5A1.5 1.5 0 0 0 10.5 18H16l5 3.5V10a2 2 0 0 0-1-1.73" />
+    </DesignFrame>
+  )
+}
+
 /** 清单页脚合计前导。 */
 export function IconDriveOutlineRegular({ size }: IconProps): ReactElement {
   return (

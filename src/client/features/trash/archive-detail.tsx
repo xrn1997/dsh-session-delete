@@ -35,14 +35,16 @@ export function ArchiveDetail({ frame, exportArchive, rootSessionId, ...shell }:
           // 「日志末条」是详情侧的标签：它与列表的「最后活动」（updatedAt）不是同一个读数，不共用名字。
           { label: t('archive.detail.lastEvent'), value: timeText(detail.lastActivity) },
           {
+            group: 'storage',
             label: t('detail.field.sessionId'),
             value: row.sessionId,
             title: row.sessionId,
             code: true,
             copyable: true,
           },
-          { label: t('detail.field.size'), value: sizeText ?? t('archive.size.absent') },
+          { group: 'storage', label: t('detail.field.size'), value: sizeText ?? t('archive.size.absent') },
           {
+            group: 'storage',
             label: t('archive.detail.statusLabel'),
             value: detail.archived ? t('archive.detail.status') : t('archive.detail.statusChild'),
           },

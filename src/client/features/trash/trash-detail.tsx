@@ -35,8 +35,19 @@ function headerName(entry: TrashEntryWire, detail: TrashDetailLike | undefined, 
 function trashInfoRows(entry: TrashEntryWire, detail: TrashDetailLike, t: Translate): DetailInfoRow[] {
   return [
     ...sessionInfoRows(entry.sessionId, detail, t),
-    { label: t('detail.field.trashDir'), value: entry.id, title: entry.id, code: true, copyable: true },
-    { label: t('detail.field.wasArchived'), value: entry.wasArchived ? t('detail.value.yes') : t('detail.value.no') },
+    {
+      group: 'storage',
+      label: t('detail.field.trashDir'),
+      value: entry.id,
+      title: entry.id,
+      code: true,
+      copyable: true,
+    },
+    {
+      group: 'storage',
+      label: t('detail.field.wasArchived'),
+      value: entry.wasArchived ? t('detail.value.yes') : t('detail.value.no'),
+    },
   ]
 }
 

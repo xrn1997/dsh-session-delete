@@ -1056,19 +1056,17 @@
 }
 
 .sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-dialog {
-  width: min(360px, 94%);
+  width: min(440px, 94%);
   height: 100%;
   border-radius: 0;
-  padding-bottom: 22px;
+  padding-bottom: 0;
 }
 
 .sd-modal-root:has(.sd-subagent-sheet) .sd-modal-dialog {
   width: min(396px, 94%);
-  padding-bottom: 0;
 }
 
-/* 手机宽度下 sheet 铺满：360px / 396px 的固定上限在 400px 屏上留出的窄缝只露出被遮住的页签与正文。
-   放在子会话的 396px 规则之后：两条选择器特异性相同，先写会被后写的宽度盖回去。 */
+/* 手机上两个弹层都铺满，避免在旁边露出一条被遮住的正文。 */
 @media (max-width: 480px) {
   .sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-dialog {
     width: 100%;
@@ -1081,33 +1079,21 @@
 
 .sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-header {
   flex: none;
-  padding: 16px 18px 8px;
 }
 
 .sd-modal-root:has(.sd-session-info-sheet, .sd-subagent-sheet) .sd-modal-body {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 20px 22px;
 }
 
-.sd-session-info-sheet {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.sd-sheet-title {
-  margin: 0 0 16px;
-  font-size: 15px;
-  line-height: 1.4;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary);
-  overflow-wrap: anywhere;
+.sd-modal-root:has(.sd-subagent-sheet) .sd-modal-header {
+  padding: 16px 18px 8px;
 }
 
 .sd-modal-root:has(.sd-subagent-sheet) .sd-modal-body {
   margin-top: 6px;
+  padding: 0 20px 22px;
 }
 
 .sd-subagent-sheet .sd-sheet-title,
@@ -1121,6 +1107,10 @@
 
 .sd-subagent-sheet .sd-sheet-title {
   margin: 6px 0 4px;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
 }
 
 .sd-subagent-meta {
@@ -1198,31 +1188,242 @@
   line-height: 21px;
 }
 
-.sd-sheet-dl {
-  display: grid;
-  grid-template-columns: minmax(75px, auto) 1fr;
-  gap: 11px 13px;
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.55;
+/* 会话信息：固定标题栏，正文共用一个滚动区。 */
+.sd-modal-root:has(.sd-session-info-sheet) .sd-modal-header {
+  padding: 12px 16px 12px 22px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
 }
 
-/* 值很长时，值正文负责收缩换行；复制钮不参与收缩，否则各行按钮会被挤出不同的右缘。 */
-.sd-sheet-dl .sd-copy {
+.sd-modal-root:has(.sd-session-info-sheet) .sd-modal-body {
+  margin: 0;
+  padding: 16px 22px 20px;
+}
+
+.sd-session-info-sheet {
+  container-type: inline-size;
+  flex: none;
+  min-inline-size: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.sd-session-info-sheet h2 {
+  margin: 0 0 14px;
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 650;
+}
+
+.sd-info-section {
+  margin-block-start: 17px;
+}
+
+.sd-info-section + .sd-info-section {
+  border-block-start: 1px solid var(--dsw-alias-border-l2);
+  padding-block-start: 14px;
+}
+
+.sd-info-section h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 600;
+}
+
+.sd-info-summary,
+.sd-info-chart {
+  display: grid;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.sd-info-summary {
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding-block: 14px;
+  border-radius: var(--sd-radius-lg);
+  background: color-mix(in srgb, var(--sd-link) 7%, transparent);
+}
+
+.sd-info-summary li {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: 5px;
+  padding-inline: 4px;
+  text-align: center;
+}
+
+.sd-info-summary li + li {
+  border-inline-start: 1px solid color-mix(in srgb, var(--sd-link) 17%, transparent);
+}
+
+.sd-info-summary span,
+.sd-info-chart li > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sd-label-secondary);
+}
+
+.sd-info-summary span {
+  gap: 5px;
+  justify-content: center;
+  font-size: 12px;
+}
+
+.sd-session-info-sheet svg {
   flex: none;
 }
 
-.sd-sheet-hr {
-  border-top: 1px solid var(--dsw-alias-border-l2);
-  margin: 18px 0;
+.sd-info-summary svg {
+  color: var(--sd-link);
 }
 
-.sd-sheet-stats {
+.sd-info-summary strong {
+  font-size: clamp(16px, 5cqi, 20px);
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+/* 每行共用一条刻度，标签与精确读数各自对齐。 */
+.sd-info-chart {
+  grid-template-columns: fit-content(46%) minmax(0, 1fr) fit-content(28%);
+  gap: 9px 14px;
+}
+
+.sd-info-chart li {
+  --dsh-session-delete-stat-color: var(--sd-link);
   display: grid;
-  grid-template-columns: minmax(75px, auto) 1fr;
-  gap: 11px 13px;
-  font-size: 12.5px;
-  line-height: 1.55;
+  grid-column: 1 / -1;
+  grid-template-columns: 38% 1fr 18%;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.sd-info-chart li:nth-child(2) {
+  --dsh-session-delete-stat-color: color-mix(in srgb, var(--sd-link) 35%, #a373ed);
+}
+
+.sd-info-chart li:nth-child(3) {
+  --dsh-session-delete-stat-color: color-mix(in srgb, var(--sd-link) 15%, #13b699);
+}
+
+.sd-info-chart li:nth-child(4) {
+  --dsh-session-delete-stat-color: color-mix(in srgb, var(--sd-link) 8%, #ed9c30);
+}
+
+.sd-info-chart svg {
+  color: var(--dsh-session-delete-stat-color);
+}
+
+.sd-info-track {
+  block-size: 6px;
+  border-radius: 6px;
+  background: var(--sd-bg-skeleton);
+}
+
+.sd-info-track > span {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--dsh-session-delete-stat-color);
+}
+
+.sd-info-chart strong {
+  font-size: 14px;
+  font-weight: 600;
+  text-align: end;
+  min-inline-size: 2ch;
+}
+
+.sd-info-fields {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.sd-info-fields > div {
+  display: grid;
+  grid-template-columns: 19% minmax(0, 1fr);
+  gap: 4px 12px;
+  line-height: 22px;
+}
+
+.sd-info-fields dt {
+  color: var(--sd-label-secondary);
+}
+
+.sd-info-fields dd {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  user-select: text;
+}
+
+.sd-info-fields .sd-info-code {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sd-info-code dd {
+  padding: 7px 8px 7px 11px;
+  background: var(--dsw-specific-sidebar-fill);
+  border-radius: var(--sd-radius-md);
+}
+
+.sd-info-code code {
+  font-family: var(--ds-font-family-code, ui-monospace, Consolas, monospace);
+  font-size: 13px;
+}
+
+.sd-info-fields .sd-copy {
+  flex: 0 0 auto;
+  position: relative;
+  margin-block: -2px;
+}
+
+/* 空活区也要脱离排版，否则反馈出现时会少一个 flex 间距，长路径可能重新换行。 */
+.sd-info-fields .sd-copy-status {
+  position: absolute;
+  inset-inline-end: 100%;
+}
+
+.sd-info-fields .sd-copy-status:not(:empty) {
+  padding: 3px 7px;
+  border-radius: var(--sd-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: var(--sd-elevation-prominent);
+}
+
+.sd-info-fields .sd-copy-btn {
+  width: 26px;
+  height: 26px;
+  opacity: 1;
+}
+
+@media (max-width: 480px) {
+  .sd-modal-root:has(.sd-session-info-sheet) .sd-modal-header,
+  .sd-modal-root:has(.sd-session-info-sheet) .sd-modal-body {
+    padding-inline: 16px;
+  }
+}
+
+@container (width < 340px) {
+  .sd-info-fields > div {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 2px;
+  }
+
+  .sd-info-fields dt {
+    font-size: 12px;
+  }
 }
 
 /*

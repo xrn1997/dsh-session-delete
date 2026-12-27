@@ -1,15 +1,24 @@
-/** 「会话信息」弹层（从 session-detail.tsx 拆出）：属性表与计量读数。 */
+/** 「会话信息」弹层：整条日志的读数和当前会话的属性。 */
 import type { ReactElement } from 'react'
 import { spanText, timeText } from './detail-text.js'
-import { META_CODE, META_LABEL, META_ROW, META_VALUE, METRIC_LABEL, METRIC_VALUE } from './detail-style.js'
 import { CopyAction } from './copy-action.js'
 import { Modal } from '../../ui/Modal.js'
+import {
+  IconClockOutlineRegular,
+  IconConversationOutlineRegular,
+  IconDriveOutlineRegular,
+  IconFeedbackOutlineRegular,
+  IconFileOutlineRegular,
+  IconSparkOutlineRegular,
+  IconToolsOutlineRegular,
+} from '../../ui/icons.js'
+import { formatNumber } from '../../lib/format.js'
 import type { Translate } from '../../lib/copy.js'
 import type { SessionDetailWire } from '../../../shared/wire.js'
 
-/** 信息表的一行：标签 + 值（`title` 只在原文值得展开时给，不给就没有悬停提示；`code` 走等宽样式；
- *  `copyable` 的行在值尾挂一颗按字段命名的复制钮，复制完整值）。 */
+/** 默认归入基本信息。标识与存储字段由各详情指定，不依赖翻译后的标签与行序。 */
 export interface DetailInfoRow {
+  readonly group?: 'basic' | 'storage'
   readonly label: string
   readonly value: string
   readonly title?: string
@@ -26,50 +35,69 @@ export function sessionInfoRows(sessionId: string, detail: SessionDetailWire, t:
     { label: t('detail.field.models'), value: models, title: models, copyable: detail.models.length > 0 },
     { label: t('detail.field.created'), value: timeText(detail.createdAt) },
     { label: t('detail.field.lastActivity'), value: timeText(detail.lastActivity) },
-    { label: t('detail.field.sessionId'), value: sessionId, title: sessionId, code: true, copyable: true },
+    {
+      group: 'storage',
+      label: t('detail.field.sessionId'),
+      value: sessionId,
+      title: sessionId,
+      code: true,
+      copyable: true,
+    },
   ]
 }
 
-function Meta({
-  label,
-  title,
-  code,
-  copyable,
-  t,
-  children,
-}: {
-  label: string
-  title?: string | undefined
-  code?: boolean
-  copyable?: boolean
-  t: Translate
-  children: string
-}) {
+function InfoGroup({ title, rows, t }: { title: string; rows: readonly DetailInfoRow[]; t: Translate }) {
+  if (!rows.length) return null
   return (
-    <>
-      <dt style={META_LABEL}>{label}</dt>
-      <dd style={META_ROW}>
-        <span style={META_VALUE} title={title}>
-          {code === true ? <code style={META_CODE}>{children}</code> : children}
-        </span>
-        {copyable === true && children !== '' ? (
-          <CopyAction text={children} label={t('detail.copy.field', { field: label })} t={t} />
-        ) : null}
-      </dd>
-    </>
+    <section className="sd-info-section">
+      <h3>{title}</h3>
+      <dl className="sd-info-fields">
+        {rows.map((row) => (
+          <div key={row.label} className={row.code ? 'sd-info-code' : undefined}>
+            <dt>{row.label}</dt>
+            <dd>
+              {row.code ? <code title={row.title}>{row.value}</code> : <span title={row.title}>{row.value}</span>}
+              {row.copyable && row.value !== '' ? (
+                <CopyAction text={row.value} label={t('detail.copy.field', { field: row.label })} t={t} />
+              ) : null}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   )
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
+function ConversationStats({ detail, t }: { detail: SessionDetailWire; t: Translate }) {
+  const counts = [
+    { label: t('detail.field.userMessages'), count: detail.userMessageCount, icon: IconFeedbackOutlineRegular },
+    { label: t('detail.field.assistantMessages'), count: detail.assistantMessageCount, icon: IconSparkOutlineRegular },
+    { label: t('detail.field.toolCalls'), count: detail.toolCallCount, icon: IconToolsOutlineRegular },
+    { label: t('detail.field.injections'), count: detail.injectedCount, icon: IconFileOutlineRegular },
+  ]
+  // 四类计数不是同一个总量的分项。横条按最大值比较，全部为零时留空轨。
+  const max = Math.max(1, ...counts.map(({ count }) => count))
   return (
-    <>
-      <span style={METRIC_LABEL}>{label}</span>
-      <span style={METRIC_VALUE}>{value}</span>
-    </>
+    <section className="sd-info-section">
+      <h3>{t('detail.info.stats')}</h3>
+      <ul className="sd-info-chart">
+        {counts.map(({ label, count, icon: Icon }) => (
+          <li key={label}>
+            <span>
+              <Icon />
+              {label}
+            </span>
+            <span className="sd-info-track" aria-hidden="true">
+              <span style={{ inlineSize: `${(count / max) * 100}%` }} />
+            </span>
+            <strong>{formatNumber(count)}</strong>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
-/** 「会话信息」弹层：把七行属性与计量从正文首屏收进来；右缘 sheet（标题 + 属性 + 计量）。 */
 export function SessionInfoModal({
   open,
   onClose,
@@ -86,39 +114,38 @@ export function SessionInfoModal({
   readonly t: Translate
 }): ReactElement {
   const span = spanText(detail.createdAt, detail.lastActivity, t) ?? '—'
-  const stats: readonly { readonly label: string; readonly value: string }[] = [
-    ...(head.sizeText === null ? [] : [{ label: t('detail.field.size'), value: head.sizeText }]),
-    { label: t('detail.field.span'), value: span },
-    { label: t('detail.field.turns'), value: String(detail.turnCount) },
-    { label: t('detail.field.userMessages'), value: String(detail.userMessageCount) },
-    { label: t('detail.field.assistantMessages'), value: String(detail.assistantMessageCount) },
-    { label: t('detail.field.toolCalls'), value: String(detail.toolCallCount) },
-    { label: t('detail.field.injections'), value: String(detail.injectedCount) },
-  ]
   return (
     <Modal open={open} onClose={onClose} title={t('detail.info')} closeLabel={t('common.close')}>
       <div className="sd-session-info-sheet">
-        {head.displayName === '' ? null : <h2 className="sd-sheet-title">{head.displayName}</h2>}
-        <dl className="sd-sheet-dl">
-          {infoRows.map((row) => (
-            <Meta
-              key={row.label}
-              label={row.label}
-              title={row.title}
-              code={row.code === true}
-              copyable={row.copyable === true}
-              t={t}
-            >
-              {row.value}
-            </Meta>
-          ))}
-        </dl>
-        <div className="sd-sheet-hr" />
-        <div className="sd-sheet-stats">
-          {stats.map((row) => (
-            <Metric key={row.label} label={row.label} value={row.value} />
-          ))}
-        </div>
+        {head.displayName === '' ? null : <h2>{head.displayName}</h2>}
+        <ul className="sd-info-summary">
+          <li>
+            <span>
+              <IconConversationOutlineRegular />
+              {t('detail.field.turns')}
+            </span>
+            <strong>{formatNumber(detail.turnCount)}</strong>
+          </li>
+          <li>
+            <span>
+              <IconClockOutlineRegular />
+              {t('detail.field.span')}
+            </span>
+            <strong>{span}</strong>
+          </li>
+          {head.sizeText !== null && (
+            <li>
+              <span>
+                <IconDriveOutlineRegular />
+                {t('detail.field.size')}
+              </span>
+              <strong>{head.sizeText}</strong>
+            </li>
+          )}
+        </ul>
+        <ConversationStats detail={detail} t={t} />
+        <InfoGroup title={t('detail.info.basic')} rows={infoRows.filter((row) => row.group !== 'storage')} t={t} />
+        <InfoGroup title={t('detail.info.storage')} rows={infoRows.filter((row) => row.group === 'storage')} t={t} />
       </div>
     </Modal>
   )
