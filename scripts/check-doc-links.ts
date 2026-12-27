@@ -1,12 +1,13 @@
 /**
  * 文档链接门：仓内文档互引一律写成文件相对路径，且按包含它的文件能解析到真实文件。
  *
- * 判据只认真正的 Markdown 链接：围栏代码块与行内代码里的写法是示例，不算。相对路径逐段比对磁盘
+ * 检查 Markdown 链接与内嵌 HTML 的锚链接，跳过围栏代码块和行内代码里的示例。相对路径逐段比对磁盘
  * 大小写——GitHub 区分大小写、Windows 不区分，写错大小写本地能开、线上 404。指本仓文件的
  * `github.com/.../blob|tree|raw` 绝对地址判红：它在 tag、旧版本页与 fork 上会把读者送到别处。
  * 服务页（npm、徽章、Actions、Issues、第三方）仍用绝对地址，放行。
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { collectFiles } from '../tests/support/corpus.ts'
@@ -34,25 +35,50 @@ interface LinkAt {
   readonly target: string
 }
 
-/** 按行抽 Markdown 链接；围栏代码块整段跳过，行内代码先剥掉。 */
+/** 按 HTML 解析属性和注释，保留源行号。只加载含锚点的文档。 */
+function htmlLinks(html: string): LinkAt[] {
+  if (!/<a\s/i.test(html)) return []
+  const { JSDOM } = createRequire(import.meta.url)('jsdom') as {
+    JSDOM: new (
+      html: string,
+      options: { includeNodeLocations: true },
+    ) => {
+      readonly window: Window
+      nodeLocation(node: Node): { startLine: number } | undefined
+    }
+  }
+  const dom = new JSDOM(html, { includeNodeLocations: true })
+  const links: LinkAt[] = []
+  for (const anchor of dom.window.document.querySelectorAll('a[href]')) {
+    const target = anchor.getAttribute('href')?.trim()
+    const line = dom.nodeLocation(anchor)?.startLine
+    if (line !== undefined && target !== undefined) links.push({ line, target })
+  }
+  dom.window.close()
+  return links
+}
+
+/** 折叠表格里的 <a href> 与普通 Markdown 链接共用同一套路径检查。 */
 function linksIn(markdown: string): LinkAt[] {
   const links: LinkAt[] = []
+  const lines = markdown.split('\n')
   let fence: string | undefined
-  for (const [index, raw] of markdown.split('\n').entries()) {
+  for (const [index, raw] of lines.entries()) {
     const marker = /^\s*(`{3,}|~{3,})/.exec(raw)?.[1]
-    if (marker !== undefined) {
-      const bar = marker[0] ?? '`'
-      if (fence === undefined) fence = bar
-      else if (fence === bar) fence = undefined
+    if (fence !== undefined || marker !== undefined) {
+      if (fence === undefined) fence = marker
+      else if (marker?.startsWith(fence) && raw.trim() === marker) fence = undefined
+      lines[index] = ''
       continue
     }
-    if (fence !== undefined) continue
-    for (const match of raw.replace(/(`+)([\s\S]*?)\1/g, '').matchAll(/\]\(([^()\s]+)(?:\s+"[^"]*")?\)/g)) {
+    const line = raw.replace(/(`+)([\s\S]*?)\1/g, '')
+    lines[index] = line
+    for (const match of line.matchAll(/\]\(([^()\s]+)(?:\s+"[^"]*")?\)/g)) {
       const target = match[1]
       if (target !== undefined) links.push({ line: index + 1, target })
     }
   }
-  return links
+  return links.concat(htmlLinks(lines.join('\n')))
 }
 
 /** 逐段核对磁盘上的真实大小写（Windows 上 `existsSync` 不区分）。 */
@@ -133,6 +159,23 @@ describe('文档链接门', () => {
     expect(problems, problems.join('\n')).toEqual([])
   })
 
+  it('HTML 只读真实锚点的 href，保留跨行标签的起始行号', () => {
+    const doc = [
+      '<!--',
+      '<a href="./comment.md">注释</a>',
+      '-->',
+      '<a href=./plain.md>无引号</a>',
+      `<a title='see href="./example.md"' href="./real.md">其他属性</a>`,
+      '<a',
+      "  HREF='../more.md'>换行</a>",
+    ].join('\n')
+    expect(linksIn(doc)).toEqual([
+      { line: 4, target: './plain.md' },
+      { line: 5, target: './real.md' },
+      { line: 6, target: '../more.md' },
+    ])
+  })
+
   it('判据认得出缺失、大小写、目录、仓根与自指（负例）', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-doc-links-'))
     try {
@@ -141,6 +184,7 @@ describe('文档链接门', () => {
         '[ok](../b.md)',
         '[missing](../gone.md)',
         '[case](../B.md)',
+        '<tr><td><a href="./html-missing.md">missing</a></td></tr>',
         '[root](/b.md)',
         '[dir](../docs)',
         '[self](https://github.com/o/r/blob/main/b.md)',
@@ -148,16 +192,22 @@ describe('文档链接门', () => {
         '[external](https://example.com/x.md)',
         '[anchor](#x)',
         '`[code](../gone.md)`',
-        '```',
+        '`<a href="./example.md">example</a>`',
+        '````md',
+        '```html',
         '[fenced](../gone.md)',
+        '<a href="./example.md">example</a>',
         '```',
+        '````',
       ].join('\n')
       writeFileSync(join(dir, 'docs', 'a.md'), doc)
       writeFileSync(join(dir, 'b.md'), '')
       const problems = problemsIn({ 'docs/a.md': doc }, dir, 'https://github.com/o/r')
       const text = problems.join('\n')
-      // 缺失、大小写、目录、仓根、自指各一条；ok / 服务页 / 外部 / 锚点 / 代码块 / 围栏不报。
-      expect(problems).toHaveLength(5)
+      // Markdown 和 HTML 链接各缺一条，另有大小写、目录、仓根、自指。代码中的示例不报。
+      expect(problems).toHaveLength(6)
+      expect(text).toContain('html-missing.md')
+      expect(text).not.toContain('example.md')
       expect(text).toContain('gone.md')
       expect(text).toContain('B.md')
       expect(text).toContain('指向目录')
