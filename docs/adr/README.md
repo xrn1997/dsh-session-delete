@@ -51,7 +51,7 @@
 | [`0038`](./0038-subagent-membership-is-origin.md) | 生效中 | 组员判定看 origin 不看 parentSession（普通 fork 不跟随）；`side` 由 `0130` 纳入依赖子会话 |
 | [`0039`](./0039-path-absence-is-enoent-not-read-error.md) | 生效中 | 路径缺席只认 ENOENT / ENOTDIR：`FsPort.exists` 不再把读错误折成「没有」 |
 | [`0040`](./0040-failed-purge-restores-archive-state.md) | 生效中 | 永久删除失败时，目录仍在的会话恢复原归档态，已删除的目录不回滚。工作区归属见 `0077` |
-| [`0041`](./0041-attachment-recheck-before-delete.md) | 生效中 | 附件计划在执行期复核：删对象之前重扫剩余引用；复核源按 `0131` 改为会话语料，不再读 storages/cache JSON |
+| [`0041`](./0041-attachment-recheck-before-delete.md) | 生效中 | 删对象前复核成员、各代日志及文件修订。引用源见 `0131`，缺少宿主语料能力时保留 JSON 回退 |
 | [`0042`](./0042-storage-record-schema-promises-parse-only.md) | 生效中 | 清册记录只提供 `valueSchema.parse`，避免另写一份字段表。线上值已用 zod，见 `0101` |
 | [`0045`](./0045-patch-row-id-carries-plugin-prefix.md) | 生效中 | patch 行 id 带插件前缀，避免 profile 寻址冲突。旧覆盖项须同步改名，升级说明见发布日志 |
 | [`0046`](./0046-manifest-public-face-and-private-ledger.md) | 生效中 | 清单的公开面只放官方字段，真机代次账本移入私有命名空间 |
@@ -67,7 +67,7 @@
 | [`0065`](./0065-panel-tab-single-assembly-line.md) | 生效中 | 回收站和归档共用面板装配，状态各自独立。检索接线见 `0092`，维护档另走 `0099` |
 | [`0067`](./0067-scene-installed-instance-only.md) | 生效中 | 场景只认安装的那一份：不懒建默认实例，测试每例换新 |
 | [`0069`](./0069-write-progress-channel.md) | 生效中 | `/progress` 绕过写队列，客户端按动作与 id 交集认领进度。决定 2 的全局状态已改为每个 dispatcher 独立持有 |
-| [`0070`](./0070-batch-scan-and-bounded-concurrency.md) | 生效中 | 批量永久删除的批级扫描与批内并发（预裁决 / 第二波补跑覆盖 delete / restore 调度） |
+| [`0070`](./0070-batch-scan-and-bounded-concurrency.md) | 生效中 | 批级扫描和有界并发。共享后代真删一次，首组未删时后组可接手。预裁决与第二波补跑也用于移入和恢复 |
 | [`0071`](./0071-drag-drop-delete-skips-confirm.md) | 生效中 | 拖放只认已登记的会话，拖动勾选项时移入整个选中集。范围勾选按 DOM 视觉序取段，资格仍由 `0034` 的登记表决定。确认规则见 `0072` |
 | [`0072`](./0072-trash-move-is-immediate.md) | 生效中 | 移入回收站的直接入口统一即执行，取代 `0071` 的菜单确认。按条件移入仍须预览确认，见 `0082` |
 | [`0074`](./0074-search-scans-on-demand.md) | 生效中 | 检索按需扫日志，不建索引。预览只保留目标消息、相邻两条和命中序号，执行通道见 `0128` |
@@ -82,11 +82,11 @@
 | [`0086`](./0086-cold-title-warm-uses-host-projection-cache.md) | 生效中 | 宿主提供冷日志回写时可补暖标题。两代接口差异和入口探测见 `0104`、`0105` |
 | [`0087`](./0087-trash-manifest-batched-chunk-records.md) | 生效中 | 清册批量写入按块落盘，兼容旧单条记录。崩溃后按目录重建尚未落盘的行，部分元数据可能丢失 |
 | [`0088`](./0088-batch-removal-presence-announcements.md) | 生效中 | 批量移入只在批尾通告可见会话和刚摘除的活体，回滚时撤回待发通告 |
-| [`0089`](./0089-trash-ledger-removal-batch.md) | 生效中 | 多行永久删除按已落盘的批次收尾，恢复仍逐行写以便回滚。永久删除不重复发送离场事件，见 `0088` |
+| [`0089`](./0089-trash-ledger-removal-batch.md) | 生效中 | 多行永久删除和批量恢复按已落盘批次收尾，恢复只回滚未提交部分。离场事件见 `0088` |
 | [`0090`](./0090-body-gate-at-dispatch.md) | 生效中 | 请求体字段闸为什么在分发边界 |
-| [`0091`](./0091-archive-search-resume-by-corpus-identity.md) | 生效中 | 归档检索按归档集顺序续页，复核规模和游标行，避免逐页重读所有标题 |
+| [`0091`](./0091-archive-search-resume-by-corpus-identity.md) | 生效中 | 按归档集顺序续页，增验有序 ID 摘要以识别等量替换，保留游标行核对且不重读所有标题 |
 | [`0092`](./0092-panel-search-assembly-line.md) | 生效中 | 两档共用检索、跳转和还原点的管理。`0117` 允许多选时继续检索，结果切换为过滤后的清单 |
-| [`0094`](./0094-trash-list-snapshot-bytes-and-release-preview.md) | 生效中 | 回收站列表显示移入时的清册合计，确认时再实测释放量。仅取代 `0027` 的列表测量，保留删除前的两次活体检查 |
+| [`0094`](./0094-trash-list-snapshot-bytes-and-release-preview.md) | 生效中 | 列表显示移入时的清册合计，单条确认才实测释放量。仅取代 `0027` 的列表测量，保留删除前的活体复核 |
 | [`0096`](./0096-search-scan-port-is-required.md) | 生效中 | 扫描端口必装。`0128` 收窄决定 4，只有线程池不可用时才同步回退，已取消或单任务失败均不重跑 |
 | [`0099`](./0099-two-track-families-for-panel-tabs.md) | 生效中 | 维护与可调项收口进主面板「维护」档，取消插件设置页入口；面板分壳 + 内容轨 / 维护面两层 |
 | [`0101`](./0101-value-shapes-use-zod.md) | 生效中 | 线上值形状改用 zod，不再维护自研 schema DSL |

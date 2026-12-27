@@ -14,7 +14,7 @@
  *    清缓存 `finishing`、批级附件尾 `attachments`（`beginBatchAttachmentCleanup` 的 `onStart` 进门 tick 一次——唯一映射，
  *    执行器里不再有这一步）。
  *  - unarchive（`batch.ts` 的 `applyUnarchive`）：**没有动作点**，记录停在 `begin` 的初值 `checking`；
- *    界面也还没有认领面（归档档不走确认框），这一格只为 `/apply` 的写动作统一报进度而存在。
+ *    界面也还没有认领面（归档档不走确认框），这一格只为 `apply` 的写动作统一报进度而存在。
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { WriteProgressAction, WriteProgressStep, WriteProgressWire } from '../../../shared/wire.js'

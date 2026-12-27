@@ -1,5 +1,5 @@
 /**
- * 跨半信封契约：配置、`/apply` 回执、写入进度、失败信封与失败码、回收站目录名。
+ * 跨半信封契约：配置、`apply` 回执、写入进度、失败信封与失败码、回收站目录名。
  * 值形状与派生类型住 `wire-values.ts` / `apply-values.ts`；运行期判形与手写联合住 `wire-guards.ts`。
  * `wire.ts` 是两半共同入口，只做 re-export。
  */
@@ -98,12 +98,7 @@ export const CONFIG_VALUE = z.object({
   maxJsonRefBytes: configInteger('maxJsonRefBytes'),
 }) satisfies z.ZodType<SessionDeleteConfigWire>
 
-/** `/apply` 的六个动作。id 的含义随动作走：`delete`/`count`/`orphan-clean`/`unarchive` 是宿主会话 id，
- *  `restore`/`purge` 是回收站条目 id；两域都是 string，错域由各动词在运行期处理。
- *  静态事实收在 `src/shared/apply-actions.ts` 的 `APPLY_ACTION_INDEX`，成功值形状见 `APPLY_VALUE_SCHEMAS`。 */
-
-/** 每个动作的成功值：`count`/`unarchive` 是数，`delete`/`restore` 是清册行或 `null`（同批前一条带走），
- *  `purge`/`orphan-clean` 是聚合回执。值形状只声明一次，见 `APPLY_VALUE_SCHEMAS`。 */
+/** restore 和 purge 接受条目 ID，其余动作接受会话 ID。两者在类型层都是字符串。 */
 export type ApplyValueByAction = {
   [A in ApplyAction]: z.infer<(typeof APPLY_VALUE_SCHEMAS)[A]>
 }
@@ -115,8 +110,7 @@ export type ApplyOutcome = { id: string } & {
     | { action: A; ok: false; error: RemoteFailure }
 }[ApplyAction]
 
-/** 写入进度报的是哪些动作：写动作 + `/empty`（`count` 是纯读，不报进度）。
- *  身份就按 `action` + `ids` 认领，请求形状不必为进度改。 */
+/** 进度按动作和 ID 列表认领。count 是纯读。 */
 export type WriteProgressAction = Exclude<ApplyAction, 'count'> | 'empty'
 
 /** 写入进度的步骤码（渲染文案归浏览器半，码只住这一处）。**码只表达动作点**：步骤码→动作点的唯一映射

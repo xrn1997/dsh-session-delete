@@ -54,7 +54,7 @@ export interface StorageDomainLike {
 /** 批内缓冲写的把手（**双向**）：`add` / `remove` 只进内存，攒到 {@link MANIFEST_BATCH_FLUSH_SIZE} 或显式
  *  `flush` 才落盘。flush 先按批删的 id 归并它们所在的记录，再把批加的条目写成一条 chunk：两半各走一次
  *  端口整批写（同一批同时有加有删时就是两次 `readAll`；当前调用方一批只加或只删）。
- *  只在一个 `/apply` 批 / 一次 `/empty` 的范围内存在——跨批共享会让失败批的行与下一批抢同一段缓冲。 */
+ *  只在一个 `apply` 批 / 一次 `empty` 的范围内存在——跨批共享会让失败批的行与下一批抢同一段缓冲。 */
 export interface ManifestBatchOptions {
   /** 一段批删成功落盘后的通知钩子（同进程内清册清理 retry 缓存与广播离场事件用）。 */
   readonly onCommittedRemoves?: (ids: readonly string[]) => void

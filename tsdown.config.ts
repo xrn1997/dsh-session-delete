@@ -9,20 +9,7 @@ import { defineConfig } from 'tsdown'
  *  `scripts/check-package.ts` 钉住同值。 */
 const PKG_NAME = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { name: string }).name
 
-/** 浏览器半允许表 = **本插件真正 require 的宿主冻结平台模块**（宿主外壳里 `staticModules` 的实参，
- *  在隔离数据根上实测过；那份原文不住本仓，来历留在 git 历史）。
- *
- *  **2026-10-02 收窄**：上一版是那张表的全部 9 个键（含 `@deepseek-ai/dsh-client-ui-primitives` 与
- *  `-ui-slots` / `-store` / `-dockkit` / `@deepseek-ai/cordis`）。现在本插件**不再 require 任何
- * 宿主客户端包**（控件与图标已按官方处方固化成 `src/client/ui/*`，见那里的头注），所以允许表收到
- *  只剩 React 家族三个键。
- *
- *  **为什么收窄而不是留着**：这张表是**纯度门的白名单**。留着 `-ui-primitives` 就等于给"再 import
- *  它一次"留着口子，而那条路正是我们这次要拆掉的（它随宿主换代而变、不经类型检查，一个抛错的组件
- *  会把整个槽位条目打空）。**白名单只列在用的**，多出来的每一条都是纯度门的一次豁免。
- *
- *  三个键都是各代宿主的交集：React 的**模块身份**必须与外壳自己那份同一（否则 hooks 在两个 React
- *  实例间崩），所以它只能由冻结表解答，不能 inline。 */
+/** 宿主冻结模块表的最小允许集。React 必须与外壳共享同一实例，其余客户端依赖由插件打包。 */
 export const PLATFORM_MODULES = ['react', 'react/jsx-runtime', 'react-dom']
 
 const isPlatformModule = (spec: string): boolean => PLATFORM_MODULES.includes(spec)
@@ -54,7 +41,7 @@ const isPlatformModule = (spec: string): boolean => PLATFORM_MODULES.includes(sp
 const CSS_TEXT_SUFFIX = '?dsh-css-text'
 
 /** CSS 原文 → 产物里那句模块体。归一换行与去注释 / 压空白是这一步契约的一部分，不是顺手的美化：
- *  产物是单文件 CJS，四份 CSS 原样内联时注释与缩进占了几十 KB；只做对 CSS 语义零影响的文本压缩
+ *  产物是单文件 CJS，原样内联的 CSS 包含大量注释和缩进；只做对 CSS 语义零影响的文本压缩
  *  （字符串里原样保留，状态机跳过注释与字符串），源码仍是可读可 review 的 .css。 */
 export function cssTextModule(content: string): string {
   return `export default ${JSON.stringify(minifyCssText(content.replace(/\r\n/g, '\n')))}`

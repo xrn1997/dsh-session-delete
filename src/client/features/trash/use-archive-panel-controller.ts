@@ -40,7 +40,7 @@ export interface ArchivePanelController
   selectRow: (row: ArchiveRowWire, options?: { drill?: boolean }) => Promise<void>
   /** 只收选中、不动读路（清空检索还原到「原来没有选中」的清单用）：与 `back()` 不同，它不关心下钻位。 */
   drop: () => void
-  /** 单条/批量解除归档：`/apply` 的 `unarchive`，无确认框（幂等）、无撤销座位。 */
+  /** 解除归档幂等，无确认框和撤销提示。 */
   unarchive: (ids: readonly string[]) => Promise<void>
   /** 单条/批量移入回收站：即执行，成功发撤销，失败按行落原文。 */
   deleteOne: (row: ArchiveRowWire) => Promise<void>
