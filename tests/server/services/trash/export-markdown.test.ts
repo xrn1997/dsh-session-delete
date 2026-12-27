@@ -1,9 +1,13 @@
 /**
  * 单条会话 Markdown 导出（`src/server/services/trash/export-markdown.ts`）：
- * 文件名消毒、dialogue vs full 两档折叠、无分页整本导出、代码围栏防冲突、体量截断闸，
+ * 文件名消毒、dialogue vs full 两档折叠、无分页整本导出、HTML 块边界、体量截断闸，
  * 以及回收站 / 归档两路寻址与错误映射。
  */
 import zlib from 'node:zlib'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createMarkdownExportFold,
@@ -22,6 +26,8 @@ const DELETED_AT = Date.UTC(2026, 11, 20, 8, 30, 0)
 const ENTRY_ID = makeEntryId(DELETED_AT, 'session-export-1234')
 const rec = (o: unknown) => JSON.stringify(o)
 const frame = (...lines: string[]) => zlib.zstdCompressSync(Buffer.from(lines.join('\n') + '\n', 'utf8'))
+const renderGfm = (markdown: string) =>
+  renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm], skipHtml: true }, markdown))
 
 const makeTrashEntry = (): TrashEntry =>
   trashEntry(ENTRY_ID, {
@@ -47,7 +53,85 @@ describe('safeExportFilename', () => {
 })
 
 describe('createMarkdownExportFold', () => {
-  it('dialogue 模式只导出元数据与完整用户/助手对话（不受详情 30 块 / 16KB 截断）', () => {
+  it('标题里的行内代码保留字面量，普通文本里的标签不生效', () => {
+    const fold = createMarkdownExportFold('dialogue')
+    fold.add({ type: 'session/title', data: { title: '修复 `<button>` 与 ``A `B` & C``\r\n<details>' } })
+    const { markdown } = fold.finish({ source: 'archive', sessionId: 's-title' })
+    expect(renderGfm(markdown)).toContain(
+      '<h1>修复 <code>&lt;button&gt;</code> 与 <code>A `B` &amp; C</code> &lt;details&gt;</h1>',
+    )
+  })
+
+  it.each(['````', '~~~'])('助手回复中断时，未闭合的 %s 围栏不吞掉后续步骤和文末信息', (fence) => {
+    const fold = createMarkdownExportFold('full', { maxChars: 1000 })
+    const reply = [
+      '```html\n<div>已完成</div>\n```',
+      '- ```json\n  {}\n  ```',
+      '<pre>\n```\n</pre>',
+      `${fence}md\r\n` + '```',
+    ].join('\n\n')
+    fold.add({
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: reply }] } },
+    })
+    fold.add({ type: 'system/message', data: { message: { content: [{ type: 'text', text: '后续步骤' }] } } })
+    fold.add({
+      type: 'user/message',
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'x'.repeat(1000) }] },
+    })
+    const { markdown, truncated } = fold.finish({ source: 'archive', sessionId: 's-fence' })
+    expect(truncated).toBe(true)
+    expect(markdown.length).toBeLessThanOrEqual(1000)
+    const html = renderGfm(markdown)
+    expect(html).toContain('```\n</code></pre>')
+    expect(html).not.toContain('后续步骤')
+    expect(html).toContain('<strong>Session details</strong>')
+    expect(html).toContain('<strong>Export truncated</strong>')
+  })
+
+  it.each(['- ```js\n  run()\n  ```', '<pre>\n```\n</pre>', '```md\n```js\n````'])(
+    '完整的列表、HTML 或围栏不额外打开代码块 · %s',
+    (text) => {
+      const fold = createMarkdownExportFold('dialogue')
+      fold.add({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text }] } } })
+      const { markdown } = fold.finish({ source: 'archive', sessionId: 's-complete' })
+      expect(markdown).toContain(`${text}\n\n---`)
+      expect(renderGfm(markdown)).toContain('<strong>Session details</strong>')
+    },
+  )
+
+  it.each(['- 示例\n\n  ```ts\n  run()', '- ```ts\n  run()\n\n普通段落\n\n~~~js\nnext()'])(
+    '列表内中断的代码不影响后续顶层内容 · %s',
+    (text) => {
+      const fold = createMarkdownExportFold()
+      fold.add({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text }] } } })
+      const { markdown } = fold.finish({ source: 'archive', sessionId: 's-list' })
+      expect(renderGfm(markdown)).toContain('<strong>Session details</strong>')
+    },
+  )
+
+  it('提问整体引用，嵌套引用、列表与代码保持原意，后续回答的表格在引用外', () => {
+    const fold = createMarkdownExportFold('dialogue')
+    fold.add({
+      type: 'user/message',
+      data: {
+        source: { kind: 'user' },
+        content: [{ type: 'text', text: '帮我检查：\r\n\r\n> 原始需求\r\n\r\n- 保留缩进\n\n```js\n  run()\n```' }],
+      },
+    })
+    fold.add({
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: '| 检查项 | 结果 |\n| --- | --- |\n| 缩进 | 通过 |' }] } },
+    })
+    const { markdown } = fold.finish({ source: 'archive', sessionId: 's-layout' })
+    const html = renderGfm(markdown)
+    expect(html).toContain('<h2>User #01</h2>')
+    expect(html).toMatch(/<blockquote>.*帮我检查：.*<blockquote>.*原始需求.*<\/blockquote>/su)
+    expect(html).toMatch(/<li>保留缩进<\/li>.*<code[^>]*> {2}run\(\)\n<\/code>.*<\/blockquote>.*<table>/su)
+    expect(html).toContain('<td>通过</td>')
+  })
+
+  it('dialogue 模式先读完整问答，再查会话信息（不受详情 30 块 / 16KB 截断）', () => {
     const fold = createMarkdownExportFold('dialogue')
     fold.add({ type: 'session', createdAt: 1_760_000_000_000, cwd: '/workspace/demo' })
     fold.add({ type: 'session/title', time: 1_760_000_000_100, data: { title: '长对话留底' } })
@@ -111,13 +195,94 @@ describe('createMarkdownExportFold', () => {
     expect(out.markdown).toContain('## User #01')
     expect(out.markdown).toContain('## User #35')
     expect(out.markdown).toContain(longReply)
-    expect(out.markdown).toContain('- [image] `shot.png` (4.0 KB)')
-    expect(out.markdown).toContain('deepseek-reasoner')
+    expect(out.markdown).toContain('> - `shot.png` · Image · 4.0 KB')
+    expect(out.markdown).toContain('`deepseek-reasoner`')
+    expect(out.markdown).toMatch(/回答 35.*`session-long-1`.*`\/workspace\/demo`/su)
+    expect(out.markdown).toContain('2026-12-20 08:30:00 UTC')
+    expect(out.markdown.match(/^---$/gmu)).toHaveLength(1) // 仅在会话信息前分隔
     expect(out.markdown).not.toContain('内部思考不应出现在 dialogue 模式')
     expect(out.markdown).not.toContain('<details>')
   })
 
-  it('full 模式包含思考、配对工具调用与动态反引号围栏，并按 maxToolChars / maxChars 诚实截断', () => {
+  it('创建时间缺失且首条时间越界时，以首个有效时间标注 UTC 日期', () => {
+    const fold = createMarkdownExportFold()
+    for (const time of [9e18, Date.UTC(2026, 11, 20, 23, 59), Date.UTC(2026, 11, 21)]) {
+      fold.add({
+        type: 'user/message',
+        time,
+        data: { source: { kind: 'user' }, content: [{ type: 'text', text: '继续' }] },
+      })
+    }
+    const { markdown } = fold.finish({ source: 'archive', sessionId: 's-invalid-time' })
+    expect(markdown).toContain('2026-12-20 UTC')
+    expect(markdown).toContain('## User #01\n')
+    expect(markdown).toContain('## User #02 · 23:59:00')
+    expect(markdown).toContain('## User #03 · 2026-12-21 00:00:00')
+  })
+
+  it('同日只列时刻，跨日补回日期，工作步骤沿用相同时区和精度', () => {
+    const fold = createMarkdownExportFold('full')
+    const midnight = Date.UTC(2026, 11, 21)
+    fold.add({ type: 'session', createdAt: midnight - 2000 })
+    fold.add({
+      type: 'user/message',
+      time: midnight - 1000,
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text: '继续' }] },
+    })
+    fold.add({
+      type: 'assistant/message',
+      time: midnight + 42,
+      data: {
+        message: {
+          content: [
+            { type: 'reasoning', text: '检查' },
+            { type: 'text', text: '完成' },
+          ],
+        },
+      },
+    })
+    const { markdown } = fold.finish({ source: 'archive', sessionId: 's-midnight' })
+    expect(markdown).toContain('2026-12-20 UTC')
+    expect(markdown).toContain('## User #01 · 23:59:59')
+    expect(markdown).toContain('<summary>Reasoning · 2026-12-21 00:00:00.042</summary>')
+    expect(markdown).toContain('**Assistant** · *2026-12-21 00:00:00.042*')
+    expect(markdown.match(/^---$/gmu)).toHaveLength(1)
+  })
+
+  it('完整记录的每一步各占一个连续 HTML 块，空行和日志内的标签不能把内容挤到折叠区外', () => {
+    const fold = createMarkdownExportFold('full')
+    const text = { type: 'text', text: '步骤首行\r\n \t\r\n下一行 & </details>' }
+    const file = {
+      type: 'file',
+      attachment: { attachmentId: `sha256:${'b'.repeat(64)}`, name: 'a</code>\n\n<details>.ts', bytes: 12 },
+    }
+    fold.add({ type: 'system/message', data: { message: { content: [text] } } })
+    fold.add({ type: 'user/message', data: { source: { kind: 'env' }, content: [text, file] } })
+    fold.add({ type: 'assistant/message', data: { message: { content: [{ ...text, type: 'reasoning' }] } } })
+    fold.add({ type: 'tool/call', data: { callId: 'c', name: 'a\n\n</summary>', arguments: '{\n\n  "a": "<x>"\n}' } })
+    fold.add({ type: 'tool/result', data: { message: { toolCallId: 'c', content: [text, file] } } })
+    fold.add({ type: 'compaction/summary', data: { summary: [text] } })
+    fold.add({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '后续**回答**' }] } } })
+
+    const { markdown } = fold.finish({ source: 'archive', sessionId: 's-html' })
+    // Typora 在空行处拆块。即使一行上只有空格或制表符，也不能把 HTML 折叠块分成两段。
+    const steps = markdown.split(/\r?\n[ \t]*\r?\n/u).filter((chunk) => chunk.startsWith('<details>'))
+    expect(steps).toHaveLength(5)
+    for (const step of steps) {
+      expect(step).toMatch(/<\/details>$/u)
+      expect(step.match(/<\/?details>/gu)).toEqual(['<details>', '</details>'])
+      expect(step).toContain('下一行 &amp; &lt;/details&gt;')
+    }
+    expect(markdown).toContain('a&lt;/code&gt;  &lt;details&gt;.ts')
+    expect(markdown).toContain('&lt;/summary&gt;')
+    expect(markdown).toContain('&lt;x&gt;')
+    // 用 GFM 隐去原始 HTML 后只应剩下对话，验证后续 Markdown 仍能独立解析。
+    const visible = renderGfm(markdown)
+    expect(visible).not.toContain('步骤首行')
+    expect(visible).toContain('后续<strong>回答</strong>')
+  })
+
+  it('full 模式包含思考、配对工具调用与预格式化输出，并按 maxToolChars / maxChars 诚实截断', () => {
     const fold = createMarkdownExportFold('full', { maxToolChars: 300 })
     fold.add({ type: 'session', createdAt: 1_760_000_000_000, cwd: '/workspace/demo' })
     fold.add({
@@ -158,9 +323,8 @@ describe('createMarkdownExportFold', () => {
     expect(out.truncated).toBe(false)
     expect(out.markdown).toContain('<summary>Reasoning')
     expect(out.markdown).toContain('<summary>Tool: shell (ok)')
-    // 工具输出内含 ```，围栏自动升级为 ```` 避免打断 Markdown
-    expect(out.markdown).toContain('````\n```ts')
-    expect(out.markdown).toContain('*(result truncated)*')
+    expect(out.markdown).toContain('<pre><code>```ts')
+    expect(out.markdown).toContain('(result truncated)')
 
     // 总字符上限触发 truncated: true
     const capped = createMarkdownExportFold('dialogue', { maxChars: 1000 })
@@ -174,6 +338,28 @@ describe('createMarkdownExportFold', () => {
     expect(cappedOut.truncated).toBe(true)
     expect(cappedOut.markdown).toContain('Export truncated')
     expect(cappedOut.markdown.length).toBeLessThanOrEqual(1000)
+  })
+
+  it('问答和文末信息刚好放下时保留短回复，超限后才为提示腾出整块', () => {
+    const render = (maxChars: number) => {
+      const fold = createMarkdownExportFold('dialogue', { maxChars })
+      fold.add({
+        type: 'user/message',
+        data: { source: { kind: 'user' }, content: [{ type: 'text', text: '原始提问\n'.repeat(200) }] },
+      })
+      fold.add({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '短回复' }] } } })
+      return fold.finish({ source: 'archive', sessionId: 's-exact' })
+    }
+    const full = render(5000)
+    expect(full.markdown).toContain('短回复')
+    expect(render(full.markdown.length)).toEqual(full)
+
+    const clipped = render(full.markdown.length - 1)
+    expect(clipped.truncated).toBe(true)
+    expect(clipped.markdown.length).toBeLessThan(full.markdown.length)
+    expect(clipped.markdown).not.toContain('原始提问')
+    expect(clipped.markdown).toContain('`s-exact`')
+    expect(clipped.markdown).toContain('Export truncated')
   })
 
   it('header 自身超闸与截断提示加入后都不越过 maxChars，并诚实标 truncated', () => {
@@ -228,10 +414,10 @@ describe('createMarkdownExportFold', () => {
       },
     })
     const outDialogue = dialogue.finish({ source: 'trash', sessionId: 's-interleave' })
-    expect(outDialogue.markdown).toContain('## User #01\n\n/goal 完成验证')
+    expect(outDialogue.markdown).toContain('## User #01\n\n> /goal 完成验证')
     expect(outDialogue.markdown).toContain('`` /proj/`demo` ``')
-    expect(outDialogue.markdown).not.toContain('**Created**:')
-    expect(outDialogue.markdown.match(/## Assistant/gu)).toHaveLength(1)
+    expect(outDialogue.markdown).not.toContain('**Created**')
+    expect(outDialogue.markdown.match(/\*\*Assistant\*\*/gu)).toHaveLength(1)
     expect(outDialogue.markdown).toContain('第一段正文\n第二段正文')
 
     const full = createMarkdownExportFold('full')
