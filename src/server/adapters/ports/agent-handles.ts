@@ -3,6 +3,8 @@
  * 外层 teardown。`SessionController` 只取 `.agent`、把 handle 丢掉；本模块在服务实例上包一层，把 handle 按会话 id 记下来供 `evictLive`
  * 在移入回收站时**真正把 agent 也关掉**。不是公开契约（见 `evictLive` 的注释）。
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 interface AgentHandleLike {
   readonly agent?: { readonly id?: unknown } | null
   dispose?: () => Promise<void>
@@ -11,9 +13,7 @@ type AgentMethod = (...args: unknown[]) => Promise<unknown>
 // 宿主直接从会话数据创建 side 会话，跳过常规 create / resume。
 const handleMethods = ['resume', 'create', 'createFromData'] as const
 type HandleMethod = (typeof handleMethods)[number]
-const CAPTURED_AGENT_HANDLES = Symbol.for('dsh-session-delete.captured-agent-handles')
-const CAPTURED_AGENT_WRAPPERS = Symbol.for('dsh-session-delete.captured-agent-wrappers')
-const CAPTURED_AGENT_OWNERS = Symbol.for('dsh-session-delete.captured-agent-owners')
+const CAPTURE = Symbol.for('dsh-session-delete.agent-handle-capture')
 const CORDIS_ORIGINAL = Symbol.for('cordis.original')
 
 /** 解开 Cordis traceable Proxy，拿到真实服务实例：`ctx.get('agents')` 与 `child.get('agents')` 每次都会包一层新 Proxy。 */
@@ -44,31 +44,11 @@ interface WrapperRecord {
 }
 
 type HandleRef = WeakRef<object>
+const closingHandles = new AsyncLocalStorage<readonly HandleRef[]>()
 
 interface AgentServiceLike extends Partial<Record<HandleMethod, AgentMethod>> {
-  [CAPTURED_AGENT_HANDLES]?: Map<string, HandleRef>
-  [CAPTURED_AGENT_WRAPPERS]?: WrapperRecord[]
-  [CAPTURED_AGENT_OWNERS]?: Set<symbol>
+  [CAPTURE]?: ServiceCapture
 }
-
-interface HandleFinalizerHeld {
-  readonly handles: Map<string, HandleRef>
-  readonly id: string
-  readonly ref: HandleRef
-}
-
-/** 仅由活 `agent` 对象弱映射持有 `handle.dispose` 闭包：`agent` 仍被宿主引用时可释放，宿主丢弃后随 `agent` 一同回收。 */
-const handleDisposers = new WeakMap<object, () => Promise<void>>()
-
-/** 宿主主动丢弃 agent（未通过本插件删会话、也未显式调用 handle.dispose）时，随 agent GC 释放 handles 表项，防无界泄漏。 */
-const agentRecycleRegistry =
-  typeof FinalizationRegistry === 'function'
-    ? new FinalizationRegistry<HandleFinalizerHeld>((held) => {
-        if (held.handles.get(held.id) === held.ref) {
-          held.handles.delete(held.id)
-        }
-      })
-    : undefined
 
 /** 捕获所需的 ctx 窄面：可选服务读法（`get`）、按依赖注入的子上下文（`inject`，晚挂载与热重载的 `agents` 靠它补装）与卸载钩子（`effect`）。
  *  有些 ctx / 假件没有后两者——那就只在 apply 时 `get` 一次，且不注册恢复。 */
@@ -90,280 +70,239 @@ export interface AgentHandleStore {
   dispose(sessionId: string): Promise<void>
 }
 
-/**
- * 包装 `ctx.agents` 上可用的创建与恢复入口，把返回的 agent handle 的 dispose 按会话 id 记下。
- * - 原型方法感知：仅当服务自有 descriptor 存在时才按 descriptor 恢复，原型链方法直接 `Reflect.deleteProperty`。
- * - 多实例引用计数：热重载 / 双次安装共用句柄表与 `CAPTURED_AGENT_OWNERS`，仅最后一位卸载者才摘表并拆 wrapper。
- * - 句柄自清理：包装 `handle.dispose` 使宿主自身清理同步从表中摘除（避免双调 / 泄漏），并通过 `WeakRef` + `WeakMap` +
- *   `FinalizationRegistry` 随 `handle.agent` 回收释放，不形成强引用闭环。
- */
-export function captureAgentHandles(ctx: AgentCtxLike): AgentHandleStore {
-  let handles = new Map<string, HandleRef>()
-  const ownerToken = Symbol('agent-handles-owner')
-  /** 每个绑过的服务各自的记账：owners 是跨实例共享的活主集，records 是本实例装上时的包装记录。 */
-  const bindings = new Map<AgentServiceLike, { owners: Set<symbol>; records: WrapperRecord[] | undefined }>()
-  let boundService: AgentServiceLike | undefined
-  /** 本实例的卸载闸：清理之后不再安装、也不再经本 store 调共用表的 dispose。 */
-  let restored = false
-  let unloadEffectRegistered = false
+/** 所有者、句柄索引和释放回调归同一份服务。热重载会重新求值模块，旧 wrapper 和新 store 必须仍用同一份弱映射。 */
+interface ServiceCapture extends AgentHandleStore {
+  readonly owners: Set<symbol>
+  release(owner: symbol): void
+}
 
-  /** 从一份服务上摘掉本实例的活主；末位卸载者（owners 清空）才拆 wrapper 与 symbol。
-   *  返回是否真的拆了（即本实例是那一份服务的最后一位）。 */
-  const release = (service: AgentServiceLike): boolean => {
-    const binding = bindings.get(service)
-    bindings.delete(service)
-    const currentOwners = binding?.owners ?? service[CAPTURED_AGENT_OWNERS]
-    if (currentOwners !== undefined) {
-      currentOwners.delete(ownerToken)
-      if (currentOwners.size > 0) return false
-    }
-    const records = binding?.records ?? service[CAPTURED_AGENT_WRAPPERS] ?? []
+function wrapMethods(
+  service: AgentServiceLike,
+  observe: (result: Promise<unknown>, order: number) => void,
+): WrapperRecord[] {
+  let sequence = 0
+  const wrappers: WrapperRecord[] = []
+  for (const name of handleMethods) {
     try {
-      for (const record of [...records].reverse()) {
-        try {
-          if (Object.getOwnPropertyDescriptor(service, record.name)?.value === record.wrapped) {
-            if (record.restore.own) {
-              Object.defineProperty(service, record.name, record.restore.descriptor)
-            } else {
-              Reflect.deleteProperty(service, record.name)
-            }
-          }
-        } catch {
-          // 一条写回失败不跳过其余记录：恢复宁可少写一条，也不让后面的全停。
+      const original = service[name]
+      if (typeof original !== 'function') continue
+      const ownDescriptor = Object.getOwnPropertyDescriptor(service, name)
+      const restoration: MethodRestoration =
+        ownDescriptor !== undefined && typeof ownDescriptor.value === 'function'
+          ? { own: true, descriptor: ownDescriptor }
+          : { own: false }
+      const wrapped: AgentMethod = function (this: unknown, ...args: unknown[]) {
+        const order = ++sequence
+        const result = Reflect.apply(original, this, args) as unknown
+        if (
+          result !== null &&
+          (typeof result === 'object' || typeof result === 'function') &&
+          typeof (result as { readonly then?: unknown }).then === 'function'
+        ) {
+          observe(result as Promise<unknown>, order)
         }
+        return result as Promise<unknown>
       }
-    } finally {
-      try {
-        if (service[CAPTURED_AGENT_HANDLES] === handles) Reflect.deleteProperty(service, CAPTURED_AGENT_HANDLES)
-        if (service[CAPTURED_AGENT_WRAPPERS] === records) Reflect.deleteProperty(service, CAPTURED_AGENT_WRAPPERS)
-        if (service[CAPTURED_AGENT_OWNERS] === currentOwners) Reflect.deleteProperty(service, CAPTURED_AGENT_OWNERS)
-      } catch {
-        // 摘 symbol 失败不阻断恢复收尾。
+      service[name] = wrapped
+      if (Object.getOwnPropertyDescriptor(service, name)?.value !== wrapped) {
+        throw new Error(`agents.${name} is not writable`)
       }
-    }
-    return true
-  }
-
-  /** 已经挂过 `child.effect` 的服务实例：防止同实例重复回调叠加 effect；释放后移除以允许重绑。 */
-  const serviceEffects = new WeakSet<AgentServiceLike>()
-
-  /** 服务独立下线时的清理：只释放这份服务，不关插件卸载闸（后续换代仍可继续捕获）。 */
-  const releaseService = (service: AgentServiceLike): void => {
-    serviceEffects.delete(service)
-    const binding = bindings.get(service)
-    const ownersSet = binding?.owners ?? service[CAPTURED_AGENT_OWNERS]
-    release(service)
-    const ownersRemain = ownersSet !== undefined && ownersSet.size > 0
-    const anyLive = ownersRemain || [...bindings.values()].some((entry) => entry.owners.size > 0)
-    if (boundService === service) {
-      boundService = undefined
-      // 无论是否还有其他活主，都把本实例本地句柄表换成新空表（绝不对共享表 `.clear()`），避免重绑被误判命中。
-      handles = new Map<string, HandleRef>()
-    } else if (!anyLive) {
-      handles = new Map<string, HandleRef>()
-    }
-  }
-
-  /** 插件卸载时的清理：关掉本实例的安装闸、摘掉全部已绑服务上的活主；没有任何活主后再清句柄表。 */
-  const releaseAllForUnload = (): void => {
-    restored = true
-    let anyOwnersRemain = false
-    for (const [service, binding] of [...bindings.entries()]) {
-      const ownersSet = binding.owners
-      const tornDown = release(service)
-      if (tornDown && boundService === service) boundService = undefined
-      if (ownersSet.size > 0) anyOwnersRemain = true
-    }
-    if (!anyOwnersRemain) {
-      handles.clear()
-      boundService = undefined
-    }
-  }
-
-  const ensureUnloadEffect = (): void => {
-    if (unloadEffectRegistered) return
-    unloadEffectRegistered = true
-    try {
-      ctx.effect?.(() => () => releaseAllForUnload(), 'session-delete.agent-handles')
+      wrappers.push({ name, wrapped, restore: restoration })
     } catch {
-      // effect 注册失败不影响已装上的捕获。
+      // 一个方法装不上不影响其他入口。
     }
   }
+  return wrappers
+}
 
-  const registerServiceEffect = (
-    service: AgentServiceLike,
-    child?: { effect?(execute: () => () => unknown, label?: string): unknown },
-  ): void => {
-    ensureUnloadEffect()
-    if (typeof child?.effect !== 'function' || child.effect === ctx.effect) return
-    if (serviceEffects.has(service)) return
-    serviceEffects.add(service)
+function restoreMethods(service: AgentServiceLike, wrappers: WrapperRecord[]): void {
+  for (const record of wrappers.reverse()) {
     try {
-      child.effect(() => () => releaseService(service), 'session-delete.agent-handles.service')
+      if (Object.getOwnPropertyDescriptor(service, record.name)?.value !== record.wrapped) continue
+      if (record.restore.own) Object.defineProperty(service, record.name, record.restore.descriptor)
+      else Reflect.deleteProperty(service, record.name)
     } catch {
-      serviceEffects.delete(service)
-      // 子上下文 effect 注册失败仍由插件级 unload effect 兜底。
+      // 一条写回失败不影响其余入口。
     }
   }
+}
 
-  /** 这一份 owners 集还活着吗：捕获只在尚有活主时进行（重载重叠期旧 wrapper 仍要为新负责人记句柄，
-   *  全部卸载后才停录）。 */
-  const isLive = (ownerSet: Set<symbol>): boolean => ownerSet.size > 0
+// 宿主可能在卸载后继续持有 handle.dispose。把索引放进独立闭包，避免它连带保留旧服务及原方法。
+function createHandleStore() {
+  const owners = new Set<symbol>()
+  const handles = new Map<string, HandleRef>()
+  // dispose 闭包可能反向持有 agent，只有宿主还保留 agent 时才需要保留它。
+  const disposers = new WeakMap<object, () => Promise<void>>()
+  const observed = new WeakMap<AgentHandleLike, { method: () => Promise<void>; activate: () => void }>()
+  const forget = ({ id, ref }: { id: string; ref: HandleRef }): void => {
+    if (handles.get(id) === ref) handles.delete(id)
+  }
+  const registry = new FinalizationRegistry(forget)
 
-  const recordHandle = (targetHandles: Map<string, HandleRef>, value: unknown, ownerSet: Set<symbol>): void => {
-    if (!isLive(ownerSet)) return
+  // 只有请求交叠时才需记住同 ID 的最新调用顺序。新句柄已经关闭也不能让旧请求重新接管。
+  const latest = new Map<string, number>()
+  let pending = 0
+  const record = (value: unknown, order: number): void => {
+    if (owners.size === 0) return
     const handle = value as AgentHandleLike | null | undefined
-    const agent = handle?.agent
+    if (typeof handle !== 'object' || handle === null) return
+    const agent = handle.agent
     const id = agent?.id
-    const dispose = handle?.dispose
+    const dispose = handle.dispose
     if (agent === null || typeof agent !== 'object' || typeof id !== 'string' || id.length === 0) return
-    if (typeof dispose !== 'function') return
+    if (typeof dispose !== 'function' || (latest.get(id) ?? 0) > order) return
+    if (pending > 1) latest.set(id, order)
+    // 宿主可以多次交回同一句柄。重复包装会让释放调用栈随 resume 次数增长。
+    const captured = observed.get(handle)
+    if (captured?.method === dispose) return captured.activate()
 
-    const entry = async (): Promise<void> => {
-      await dispose.call(handle)
-    }
+    // 宿主和各插件实例可能同时发起释放，统一等待同一次 teardown。
     const ref = new WeakRef(agent)
-    handleDisposers.set(agent, entry)
-    targetHandles.set(id, ref)
-
-    // 宿主主动 teardown 掉该 handle 时同步移除闭合条目，防长跑进程泄漏与二次 dispose。
-    const disposeDesc =
-      typeof handle === 'object' && handle !== null ? Object.getOwnPropertyDescriptor(handle, 'dispose') : undefined
-    const canWrapOwn = disposeDesc === undefined || disposeDesc.writable === true || disposeDesc.configurable === true
-    if (canWrapOwn && typeof handle === 'object' && handle !== null) {
+    let closing: Promise<void> | undefined
+    const close = async (receiver: unknown): Promise<void> => {
       try {
-        const wrappedDispose = async function (this: unknown): Promise<void> {
-          try {
-            await Reflect.apply(dispose, this, [])
-          } finally {
-            if (targetHandles.get(id) === ref) targetHandles.delete(id)
-          }
-        }
-        handle.dispose = wrappedDispose
-      } catch {
-        // 冻结 handle 不影响捕获，仍依赖 FinalizationRegistry 与 store.dispose 回收。
+        await dispose.call(receiver)
+      } finally {
+        forget({ id, ref })
+        registry.unregister(ref)
       }
     }
-    agentRecycleRegistry?.register(agent, { handles: targetHandles, id, ref })
+    const wrapped = function (this: unknown): Promise<void> {
+      // 宿主可能在 await 之后通知插件再次释放。仅跳过本调用链的重入，其他调用仍等待同一次关闭。
+      const chain = closingHandles.getStore() ?? []
+      if (chain.includes(ref)) return Promise.resolve()
+      closing ??= closingHandles.run([...chain, ref], close, this)
+      return closing
+    }
+    const release = () => wrapped.call(handle)
+    const activate = () => {
+      if (closing) return
+      handles.set(id, ref)
+      disposers.set(agent, release)
+    }
+    activate()
+    registry.register(agent, { id, ref }, ref)
+    let method = wrapped
+    try {
+      handle.dispose = wrapped
+    } catch {
+      // 冻结句柄无法拦截宿主调用。再次收到它时，插件仍复用同一个关闭过程。
+      method = dispose
+    }
+    observed.set(handle, { method, activate })
+  }
+  return {
+    owners,
+    observe: (result: Promise<unknown>, order: number) => {
+      pending++
+      const finish = (value?: unknown) => {
+        try {
+          record(value, order)
+        } catch {
+          // 宿主代理可能已失效，旁路观察不改变宿主调用结果。
+        } finally {
+          if (--pending === 0) latest.clear()
+        }
+      }
+      void Promise.resolve(result).then(finish, () => finish())
+    },
+    clear() {
+      handles.clear()
+      latest.clear()
+    },
+    dispose: async (id: string) => {
+      const agent = handles.get(id)?.deref()
+      if (agent === undefined) handles.delete(id)
+      else await disposers.get(agent)?.()
+    },
+  }
+}
+
+function createCapture(service: AgentServiceLike): ServiceCapture | undefined {
+  const store = createHandleStore()
+  const wrappers = wrapMethods(service, store.observe)
+  if (wrappers.length === 0) return undefined
+  const capture: ServiceCapture = {
+    owners: store.owners,
+    dispose: store.dispose,
+    release(owner) {
+      if (!store.owners.delete(owner) || store.owners.size > 0) return
+      store.clear()
+      restoreMethods(service, wrappers)
+      try {
+        if (service[CAPTURE] === capture) Reflect.deleteProperty(service, CAPTURE)
+      } catch {
+        // 标记可能受宿主代理保护。
+      }
+    },
+  }
+  try {
+    service[CAPTURE] = capture
+  } catch {
+    // symbol 写不上时，本次安装仍通过闭包卸载。
+  }
+  return capture
+}
+
+interface Binding {
+  readonly service: AgentServiceLike
+  readonly capture: ServiceCapture
+  hasEffect: boolean
+}
+
+/** 插件实例只持有当前绑定。服务独立换代时可重绑，插件卸载后拒绝迟到的注入。 */
+export function captureAgentHandles(ctx: AgentCtxLike): AgentHandleStore {
+  const owner = Symbol('agent-handles-owner')
+  let current: Binding | undefined
+  let restored = false
+  const release = (binding: Binding): void => {
+    if (binding !== current) return
+    current = undefined
+    binding.capture.release(owner)
+  }
+  try {
+    ctx.effect?.(
+      () => () => {
+        restored = true
+        if (current !== undefined) release(current)
+      },
+      'session-delete.agent-handles',
+    )
+  } catch {
+    // effect 注册失败不影响捕获。
   }
 
-  const install = (
-    candidate: unknown,
-    child?: { effect?(execute: () => () => unknown, label?: string): unknown },
-  ): void => {
+  const install = (candidate: unknown, child?: Pick<AgentCtxLike, 'effect'>): void => {
     if (restored) return
-    // 宿主/假件可能回 null 或 undefined，且 Cordis 会按调用点包不同 Proxy：统一解开再按真实实例判身份。
     const service = unwrapService(candidate)
     if (service === undefined) return
-    if (boundService === service) {
-      // 启动时先通过同步 `ctx.get('agents')` 绑定过，随后 `ctx.inject` 交付同实例子上下文时补挂 `child.effect`。
-      registerServiceEffect(service, child)
-      return
+    if (current?.service !== service) {
+      if (current !== undefined) release(current)
+      const capture = service[CAPTURE] ?? createCapture(service)
+      if (capture === undefined) return
+      capture.owners.add(owner)
+      current = { service, capture, hasEffect: false }
     }
-    // 服务被宿主整体换代（独立重载）：先摘掉旧服务上的绑定，再给新服务重新装一份。
-    if (boundService !== undefined) {
-      const previous = boundService
-      release(previous)
-      const anyLive = [...bindings.values()].some((binding) => binding.owners.size > 0)
-      if (!anyLive) handles = new Map<string, HandleRef>()
-      boundService = undefined
-    }
-    const existing = service[CAPTURED_AGENT_HANDLES]
-    if (existing !== undefined) {
-      handles = existing
-      const sharedOwners = service[CAPTURED_AGENT_OWNERS] ?? new Set<symbol>()
-      sharedOwners.add(ownerToken)
-      bindings.set(service, { owners: sharedOwners, records: undefined })
-      try {
-        service[CAPTURED_AGENT_OWNERS] = sharedOwners
-      } catch {
-        // best-effort
-      }
-      boundService = service
-      registerServiceEffect(service, child)
-      return
-    }
-    const wrappers: WrapperRecord[] = []
-    let wrappedCount = 0
-    const ownerSet = new Set<symbol>([ownerToken])
-    /** 包装闭包钉住装它时的那张句柄表：之后本实例换代重绑会把 `handles` 换成新表，旧服务的 wrapper 仍要往活实例共用的旧表里记。 */
-    const targetHandles = handles
-    for (const name of handleMethods) {
-      try {
-        const original = service[name]
-        if (typeof original !== 'function') continue
-        const ownDescriptor = Object.getOwnPropertyDescriptor(service, name)
-        const restoration: MethodRestoration =
-          ownDescriptor !== undefined && typeof ownDescriptor.value === 'function'
-            ? { own: true, descriptor: ownDescriptor }
-            : { own: false }
-        const wrapped: AgentMethod = function (this: unknown, ...args: unknown[]) {
-          const result = Reflect.apply(original, this, args) as unknown
-          if (
-            result !== null &&
-            (typeof result === 'object' || typeof result === 'function') &&
-            typeof (result as { readonly then?: unknown }).then === 'function'
-          ) {
-            void (result as Promise<unknown>).then(
-              (value) => recordHandle(targetHandles, value, ownerSet),
-              () => undefined,
-            )
-          }
-          return result as Promise<unknown>
-        }
-        service[name] = wrapped
-        if (Object.getOwnPropertyDescriptor(service, name)?.value !== wrapped) {
-          throw new Error(`agents.${name} is not writable`)
-        }
-        wrappers.push({ name, wrapped, restore: restoration })
-        wrappedCount += 1
-      } catch {
-        // 一个方法装不上不影响其他入口。
-      }
-    }
-    if (wrappedCount === 0) return
-    bindings.set(service, { owners: ownerSet, records: wrappers })
+    // 先同步 get、再收到同一服务的 inject 时只补挂 child.effect。
+    const binding = current
+    if (binding.hasEffect || typeof child?.effect !== 'function' || child.effect === ctx.effect) return
     try {
-      service[CAPTURED_AGENT_HANDLES] = targetHandles
-      service[CAPTURED_AGENT_WRAPPERS] = wrappers
-      service[CAPTURED_AGENT_OWNERS] = ownerSet
+      child.effect(() => () => release(binding), 'session-delete.agent-handles.service')
+      binding.hasEffect = true
     } catch {
-      // 标记写不上时恢复仍用闭包的 records 与 owners
+      // 子上下文 effect 注册失败仍由插件级卸载兜底。
     }
-    boundService = service
-    registerServiceEffect(service, child)
   }
 
-  const service = ctx.get('agents')
-  if (service !== undefined && service !== null) install(service)
-  if (typeof ctx.inject === 'function') {
-    try {
-      // 无论启动时 agents 是否已在场都订阅 inject：首次同实例由 `boundService === service` 幂等跳过，
-      // 后续宿主独立热重载 agents 时才能及时重绑到新服务实例。
-      ctx.inject(['agents'], (child) => {
-        install(child.get('agents'), child)
-      })
-    } catch {
-      // 没有 inject 的 ctx：仅保留同步 get 捕获。
-    }
+  install(ctx.get('agents'))
+  try {
+    ctx.inject?.(['agents'], (child) => install(child.get('agents'), child))
+  } catch {
+    // 没有 inject 的 ctx 仅保留同步 get 捕获。
   }
   return {
     async dispose(sessionId) {
-      if (restored) return
-      const ref = handles.get(sessionId)
-      if (ref === undefined) return
-      const agent = ref.deref()
-      if (agent === undefined) {
-        if (handles.get(sessionId) === ref) handles.delete(sessionId)
-        return
-      }
-      const dispose = handleDisposers.get(agent)
-      if (dispose === undefined) return
-      try {
-        await dispose()
-      } finally {
-        if (handles.get(sessionId) === ref) handles.delete(sessionId)
-      }
+      await current?.capture.dispose(sessionId)
     },
   }
 }

@@ -1,9 +1,22 @@
+import { Session } from 'node:inspector/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { captureAgentHandles } from '../../../../src/server/adapters/ports/agent-handles.js'
 import { must } from '../../../support/fixture.js'
+import { holdCalls } from '../../../support/world.js'
 
-const HANDLES = Symbol.for('dsh-session-delete.captured-agent-handles')
-const WRAPPERS = Symbol.for('dsh-session-delete.captured-agent-wrappers')
+const CAPTURE = Symbol.for('dsh-session-delete.agent-handle-capture')
+
+// WeakRef 至少保活到当前任务末尾。跨一轮后主动触发 GC，不等 FinalizationRegistry 调度。
+async function collectGarbage(): Promise<void> {
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  const session = new Session()
+  session.connect()
+  try {
+    await session.post('HeapProfiler.collectGarbage')
+  } finally {
+    session.disconnect()
+  }
+}
 
 function ctxWithEffect(agents: unknown): {
   ctx: { get(name: string): unknown; effect(execute: () => () => unknown, label?: string): unknown }
@@ -180,8 +193,7 @@ describe('captureAgentHandles', () => {
     await env.disposeAll()
     expect(Object.getOwnPropertyDescriptor(agents, 'resume')?.value).toBe(originalResume)
     expect(Object.getOwnPropertyDescriptor(agents, 'create')?.value).toBe(originalCreate)
-    expect(Reflect.get(agents, HANDLES)).toBeUndefined()
-    expect(Reflect.get(agents, WRAPPERS)).toBeUndefined()
+    expect(Reflect.get(agents, CAPTURE)).toBeUndefined()
     await expect(store.dispose('s1')).resolves.toBeUndefined()
   })
 
@@ -269,31 +281,51 @@ describe('captureAgentHandles', () => {
         cleanups.push(execute())
       },
     })
-    expect(Reflect.get(raw, WRAPPERS)).toBeUndefined()
+    expect(Reflect.get(raw, CAPTURE)).toBeUndefined()
     for (const cleanup of cleanups.reverse()) await cleanup()
     expect(Object.getOwnPropertyDescriptor(raw, 'resume')?.value).toBe(originalResume)
     expect(Object.getOwnPropertyDescriptor(raw, 'create')?.value).toBe(originalCreate)
   })
 
-  it('清理后落地的 resume 不再捕获 handle', async () => {
-    let resolveResume!: (value: unknown) => void
-    const pending = new Promise((resolve) => {
-      resolveResume = resolve
+  it('首次注入 agents 前插件已卸载，不再包装迟到的服务', async () => {
+    const env = ctxWithEffect(undefined)
+    let install: ((child: { get(name: string): unknown }) => void) | undefined
+    captureAgentHandles({
+      ...env.ctx,
+      inject: (_names, callback) => {
+        install = callback
+      },
     })
-    const disposeSpy = vi.fn(async () => {})
-    const agents = { resume: () => pending, create: async () => ({ agent: { id: 's2' }, dispose: disposeSpy }) }
-    const env = ctxWithEffect(agents)
-    const store = captureAgentHandles(env.ctx)
-    const call = agents.resume()
     await env.disposeAll()
-    resolveResume({ agent: { id: 's1' }, dispose: disposeSpy })
-    await call
-    await store.dispose('s1')
-    expect(disposeSpy).not.toHaveBeenCalled()
+    const resume = async () => ({ agent: { id: 's1' }, dispose: async () => {} })
+    const agents = { resume }
+    must(install, '注入回调')({ get: () => agents })
+    expect(agents.resume).toBe(resume)
+  })
+
+  it('卸载后重装到同一服务，旧 resume 晚到也不能覆盖同 ID 的新句柄', async () => {
+    const stale = vi.fn(async () => {})
+    const fresh = vi.fn(async () => {})
+    const delayed = vi.fn(async () => ({ agent: { id: 's1' }, dispose: stale }))
+    const gate = holdCalls(delayed)
+    const agents = { resume: async (old: boolean) => (old ? delayed() : { agent: { id: 's1' }, dispose: fresh }) }
+    const previous = ctxWithEffect(agents)
+    captureAgentHandles(previous.ctx)
+    const pending = agents.resume(true)
+    await previous.disposeAll()
+    const current = ctxWithEffect(agents)
+    const store = captureAgentHandles(current.ctx)
+    const next = await agents.resume(false)
+    gate.release()
+    await pending
+    await store.dispose(next.agent.id)
+    expect(fresh).toHaveBeenCalledTimes(1)
+    expect(stale).not.toHaveBeenCalled()
+    await current.disposeAll()
   })
 
   // 身份守卫的读数钉：实现只要改成「无条件写回 / 无条件删 symbol」，这条就红。
-  it('卸载恢复不覆盖别人后装的 wrapper，也不删别人换过的句柄表', async () => {
+  it('卸载恢复不覆盖别人后装的 wrapper，也不删别人换过的服务标记', async () => {
     const originalResume = async () => ({ agent: { id: 's1' }, dispose: async () => {} })
     const originalCreate = async () => ({ agent: { id: 's2' }, dispose: async () => {} })
     const agents: Record<PropertyKey, unknown> = { resume: originalResume, create: originalCreate }
@@ -301,13 +333,13 @@ describe('captureAgentHandles', () => {
     captureAgentHandles(env.ctx)
 
     const foreignResume = async () => ({ agent: { id: 's3' }, dispose: async () => {} })
-    const foreignHandles = new Map<string, () => Promise<void>>()
+    const foreignCapture = {}
     agents.resume = foreignResume
-    agents[HANDLES] = foreignHandles
+    agents[CAPTURE] = foreignCapture
     await env.disposeAll()
 
     expect(Object.getOwnPropertyDescriptor(agents, 'resume')?.value).toBe(foreignResume)
-    expect(Reflect.get(agents, HANDLES)).toBe(foreignHandles)
+    expect(Reflect.get(agents, CAPTURE)).toBe(foreignCapture)
     expect(Object.getOwnPropertyDescriptor(agents, 'create')?.value).toBe(originalCreate)
   })
 
@@ -353,24 +385,6 @@ describe('captureAgentHandles', () => {
     expect(disposed).toEqual(['old', 'new'])
   })
 
-  it('恢复挂在插件 effect 的固定标签上', async () => {
-    const labels: string[] = []
-    const cleanups: (() => unknown)[] = []
-    const agents = {
-      resume: async () => ({ agent: { id: 's1' }, dispose: async () => {} }),
-      create: async () => ({ agent: { id: 's2' }, dispose: async () => {} }),
-    }
-    captureAgentHandles({
-      get: (name) => (name === 'agents' ? agents : undefined),
-      effect: (execute, label) => {
-        labels.push(String(label))
-        cleanups.push(execute())
-      },
-    })
-    expect(labels).toEqual(['session-delete.agent-handles'])
-    expect(cleanups).toHaveLength(1)
-  })
-
   it('反例 C3：基于原型 class 的 agents 服务经 Proxy 包装卸载后不留自有影子属性，暴露回原原型方法', async () => {
     class AgentsService {
       async resume() {
@@ -402,61 +416,36 @@ describe('captureAgentHandles', () => {
     )
   })
 
-  it('反例 C3：两份插件实例重叠加载时先卸者不清空活实例句柄表，末位卸载才拆 wrapper', async () => {
+  it('两份实例交叠时，剩余实例可继续释放新旧句柄，最后一次卸载才恢复原方法', async () => {
     const disposed: string[] = []
     const agents = {
-      resume: async () => ({
-        agent: { id: 's1' },
+      resume: async (id: string) => ({
+        agent: { id },
         dispose: async () => {
-          disposed.push('s1')
+          disposed.push(id)
         },
       }),
-      create: async () => ({ agent: { id: 's2' }, dispose: async () => {} }),
     }
     const originalResume = agents.resume
     const env1 = ctxWithEffect(agents)
     const env2 = ctxWithEffect(agents)
     const store1 = captureAgentHandles(env1.ctx)
     const store2 = captureAgentHandles(env2.ctx)
-    await agents.resume()
+    const before = await agents.resume('s1')
 
     // 实例 1 先卸载：实例 2 的句柄表仍在，wrapper 仍在
     await env1.disposeAll()
-    await store1.dispose('s1')
+    await store1.dispose(before.agent.id)
     expect(disposed).toEqual([])
-    expect(Object.getOwnPropertyDescriptor(agents, 'resume')?.value).not.toBe(originalResume)
-    await store2.dispose('s1')
-    expect(disposed).toEqual(['s1'])
+    const after = await agents.resume('s2')
+    await store2.dispose(before.agent.id)
+    await store2.dispose(after.agent.id)
+    expect(disposed).toEqual(['s1', 's2'])
 
     // 实例 2 再卸载：彻底还原原方法并摘除 symbol
     await env2.disposeAll()
     expect(Object.getOwnPropertyDescriptor(agents, 'resume')?.value).toBe(originalResume)
-    expect(Reflect.get(agents, HANDLES)).toBeUndefined()
-  })
-
-  it('重叠期先卸者退出后，新句柄仍由活实例的 store 捕获与 dispose', async () => {
-    const disposed: string[] = []
-    const agents = {
-      resume: async () => ({
-        agent: { id: 's1' },
-        dispose: async () => {
-          disposed.push('s1')
-        },
-      }),
-      create: async () => ({ agent: { id: 's2' }, dispose: async () => {} }),
-    }
-    const env1 = ctxWithEffect(agents)
-    const env2 = ctxWithEffect(agents)
-    captureAgentHandles(env1.ctx)
-    const store2 = captureAgentHandles(env2.ctx)
-
-    // 实例 1 先卸载（实例 2 仍在）：wrapper 保留，之后新 resume 的句柄必须还能被活实例捕获。
-    await env1.disposeAll()
-    await agents.resume()
-    await store2.dispose('s1')
-    expect(disposed).toEqual(['s1'])
-
-    await env2.disposeAll()
+    expect(Reflect.get(agents, CAPTURE)).toBeUndefined()
   })
 
   it('重叠实例下服务换代：旧服务之后的新句柄仍进活实例共用的旧句柄表', async () => {
@@ -552,6 +541,42 @@ describe('captureAgentHandles', () => {
     expect(calls).toBe(1)
   })
 
+  it.each(['可写', '冻结'])('重叠实例在关闭期间再次接到同一%s句柄，只释放一次', async (mode) => {
+    const dispose = vi.fn(async () => {})
+    const gate = holdCalls(dispose)
+    const handle = { agent: { id: 's1' }, dispose }
+    if (mode === '冻结') Object.freeze(handle)
+    const agents = { resume: async () => handle }
+    const first = captureAgentHandles({ get: () => agents })
+    const second = captureAgentHandles({ get: () => agents })
+    await agents.resume()
+    const closing = first.dispose('s1')
+    await agents.resume()
+    const concurrent = second.dispose('s1')
+    const host = mode === '可写' ? handle.dispose() : undefined
+    while (gate.waiting) gate.release()
+    await Promise.all([closing, concurrent, host])
+    expect(dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['同步', '异步'])('宿主释放时%s通知插件再次释放，不重复关闭也不等待自身', async (mode) => {
+    let calls = 0
+    const agents = {
+      resume: async () => ({
+        agent: { id: 's1' },
+        dispose: async () => {
+          calls += 1
+          if (mode === '异步') await Promise.resolve()
+          if (calls === 1) await store.dispose('s1')
+        },
+      }),
+    }
+    const store = captureAgentHandles({ get: () => agents })
+    const handle = await agents.resume()
+    await handle.dispose()
+    expect(calls).toBe(1)
+  })
+
   it('启动时 agents 已在场：仍通过 inject 追踪后续热重载，且 child.effect 卸载不锁死换代重绑', async () => {
     const disposed: string[] = []
     let deliver:
@@ -615,17 +640,33 @@ describe('captureAgentHandles', () => {
     for (const cleanup of rootCleanups) await cleanup()
   })
 
-  it('句柄表以 WeakRef 持有 agent 引用，不形成强引用闭环阻断 FinalizationRegistry', async () => {
-    const agent = { id: 's-weak' }
-    const agents: Record<PropertyKey, unknown> = {
-      resume: async () => ({ agent, dispose: async () => {} }),
+  it('宿主丢弃 agent 后，仍在运行的插件不会因保留释放回调阻止回收', async () => {
+    const dispose = vi.fn(async () => {})
+    const agents = { resume: async () => ({ agent: { id: 's-weak' }, dispose }) }
+    const store = captureAgentHandles({ get: () => agents })
+    const ref = new WeakRef((await agents.resume()).agent)
+    await collectGarbage()
+    expect(ref.deref()).toBeUndefined()
+    await store.dispose('s-weak')
+    expect(dispose).not.toHaveBeenCalled()
+  })
+
+  it('宿主仍持有句柄时，卸载后的包装回调不会连带保留旧服务', async () => {
+    const dispose = vi.fn(async () => {})
+    const resume = async () => ({ agent: { id: 's1' }, dispose })
+    const run = async () => {
+      const agents = { resume }
+      const env = ctxWithEffect(agents)
+      captureAgentHandles(env.ctx)
+      const handle = await agents.resume()
+      await env.disposeAll()
+      return { handle, ref: new WeakRef(agents) }
     }
-    captureAgentHandles({ get: (name) => (name === 'agents' ? agents : undefined) })
-    await (agents.resume as () => Promise<unknown>)()
-    const table = Reflect.get(agents, HANDLES) as Map<string, unknown>
-    const stored = table.get('s-weak')
-    expect(stored).toBeInstanceOf(WeakRef)
-    expect((stored as WeakRef<object>).deref()).toBe(agent)
+    const { handle, ref } = await run()
+    await collectGarbage()
+    expect(ref.deref()).toBeUndefined()
+    await handle.dispose()
+    expect(dispose).toHaveBeenCalledTimes(1)
   })
 
   it('Cordis traceable Proxy 每次 get 返回不同包装：解开 cordis.original 判同实例，保留首帧已捕获句柄并只包装一次', async () => {
