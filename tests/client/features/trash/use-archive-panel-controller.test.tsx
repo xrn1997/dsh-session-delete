@@ -146,7 +146,7 @@ describe('归档档控制器', () => {
     expect(m.archiveDetail).toHaveBeenCalledWith('session-a', undefined, undefined, expect.anything())
   })
 
-  it('unarchive：逐 id 走 /apply，成功后 invalidateArchive（不发布撤销横幅）', async () => {
+  it('解除归档后刷新列表，不发布撤销横幅', async () => {
     const revision = renderHook(() => useArchiveRevision())
     const m = mountController([row('session-a')])
     await act(async () => {

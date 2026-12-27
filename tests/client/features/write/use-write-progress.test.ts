@@ -272,7 +272,7 @@ describe('useWriteProgress · 轮询节奏（口径裁定：300ms、首帧立即
     expect(seen?.aborted).toBe(true)
   })
 
-  it('快照 ids 为空（空回收站 /empty）时不误报排队中，回 null 由按钮兜底', async () => {
+  it('空清单不误报排队，让按钮显示默认状态', async () => {
     const { progress, calls } = scriptedProgress()
     const deps = createFakeRemote({ progress })
     const { result } = renderHook(() => useWriteProgress(deps, { action: 'empty', ids: ['e1'] }, true))

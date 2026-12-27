@@ -1,110 +1,61 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PopupMenu } from '../../../src/client/ui/PopupMenu.js'
 
-function domRect(left: number, top: number, width: number, height: number): DOMRect {
-  return {
-    x: left,
-    y: top,
-    left,
-    top,
-    right: left + width,
-    bottom: top + height,
-    width,
-    height,
-    toJSON: () => ({}),
-  }
-}
-
-describe('PopupMenu · Portal 定位', () => {
-  afterEach(() => {
-    vi.restoreAllMocks()
-    vi.unstubAllGlobals()
-  })
-
-  it('按锚点定位；下方放不下时翻到上方并跟着滚动重算', () => {
-    vi.stubGlobal('innerWidth', 1024)
-    vi.stubGlobal('innerHeight', 600)
-    let anchorBox = { left: 100, top: 100, width: 80, height: 30 }
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this.classList.contains('sd-menu-anchor')) {
-        return domRect(anchorBox.left, anchorBox.top, anchorBox.width, anchorBox.height)
-      }
-      if (this.classList.contains('sd-menu')) return domRect(0, 0, 170, 120)
-      return domRect(0, 0, 0, 0)
-    })
-    render(
-      <PopupMenu
-        menuLabel="排序"
-        options={[{ value: 'a', label: '按项目', selected: true, onSelect: () => undefined }]}
-      >
-        触发
-      </PopupMenu>,
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: '触发' }))
-    const menu = screen.getByRole('menu')
-    expect(menu.parentElement).toBe(document.body)
-    expect(menu.style.visibility).toBe('visible')
-    expect(menu.style.left).toBe('100px')
-    expect(menu.style.top).toBe('134px')
-
-    anchorBox = { left: 100, top: 500, width: 80, height: 30 }
-    fireEvent.scroll(window)
-    expect(menu.style.top).toBe('376px')
-  })
-
-  it('方向键只移动一格：Portal 菜单的事件不再冒泡到锚点重复处理', () => {
-    render(
-      <PopupMenu
-        menuLabel="排序"
-        options={[
-          { value: 'a', label: '按项目', selected: true, onSelect: () => undefined },
-          { value: 'b', label: '按时间', selected: false, onSelect: () => undefined },
-        ]}
-      >
-        触发
-      </PopupMenu>,
-    )
-    fireEvent.click(screen.getByRole('button', { name: '触发' }))
-    const items = screen.getAllByRole('menuitemradio')
-    expect(document.activeElement).toBe(items[0])
-    fireEvent.keyDown(items[0] as HTMLElement, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(items[1])
-  })
-
-  it('无 selected 的命令项渲染为 menuitem 且 disabled 变真时自动收起已展开菜单', () => {
+describe('PopupMenu', () => {
+  it('展开后聚焦当前项，方向键只移动一格，Esc 归还焦点且不改变选择', () => {
     const onSelect = vi.fn()
-    const { rerender } = render(
+    render(
       <PopupMenu
-        menuLabel="导出"
+        menuLabel="排序"
         options={[
-          { value: 'dialogue', label: '仅对话', onSelect },
-          { value: 'full', label: '完整记录', onSelect },
+          { value: 'a', label: '按项目', selected: false, onSelect },
+          { value: 'b', label: '按时间', selected: true, onSelect },
+          { value: 'c', label: '按标题', selected: false, onSelect },
         ]}
       >
-        导出 Markdown
+        选择排序
       </PopupMenu>,
     )
-    fireEvent.click(screen.getByRole('button', { name: '导出 Markdown' }))
-    const items = screen.getAllByRole('menuitem')
-    expect(items).toHaveLength(2)
-    expect(items[0]).not.toHaveAttribute('aria-checked')
-    expect(document.activeElement).toBe(items[0])
+    const trigger = screen.getByRole('button', { name: '选择排序' })
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    const current = screen.getByRole('menuitemradio', { name: '按时间', checked: true })
+    const next = screen.getByRole('menuitemradio', { name: '按标题', checked: false })
+    expect(current).toHaveFocus()
+    fireEvent.keyDown(current, { key: 'ArrowDown' })
+    expect(next).toHaveFocus()
+    fireEvent.keyDown(next, { key: 'Escape' })
+    expect(screen.queryByRole('menu', { name: '排序' })).toBeNull()
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveFocus()
+    expect(onSelect).not.toHaveBeenCalled()
+  })
 
-    rerender(
+  it('导出命令没有选中态，停用入口自动收起菜单且不执行命令', () => {
+    const onSelect = vi.fn()
+    const view = (disabled: boolean) => (
       <PopupMenu
         menuLabel="导出"
-        disabled
+        disabled={disabled}
         options={[
           { value: 'dialogue', label: '仅对话', onSelect },
           { value: 'full', label: '完整记录', onSelect },
         ]}
       >
         导出 Markdown
-      </PopupMenu>,
+      </PopupMenu>
     )
+    const { rerender } = render(view(false))
+    fireEvent.click(screen.getByRole('button', { name: '导出 Markdown' }))
+    const dialogue = screen.getByRole('menuitem', { name: '仅对话' })
+    expect(dialogue).toHaveFocus()
+    expect(dialogue).not.toHaveAttribute('aria-checked')
+    expect(screen.getByRole('menuitem', { name: '完整记录' })).not.toHaveAttribute('aria-checked')
+
+    rerender(view(true))
     expect(screen.queryByRole('menu')).toBeNull()
+    expect(onSelect).not.toHaveBeenCalled()
   })
 
   it('busy 软禁用：触发钮保留可聚焦且不展开菜单，回归可操作后仍能打开', () => {

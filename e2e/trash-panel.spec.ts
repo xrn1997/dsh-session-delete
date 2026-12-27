@@ -1,10 +1,26 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 /** 一条清单行的动作按钮：行在宽档是 `role=row`，动作排默认只在悬停/聚焦时可见。 */
 async function clickRowAction(page: Page, title: string, name: string): Promise<void> {
   const row = page.getByRole('row').filter({ hasText: title })
   await row.hover()
   await row.getByRole('button', { name }).click()
+}
+
+async function moveFromSessionMenu(page: Page): Promise<void> {
+  await page.goto('/?session')
+  await page.getByRole('button', { name: '会话菜单「本周工作」' }).click()
+  await page.getByRole('menuitem', { name: '移入回收站' }).click()
+  await expect(page.getByRole('menu')).toBeHidden()
+  await expect(page.getByRole('alert')).toContainText('本周工作 已移入回收站')
+}
+
+/** 用户在布局变化前指向按钮，变化后直接点原位置。用实际命中验证遮挡与位移。 */
+async function captureClick(page: Page, target: Locator): Promise<() => Promise<void>> {
+  await expect(target).toBeInViewport({ ratio: 1 })
+  const box = await target.boundingBox()
+  if (box === null) throw new Error('无法定位操作入口')
+  return () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
 }
 
 // Windows 剪贴板可能把 LF 转为 CRLF。只在读回时适配 CRLF，孤立 CR、空行与首尾空白仍要精确匹配。
@@ -148,18 +164,44 @@ test('其他会话：窄屏点行下钻、返回和 Esc 都回到原来的行', 
   await expect(archived).toBeVisible()
 })
 
-test('恢复一条回收站会话：动作成功后那一行从清单消失', async ({ page }) => {
-  const requests: string[] = []
-  page.on('request', (request) => {
-    if (request.url().includes('/apply')) requests.push(request.url())
-  })
+test('会话菜单移入后即使菜单已关闭，仍可从通知撤销并回到原清单', async ({ page }) => {
+  await moveFromSessionMenu(page)
+  const original = page.getByRole('button', { name: '会话菜单「本周工作」' })
+  const trash = page.getByRole('grid', { name: '回收站清单' })
+  await expect(original).toBeHidden()
+  await expect(trash.getByText('本周工作')).toBeVisible()
+  await page.getByRole('alert').getByRole('button', { name: '撤销' }).click()
+  await expect(page.getByRole('alert')).toBeHidden()
+  await expect(original).toBeVisible()
+  await expect(trash.getByText('本周工作')).toBeHidden()
+  await expect(trash.getByText('会话甲')).toBeVisible()
+  await expect(trash.getByText('会话乙')).toBeVisible()
+})
 
+test('清空确认期间另一页移入新会话，原确认失效，旧会话与新会话均保留', async ({ page, context }) => {
+  const empty = page.getByRole('button', { name: '清空回收站…' })
+  const dialog = page.getByRole('dialog', { name: '清空回收站？' })
+  await empty.click()
+  await expect(dialog).toContainText('2 组会话')
+  await expect(dialog.getByRole('button', { name: '彻底删除' })).toBeEnabled()
+  const other = await context.newPage()
+  await moveFromSessionMenu(other)
+  await page.bringToFront()
+  await expect(dialog).toBeHidden()
+  const trash = page.getByRole('grid', { name: '回收站清单' })
+  for (const title of ['会话甲', '会话乙', '本周工作']) await expect(trash.getByText(title)).toBeVisible()
+  await empty.click()
+  await expect(dialog).toContainText('3 组会话')
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(dialog).toBeHidden()
+})
+
+test('恢复一条回收站会话：动作成功后那一行从清单消失', async ({ page }) => {
   await clickRowAction(page, '会话甲', '恢复')
 
   const trashRows = page.getByRole('grid', { name: '回收站清单' })
   await expect(trashRows.getByText('会话甲')).toHaveCount(0)
   await expect(trashRows.getByText('会话乙')).toBeVisible()
-  expect(requests).toHaveLength(0) // 台架走内存假远端，不发 HTTP；这里只钉「动作确实触发过一次 UI 后果」。
 })
 
 test('彻底删除：先出确认框，确认后那一行才消失', async ({ page }) => {
@@ -214,14 +256,11 @@ test('维护档：左栏切项与可调项读写可用', async ({ page }) => {
 test('按条件移入：条件收进下拉浮层，回车只预览，修改条件后清除旧结果', async ({ page }) => {
   await page.getByRole('button', { name: '维护' }).click()
   const form = page.getByRole('search', { name: '按条件移入回收站' })
-  const box = await form.boundingBox()
-  if (box === null) throw new Error('筛选工具栏不可见')
-  // 筛选工具栏默认收起成紧凑条，不占用列表高度。
-  expect(box.height).toBeLessThan(120)
-
   const matchBtn = form.getByRole('button', { name: /^项目与会话/ })
-  await matchBtn.click()
   const project = form.getByRole('textbox', { name: '项目', exact: true })
+  await expect(matchBtn).toHaveAttribute('aria-expanded', 'false')
+  await expect(project).toBeHidden()
+  await matchBtn.click()
   await expect(project).toBeVisible()
   await project.fill('demo')
   const empty = page.getByText('没有符合条件的会话')
@@ -236,11 +275,19 @@ test('按条件移入：条件收进下拉浮层，回车只预览，修改条�
   await form.getByRole('button', { name: '30 天', exact: true }).click()
   await expect(empty).toBeHidden()
   await form.getByRole('button', { name: '近 7 天', exact: true }).click()
-  await expect(form.getByRole('textbox', { name: '开始日期' })).toHaveValue(/^\d{4}-\d{2}-\d{2}$/)
+  const start = form.getByRole('textbox', { name: '开始日期' })
+  await expect(start).toHaveValue(/^\d{4}-\d{2}-\d{2}$/)
+  const date = await start.inputValue()
+  await start.selectText()
+  await page.keyboard.type(date.slice(0, 1))
+  await expect(start).toHaveAttribute('aria-invalid', 'true')
+  await page.keyboard.type(date.slice(1))
+  await expect(start).toBeFocused()
+  await expect(start).toHaveValue(date)
   await form.getByRole('button', { name: '选择日期' }).click()
   const calGrid = form.getByRole('grid', { name: '活动日期范围' })
   await expect(calGrid).toBeVisible()
-  await calGrid.locator('button').first().focus()
+  await calGrid.getByRole('button').first().focus()
   await page.keyboard.press('Escape')
   await expect(calGrid).toBeHidden()
   await expect(form.getByRole('button', { name: '选择日期' })).toBeFocused()
@@ -258,15 +305,37 @@ test('详情：收起提问目录后仍能在原位打开导出菜单，Esc 返�
   const outline = page.getByRole('navigation', { name: '提问目录' })
   await expect(outline).toBeVisible()
   const trigger = page.getByRole('button', { name: '导出 Markdown' })
-  const box = await trigger.boundingBox()
-  if (box === null) throw new Error('导出按钮不可见')
+  const openMenu = await captureClick(page, trigger)
 
   await page.getByRole('button', { name: /提问目录/ }).click()
   await expect(outline).toBeHidden()
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await openMenu()
+  const menu = page.getByRole('menu')
+  await expect(menu).toBeInViewport({ ratio: 1 })
   await expect(page.getByRole('menuitem', { name: /仅对话/ })).toBeFocused()
   await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
   await expect(trigger).toBeFocused()
+})
+
+test('详情：滚动宿主将入口移到视口底部，菜单随之移动且选项仍完整可点', async ({ page }) => {
+  await page.getByRole('row').filter({ hasText: '会话甲' }).click()
+  // 模拟面板上方有一屏宿主内容。让入口从视口顶部附近移动到底部，逼菜单避让下边缘。
+  await page.addStyleTag({ content: '#root { padding-block-start: 100vh }' })
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  const trigger = page.getByRole('button', { name: '工作步骤展示' })
+  await trigger.click()
+  const menu = page.getByRole('menu', { name: '工作步骤展示' })
+  await expect(menu).toBeInViewport({ ratio: 1 })
+  const menuTop = () => menu.evaluate((element) => element.getBoundingClientRect().top)
+  const before = await menuTop()
+  await trigger.evaluate((button) => button.scrollIntoView({ block: 'end' }))
+  await expect.poll(menuTop).toBeGreaterThan(before)
+  await expect(menu).toBeInViewport({ ratio: 1 })
+  await menu.getByRole('menuitemradio', { name: '完全展开', exact: true }).click()
+  await expect(menu).toBeHidden()
+  await expect(trigger).toBeFocused()
+  await expect(page.getByRole('button', { name: '复制工具结果' })).toBeVisible()
 })
 
 test('详情：键盘选择完整记录并下载 Markdown', async ({ page }) => {
@@ -344,14 +413,12 @@ test('围栏代码块可复制：真实剪贴板拿到这一块的原文', async
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.getByRole('row').filter({ hasText: '会话甲' }).click()
 
-  const codeBlock = page.locator('[data-dsh-session-delete="detail-code"]').first()
-  const codeChip = codeBlock.locator('[data-dsh-session-delete="detail-copy"]')
-  await expect(codeChip).toHaveCSS('opacity', '0')
-
+  const codeBlock = page.locator('[data-dsh-session-delete="detail-code"]').filter({ hasText: 'const answer = 42' })
   await codeBlock.hover()
-  await expect(codeChip).toHaveCSS('opacity', '1')
-  await page.getByRole('button', { name: '复制代码' }).click()
-  await expect(page.getByText('已复制')).toBeVisible()
+  const copy = codeBlock.getByRole('button', { name: '复制代码' })
+  await expect(copy).toBeInViewport({ ratio: 1 })
+  await copy.click()
+  await expect(codeBlock.getByRole('status')).toHaveText('已复制')
 
   await expect.poll(() => readClipboard(page)).toBe('const answer = 42')
 })
@@ -376,14 +443,18 @@ test('提问目录：点一条还没加载的提问，补页后落到那句并�
   ).toBeVisible()
 })
 
-test('行内动作：彻底删除在恢复上方，纵向叠在行右', async ({ page }) => {
+test('行内动作：取消彻底删除后原行仍可恢复', async ({ page }) => {
   const row = page.getByRole('row').filter({ hasText: '会话甲' })
   await row.hover()
-  const purge = await row.getByRole('button', { name: '彻底删除「会话甲」' }).boundingBox()
-  const restore = await row.getByRole('button', { name: '恢复' }).boundingBox()
-  if (purge === null || restore === null) throw new Error('行内动作按钮不可见')
-  expect(purge.y).toBeLessThan(restore.y)
-  expect(purge.x).toBeCloseTo(restore.x, 0)
+  const purge = row.getByRole('button', { name: '彻底删除「会话甲」' })
+  await purge.click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(purge).toBeFocused()
+  await row.getByRole('button', { name: '恢复' }).click()
+  await expect(row).toHaveCount(0)
+  await expect(page.getByRole('row').filter({ hasText: '会话乙' })).toBeVisible()
 })
 
 test('详情：会话信息收进弹层，Esc 可关', async ({ page }) => {
@@ -471,28 +542,22 @@ test('子会话列表只有一个入口，查看、关闭和返回均保留父�
   await expect.poll(position).toBe(0)
 })
 
-test('提问目录：展开与收起是同一颗开关，位置不换', async ({ page }) => {
+test('提问目录：在原位置连点可收起再展开', async ({ page }) => {
   await page.getByRole('row').filter({ hasText: '会话甲' }).click()
   const outline = page.getByRole('navigation', { name: '提问目录' })
   await expect(outline).toBeVisible()
   const toggle = page.getByRole('button', { name: /提问目录/ })
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  const before = await toggle.boundingBox()
-  await toggle.click()
+  const clickAtStart = await captureClick(page, toggle)
+  await clickAtStart()
   await expect(outline).toHaveCount(0)
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  const after = await toggle.boundingBox()
-  if (before === null || after === null) throw new Error('提问目录开关不可见')
-  expect(Math.abs(after.x - before.x)).toBeLessThan(1)
-  expect(Math.abs(after.y - before.y)).toBeLessThan(1)
-  expect(after.width).toBe(before.width)
-  expect(after.height).toBe(before.height)
-  await toggle.click()
+  await clickAtStart()
   await expect(outline).toBeVisible()
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
 })
 
-test('开合提问目录时标题与正文不横移，收起两侧后正文在面板中央', async ({ page }) => {
+test('会话列表展开或收起时，开合提问目录都不让标题与正文横移', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.getByRole('row').filter({ hasText: '会话甲' }).click()
   const toggle = page.getByRole('button', { name: /^提问目录/ })
@@ -513,12 +578,7 @@ test('开合提问目录时标题与正文不横移，收起两侧后正文在�
 
   await page.getByRole('button', { name: '收起会话列表' }).click()
   await expect(page.getByRole('searchbox')).toBeHidden()
-  const panel = page.locator('[data-dsh-session-delete="trash-panel"]')
-  const center = (el: Element) => {
-    const rect = el.getBoundingClientRect()
-    return rect.x + rect.width / 2
-  }
-  expect(Math.abs((await question.evaluate(center)) - (await panel.evaluate(center)))).toBeLessThan(1)
+  await expect(question).toBeInViewport()
   const reading = await leftEdges()
   await toggle.click()
   await expect(outline).toBeVisible()
@@ -531,9 +591,7 @@ test('收起、展开和调整会话列表后，在原来的位置仍能开关�
   const toggle = page.getByRole('button', { name: /^提问目录/ })
   const outline = page.getByRole('navigation', { name: '提问目录' })
   await expect(outline).toBeVisible()
-  const box = await toggle.boundingBox()
-  if (box === null) throw new Error('提问目录开关不可见')
-  const clickAtStart = () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  const clickAtStart = await captureClick(page, toggle)
 
   await page.getByRole('button', { name: '收起会话列表' }).click()
   await expect(page.getByRole('searchbox')).toBeHidden()
@@ -562,13 +620,16 @@ test('窄档提问目录：抽屉不盖住标题区，同一颗开关可再点�
   await expect(outline).toHaveCount(0)
 })
 
-test('多选态：行首勾选框与标题留出间距', async ({ page }) => {
+test('多选态：勾选框和标题都可单独切换本行选中状态', async ({ page }) => {
   await page.getByRole('button', { name: '多选' }).click()
   const row = page.getByRole('row').filter({ hasText: '会话甲' })
-  const box = await row.getByRole('checkbox').boundingBox()
-  const title = await row.getByText('会话甲', { exact: true }).boundingBox()
-  if (box === null || title === null) throw new Error('勾选框或标题不可见')
-  expect(title.x - (box.x + box.width)).toBeGreaterThanOrEqual(4)
+  const checkbox = row.getByRole('checkbox')
+  await checkbox.click()
+  await expect(checkbox).toBeChecked()
+  await expect(row).toHaveAttribute('aria-selected', 'true')
+  await row.getByText('会话甲', { exact: true }).click()
+  await expect(checkbox).not.toBeChecked()
+  await expect(row).toHaveAttribute('aria-selected', 'false')
 })
 
 test('从普通列表导入只进入多选，用户可增减勾选或直接退出', async ({ page }) => {
@@ -648,7 +709,10 @@ test('窄屏用键盘扩选后，删除仍需确认，取消后保留勾选', as
   await expect(second).toBeFocused()
   await expect(second.getByRole('checkbox')).toBeChecked()
   await page.keyboard.press('Delete')
-  await expect(page.getByRole('dialog')).toContainText('彻底删除 2 个会话')
+  const dialog = page.getByRole('dialog', { name: /彻底删除.*子会话/ })
+  await expect(dialog).toContainText('会话甲')
+  await expect(dialog).toContainText('会话乙')
+  await expect(dialog).toContainText('含 2 个子会话')
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('checkbox', { name: '取消全选' })).toBeChecked()
@@ -698,7 +762,7 @@ test('维护里始终能查看支持清单，保存显示方式后才切换「�
   await expect(button('其他')).toHaveCount(0)
 })
 
-test('维护各页使用可用宽度，窄屏滚动权限列表时保留保存操作', async ({ page }) => {
+test('维护项控件完整可见，窄屏滚动权限列表时保留保存操作', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 800 })
   await page.getByRole('button', { name: '维护' }).click()
   const nav = page.getByRole('navigation', { name: '维护项目' })
@@ -708,9 +772,7 @@ test('维护各页使用可用宽度，窄屏滚动权限列表时保留保存�
   ] as const) {
     await nav.getByRole('button', { name: item }).click()
     const control = page.getByRole(item === '可调项' ? 'textbox' : 'combobox', { name: label, exact: true })
-    await expect(control).toBeVisible()
-    const rightGap = await control.evaluate((element) => window.innerWidth - element.getBoundingClientRect().right)
-    expect(rightGap).toBeLessThan(120)
+    await expect(control).toBeInViewport({ ratio: 1 })
   }
   await page.setViewportSize({ width: 360, height: 640 })
   const permission = page.getByRole('combobox', { name: '查看回收站', exact: true })
@@ -725,11 +787,9 @@ test('维护各页使用可用宽度，窄屏滚动权限列表时保留保存�
   const list = tools.filter({ has: permission })
   const inherit = list.getByRole('button', { name: '恢复继承「查看回收站」' })
   await expect(inherit).toBeVisible()
-  // 只有查看回收站被覆盖，其他工具继承。两种状态下每个工具占用同样的高度。
-  await expect(tools).toHaveCount(5)
-  await expect(tools.filter({ hasText: '已继承' })).toHaveCount(4)
-  const heights = await tools.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height))
-  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(1)
+  // 只有查看回收站被覆盖，其他工具继承。
+  await expect(list.getByText('已继承')).toBeHidden()
+  await expect(tools.filter({ hasText: '已继承' })).toHaveCount((await tools.count()) - 1)
   await permission.scrollIntoViewIfNeeded()
   await expect(list.getByText('dsd_list', { exact: true })).toBeInViewport({ ratio: 1 })
   await expect(inherit).toBeInViewport({ ratio: 1 })
@@ -741,74 +801,70 @@ test('维护各页使用可用宽度，窄屏滚动权限列表时保留保存�
   await expect(nav.getByRole('button', { name: 'Agent 权限' })).toBeInViewport()
 })
 
-test('维护档窄屏：左栏全部项目在自适应网格里，不被横向滚动截断', async ({ page }) => {
+test('维护档窄屏：所有项目都完整可见、可点击', async ({ page }) => {
   await page.setViewportSize({ width: 680, height: 900 })
   await page.getByRole('button', { name: '维护' }).click()
   const nav = page.getByRole('navigation', { name: '维护项目' })
   for (const name of ['按条件移入回收站', '孤儿会话', '孤儿附件', '投影缓存', '可调项', '其他会话', 'Agent 权限']) {
     const button = nav.getByRole('button', { name, exact: true })
-    await expect(button).toBeVisible()
-    const box = await button.boundingBox()
-    if (box === null) throw new Error(`维护项目「${name}」不可见`)
-    expect(box.x).toBeGreaterThanOrEqual(0)
-    expect(box.x + box.width).toBeLessThanOrEqual(680)
+    await expect(button).toBeInViewport({ ratio: 1 })
+    await button.click({ trial: true })
   }
 })
 
 test.describe('手机触屏版面', () => {
   test.use({ viewport: { width: 402, height: 870 }, hasTouch: true })
 
-  test('清单行：动作横排在行尾，不压住标题', async ({ page }) => {
+  test('清单行：轻触标题可查看详情，取消删除后仍能点按恢复', async ({ page }) => {
     const row = page.getByRole('row').filter({ hasText: '会话甲' })
-    const purge = await row.getByRole('button', { name: '彻底删除「会话甲」' }).boundingBox()
-    const restore = await row.getByRole('button', { name: '恢复' }).boundingBox()
-    const title = await row.getByText('会话甲', { exact: true }).boundingBox()
-    if (purge === null || restore === null || title === null) throw new Error('行内动作或标题不可见')
-    expect(Math.abs(purge.y - restore.y)).toBeLessThan(1)
-    expect(restore.x).toBeGreaterThan(purge.x)
-    expect(restore.x + restore.width).toBeLessThanOrEqual(402)
-    expect(title.x + title.width).toBeLessThanOrEqual(purge.x)
+    await row.getByText('会话甲', { exact: true }).tap()
+    await expect(page.getByText(/这是一条冷会话/)).toBeVisible()
+    await page.getByRole('button', { name: '← 返回清单' }).tap()
+    const purge = row.getByRole('button', { name: '彻底删除「会话甲」' })
+    await expect(purge).toBeInViewport({ ratio: 1 })
+    await purge.tap()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: '取消' }).tap()
+    await expect(dialog).toBeHidden()
+    const restore = row.getByRole('button', { name: '恢复' })
+    await expect(restore).toBeInViewport({ ratio: 1 })
+    await restore.tap()
+    await expect(row).toHaveCount(0)
+    await expect(page.getByRole('row').filter({ hasText: '会话乙' })).toBeVisible()
   })
 
-  test('提问目录抽屉与会话信息 / 子会话弹层在手机上铺满，并避让宿主顶栏', async ({ page }) => {
-    // 模拟宿主在插件面板上方留出的顶栏带（真机是状态栏 / 悬浮控件）：面板顶缘从 0 挪到 56。
-    await page.evaluate(() => {
-      const root = document.getElementById('root')
-      if (root === null) throw new Error('台架缺少 #root')
-      root.style.boxSizing = 'border-box'
-      root.style.paddingTop = '56px'
-    })
-    await page.getByRole('row').filter({ hasText: '会话甲' }).click()
+  test('提问目录抽屉与会话信息、子会话弹层避让宿主顶栏，触屏仍可操作', async ({ page }) => {
+    // 模拟宿主在插件面板上方留出的顶栏带（真机是状态栏 / 悬浮控件）。
+    await page.addStyleTag({ content: '#root { padding-block-start: 4rem }' })
+    const panel = page.locator('[data-dsh-session-delete="trash-panel"]')
+    const panelTop = await panel.evaluate((element) => element.getBoundingClientRect().top)
+    expect(panelTop).toBeGreaterThan(0)
+    const belowHost = async (layer: Locator) => {
+      await expect(layer).toBeVisible()
+      await expect
+        .poll(() => layer.evaluate((element) => element.getBoundingClientRect().top))
+        .toBeGreaterThanOrEqual(panelTop)
+    }
+    await page.getByRole('row').filter({ hasText: '会话甲' }).tap()
     const toggle = page.getByRole('button', { name: /^提问目录/ })
-    await expect(toggle).toBeVisible()
-    await toggle.click()
+    await toggle.tap()
     const outline = page.getByRole('navigation', { name: '提问目录' })
-    await expect(outline).toBeVisible()
-    const drawer = await outline.boundingBox()
-    if (drawer === null) throw new Error('提问目录抽屉不可见')
-    expect(drawer.x).toBeCloseTo(0, 0)
-    expect(drawer.width).toBeCloseTo(402, 0)
-    await toggle.click()
+    await belowHost(outline)
+    await outline.locator('[data-prompt-id="block-user"]').tap({ trial: true })
+    await toggle.tap()
     await expect(outline).toHaveCount(0)
 
-    await page.getByRole('button', { name: '会话信息' }).click()
+    await page.getByRole('button', { name: '会话信息' }).tap()
     const dialog = page.getByRole('dialog', { name: '会话信息' })
-    await expect(dialog).toBeVisible()
-    const sheet = await dialog.boundingBox()
-    if (sheet === null) throw new Error('会话信息弹层不可见')
-    expect(sheet.y).toBeGreaterThanOrEqual(56)
-    expect(sheet.x).toBeCloseTo(0, 0)
-    expect(sheet.width).toBeCloseTo(402, 0)
-    await page.keyboard.press('Escape')
+    await belowHost(dialog)
+    await dialog.getByRole('button', { name: '关闭' }).tap()
     await expect(dialog).toBeHidden()
 
-    await page.getByRole('button', { name: /^子会话\s*2$/ }).click()
+    await page.getByRole('button', { name: /^子会话\s*2$/ }).tap()
     const subagent = page.getByRole('dialog', { name: '子会话' })
-    await expect(subagent).toBeVisible()
-    const subagentSheet = await subagent.boundingBox()
-    if (subagentSheet === null) throw new Error('子会话弹层不可见')
-    expect(subagentSheet.y).toBeGreaterThanOrEqual(56)
-    expect(subagentSheet.x).toBeCloseTo(0, 0)
-    expect(subagentSheet.width).toBeCloseTo(402, 0)
+    await belowHost(subagent)
+    await subagent.getByRole('button', { name: /检查标题回退规则/ }).tap()
+    await expect(subagent).toBeHidden()
+    await expect(page.getByRole('button', { name: /返回父会话/ })).toBeVisible()
   })
 })

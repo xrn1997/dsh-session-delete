@@ -1,11 +1,14 @@
 /** Playwright 台架入口：真实浏览器里挂完整回收站面板，网络边界用内存假远端替换。 */
 import { AGENT_OFF } from '../../src/shared/wire.js'
 import { DEFAULT_CONFIG } from '../../src/server/config.js'
+import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { TrashPanel } from '../../src/client/features/trash/trash-panel.js'
+import { DeleteActionHost, UndoToast } from '../../src/client/features/write/index.js'
 import { installClientScene } from '../../src/client/scene.js'
 import { installStyles } from '../../src/client/ui/styles.js'
-import { fakeRemote } from './fake-remote.js'
+import { SessionMenu } from '../../tests/client/support/session-menu.js'
+import { currentSession, fakeRemote, watchExternalTrash } from './fake-remote.js'
 
 // 直接取默认值：截图展示的是默认配置，手抄一份会悄悄漂。
 let value = structuredClone({ ...DEFAULT_CONFIG, agent: { ...AGENT_OFF } })
@@ -15,7 +18,9 @@ const snapshot = () => ({ status: 'ready' as const, writable: true, revision, va
 let held = snapshot()
 const listeners = new Set<() => void>()
 const scene = installClientScene()
-const integrations = new URLSearchParams(location.search).has('integrations')
+watchExternalTrash(() => scene.trashRevisions.invalidate())
+const flags = new URLSearchParams(location.search)
+const integrations = flags.has('integrations')
 const detected = integrations ? { integrations, integrationSources: ['ds-bot' as const] } : {}
 scene.capabilities.applyProbe({ warm: true, purgeSelection: false, ...detected })
 scene.settings.set({
@@ -62,8 +67,37 @@ const remote = {
   }),
 }
 
+/** 台架只画宿主的会话菜单入口。菜单动作、执行与撤销均走插件的生产组件。 */
+function SessionList() {
+  const [open, setOpen] = useState(false)
+  scene.trashRevisions.use()
+  const session = currentSession()
+  if (!session) return null
+  return (
+    <nav aria-label="会话列表">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        会话菜单「{session.title}」
+      </button>
+      {open && (
+        <div role="menu" aria-label="会话菜单">
+          <SessionMenu sessionId={session.sessionId} title={session.title} close={() => setOpen(false)} />
+        </div>
+      )}
+    </nav>
+  )
+}
+
 createRoot(root).render(
-  <div style={{ height: '100vh', width: '100vw' }}>
-    <TrashPanel deps={remote} />
-  </div>,
+  <>
+    {flags.has('session') && (
+      <>
+        <SessionList />
+        <DeleteActionHost deps={remote} />
+        <UndoToast deps={remote} />
+      </>
+    )}
+    <div style={{ height: '100vh', width: '100vw' }}>
+      <TrashPanel deps={remote} />
+    </div>
+  </>,
 )
