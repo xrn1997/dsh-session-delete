@@ -630,6 +630,21 @@ describe('其他会话', () => {
     })
   })
 
+  it('按作者账号或名称搜索来源，分组标题只显示项目名', async () => {
+    const deps = mountPanel()
+    const sources = report.sources.map((source) =>
+      source.id === 'third' ? { ...source, provider: 'dsh-qingzhou' as const, label: 'dsh-qingzhou' } : source,
+    )
+    deps.integrations.mockResolvedValueOnce(remoteOk({ ...report, sources }))
+    fireEvent.click(button('其他'))
+    await screen.findByText('春季预算')
+    for (const query of ['TsubasaKotori', '@tsubasakotori']) {
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: query } })
+      expect(within(grid()).getByRole('rowgroup', { name: 'dsh-qingzhou' })).toHaveTextContent('外部会话')
+      expect(screen.queryByText('春季预算')).toBeNull()
+    }
+  })
+
   it('外部日志在预览中说明迁移边界，服务端复核失败后重读并撤回已重新安装插件的迁移入口', async () => {
     const deps = mountPanel()
     const external: IntegrationRowWire = {

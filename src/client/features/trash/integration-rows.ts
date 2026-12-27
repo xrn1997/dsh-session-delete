@@ -30,11 +30,13 @@ export function integrationGroups(sources: readonly IntegrationSourceWire[]) {
         ...new Map(group.members.filter((row) => row.movable).map((row) => [row.sessionId, row])).values(),
       ]
       const uninstalled = source.status === 'ok' && source.installation === 'uninstalled'
+      const project = source.provider && INTEGRATION_CATALOG[source.provider]
       return {
         ...group,
         targets,
         plugin: source.provider ?? source.id,
-        pluginLabel: source.provider ? INTEGRATION_CATALOG[source.provider].label : source.label,
+        pluginLabel: project?.label ?? source.label,
+        pluginOwner: project?.owner,
         source: source.id,
         sourceLabel: source.label,
         installation: source.installation,
@@ -147,6 +149,7 @@ export function visibleGroups(groups: Group[], filters: typeof CLEAR_FILTERS, ti
           group.label,
           group.sourceLabel,
           group.pluginLabel,
+          group.pluginOwner,
         ].some((field) => field?.toLowerCase().includes(query))
       )
         continue

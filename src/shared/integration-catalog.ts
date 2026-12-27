@@ -1,12 +1,12 @@
-/** 产品名和能力供两端共用。探测只跨线传产品键，实例、目录和解析器留在 Node 半。 */
+/** label 只含项目名，owner 是上游仓库的个人或组织账号。探测只跨线传产品键。 */
 export const INTEGRATION_CATALOG = {
-  'ds-bot': { label: 'DS-Bot', feature: 'segments' },
-  'dsh-im': { label: 'dsh-im', feature: 'channels' },
-  'dsh-aurabot': { label: 'AuraBot', feature: 'bindings' },
-  'dsh-qingzhou': { label: 'TsubasaKotori · dsh-qingzhou', feature: 'archive' },
-  'dsh-bot-recovery': { label: 'MJ-CJM · DSH-Bot', feature: 'recovery' },
-  'hkkz9522-session-manager': { label: 'dsh-session-manager · hkkz9522', feature: 'annotations' },
-  'dsh-chat-import': { label: 'dsh-chat-import', feature: 'imports' },
+  'ds-bot': { label: 'DS-Bot', owner: '@Fei-Craft', feature: 'segments' },
+  'dsh-im': { label: 'dsh-im', owner: '@xmanrui', feature: 'channels' },
+  'dsh-aurabot': { label: 'AuraBot', owner: '@aureth-labs', feature: 'bindings' },
+  'dsh-qingzhou': { label: 'dsh-qingzhou', owner: '@TsubasaKotori', feature: 'archive' },
+  'dsh-bot-recovery': { label: 'DSH-Bot', owner: '@MJ-CJM', feature: 'recovery' },
+  'hkkz9522-session-manager': { label: 'dsh-session-manager', owner: '@hkkz9522', feature: 'annotations' },
+  'dsh-chat-import': { label: 'dsh-chat-import', owner: '@Nwflower', feature: 'imports' },
 } as const
 
 export type IntegrationProvider = keyof typeof INTEGRATION_CATALOG

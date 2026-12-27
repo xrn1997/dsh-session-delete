@@ -406,25 +406,31 @@
 }
 
 .sd-integration-catalog {
+  container-type: inline-size;
   padding-block-start: 16px;
   overflow-wrap: anywhere;
 }
 
-.sd-integration-catalog-head,
-.sd-integration-catalog li {
+.sd-integration-catalog-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
 }
 
-.sd-integration-catalog-head {
-  flex-wrap: wrap;
-}
-
 .sd-integration-catalog h3,
 .sd-integration-catalog p {
   margin: 0;
+}
+
+.sd-integration-catalog > p.sd-maint-note {
+  margin-block-start: 4px;
+}
+
+.sd-integration-catalog p.sd-maint-note:not(.sd-config-error) {
+  color: var(--sd-label-secondary);
+  line-height: 1.6;
 }
 
 .sd-integration-catalog ul {
@@ -434,27 +440,61 @@
 }
 
 .sd-integration-catalog li {
-  padding: 13px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(36%);
+  align-items: baseline;
+  gap: 5px 12px;
+  padding-block: 13px;
 }
 
 .sd-integration-catalog li + li {
   border-top: 1px solid var(--dsw-alias-border-l2);
 }
 
-.sd-integration-catalog strong {
-  font-size: 13px;
-  font-weight: 550;
+.sd-integration-project {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
 }
 
-.sd-integration-catalog p.sd-maint-note:not(.sd-config-error) {
-  margin-top: 4px;
-  color: var(--sd-label-secondary);
+.sd-integration-project strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.sd-integration-catalog li p {
+  grid-column: 1 / -1;
 }
 
 .sd-integration-catalog li > span {
-  flex: none;
-  max-width: 30%;
+  grid-area: 1 / -2;
   text-align: end;
+}
+
+/* 宽栏按最长的项目名和检测结果对齐，窄栏给说明留一整行。 */
+@container (min-width: 620px) {
+  .sd-integration-catalog ul {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) fit-content(22%);
+    column-gap: 24px;
+  }
+
+  .sd-integration-catalog li {
+    grid-column: 1 / -1;
+    grid-template-columns: 12em minmax(0, 1fr) fit-content(22%);
+    grid-template-columns: subgrid;
+    column-gap: inherit;
+    align-items: center;
+  }
+
+  .sd-integration-project {
+    flex-direction: column;
+  }
+
+  .sd-integration-catalog li p {
+    grid-column: 2;
+  }
 }
 
 .sd-integration-catalog [data-detected="true"] {

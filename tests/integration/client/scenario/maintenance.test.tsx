@@ -564,17 +564,21 @@ describe('面板维护与设置 · 用户场景', () => {
     expect(choice('自动检测')).toBeChecked()
     expect(tab()).toBeNull()
     const catalog = within(screen.getByRole('region', { name: '支持的插件' }))
-    const supported = [
-      'DS-Bot',
-      'dsh-im',
-      'AuraBot',
-      'dsh-chat-import',
-      'dsh-session-manager · hkkz9522',
-      'MJ-CJM · DSH-Bot',
-      'TsubasaKotori · dsh-qingzhou',
-    ]
-    expect(catalog.getAllByRole('listitem')).toHaveLength(supported.length)
-    for (const label of supported) expect(catalog.getByText(label)).toBeInTheDocument()
+    const supported = {
+      'DS-Bot': '@Fei-Craft',
+      'dsh-im': '@xmanrui',
+      AuraBot: '@aureth-labs',
+      'dsh-chat-import': '@Nwflower',
+      'dsh-session-manager': '@hkkz9522',
+      'DSH-Bot': '@MJ-CJM',
+      'dsh-qingzhou': '@TsubasaKotori',
+    }
+    const plugins = catalog.getAllByRole('listitem')
+    expect(plugins).toHaveLength(Object.keys(supported).length)
+    for (const [project, owner] of Object.entries(supported)) {
+      const plugin = plugins.find((item) => within(item).queryByText(project))
+      expect(plugin).toHaveTextContent(owner)
+    }
     expect(deps.capabilities).not.toHaveBeenCalled()
     expect(deps.integrations).not.toHaveBeenCalled()
     fireEvent.click(choice('始终显示'))

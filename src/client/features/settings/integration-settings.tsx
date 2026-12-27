@@ -98,18 +98,19 @@ export function IntegrationCatalog({ deps, t }: { deps: Pick<MaintenanceDeps, 'c
       )}
       <ul aria-busy={phase === 'checking'}>
         {INTEGRATION_PROVIDERS.map((provider) => {
-          const { label, feature } = INTEGRATION_CATALOG[provider]
+          const { label, owner, feature } = INTEGRATION_CATALOG[provider]
           const found = sources?.includes(provider)
           return (
             <li key={provider}>
-              <div>
+              <div className="sd-integration-project">
                 <strong>{label}</strong>
-                <p className="sd-maint-note">
-                  {feature === 'channels'
-                    ? t('integrations.support.channels', { channels: Object.values(IM_CHANNELS).join(' · ') })
-                    : t(`integrations.support.${feature}`)}
-                </p>
+                <span className="sd-maint-note">{owner}</span>
               </div>
+              <p className="sd-maint-note">
+                {feature === 'channels'
+                  ? t('integrations.support.channels', { channels: Object.values(IM_CHANNELS).join(' · ') })
+                  : t(`integrations.support.${feature}`)}
+              </p>
               <span className="sd-maint-note" data-detected={found}>
                 {t(
                   found === undefined
