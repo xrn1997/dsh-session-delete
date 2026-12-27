@@ -8,12 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { makeEntryId, trashDirOf } from '../../../../src/server/services/trash/entry.js'
 import type { SessionIdentity } from '../../../../src/server/adapters/ports/host-port.js'
 import { ROUTES } from '../../../../src/shared/routes.js'
-import type {
-  ApplyOutcome,
-  OrphanReportWire,
-  ProjectionCacheCleanupWire,
-  ProjectionCacheOrphanReportWire,
-} from '../../../../src/shared/wire.js'
+import type { ProjectionCacheCleanupWire, ProjectionCacheOrphanReportWire } from '../../../../src/shared/wire.js'
 import { createWorld, okValue, type IntegrationWorld } from '../support/api.js'
 import { PROJECT_DIR, TITLE, WORKSPACE_ID, pathExists, seedFile, seedSession, sessionDirOf } from '../support/world.js'
 
@@ -60,17 +55,12 @@ describe('集成 · 历史回收站目录名歧义下的清理保护', () => {
     expect(await pathExists(legacyDir)).toBe(true)
 
     // 无主子会话报告：歧义目录保护原始父 id 与解码 id 的父会话，只报真正无主的那条。
-    const orphanReport = okValue(await w.request(ROUTES.orphans.path)) as OrphanReportWire
+    const orphanReport = await w.orphans()
     expect(orphanReport.roots).toEqual(['session-orphan'])
     expect(orphanReport.totalSessions).toBe(1)
 
     // 点名歧义父对应的孩子清理：not-found，子会话目录与历史回收站目录都原样保留。
-    const refused = okValue(
-      await w.request(ROUTES.apply.path, {
-        method: 'POST',
-        body: { action: 'orphan-clean', ids: ['session-child'] },
-      }),
-    ) as ApplyOutcome[]
+    const refused = await w.cleanOrphans({ ...orphanReport, roots: ['session-child'] })
     expect(refused[0]).toMatchObject({
       id: 'session-child',
       action: 'orphan-clean',
@@ -81,12 +71,7 @@ describe('集成 · 历史回收站目录名歧义下的清理保护', () => {
     expect(await pathExists(legacyDir)).toBe(true)
 
     // 真正无主的子会话仍能正常清理。
-    const cleaned = okValue(
-      await w.request(ROUTES.apply.path, {
-        method: 'POST',
-        body: { action: 'orphan-clean', ids: ['session-orphan'] },
-      }),
-    ) as ApplyOutcome[]
+    const cleaned = await w.cleanOrphans(orphanReport)
     expect(cleaned[0]).toMatchObject({ id: 'session-orphan', action: 'orphan-clean', ok: true })
     expect(await pathExists(orphanDir)).toBe(false)
     expect(await pathExists(childDir)).toBe(true)

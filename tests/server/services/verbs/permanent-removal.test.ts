@@ -1,13 +1,4 @@
-/**
- * 永久删除的**只读计划**：`/list` 显示移入时的清册快照，`/release-preview` 与
- * purge / orphan-clean 的删除计划都按盘上实测。
- *
- * 这些用例钉的是计划侧的口径（与 purge / orphan-clean 共用同一批 helper）：
- * 回收站目录实测、孩子折进 `subagentBytes`、盘上后代按**全部清册 id** 排除并按 bare id 去重、
- * 目录缺席的成员不算残留、`sessionQuery` 缺席不抛、活体准入在零写之前、`unarchive` 覆盖谁。
- *
- * 后半是执行器：计划怎么排、写就怎么做（顺序、统计、目录缺席、部分回执与失败措辞）。
- */
+/** 永久删除的预览、计划、执行与失败补偿。 */
 import zlib from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import type { EvictionOutcome } from '../../../../src/server/adapters/ports/host-port.js'
@@ -32,16 +23,17 @@ import {
   planGroups,
   plannedAttachmentDirs,
   planTrashRemoval,
-  type RemovalPlan,
 } from '../../../../src/server/services/verbs/permanent-removal.js'
-import {
-  readWriteProgress,
-  resetWriteProgress,
-  writeProgress,
-} from '../../../../src/server/services/verbs/write-progress.js'
-import { createLogWorld, expectSteps, failureOf, holdCalls, stepProbe, trashEntry } from '../../../support/world.js'
+import { readWriteProgress } from '../../../../src/server/services/verbs/write-progress.js'
+import { applyActions } from '../../../../src/server/services/verbs/batch.js'
+import { confirmedRevisions } from '../../../support/purge.js'
+import { createLogWorld, failureOf, trashEntry } from '../../../support/world.js'
+import { must } from '../../../support/fixture.js'
+import type { FakeFs } from '../../../support/fake-deps.js'
 
 const HOME = '/h'
+// 在执行器的失败补偿测试中固定孤儿归属，归属变化走完整路由。
+const unchangedOrphans = { recheck: () => Promise.resolve() }
 
 /** 条目 id 按真实形状造（`<时间戳>-<会话目录名>`，单段）：`trashDirOf` 只接单段 id。 */
 const entry = (sessionId: string, over: Partial<TrashEntry> = {}): TrashEntry =>
@@ -96,6 +88,15 @@ function execWorld(over: Parameters<typeof world>[0]) {
   })
 }
 
+/** 只让指定目录失败，其余目录仍从模拟磁盘消失。 */
+function failRemoval(fs: FakeFs, blocked: string, reason: string) {
+  const remove = must(fs.removeDir.getMockImplementation(), '目录删除实现')
+  fs.removeDir.mockImplementation(async (path) => {
+    if (path === blocked) throw new Error(reason)
+    await remove(path)
+  })
+}
+
 function shortPath(arg: unknown): string {
   return typeof arg === 'string' ? arg.replace(`${HOME}/`, '') : String(arg)
 }
@@ -106,10 +107,10 @@ const member = (sessionId: string, projectDir = '--p--') => ({ sessionId, projec
 const IMAGE = `sha256:${'a'.repeat(64)}`
 const imagePath = (id: string) => attachmentPathOf(HOME, 'image', id)
 /** 一条带独占图片引用的会话日志（压缩格式与 `pickSessionLog` 认的那一代一致）。 */
-const imageLog = () =>
+const imageLog = (sessionId = 'session-a', image = IMAGE) =>
   zlib.zstdCompressSync(
     Buffer.from(
-      `${JSON.stringify({ type: 'session', version: 4, id: 'session-a', createdAt: 1, cwd: 'C:/p' })}\n` +
+      `${JSON.stringify({ type: 'session', version: 4, id: sessionId, createdAt: 1, cwd: 'C:/p' })}\n` +
         `${JSON.stringify({
           type: 'user/message',
           time: 2,
@@ -118,7 +119,7 @@ const imageLog = () =>
             content: [
               {
                 type: 'image',
-                attachment: { attachmentId: IMAGE, mediaType: 'image/png', bytes: 3, width: 1, height: 1 },
+                attachment: { attachmentId: image, mediaType: 'image/png', bytes: 3, width: 1, height: 1 },
               },
             ],
           },
@@ -155,18 +156,7 @@ describe('planGroups：/list 的默认读（O(行)、零递归测量）', () => 
 })
 
 describe('measureGroups：释放量预览的全量测量', () => {
-  it('releaseBytes 用回收站目录的实测字节，不用清册里记的 sizeBytes', async () => {
-    const root = entry('session-a', { sizeBytes: 1 })
-    const dir = trashDirOf(root.id, HOME)
-    const { deps, groups } = world({ rows: [root], sizes: { [dir]: 4096 } })
-
-    const [group] = await measureGroups(deps, [root], groups)
-
-    expect(group?.releaseBytes).toBe(4096)
-    expect(group?.trash).toEqual([{ entry: root, dir, present: true, bytes: 4096 }])
-  })
-
-  it('kids 折进 subagentBytes（同样按回收站目录实测；条数就是 kids 的长度）', async () => {
+  it('用根、在站孩子和盘上后代的实测总量，版本与列表一致', async () => {
     const root = entry('session-p', { sizeBytes: 1 })
     const kidA = entry('session-kA', { parentEntryId: root.id, sizeBytes: 1 })
     const kidB = entry('session-kB', { parentEntryId: root.id, sizeBytes: 1 })
@@ -182,14 +172,8 @@ describe('measureGroups：释放量预览的全量测量', () => {
 
     const [group] = await measureGroups(deps, rows, groups)
 
-    // 孩子折进父那一行、不单独露面：界面上数的是 kids 的长度，字节是实测的孩子目录。
-    expect(groups).toHaveLength(1)
-    expect(group?.kids.map((kid) => kid.id)).toEqual([kidA.id, kidB.id])
-    expect(group?.subagentBytes).toBe(800)
-    expect(group?.strandedCount).toBe(1)
-    expect(group?.strandedBytes).toBe(200)
-    expect(group?.releaseBytes).toBe(4096 + 800 + 200)
-    expect(group?.trash.map((row) => row.entry.id)).toEqual([root.id, kidA.id, kidB.id])
+    const [listed] = await planGroups(deps, rows, groups)
+    expect(group).toEqual({ id: root.id, bytes: 4096 + 800 + 200, purgeRevision: listed?.purgeRevision })
   })
 
   it('盘上后代排除全部清册 id（不只本组的 kids），跟着父进来的孩子不重复计一遍', async () => {
@@ -211,11 +195,7 @@ describe('measureGroups：释放量预览的全量测量', () => {
     })
 
     const planned = await measureGroups(deps, rows, groups)
-    const p = planned.find((group) => group.root.id === root.id)
-
-    expect(p?.members.map((member) => member.sessionId)).toEqual(['session-x'])
-    expect(p?.strandedCount).toBe(1)
-    expect(p?.strandedBytes).toBe(700)
+    expect(planned.find((group) => group.id === root.id)?.bytes).toBe(700)
     expect(deps.fs.sizeOfDir).not.toHaveBeenCalledWith(sessionDirOf('--p--', 'session-k', HOME))
     expect(deps.fs.sizeOfDir).not.toHaveBeenCalledWith(sessionDirOf('--p--', 'session-o', HOME))
   })
@@ -236,13 +216,11 @@ describe('measureGroups：释放量预览的全量测量', () => {
 
     const [group] = await measureGroups(deps, [root], groups)
 
-    expect(group?.members).toHaveLength(1)
-    expect(group?.members[0]?.sessionId).toBe('session-x')
-    expect(group?.strandedBytes).toBe(700)
+    expect(group?.bytes).toBe(700)
     expect(deps.fs.sizeOfDir).toHaveBeenCalledTimes(2) // 根目录 + 这一个成员，不是三个
   })
 
-  it('盘上目录缺席的成员不进 members/strandedBytes；回收站目录缺席的行 present=false、bytes=0', async () => {
+  it('盘上成员和回收站目录缺席时只统计仍在的目录', async () => {
     const root = entry('session-p')
     const kid = entry('session-k', { parentEntryId: root.id })
     const present = { sessionId: 'session-x', projectDir: '--p--' }
@@ -263,26 +241,7 @@ describe('measureGroups：释放量预览的全量测量', () => {
 
     const [group] = await measureGroups(deps, rows, groups)
 
-    // 成员是**测量读数**（含 projectDir）：账本归属格不随释放量预览走，
-    // 对照用例在 purge 那一组——那里 executor 摘账本还要 workspaceId。
-    expect(group?.members).toEqual([
-      {
-        sessionId: 'session-x',
-        projectDir: '--p--',
-        dir: sessionDirOf('--p--', 'session-x', HOME),
-        bytes: 100,
-      },
-    ])
-    expect(group?.strandedCount).toBe(1)
-    expect(group?.strandedBytes).toBe(100)
-    expect(group?.trash.find((row) => row.entry.id === kid.id)).toEqual({
-      entry: kid,
-      dir: kidDir,
-      present: false,
-      bytes: 0,
-    })
-    expect(group?.subagentBytes).toBe(0)
-    expect(group?.releaseBytes).toBe(4096 + 100)
+    expect(group?.bytes).toBe(4096 + 100)
     expect(deps.fs.sizeOfDir).not.toHaveBeenCalledWith(kidDir)
     expect(deps.fs.sizeOfDir).not.toHaveBeenCalledWith(goneDir)
   })
@@ -302,21 +261,13 @@ describe('measureGroups：释放量预览的全量测量', () => {
 
     const planned = await measureGroups(deps, [a, b], groups)
 
-    expect(planned[0]?.members.map((item) => item.sessionId)).toEqual(['session-x'])
-    expect(planned[1]?.members).toEqual([])
-    expect(planned[0]?.strandedBytes).toBe(50)
-    expect(planned[1]?.strandedBytes).toBe(0)
-    expect(deps.fs.sizeOfDir).toHaveBeenCalledTimes(3) // 两个根目录 + 这一个成员
+    expect(planned.map((group) => group.bytes)).toEqual([50, 0])
+    expect(deps.fs.sizeOfDir).toHaveBeenCalledTimes(3)
   })
-
-  // 宿主目录段编码（`sessionDirForId`）：盘上成员的 session id 含 `~` / 非 ASCII 时，目录名是
-  // 编码段而不是原始 id——拿原始 id 拼路径会量不到，计划里少算这一份残留。
-  // 有界并发（`VISIBLE_MEASURE_CONCURRENCY`）：一次刷新**共用一扇窗**。旧实现是「外 8 组 × 组内 8 孩子」，
-  // 几百组 × 几百孩子时会同时挂起上千个盘上递归量尺寸；现在组与孩子排同一条队列。
 })
 
-describe('测量：exists 之后目录消失当"不在"，别的失败照旧响亮', () => {
-  it('回收站目录在 exists 与 sizeOfDir 之间消失（ENOENT）⇒ present:false / 0 字节，不抛', async () => {
+describe('测量：探测后目录消失当"不在"，别的失败照旧响亮', () => {
+  it('回收站目录在探测后、测量前消失（ENOENT）⇒ 按 0 字节计算，不抛', async () => {
     const root = entry('session-p')
     const kid = entry('session-k', { parentEntryId: root.id })
     const rootDir = trashDirOf(root.id, HOME)
@@ -335,16 +286,10 @@ describe('测量：exists 之后目录消失当"不在"，别的失败照旧响�
 
     const [group] = await measureGroups(deps, [root, kid], groups)
 
-    expect(group?.trash.find((row) => row.entry.id === kid.id)).toEqual({
-      entry: kid,
-      dir: kidDir,
-      present: false,
-      bytes: 0,
-    })
-    expect(group?.releaseBytes).toBe(100)
+    expect(group?.bytes).toBe(100)
   })
 
-  it('成员目录在 exists 与 sizeOfDir 之间消失（ENOENT）⇒ 不进 members，不抛', async () => {
+  it('成员目录在探测后、测量前消失（ENOENT）⇒ 不进 members，不抛', async () => {
     const root = entry('session-p')
     const rootDir = trashDirOf(root.id, HOME)
     const memberDir = sessionDirOf('--p--', 'session-x', HOME)
@@ -365,9 +310,7 @@ describe('测量：exists 之后目录消失当"不在"，别的失败照旧响�
 
     const [group] = await measureGroups(deps, [root], groups)
 
-    expect(group?.members).toEqual([])
-    expect(group?.strandedBytes).toBe(0)
-    expect(group?.releaseBytes).toBe(100)
+    expect(group?.bytes).toBe(100)
     expect(deps.host.workspaceOf).not.toHaveBeenCalled()
   })
 
@@ -392,15 +335,13 @@ describe('测量：exists 之后目录消失当"不在"，别的失败照旧响�
     it('释放量预览略过读不全的回收站目录，仍计入盘上成员', async () => {
       const { deps, groups } = missingChild(rootDir)
       const [group] = await measureGroups(deps, [root], groups, [root.id])
-      expect(group?.trash).toEqual([{ entry: root, dir: rootDir, present: false, bytes: 0 }])
-      expect(group?.releaseBytes).toBe(20)
+      expect(group?.bytes).toBe(20)
     })
 
     it('释放量预览略过读不全的盘上成员，仍计入回收站目录', async () => {
       const { deps, groups } = missingChild(memberDir)
       const [group] = await measureGroups(deps, [root], groups, [root.id])
-      expect(group?.members).toEqual([])
-      expect(group?.releaseBytes).toBe(100)
+      expect(group?.bytes).toBe(100)
     })
 
     it('回收站目录读不全时拒绝删除计划，避免只摘清册行而留下目录', async () => {
@@ -434,9 +375,9 @@ describe('测量：exists 之后目录消失当"不在"，别的失败照旧响�
     await expect(measureGroups(deps, [root], groups)).rejects.toThrow('EACCES: permission denied')
   })
 
-  // 目录读不出不是"目录不在"：`probeDir` 的第一问若把它折成 present:false，执行器就会跳过删目录、
+  // 目录读不出不是"目录不在"：`probeDir` 的第一问若把它折成路径缺席，执行器就会跳过删目录、
   // 照样摘清册行，回一份"已彻底删除"的假回执（ADR-0039）。
-  it('目录 exists 读不出（EACCES）⇒ 计划失败，不折成 present:false', async () => {
+  it('目录身份读不出（EACCES）⇒ 计划失败，不折成路径缺席', async () => {
     const root = entry('session-p')
     const rootDir = trashDirOf(root.id, HOME)
     const { deps } = world({ rows: [root], sizes: { [rootDir]: 100 } })
@@ -463,11 +404,11 @@ describe('planTrashRemoval：purge 的删除计划', () => {
     const { externalCopies, ...removal } = plan
     expect(externalCopies?.ids.size).toBe(0)
     expect(await externalCopies?.current()).toBe(true)
-    expect(removal).toEqual({
+    expect(removal).toMatchObject({
       kind: 'trash',
       trash: [
-        { entry: root, dir: trashDirOf(root.id, HOME), present: true, bytes: 100 },
-        { entry: kid, dir: trashDirOf(kid.id, HOME), present: true, bytes: 40 },
+        { entry: root, dir: trashDirOf(root.id, HOME), bytes: 100 },
+        { entry: kid, dir: trashDirOf(kid.id, HOME), bytes: 40 },
       ],
       members: [],
       unarchive: ['session-a', 'session-k'],
@@ -484,7 +425,7 @@ describe('planTrashRemoval：purge 的删除计划', () => {
     expect(await manifest.list()).toHaveLength(2)
   })
 
-  it('成员目录缺席不进 members/unarchive；回收站目录缺席的行 present=false、bytes=0，但 target 仍进 unarchive', async () => {
+  it('成员目录缺席不进 members/unarchive；回收站目录缺席的行按 0 字节计算，但 target 仍进 unarchive', async () => {
     const root = entry('session-p')
     const kid = entry('session-k', { parentEntryId: root.id })
     const goneMember = member('session-gone')
@@ -499,9 +440,9 @@ describe('planTrashRemoval：purge 的删除计划', () => {
 
     const plan = await planTrashRemoval(deps, [root, kid], [root, kid])
 
-    expect(plan.trash).toEqual([
-      { entry: root, dir: trashDirOf(root.id, HOME), present: true, bytes: 4096 },
-      { entry: kid, dir: goneTrashDir, present: false, bytes: 0 },
+    expect(plan.trash).toMatchObject([
+      { entry: root, dir: trashDirOf(root.id, HOME), bytes: 4096 },
+      { entry: kid, dir: goneTrashDir, identity: undefined, bytes: 0 },
     ])
     expect(plan.members).toEqual([])
     expect(plan.unarchive).toEqual(['session-p', 'session-k'])
@@ -534,7 +475,7 @@ describe('planOrphanRemoval：orphan-clean 的删除计划', () => {
 
     const plan = await planOrphanRemoval(deps, [present, gone])
 
-    expect(plan).toEqual({
+    expect(plan).toMatchObject({
       kind: 'orphan',
       trash: [],
       members: [{ sessionId: 'session-root', dir: presentDir, bytes: 300, workspaceId: 'ws-1' }],
@@ -611,7 +552,7 @@ describe('附件连带清理：独占图片', () => {
     made.fs.listFiles.mockImplementation(async (p: string) =>
       p === dir || p === remaining ? ['session.v4.jsonl.zstd'] : [],
     )
-    made.fs.readFile.mockImplementation(async () => imageLog())
+    made.fs.readFile.mockImplementation(async (p) => imageLog(p.startsWith(remaining) ? 'session-b' : root.sessionId))
 
     const plan = await planTrashRemoval(made.deps, [root], [root])
     const batch = await planBatchAttachmentRemoval(made.deps, [{ id: root.id, dirs: plan.attachmentDirs }])
@@ -683,7 +624,7 @@ describe('附件连带清理：独占图片', () => {
     expect(await made.manifest.list()).toEqual([])
   })
 
-  // 另一段来源：候选日志读不出（cleanup-logs）也要成对带回——`/empty` 的回执直接就是这一格。
+  // 另一段来源：候选日志读不出（cleanup-logs）也要成对带回——`empty` 的回执直接就是这一格。
   it('候选日志读不出 ⇒ 尾回执的 skipped 与结构化原因成对带上码', async () => {
     const root = entry('session-a')
     const dir = trashDirOf(root.id, HOME)
@@ -713,7 +654,9 @@ describe('附件连带清理：独占图片', () => {
     made.fs.listFiles.mockImplementation(async (p: string) =>
       p === removedDir || p === trashDir ? ['session.v4.jsonl.zstd'] : [],
     )
-    made.fs.readFile.mockImplementation(async () => imageLog())
+    made.fs.readFile.mockImplementation(async (p) =>
+      imageLog(p.startsWith(removedDir) ? 'session-root' : row.sessionId),
+    )
     made.fs.statFile.mockImplementation(async (p: string) => ({
       size: p === imagePath(IMAGE) ? 7 : 0,
     }))
@@ -736,25 +679,6 @@ describe('附件连带清理：独占图片', () => {
 // 复核（ADR-0041）与删除的顺序照旧：先复核后删，一格不换。
 describe('批级附件尾：只带走真删掉的目录的独占副本', () => {
   const IMAGE_B = `sha256:${'b'.repeat(64)}`
-  /** 按 id 出图的会话日志（与 `imageLog` 同形状，id 由用例点名，可多张）。 */
-  const logWith = (...ids: string[]) =>
-    zlib.zstdCompressSync(
-      Buffer.from(
-        `${JSON.stringify({ type: 'session', version: 4, id: 'session-x', createdAt: 1, cwd: 'C:/p' })}\n` +
-          `${JSON.stringify({
-            type: 'user/message',
-            time: 2,
-            data: {
-              source: { kind: 'user' },
-              content: ids.map((id) => ({
-                type: 'image',
-                attachment: { attachmentId: id, mediaType: 'image/png', bytes: 3, width: 1, height: 1 },
-              })),
-            },
-          })}\n`,
-        'utf8',
-      ),
-    )
 
   it('失败组没删掉的目录里的独占图片不许被批尾清掉；成功组删掉的照清', async () => {
     const rowA = entry('session-a')
@@ -774,7 +698,9 @@ describe('批级附件尾：只带走真删掉的目录的独占副本', () => {
     made.fs.listFiles.mockImplementation(async (p: string) =>
       logs[`${p}/session.v4.jsonl.zstd`] === undefined ? [] : ['session.v4.jsonl.zstd'],
     )
-    made.fs.readFile.mockImplementation(async (p: string) => logWith(logs[p] ?? IMAGE))
+    made.fs.readFile.mockImplementation(async (p: string) =>
+      imageLog(p.startsWith(dirA) ? rowA.sessionId : rowB.sessionId, must(logs[p], p)),
+    )
     made.fs.statFile.mockImplementation(async (p: string) => ({
       size: p === imagePath(IMAGE) ? 7 : p === imagePath(IMAGE_B) ? 8 : 0,
     }))
@@ -816,7 +742,7 @@ describe('批级附件尾：只带走真删掉的目录的独占副本', () => {
     const made = world({ rows: [row], sizes: { [dir]: 100 }, logMethods: [] })
     made.fs.listDirs.mockImplementation(async () => [])
     made.fs.listFiles.mockImplementation(async (p: string) => (p === dir ? ['session.v4.jsonl.zstd'] : []))
-    made.fs.readFile.mockImplementation(async () => logWith(IMAGE))
+    made.fs.readFile.mockImplementation(async () => imageLog(row.sessionId))
     made.fs.statFile.mockImplementation(async (p: string) => ({ size: p === imagePath(IMAGE) ? 7 : 0 }))
     made.fs.removeFile.mockImplementation(async () => {
       throw new Error('EBUSY')
@@ -833,35 +759,6 @@ describe('批级附件尾：只带走真删掉的目录的独占副本', () => {
     } finally {
       warn.mockRestore()
     }
-  })
-
-  // skipped 原文是 fail-closed 的用户可见落点（ADR-0041）：复核读不出时原因必须随尾带回，不许丢。
-  // tick 所有权（口径裁定）：'attachments' 跟尾走——尾进门 tick 一次；在飞删对象时读到的仍是这一步。
-  it("附件尾的 tick 跟尾走：尾进门 tick 'attachments'，删对象在飞时 mid-action 读到的还是它", async () => {
-    resetWriteProgress()
-    const row = entry('session-a')
-    const dir = trashDirOf(row.id, HOME)
-    const made = world({ rows: [row], sizes: { [dir]: 100 }, logMethods: [] })
-    made.fs.listDirs.mockImplementation(async () => [])
-    made.fs.listFiles.mockImplementation(async (p: string) => (p === dir ? ['session.v4.jsonl.zstd'] : []))
-    made.fs.readFile.mockImplementation(async () => logWith(IMAGE))
-    made.fs.statFile.mockImplementation(async (p: string) => ({ size: p === imagePath(IMAGE) ? 7 : 0 }))
-    const plan = await planTrashRemoval(made.deps, [row], [row])
-    const attachments = await beginBatchAttachmentCleanup(made.deps, [{ id: row.id, dirs: plan.attachmentDirs }], {
-      onStart: () => writeProgress.step('attachments'),
-    })
-    await executeRemoval(made.deps, plan)
-
-    writeProgress.begin('purge', [row.id], 1)
-    const held = holdCalls(made.fs.removeFile)
-    const settling = attachments.settle([{ id: row.id, verdict: 'ok' }])
-    await vi.waitFor(() => {
-      expect(held.waiting).toBe(1)
-    })
-    expect(readWriteProgress()).toMatchObject({ status: 'running', step: 'attachments' })
-    held.release()
-    await settling
-    writeProgress.finish()
   })
 })
 
@@ -891,11 +788,7 @@ describe('executeRemoval：执行器', () => {
     const partialRoot = entry('session-r')
     const partialKid = member('session-k')
     const partial = world({ rows: [partialRoot], members: { 'session-r': [partialKid] } })
-    const removeDir = partial.fs.removeDir.getMockImplementation()
-    partial.fs.removeDir.mockImplementation(async (path: string) => {
-      if (path.endsWith('/session-k')) throw new Error('EPERM')
-      await removeDir?.(path)
-    })
+    failRemoval(partial.fs, sessionDirForId(partialKid.projectDir, partialKid.sessionId, HOME), 'EPERM')
     const partialPlan = await planTrashRemoval(partial.deps, [partialRoot], [partialRoot])
     await expect(executeRemoval(partial.deps, partialPlan)).rejects.toThrow('EPERM')
     expect(partial.host.unpin.mock.calls).toEqual([['session-r']])
@@ -919,7 +812,7 @@ describe('executeRemoval：执行器', () => {
       workspaceOf: (id) => (id === 'session-x' ? 'ws-1' : undefined),
     })
     const plan = await planTrashRemoval(deps, [root, kid], [root, kid])
-    deps.fs.exists.mockClear()
+    deps.fs.sizeOfDir.mockClear()
 
     const result = await executeRemoval(deps, plan)
 
@@ -942,69 +835,49 @@ describe('executeRemoval：执行器', () => {
       'evictLive(session-y)',
     ])
     expect(await manifest.list()).toEqual([])
-    // 执行器只认计划：不再回头问盘上目录在不在（计划就是执行前的闸）。
-    expect(deps.fs.exists).not.toHaveBeenCalled()
+    expect(deps.fs.sizeOfDir).not.toHaveBeenCalled()
   })
 
-  // 步骤级 tick（写入进度）：映射住 `src/server/services/verbs/write-progress.ts`，这里钉成可观察的序列——放行闸挂在各动作点
-  // 的替身上，放行点读 `readWriteProgress().step`（不给记录器加测试专用状态）。
-  it('步骤序列：measuring（计划）→ checking（复查）→ deleting（退归档集）→ ledger（摘账本）→ deleting（删目录）→ ledger（摘清册行）→ finishing（清缓存）→ attachments（批尾入口）', async () => {
-    resetWriteProgress()
+  it('批量入口在慢操作期间报告当前步骤，独占附件清完后回到空闲', async () => {
     const root = entry('session-p')
-    const x = member('session-x')
-    const { deps, manifest } = execWorld({
-      rows: [root],
-      sizes: { [trashDirOf(root.id, HOME)]: 100, [sessionDirOf('--p--', 'session-x', HOME)]: 20 },
-      members: { 'session-p': [x] },
-      workspaceOf: (id) => (id === 'session-x' ? 'ws-1' : undefined),
+    const dir = trashDirOf(root.id, HOME)
+    const step = () => {
+      const state = readWriteProgress()
+      return state.status === 'running' ? state.step : 'idle'
+    }
+    const { deps, fs, calls, host } = createLogWorld({
+      seed: [root],
+      members: { [root.sessionId]: [member('session-x')] },
+      workspaceOf: 'ws-1',
+      logMethods: ['sizeOfDir', 'detach', 'removeDir', 'dropProjectionCache', 'removeFile'],
+      format: (method) => `${method}:${step()}`,
     })
-    // 假件的 `manifest.remove` 不是 `vi.fn`，包一层原实现才挂得上放行闸。
-    const remove = vi.fn(manifest.remove)
-    manifest.remove = remove
-    const heldMeasure = holdCalls(deps.host.subagentMembersOf)
-    const heldCheck = holdCalls(deps.host.isArchived)
-    const heldUnarchive = holdCalls(deps.host.unarchive)
-    const heldDetach = holdCalls(deps.host.detach)
-    const heldRemoveDir = holdCalls(deps.fs.removeDir)
-    const heldRowRemove = holdCalls(remove)
-    const heldCache = holdCalls(deps.host.dropProjectionCache)
-    const { observed, at } = stepProbe()
-    writeProgress.begin('purge', [root.id], 1)
-    const planned = planTrashRemoval(deps, [root], [root])
-    await at(heldMeasure) // 计划期量目录进门：measuring
-    const plan = await planned
-    const run = executeRemoval(deps, plan)
-    await at(heldCheck, 2) // 首笔写前的归档预读（名单两人）：checking
-    await at(heldUnarchive, 2) // 退归档集段：deleting
-    await at(heldDetach) // 摘账本：ledger
-    await at(heldRemoveDir) // 回收站行删目录：deleting
-    await at(heldRowRemove) // 摘清册行：ledger
-    await at(heldCache) // 行的清缓存：finishing
-    await at(heldRemoveDir) // 盘上成员删目录：deleting
-    await at(heldCache) // 成员的清缓存：finishing
-    await run
-    // 附件尾提到批级：尾进门 tick 一次，空计划也进这一步（唯一映射，执行器里不再有这一步）。
-    const attachments = await beginBatchAttachmentCleanup(deps, [{ id: root.id, dirs: plan.attachmentDirs }], {
-      onStart: () => writeProgress.step('attachments'),
+    fs.listFiles.mockImplementation(async (path) => (path === dir ? ['session.v4.jsonl.zstd'] : []))
+    fs.readFile.mockResolvedValue(imageLog(root.sessionId))
+    fs.statFile.mockImplementation(async (path) => ({ size: path === imagePath(IMAGE) ? 7 : 0 }))
+    host.isArchived.mockImplementation(async () => {
+      calls.push(`isArchived:${step()}`)
+      return false
     })
-    await attachments.settle([{ id: root.id, verdict: 'ok' }])
-    const settled = readWriteProgress()
-    observed.push(settled.status === 'running' ? settled.step : 'idle')
-    writeProgress.finish()
-    expectSteps(observed, [
-      'measuring',
-      'checking',
-      'deleting',
-      'ledger',
-      'deleting',
-      'ledger',
-      'finishing',
-      'attachments',
-    ])
+    const ids = [root.id]
+    const purgeRevisions = await confirmedRevisions(deps, ids)
+    const results = await applyActions(deps, 'purge', ids, { purgeRevisions })
+    expect(results).toMatchObject([{ ok: true, value: { removed: 2, attachments: { removed: 1 } } }])
+    expect(calls).toEqual(
+      expect.arrayContaining([
+        'sizeOfDir:measuring',
+        'isArchived:checking',
+        'detach:ledger',
+        'removeDir:deleting',
+        'dropProjectionCache:finishing',
+        'removeFile:attachments',
+      ]),
+    )
+    expect(readWriteProgress().status).toBe('idle')
   })
 
-  // `/empty` 的 k/N 按行（口径裁定）：每条**回收站行**的目录删除 + 清册摘除 + 通告完成后回调一次；
-  // `plan.members` 的盘上成员循环不调（`/empty` 的 total 只数行）。
+  // `empty` 的 k/N 按行（口径裁定）：每条**回收站行**的目录删除 + 清册摘除 + 通告完成后回调一次；
+  // `plan.members` 的盘上成员循环不调（`empty` 的 total 只数行）。
   it('onRowDone 每条回收站行一次；永久删除不发离场通告，盘上成员不调', async () => {
     const root = entry('session-p')
     const kid = entry('session-k', { parentEntryId: root.id })
@@ -1052,19 +925,18 @@ describe('executeRemoval：执行器', () => {
     const kid = entry('session-k', { parentEntryId: root.id })
     const rootDir = trashDirOf(root.id, HOME)
     const kidDir = trashDirOf(kid.id, HOME)
-    const { deps } = execWorld({ rows: [root, kid], sizes: { [rootDir]: 100, [kidDir]: 40 } })
+    const { deps, manifest } = execWorld({ rows: [root, kid], sizes: { [rootDir]: 100, [kidDir]: 40 } })
     deps.host.isArchived.mockResolvedValue(true)
     const plan = await planTrashRemoval(deps, [root, kid], [root, kid])
-    deps.fs.removeDir.mockImplementation(async (p: string) => {
-      if (p === kidDir) throw new Error('EBUSY')
-    })
+    failRemoval(deps.fs, kidDir, 'EBUSY')
 
     const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error).toMatchObject({ code: 'sessiondelete/io', message: '删除回收站目录失败：Error: EBUSY' })
-    // 失败信封只多带文案码（ADR-0107）；这里钉的仍然是「没有部分回执读数」。
-    expect(Object.keys(error.details ?? {})).toEqual(['text'])
-    // 父目录已经删掉：回滚它只会在 registry 里留一条没有会话的归档 id。
+    expect(error.details).toMatchObject({ removed: 1, freedBytes: 100, failedSessionId: kid.sessionId })
+    expect(await manifest.list()).toEqual([kid])
+    expect(deps.host.evictLive).toHaveBeenCalledWith(root.sessionId)
+    expect(deps.host.evictLive).not.toHaveBeenCalledWith(kid.sessionId)
     expect(deps.host.archive).toHaveBeenCalledTimes(1)
     expect(deps.host.archive).toHaveBeenCalledWith('session-k')
   })
@@ -1082,11 +954,9 @@ describe('executeRemoval：执行器', () => {
       workspaceOf: () => 'ws-1',
     })
     const plan = await planOrphanRemoval(deps, [x, y])
-    deps.fs.removeDir.mockImplementation(async (p: string) => {
-      if (p === yDir) throw new Error('EBUSY')
-    })
+    failRemoval(deps.fs, yDir, 'EBUSY')
 
-    const error = await failureOf(executeRemoval(deps, plan))
+    const error = await failureOf(executeRemoval(deps, plan, unchangedOrphans))
 
     expect(error.message).toContain('删除会话目录失败')
     // 只补还没删掉的那一条；x 目录已经删掉，补回去只会在 registry 里造幽灵归属。
@@ -1109,7 +979,7 @@ describe('executeRemoval：执行器', () => {
       throw new Error('registry down')
     })
 
-    const error = await failureOf(executeRemoval(deps, plan))
+    const error = await failureOf(executeRemoval(deps, plan, unchangedOrphans))
 
     expect(error.code).toBe('sessiondelete/io')
     expect(error.message).toContain('删除会话目录失败：Error: EBUSY')
@@ -1117,11 +987,6 @@ describe('executeRemoval：执行器', () => {
     expect(error.details).toMatchObject({ rollbackFailures })
   })
 
-  // 计划时未归属、执行前被挂到工作区：同样算「与计划不一致」，不能删目录后把归属留在 registry。
-  // 回滚按删除前读到的归档实况逐条判，不按清册的 `wasArchived` 整批猜（ADR-0040）：
-  // 同一批里混合归档与未归档时，只放回原本归档着的那条。
-  // 目录计划时就缺席的行也在 unarchive 名单里（那一步顺带清幽灵 id），但它已经没有本体可挂：
-  // 失败时再 archive 一次，只会在 registry 里造一条幽灵 id（与删掉目录后跳过同一条理由）。
   it('计划之后、执行之前有会话转为在跑 ⇒ 执行器再查一次 live，拒绝且零写', async () => {
     const root = entry('session-p')
     const { deps } = execWorld({ rows: [root], sizes: { [trashDirOf(root.id, HOME)]: 100 } })
@@ -1148,47 +1013,7 @@ describe('executeRemoval：执行器', () => {
     expect(deps.fs.removeDir).not.toHaveBeenCalled()
   })
 
-  it('成功回执的字节念计划里的 bytes（执行器不另算一遍）', async () => {
-    const root = entry('session-p')
-    const rootDir = trashDirOf(root.id, HOME)
-    const { deps } = execWorld({ rows: [root], sizes: { [rootDir]: 100 } })
-    // 只手造一份「计划合计 ≠ 逐条之和」的计划：两边各算一次时，只有它看得出谁说了算。
-    const plan: RemovalPlan = {
-      kind: 'trash',
-      trash: [{ entry: root, dir: rootDir, present: true, bytes: 100 }],
-      members: [],
-      unarchive: [root.sessionId],
-      bytes: 999,
-      attachmentDirs: [],
-    }
-
-    const result = await executeRemoval(deps, plan)
-
-    expect(result).toEqual({ removed: 1, freedBytes: 999 })
-  })
-
-  it('回收站行删到一半失败（trash 计划）：io + 现有标签、无回执读数、已删的不回滚', async () => {
-    const root = entry('session-p')
-    const kid = entry('session-k', { parentEntryId: root.id })
-    const rootDir = trashDirOf(root.id, HOME)
-    const kidDir = trashDirOf(kid.id, HOME)
-    const { deps, manifest } = execWorld({ rows: [root, kid], sizes: { [rootDir]: 100, [kidDir]: 40 } })
-    const plan = await planTrashRemoval(deps, [root, kid], [root, kid])
-    deps.fs.removeDir.mockImplementation(async (p: string) => {
-      if (p === kidDir) throw new Error('boom')
-    })
-
-    const error = await failureOf(executeRemoval(deps, plan))
-
-    expect(error).toMatchObject({ code: 'sessiondelete/io', message: '删除回收站目录失败：Error: boom' })
-    expect(Object.keys(error.details ?? {})).toEqual(['text'])
-    // 已经删掉的第一行不回滚（永久删除没有回收站这一层可退），失败那一行连清册行都还在。
-    expect(await manifest.list()).toEqual([kid])
-    expect(deps.host.evictLive).toHaveBeenCalledWith('session-p')
-    expect(deps.host.evictLive).not.toHaveBeenCalledWith('session-k')
-  })
-
-  it('盘上成员删失败（trash 计划）：删除盘上后代目录失败、无回执读数', async () => {
+  it('父条目已删除、盘上后代删除失败时回报实际已删的部分', async () => {
     const root = entry('session-p')
     const rootDir = trashDirOf(root.id, HOME)
     const memberDir = sessionDirOf('--p--', 'session-x', HOME)
@@ -1198,43 +1023,14 @@ describe('executeRemoval：执行器', () => {
       members: { 'session-p': [member('session-x')] },
     })
     const plan = await planTrashRemoval(deps, [root], [root])
-    deps.fs.removeDir.mockImplementation(async (p: string) => {
-      if (p === memberDir) throw new Error('boom')
-    })
+    failRemoval(deps.fs, memberDir, 'boom')
 
     const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error).toMatchObject({ code: 'sessiondelete/io', message: '删除盘上后代目录失败：Error: boom' })
-    expect(Object.keys(error.details ?? {})).toEqual(['text'])
+    expect(error.details).toMatchObject({ removed: 1, freedBytes: 100, failedSessionId: 'session-x' })
     expect(await manifest.list()).toEqual([]) // 回收站行已在成员之前删干净，不回滚
     expect(deps.host.evictLive).not.toHaveBeenCalledWith('session-x')
-  })
-
-  it('回执只看 kind：orphan 计划里回收站行失败同样带部分回执', async () => {
-    const root = entry('session-p')
-    const rootDir = trashDirOf(root.id, HOME)
-    const { deps } = execWorld({ rows: [root], sizes: { [rootDir]: 100 } })
-    // 生产里 orphan 计划的 trash 恒为空（orphan-clean 只删盘上目录）；只手造这一格，钉住
-    // 「回执由 kind 派生，不看失败的那一行来自哪一段」。
-    const plan: RemovalPlan = {
-      kind: 'orphan',
-      trash: [{ entry: root, dir: rootDir, present: true, bytes: 100 }],
-      members: [],
-      unarchive: [root.sessionId],
-      bytes: 100,
-      attachmentDirs: [],
-    }
-    deps.fs.removeDir.mockImplementation(async () => {
-      throw new Error('boom')
-    })
-
-    const error = await failureOf(executeRemoval(deps, plan))
-
-    expect(error).toMatchObject({
-      code: 'sessiondelete/io',
-      message: '删除回收站目录失败：Error: boom',
-      details: { removed: 0, freedBytes: 0, failedSessionId: 'session-p' },
-    })
   })
 
   it('orphan 删到一半失败：删除会话目录失败 + 部分回执', async () => {
@@ -1246,11 +1042,9 @@ describe('executeRemoval：执行器', () => {
       workspaceOf: (id) => (id === 'session-kid' ? 'ws-1' : undefined),
     })
     const plan = await planOrphanRemoval(deps, [member('session-root'), member('session-kid')])
-    deps.fs.removeDir.mockImplementation(async (p: string) => {
-      if (p === kidDir) throw new Error('boom')
-    })
+    failRemoval(deps.fs, kidDir, 'boom')
 
-    const error = await failureOf(executeRemoval(deps, plan))
+    const error = await failureOf(executeRemoval(deps, plan, unchangedOrphans))
 
     expect(error).toMatchObject({
       code: 'sessiondelete/io',
@@ -1261,8 +1055,6 @@ describe('executeRemoval：执行器', () => {
     expect(deps.host.evictLive).not.toHaveBeenCalledWith('session-kid')
   })
 
-  // 部分回执与回滚失败要同框：客户端按 details.removed/freedBytes 显示「已经发生了多少」，
-  // 回滚失败只能追加 rollbackFailures（ADR-0040），不能把已经发生的删除报成 0。
   it('端口抛的已是本仓动词码：原样抛出，不折成 io、不改码', async () => {
     const root = entry('session-p')
     const { deps } = execWorld({ rows: [root], sizes: { [trashDirOf(root.id, HOME)]: 5 } })
@@ -1326,7 +1118,7 @@ describe('executeRemoval：执行器', () => {
       throw boom
     })
 
-    await expect(executeRemoval(deps, plan)).rejects.toBe(boom)
+    await expect(executeRemoval(deps, plan, unchangedOrphans)).rejects.toBe(boom)
     expect(deps.fs.removeDir).not.toHaveBeenCalled()
   })
 
@@ -1338,7 +1130,7 @@ describe('executeRemoval：执行器', () => {
       throw boom
     })
 
-    await expect(executeRemoval(deps, plan)).rejects.toBe(boom)
+    await expect(executeRemoval(deps, plan, unchangedOrphans)).rejects.toBe(boom)
     expect(deps.fs.removeDir).not.toHaveBeenCalled()
   })
 
@@ -1358,13 +1150,11 @@ describe('executeRemoval：执行器', () => {
     expect(deps.host.announceRemoved).not.toHaveBeenCalled()
   })
 
-  it('空计划：零条零字节、不碰盘也不碰宿主', async () => {
+  it('孤儿计划缺少归属复核时拒绝写入', async () => {
     const { deps } = execWorld({ rows: [] })
-    const plan = await planOrphanRemoval(deps, [])
+    const plan = await planOrphanRemoval(deps, [member('session-x')])
 
-    const result = await executeRemoval(deps, plan)
-
-    expect(result).toEqual({ removed: 0, freedBytes: 0 })
+    await expect(executeRemoval(deps, plan)).rejects.toThrow()
     expect(deps.fs.removeDir).not.toHaveBeenCalled()
     expect(deps.host.unarchive).not.toHaveBeenCalled()
   })
@@ -1413,9 +1203,7 @@ describe('executeRemoval：执行器', () => {
     const kidDir = trashDirOf(kid.id, HOME)
     const { deps } = execWorld({ rows: [root, kid], sizes: { [rootDir]: 100, [kidDir]: 40 } })
     const plan = await planTrashRemoval(deps, [root, kid], [root, kid])
-    deps.fs.removeDir.mockImplementation(async (p: string) => {
-      if (p === kidDir) throw new Error('boom')
-    })
+    failRemoval(deps.fs, kidDir, 'boom')
 
     await failureOf(executeRemoval(deps, plan))
 
@@ -1426,7 +1214,7 @@ describe('executeRemoval：执行器', () => {
     const { deps } = execWorld({ rows: [], sizes: {}, missing: [sessionDirOf('--p--', 'session-x', HOME)] })
     const plan = await planOrphanRemoval(deps, [member('session-x')])
 
-    await executeRemoval(deps, plan)
+    await executeRemoval(deps, plan, unchangedOrphans)
 
     expect(deps.host.dropProjectionCache).not.toHaveBeenCalled()
   })

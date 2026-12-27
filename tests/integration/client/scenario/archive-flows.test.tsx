@@ -12,7 +12,7 @@ import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js
 import type { ArchiveListWire, ArchiveRowWire } from '../../../../src/shared/wire.js'
 import type { ApplyAction } from '../../../../src/shared/routes.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
-import { createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
+import { listOk, createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
 import { outcomes } from '../../../client/support/outcomes.js'
 import { archiveRow } from '../../../client/support/fixtures.js'
 
@@ -21,10 +21,10 @@ function archivePage(rows: readonly ArchiveRowWire[]): ArchiveListWire {
   return { available: true, rows: [...rows], totalBytes: 0, missingSizeCount: 0 }
 }
 
-/** 面板依赖面：`/list` 恒空（本文件只看归档档），归档两读与 `/apply` 按用例给。 */
+/** 面板依赖面：`/list` 恒空（本文件只看归档档），归档两读与 `apply` 按用例给。 */
 function makeDeps(over: Partial<FakeRemote> = {}): FakeRemote {
   return createFakeRemote({
-    list: vi.fn(async () => remoteOk([])),
+    list: vi.fn(async () => listOk([])),
     applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) => remoteOk(outcomes(action, ids))),
     ...over,
   })

@@ -1,5 +1,5 @@
 /**
- * 测试里的 `/apply` **回执构造器**：浏览器半的用例要造"逐条成败"与"一次写入结局"时只走这里，
+ * 测试里的 `apply` **回执构造器**：浏览器半的用例要造"逐条成败"与"一次写入结局"时只走这里，
  * 不再各自拼信封字面量。
  *
  * 为什么收成一个 module：`ApplyOutcome` 是按 `action` + `ok` 双重可判别的联合，每处手写一遍就要把
@@ -14,14 +14,10 @@
  *
  * 本 module 只造数据、不碰宿主：`readReceipt` 是浏览器半的纯读法，所以这里也只用它起空回执。
  */
+import { trashRow as listRow, undoRevisionOf } from './fixtures.js'
 import { readReceipt, summarizeReceipt, type ReceiptRead } from '../../../src/client/api/receipt.js'
 import type { SeatedAction, WriteFailure, WriteSuccess } from '../../../src/client/features/write/write-seats.js'
-import {
-  SESSION_DELETE_CODES,
-  type ApplyOutcome,
-  type ApplyValueByAction,
-  type TrashRowWire,
-} from '../../../src/shared/wire.js'
+import { SESSION_DELETE_CODES, type ApplyOutcome, type ApplyValueByAction } from '../../../src/shared/wire.js'
 import type { ApplyAction } from '../../../src/shared/routes.js'
 
 /** 逐条失败的默认原文：批量删除的用例断言的那一句；其余座位给自己的原文覆盖。 */
@@ -83,19 +79,12 @@ export function countOutcomes(ids: readonly string[], kids: Readonly<Record<stri
 
 /** 一条回收站行的缺省：`entryId` 是条目 id、`sessionId` 是会话 id，其余取最安静的值
  *  （回执判读只认这两格：撤销名单取 `value.id`，恢复取 `value.sessionId`）。
- *  带着 `groupBytes` ⇒ 同一个值既是 `/apply` 成功支里的那一行（`TrashEntryWire`），
+ *  带着 `groupBytes` ⇒ 同一个值既是 `apply` 成功支里的那一行（`TrashEntryWire`），
  *  也是面板清单里的那一行（`TrashEntryLike`），用例不必再造一份带 `as never` 的窄夹具。 */
-export function trashRow(entryId: string, sessionId: string): TrashRowWire {
+export function trashRow(entryId: string, sessionId: string) {
   return {
-    id: entryId,
-    sessionId,
-    projectDir: '--p--',
-    workspaceId: 'ws',
-    wasArchived: false,
-    deletedAt: 0,
-    title: entryId,
-    sizeBytes: 0,
-    groupBytes: 0,
+    ...listRow({ id: entryId, sessionId, deletedAt: 0, title: entryId, sizeBytes: 0, groupBytes: 0 }),
+    undoRevision: undoRevisionOf(entryId),
   }
 }
 

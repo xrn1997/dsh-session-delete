@@ -5,11 +5,11 @@
 import { join } from 'node:path'
 import { INTEGRATION_CATALOG, type IntegrationProvider } from '../../../shared/integration-catalog.js'
 import { failureText, verbErrorText } from '../../errors.js'
-import type { SessionRecord } from '../log/session-log.js'
 import { bareSessionId } from '../domain/closure.js'
+import { batchRead } from '../domain/batch-read.js'
 import { mapLimit } from '../domain/map-limit.js'
 import { addEventAttachmentRefs, emptyAttachmentRefSets, type AttachmentRefSets } from './attachment-refs.js'
-import { ExternalLog, readRecords, readSessionHeaderId, sessionLogIn } from './external-log.js'
+import { ExternalLog, readRecords, readSessionHeaderId, sessionLogIn, type ExternalHeader } from './external-log.js'
 import { ExternalFiles, externalRootStat, UnsupportedExternalLayout } from './external-files.js'
 import { addLedgerReferences } from './external-ledger.js'
 
@@ -112,9 +112,9 @@ async function readSource(
             })
             return
           }
-          let header: SessionRecord | undefined
-          const sessionId = await readSessionHeaderId(files, log, segment, mode, (record) => {
-            header = record
+          let header: ExternalHeader | undefined
+          const sessionId = await readSessionHeaderId(files, log, segment, mode, (record, independentFrame) => {
+            header = { record, independentFrame }
           })
           if (mode === 'report')
             logs.push(
@@ -174,22 +174,15 @@ export interface ExternalCopies {
 
 /** 判定孤儿与写前复查必须用同一份外部快照，不能在量完目录后重新取基准。 */
 export function verifiedCopies(ids: ReadonlySet<string>, verify: () => Promise<string[]>): ExternalCopies {
-  let checking: Promise<boolean> | undefined
   return {
     ids,
     complete: true,
-    current: async () => {
-      // 同批并发写组只合并在飞复核，之后的写组须重新读取。
-      checking ??= verify()
-        .then(
-          () => true,
-          () => false,
-        )
-        .finally(() => {
-          checking = undefined
-        })
-      return checking
-    },
+    current: batchRead(() =>
+      verify().then(
+        () => true,
+        () => false,
+      ),
+    ),
   }
 }
 

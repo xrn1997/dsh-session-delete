@@ -263,7 +263,7 @@ export function TrashTabView({
           previewRow(entry)
         },
         // 恢复/彻底删除的失败原文留在这一行：动作与原因同一行。
-        failure: rowFailures[entry.id] ?? null,
+        failure: rowFailures[entry.id] ?? (entry.purgeRevision === null ? t('trash.verifyFailed') : null),
         onSelect: () => {
           void selectEntry(entry, { drill: !tab.split })
         },
@@ -276,7 +276,7 @@ export function TrashTabView({
               className="sd-icon-btn sd-row-action sd-icon-btn-danger"
               title={t('trash.row.purge')}
               aria-label={t('trash.row.purgeOne', { title })}
-              disabled={rowBusy}
+              disabled={rowBusy || entry.purgeRevision === null}
               onClick={(event) => {
                 event.stopPropagation()
                 requestAction({ kind: 'entry', entry })
@@ -418,7 +418,9 @@ export function TrashTabView({
                   size="sm"
                   className="sd-danger-ghost"
                   style={QUIET_DANGER}
-                  disabled={selection.checkedIds.length === 0 || controller.busy}
+                  disabled={
+                    controller.busy || !batch.ids.length || batch.ids.some((id) => !entriesById.get(id)?.purgeRevision)
+                  }
                   onClick={purgeChecked}
                 >
                   {t('trash.select.purge', { count: selection.checkedIds.length })}
@@ -431,8 +433,8 @@ export function TrashTabView({
             variant="ghost"
             size="sm"
             style={{ color: 'var(--sd-label-secondary)' }}
-            disabled={controller.busy}
-            onClick={() => controller.request({ kind: 'all', ids: entries.map((entry) => entry.id) })}
+            disabled={controller.busy || query.list.status !== 'ready' || !query.list.revision}
+            onClick={() => controller.request({ kind: 'all' })}
           >
             {t('trash.emptyAll')}
           </Button>
@@ -468,10 +470,14 @@ export function TrashTabView({
         const root = entriesById.get(row.groupId)
         if (root !== undefined) void controller.restore(root)
       }}
-      onPurge={() => {
-        const root = entriesById.get(row.groupId)
-        if (root !== undefined) controller.request({ kind: 'entry', entry: root })
-      }}
+      onPurge={
+        !entriesById.get(row.groupId)?.purgeRevision
+          ? undefined
+          : () => {
+              const root = entriesById.get(row.groupId)
+              if (root !== undefined) controller.request({ kind: 'entry', entry: root })
+            }
+      }
       restoreLabel={t('search.preview.restore')}
       purgeLabel={t('search.preview.purge')}
       purgeDanger
@@ -570,5 +576,9 @@ export function TrashTabView({
 }
 
 export function useTrashTab(ctx: PanelTabContext): TrashPanelTab {
-  return usePanelTab(TRASH_TAB_ADAPTER, ctx)
+  const tab = usePanelTab(TRASH_TAB_ADAPTER, ctx)
+  const { snapshot } = useClientScene()
+  const { uncheckIds } = tab.selection
+  useEffect(() => snapshot.onInvalidated((ids) => uncheckIds([...ids])), [snapshot, uncheckIds])
+  return tab
 }

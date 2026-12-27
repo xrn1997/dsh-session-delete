@@ -2,14 +2,31 @@
  * 永久删除的**执行器**：按计划动盘、回执读数。准入在执行首笔写前再查一次；附件清理归 `trash/attachment-removal.ts`。
  */
 import type { RemovalDeps } from '../../deps.js'
-import { isSessionDeleteCodeError } from '../../../shared/wire.js'
+import { isSessionDeleteCodeError, verbCodeOf } from '../../../shared/wire.js'
 import { dropDeletedSessionsCache } from '../trash/projection-cache.js'
 import { bareSessionId } from '../domain/closure.js'
-import { attachFailureText, failureText, verbErrorText, rollbackReason, withRollbackFailures } from '../../errors.js'
+import {
+  attachFailureText,
+  failureText,
+  verbError,
+  verbErrorText,
+  rollbackReason,
+  toRemoteFailure,
+  withRollbackFailures,
+} from '../../errors.js'
 import { assertNoLive } from './live-admission.js'
 import { checkBindings } from './integration-admission.js'
 import { writeProgress } from './write-progress.js'
-import type { PlannedMemberRemoval, PlannedTrashRow, RemovalPlan } from './removal-plan.js'
+import {
+  checkRemovalDir,
+  checkRemovalDirs,
+  strandedGuard,
+  remainingPlan,
+  targetSession,
+  type PlannedTrashRow,
+  type RemovalPlan,
+  type RemovalTarget,
+} from './removal-plan.js'
 
 /** 一次永久删除的成功回执：条数与计划合计字节（purge 与 orphan-clean 共用这一形状）。
  *  附件读数不在这里——那是批级尾的读数，由批驱动合成进逐条回执。 */
@@ -27,68 +44,129 @@ async function forgetDeletedPin(deps: Pick<RemovalDeps, 'host'>, sessionId: stri
   }
 }
 
-/**
- * 执行器的窄面：把一份计划动成盘、把 `RemovalStats` 交回来。删的能力（`RemovalDeps`）留在持有它的调用方手里、
- * 按调用点注入，作用域自己够不着。
- */
+/** 目录一经删除就不可撤销。保留原错误与补偿信息，清册提交成败不改变磁盘读数。 */
+export function removalFailure(error: unknown, stats: RemovalStats, failedSessionId?: string) {
+  if (!stats.removed) return error
+  const cause = toRemoteFailure(error)
+  return verbError(verbCodeOf(error) ?? 'io', cause.message, error, {
+    ...cause.details,
+    ...stats,
+    ...(failedSessionId === undefined ? {} : { failedSessionId }),
+  })
+}
+
+function fail(label: string, error: unknown): never {
+  if (isSessionDeleteCodeError(error)) throw error
+  throw verbErrorText(
+    'io',
+    failureText('operation-failed', { cause: String(error) }),
+    `${label}：${String(error)}`,
+    error,
+  )
+}
+
+/** 作用域只持有执行计划的能力，不能直接删目录。 */
 export type RemovalExecutor = (plan: RemovalPlan) => Promise<RemovalStats>
+type Recheck = (plan: RemovalPlan, removedId?: string) => Promise<void>
+
+/** 只删除回收站目录且未触及宿主时，允许外部清单不完整，须保留宿主状态和缓存。
+ *  一旦按旧清单摘了账本或归档，再发现来源变化就停下回挂。按阶段核验，避免逐目录重扫。 */
+async function checkSources(
+  deps: RemovalDeps,
+  plan: RemovalPlan,
+  phase: 'initial' | 'writing' | 'descendants',
+  recheck?: Recheck,
+) {
+  if (plan.kind === 'orphan') {
+    if (!recheck) throw new Error('孤儿删除计划缺少归属复核')
+    await recheck(plan, phase === 'descendants' ? plan.members[0]?.sessionId : undefined)
+  } else if (plan.members.length) await (recheck ?? strandedGuard(deps))(plan)
+  await checkBindings(deps, plan.unarchive)
+  const verified = !plan.externalCopies || (await plan.externalCopies.current())
+  if (!verified && (phase !== 'initial' || plan.kind === 'orphan' || plan.members.length)) {
+    throw verbErrorText('io', failureText('integration-unavailable'), '无法核实外部会话的关联子会话')
+  }
+  return verified
+}
+
+/** 目录按实际删除计量，会话按最后一份目录结算。清册失败时用同一份记录补收尾。 */
+function removalProgress(deps: RemovalDeps, plan: RemovalPlan, retained: (id: string) => boolean) {
+  const stats = { removed: 0, freedBytes: 0 }
+  const remaining = new Map<string, Set<RemovalTarget>>()
+  for (const row of [...plan.trash, ...plan.members]) {
+    if (row.identity === undefined) continue
+    const id = targetSession(row)
+    const dirs = remaining.get(id)
+    if (dirs) dirs.add(row)
+    else remaining.set(id, new Set([row]))
+  }
+  const deleted = new Set<string>()
+  const record = (row: RemovalTarget) => {
+    const id = targetSession(row)
+    stats.removed++
+    stats.freedBytes += row.bytes
+    deleted.add(id)
+    const dirs = remaining.get(id)
+    dirs?.delete(row)
+    if (!dirs?.size) remaining.delete(id)
+  }
+  const evicted = new Set<string>()
+  const finished = new Set<string>()
+  const finish = async (ids: Iterable<string>, afterFailure = false) => {
+    const cache: string[] = []
+    try {
+      for (const id of ids) {
+        // 移入时已通告离场，不再逐行触发宿主重建列表。
+        if (!evicted.has(id)) {
+          try {
+            await deps.presence.evictOnly(id)
+            evicted.add(id)
+          } catch (error) {
+            if (!afterFailure) throw error
+            console.warn(`[dsh-session-delete] 清理会话在场失败（${id} 已删除）`, error)
+          }
+        }
+        if (finished.has(id) || remaining.has(id) || retained(id)) continue
+        finished.add(id)
+        await forgetDeletedPin(deps, id)
+        cache.push(id)
+      }
+    } finally {
+      if (cache.length) {
+        writeProgress.step('finishing')
+        await dropDeletedSessionsCache(deps, cache)
+      }
+    }
+  }
+  return {
+    record,
+    finish,
+    finishDeleted: () => finish(deleted, true),
+    deleted: (id: string) => deleted.has(id),
+    remaining: (id: string) => remaining.get(id) ?? [],
+    failure: (error: unknown, id?: string) => removalFailure(error, stats, id),
+  }
+}
 
 /**
- * 按计划执行一次永久删除：不再量，回执的字节念计划（`plan.bytes`）。**准入查两遍**（ADR-0027）：计划期证明成立时没人在跑；
- * 执行器首笔写前用计划里的同一份名单（`plan.unarchive`）复查，补上附件扫描撑开的窗口——失败仍零写入。
- *
- * 顺序：整批摘归档集 → 摘有账本的成员的账本 → 逐条回收站行（在才删目录 → 摘清册行 → 通告离场）→ 逐条盘上成员（删目录 → 通告离场）。
- * 目录删掉就没有"退回去"这回事，中途失败**不回滚目录**；已删的由计数器如实交回。附件对象不在这条管线里——
- * 归批级附件句柄（`trash/attachment-removal.ts` 的 `beginBatchAttachmentCleanup`），口径住该函数头注。
- *
- * **账本与工作区归属**（ADR-0077）：摘账本前对每个计划成员复核一次 `workspaceOf`——执行时已无归属就跳过
- * （同批先手已摘 / 用户解绑 / 工作区已删，`detach` 本就是空转），有归属但与计划不一致则响亮失败等重试。
- * 失败出口按 detach 记录的反向顺序，对目录仍在的成员 `attach(..., 'if-unassigned')` 补回原工作区
- * （已删目录 / 用户已重新归组 / 工作区已删都跳过）；回滚失败与归档回滚一样进 `details.rollbackFailures`。
- *
- * **归档态回滚**：`unarchive` 排在所有删除之前，所以失败时目录还在、归档位却已摘。失败出口把**目录还在**的那些按删除前的读数
- * 重新归档（预读 `isArchived`，不按 `wasArchived` 猜），目录不在的跳过——否则会造幽灵 id。回滚失败走 `details.rollbackFailures`（ADR-0040）。
- *
- * 失败形状：`kind:'orphan'` ⇒ `io` + `{removed, freedBytes, failedSessionId}`，不伪装成整组没动；`kind:'trash'` ⇒ 同一个标签、不带 details；
- * orphan-clean 的归档实况预读 / unarchive / detach 原样抛出；归档回滚不干净时原错误带 `details.rollbackFailures`。
- * 通告只经 `member-presence`，不在这里另写一份。
+ * 首笔写前核实整组，逐目录删除前再查活体和目录身份（ADR-0027）。
+ * 先摘归档和账本，再删回收站行和盘上后代。失败只给仍在原处的会话回挂，且不覆盖新归属
+ * （ADR-0040、ADR-0077）。失败回执按实际删掉的目录结算。
  */
 export async function executeRemoval(
   deps: RemovalDeps,
-  plan: RemovalPlan,
-  /** `/empty` 的 k/N 按行：每条**回收站行**处理完（成功或失败）调一次；盘上成员不调
-   *  （`/empty` 的 total 只数行）。批驱动按 id tick 自己的条目级进度、不传这一格，杜绝双计。 */
-  options?: { onRowDone?: () => void },
+  prepared: RemovalPlan,
+  /** 清空按回收站行报告进度。批量操作按请求 id 计数，由调用方报告。 */
+  options?: { onRowDone?: () => void; recheck?: Recheck; removedDirs?: Set<string> },
 ): Promise<RemovalStats> {
+  const plan = remainingPlan(prepared, options?.removedDirs)
   // 归档预读、第三方绑定与活体复查都属于首笔写前的检查。
   writeProgress.step('checking')
   const presence = deps.presence
-  let removed = 0
-  /** 删到这一刻已经腾出的**进度**：只喂 `orphan` 的部分回执；成功回执念计划的合计。 */
-  let freedSoFar = 0
-
-  /** 删除途中失败的唯一出口：标签沿用旧措辞；部分回执只属于 `orphan`（由 `kind` 派生）。
-   *  已是本仓动词码的错误原样抛（同 `journalFailure` 的判据）——`not-found` / `live` 不许在这里折成 `io`。 */
-  const fail = (label: string, error: unknown, failedSessionId: string): never => {
-    if (isSessionDeleteCodeError(error)) throw error
-    const details = plan.kind === 'orphan' ? { removed, freedBytes: freedSoFar, failedSessionId } : undefined
-    throw verbErrorText(
-      'io',
-      failureText('operation-failed', { cause: String(error) }),
-      `${label}：${String(error)}`,
-      error,
-      details,
-    )
-  }
-
-  /** 永久删除只摘活体、**不发** removed：这些会话在移入回收站时已经从客户端列表里消失
-   *  （可见的那些当时就通告过），再逐条发只会让宿主客户端为每条重建一次整表。 */
-  const evictGone = async (sessionId: string): Promise<void> => {
-    await presence.evictOnly(sessionId)
-  }
+  let currentId: string | undefined
 
   /** 归档实况预读 / 退归档集 / 摘账本这一步的失败形状：purge 折成带标签的 `io`；orphan-clean 原样抛。 */
-  const step = async (label: string, sessionId: string, run: () => Promise<void>): Promise<void> => {
+  const step = async (label: string, run: () => Promise<void>): Promise<void> => {
     if (plan.kind === 'orphan') {
       await run()
       return
@@ -96,120 +174,50 @@ export async function executeRemoval(
     try {
       await run()
     } catch (error) {
-      fail(label, error, sessionId)
+      fail(label, error)
     }
   }
 
-  // 归档态回滚名单：只放回删除前确实归档着的那些（`unarchive` 对未归档是 no-op，回滚时更不能凭空把没归档过的
-  // 会话归档了——不按 `wasArchived` 猜：旧条目、盘上成员的归档事实都可能与清册那一格不同）。
-  // 预读失败与 unarchive 同走一条 `step` 形状，且此刻零写入。
+  // 回滚以删除前的真实归档状态为准，清册里的 wasArchived 可能已经过时。
   const archivedBefore = new Set<string>()
   for (const sessionId of plan.unarchive) {
-    await step('读取归档状态失败', sessionId, async () => {
+    await step('读取归档状态失败', async () => {
       if (await deps.host.isArchived(sessionId)) archivedBefore.add(sessionId)
     })
   }
-  await checkBindings(deps, plan.unarchive)
-  const copies = plan.externalCopies
-  const uncertain = copies !== undefined && !(await copies.current())
-  if (uncertain && (plan.kind === 'orphan' || plan.members.length))
-    throw verbErrorText('io', failureText('integration-unavailable'), '无法核实外部会话的关联子会话')
-  const retained = (id: string) => uncertain || copies?.ids.has(bareSessionId(id))
+  const verified = await checkSources(deps, plan, 'initial', options?.recheck)
+  const retained = (id: string) => !verified || (plan.externalCopies?.ids.has(bareSessionId(id)) ?? false)
+  await checkRemovalDirs(deps, plan)
   // 扫描索引时会话仍可能恢复活动，活体复查必须放在这些异步读取之后。
   await assertNoLive(deps.host, plan.unarchive)
   /** 走到过 `unarchive` 这一步的 id（含失败那一条）：失败时按它回滚。 */
   const unarchived: string[] = []
-  /** 计划时目录还在的 id：只有这些会话还有本体可挂归档；名字在 `unarchive` 里但目录缺席的没有可回滚的。 */
-  const onDisk = new Set<string>([
-    ...plan.trash.filter((row) => row.present).map((row) => row.entry.sessionId),
-    ...plan.members.map((member) => member.sessionId),
-  ])
-  /** 目录已经真删掉的 id：没有归档态可放回去，跳过——否则会在 registry 里留下幽灵 id。
-   *  `deleted` 是 sessionId 集（置顶/在场/缓存收尾用）；条目与成员各记一份，归档回滚按「盘上是否还有剩余目录」判。 */
-  const deleted = new Set<string>()
-  const deletedEntryIds = new Set<string>()
-  const deletedMembers = new Set<PlannedMemberRemoval>()
-  /** 已经补过离场通告 / 投影缓存收尾的 id（失败出口据此只补没补过的）。 */
-  const evicted = new Set<string>()
-  const cacheDropped = new Set<string>()
-  /** 这条会话盘上是否还留着至少一个目录（同 sessionId 在回收站存多条目录时只删成一条也要能回滚归档）。 */
-  const hasRemainingDir = (sessionId: string): boolean => {
-    for (const row of plan.trash) {
-      if (row.entry.sessionId === sessionId && row.present && !deletedEntryIds.has(row.entry.id)) return true
-    }
-    for (const member of plan.members) {
-      if (member.sessionId === sessionId && !deletedMembers.has(member)) return true
-    }
-    return false
+  const progress = removalProgress(deps, plan, retained)
+  const beforeRemove = async (row: RemovalTarget) => {
+    await assertNoLive(deps.host, [targetSession(row)])
+    await checkRemovalDir(deps, plan, row)
   }
-  const evictOnce = async (sessionId: string): Promise<void> => {
-    if (evicted.has(sessionId)) return
-    await evictGone(sessionId)
-    evicted.add(sessionId)
-  }
-  const dropCacheOnce = async (sessionIds: readonly string[]): Promise<void> => {
-    const pending = sessionIds.filter(
-      (sessionId) => !cacheDropped.has(sessionId) && !retained(sessionId) && !hasRemainingDir(sessionId),
-    )
-    if (pending.length === 0) return
-    for (const sessionId of pending) cacheDropped.add(sessionId)
-    await dropDeletedSessionsCache(deps, pending)
-  }
-  /** 失败出口的收尾：目录已删的会话补离场通告与投影缓存清理（只补没补过的；自身失败只留 warning）。 */
-  const finalizeFailedDeletes = async (sessionIds: readonly string[]): Promise<void> => {
-    for (const sessionId of sessionIds) {
-      if (evicted.has(sessionId)) continue
-      try {
-        await evictGone(sessionId)
-        evicted.add(sessionId)
-      } catch (evictError) {
-        console.warn(`[dsh-session-delete] 清理会话在场失败（${sessionId} 已删除）`, evictError)
-      }
-    }
-    const pendingCache = sessionIds.filter((sessionId) => !cacheDropped.has(sessionId) && !hasRemainingDir(sessionId))
-    if (pendingCache.length > 0) await dropCacheOnce(pendingCache)
-  }
-  /** 已经尝试过清置顶的 id：避免正常收尾后再因后续行失败在 catch 里重复调宿主 unpin。 */
-  const unpinned = new Set<string>()
-  const unpinOnce = async (sessionId: string): Promise<void> => {
-    if (retained(sessionId) || hasRemainingDir(sessionId) || unpinned.has(sessionId)) return
-    unpinned.add(sessionId)
-    await forgetDeletedPin(deps, sessionId)
-  }
-  /**
-   * 清册摘除按批：一份计划里的多行只读一次域、每个 chunk 只重写一次。单行走原路径——
-   * 一条计划一条行时批没有收益，逐行写失败的当场语义也不变。批只在计划范围内存在（跨计划共享会让失败计划的行
-   * 与下一份抢同一段缓冲）。
-   */
+  // 只在同一份计划内合并清册写。跨过水位的行立即结算，后续落盘失败也不丢已完成的读数。
   const ledgerBatch = plan.trash.length > 1 ? deps.ledger.beginBatch() : undefined
-  /** 批内已删完目录、只等清册落盘的行：落盘成功后才离场通告与清投影缓存（「摘行先于通告」在批里同样成立）。 */
-  const settledRows = new Map<string, PlannedTrashRow>()
-  /**
-   * 批内**已落盘**的那一段：`remove` 到水位会自己落盘，提交点不只在循环末尾。批只回报哪些 id 真的落了盘，
-   * 这里逐段取走并补通告——水位先成功、之后一段失败时，前一段的通告不会丢。
-   */
-  const finalizeCommitted = async (): Promise<void> => {
-    if (ledgerBatch === undefined) return
-    const committedIds: string[] = []
-    for (const id of ledgerBatch.takeCommittedRemoves()) {
-      const row = settledRows.get(id)
-      if (row === undefined) continue
-      settledRows.delete(id)
-      removed += 1
-      await evictOnce(row.entry.sessionId)
-      await unpinOnce(row.entry.sessionId)
-      writeProgress.step('finishing')
-      committedIds.push(row.entry.sessionId)
+  const settledRows = new Map<string, string>()
+  const finalizeCommitted = async () => {
+    if (!ledgerBatch) return
+    const ids: string[] = []
+    for (const key of ledgerBatch.takeCommittedRemoves()) {
+      const id = settledRows.get(key)
+      if (id === undefined) continue
+      settledRows.delete(key)
+      ids.push(id)
     }
-    if (committedIds.length > 0) {
-      await dropCacheOnce(committedIds)
-    }
+    if (ids.length) await progress.finish(ids)
   }
-  /** 批尾的提交点：落盘 + 补这一段的通告（失败面是整份计划，措辞沿用逐行那一句）。 */
-  const commitBatch = async (): Promise<void> => {
-    if (ledgerBatch === undefined) return
+  const commit = async (row?: PlannedTrashRow) => {
     try {
-      await ledgerBatch.flush()
+      if (row) {
+        await (ledgerBatch ?? deps.ledger).remove(row.entry.id)
+      } else {
+        await ledgerBatch?.flush()
+      }
     } catch (error) {
       if (isSessionDeleteCodeError(error)) throw error
       throw verbErrorText(
@@ -219,10 +227,15 @@ export async function executeRemoval(
         error,
       )
     }
-    await finalizeCommitted()
+    if (ledgerBatch) {
+      if (row) settledRows.set(row.entry.id, row.entry.sessionId)
+      await finalizeCommitted()
+    } else if (row) {
+      await progress.finish([row.entry.sessionId])
+    }
   }
   /** 走到过 `detach` 这一步的成员（含失败那一条）：失败时按它补回工作区归属。 */
-  const detaching: { readonly sessionId: string; readonly dir: string; readonly workspaceId: string }[] = []
+  const detaching: { sessionId: string; dir: string; identity: string; workspaceId: string }[] = []
   try {
     // 归档集与账本在**任何删除之前**退掉：失败时目录还在，重试还能清；也不会留下"会话没了、归档集还挂着"的幽灵 id。
     for (const sessionId of plan.unarchive) {
@@ -230,13 +243,13 @@ export async function executeRemoval(
       unarchived.push(sessionId)
       // 归档摘除属于删除准备，与删目录同码（不单设码）。
       writeProgress.step('deleting')
-      await step('取消归档失败', sessionId, () => deps.host.unarchive(sessionId))
+      await step('取消归档失败', () => deps.host.unarchive(sessionId))
     }
     for (const member of plan.members) {
       const { sessionId, dir, workspaceId } = member
-      await step('摘账本失败', sessionId, async () => {
+      await step('摘账本失败', async () => {
         const current = await deps.host.workspaceOf(sessionId)
-        // 执行时已经无归属：同批先手已摘（共享后代的第二次删是空转成功，ADR-0070）、用户解绑、或工作区已删。
+        // 执行时已经无归属：用户解绑或工作区已删。
         // 没有可摘的，也不需要回滚；不把 undefined 当成「工作区已变更」。
         if (current === undefined) return
         // 有归属但与计划不一致：用户重新归组（含计划时未归属、执行前被挂上）。不拿旧归属摘错，响亮失败等重试。
@@ -248,89 +261,63 @@ export async function executeRemoval(
         }
         // 步骤 tick（只加观测）：真摘账本才亮 ledger；未归属成员的复核不冒充这一步。
         writeProgress.step('ledger')
-        detaching.push({ sessionId, dir, workspaceId: current })
+        detaching.push({ sessionId, dir, identity: member.identity, workspaceId: current })
         await deps.host.detach(sessionId, current)
       })
     }
 
-    // 回收站行：计划里 `present:false` 的行没有目录可删（执行期也不再问盘），但清册行仍要摘。
+    // 宿主可在摘账本期间改变父子关系。此刻还没有删除任何目录，原会话仍可回挂。
+    if (unarchived.length || detaching.length) await checkSources(deps, plan, 'writing', options?.recheck)
     for (const row of plan.trash) {
+      currentId = row.entry.sessionId
       try {
-        if (row.present) {
+        if (row.identity !== undefined) {
           try {
             writeProgress.step('deleting')
+            await beforeRemove(row)
             await deps.fs.removeDir(row.dir)
           } catch (error) {
-            fail('删除回收站目录失败', error, row.entry.sessionId)
+            fail('删除回收站目录失败', error)
           }
-          deleted.add(row.entry.sessionId)
-          deletedEntryIds.add(row.entry.id)
-          freedSoFar += row.bytes
+          progress.record(row)
         }
         writeProgress.step('ledger')
-        if (ledgerBatch === undefined) {
-          try {
-            await deps.ledger.remove(row.entry.id)
-          } catch (error) {
-            fail('摘除回收站条目失败', error, row.entry.sessionId)
-          }
-          removed += 1
-          await evictOnce(row.entry.sessionId)
-          await unpinOnce(row.entry.sessionId)
-          // 只有这一行的目录/清册行确实处理完，才删**这一条会话**的投影缓存：删到一半失败时已删的照清、
-          // 没删成的不动；缓存删除失败只留 warning，不翻删除。
-          writeProgress.step('finishing')
-          await dropCacheOnce([row.entry.sessionId])
-        } else {
-          // 只进缓冲：水位或批尾落盘。落盘成功的那一段立刻补通告，失败面是整份计划（与逐行路径同义）。
-          try {
-            await ledgerBatch.remove(row.entry.id)
-          } catch (error) {
-            if (isSessionDeleteCodeError(error)) throw error
-            throw verbErrorText(
-              'io',
-              failureText('ledger-failed', { cause: String(error) }),
-              `摘除回收站条目失败：${String(error)}`,
-              error,
-            )
-          }
-          settledRows.set(row.entry.id, row)
-          await finalizeCommitted()
-        }
+        await commit(row)
       } finally {
-        // 成功与失败都算这条已处理；`/empty` 的 done 不是成功条数。
+        // 清空进度按已处理行数统计，包含失败行。
         options?.onRowDone?.()
       }
     }
-    // 批内摘除一次落盘：读一遍域、每个命中的 chunk 只重写一次。
-    await commitBatch()
+    currentId = undefined
+    await commit()
+    // 大批清册提交期间父会话可能在其他来源恢复。此时只剩宿主后代尚未删除。
+    if (plan.trash.length && plan.members.length) await checkSources(deps, plan, 'descendants', options?.recheck)
     // 盘上成员：标签按调用方区分（purge 说的是"盘上后代"，orphan-clean 说的是"会话目录"）。
     const memberLabel = plan.kind === 'trash' ? '删除盘上后代目录失败' : '删除会话目录失败'
     for (const member of plan.members) {
+      currentId = member.sessionId
       try {
         writeProgress.step('deleting')
+        await beforeRemove(member)
         // 递归删除中途失败时日志可能已消失，仍让索引复查；成功回执和缓存清理只认完整删除。
         presence.recordPersistenceChange(member.sessionId, 'remove')
         await deps.fs.removeDir(member.dir)
       } catch (error) {
-        fail(memberLabel, error, member.sessionId)
+        fail(memberLabel, error)
       }
-      deleted.add(member.sessionId)
-      deletedMembers.add(member)
-      removed += 1
-      freedSoFar += member.bytes
-      await evictOnce(member.sessionId)
-      await unpinOnce(member.sessionId)
-      // 同回收站行：这一条成员目录真的删掉了，才删这一条会话的缓存。
-      writeProgress.step('finishing')
-      await dropCacheOnce([member.sessionId])
+      options?.removedDirs?.add(member.dir)
+      progress.record(member)
+      await progress.finish([member.sessionId])
+      if (plan.kind === 'orphan' && plan.members.length > 1 && member === plan.members[0]) {
+        currentId = undefined
+        await checkSources(deps, plan, 'descendants', options?.recheck)
+        await checkRemovalDir(deps, plan, member, 'removed')
+      }
     }
 
     // 附件对象归批级附件句柄（`beginBatchAttachmentCleanup`）：全部组执行完之后统一复核 + 删除，尾只带走真删掉的目录的独占副本。
-    return { removed, freedBytes: plan.bytes }
+    return { removed: plan.trash.length + plan.members.length, freedBytes: plan.bytes }
   } catch (error) {
-    // 目录已经真删掉但还没走到正常收尾的（例如批内清册落盘失败）：置顶记录、离场通告与投影缓存同样补齐。
-    for (const sessionId of deleted) await unpinOnce(sessionId)
     // 失败出口把**还没落盘**的批内摘除尽力落盘；已落盘的那一段在循环里已经补过通告。
     // 落盘 / 收尾失败都不覆盖原始错误——留下的行由下一次对账按「目录不在」收掉。
     if (ledgerBatch !== undefined) {
@@ -345,16 +332,12 @@ export async function executeRemoval(
         /* 通告 / 缓存收尾失败不覆盖原始错误。 */
       }
     }
-    await finalizeFailedDeletes([...deleted])
-    // 目录不回滚（删了就是删了）；归档态不是——条目还在回收站、目录也还在的那些，用户随后恢复时
-    // 恢复路径不会替他补归档（它只按 `wasArchived` 迁移旧条目），所以这里必须放回去（ADR-0040）。
+    await progress.finishDeleted()
     const rollbackFailures: string[] = []
-    // 盘上成员没有"回收站条目"可走恢复路径：detach 成功后目录还在，它就是一条未分组会话。
-    // 失败回滚在目录仍在、且没有被用户重新归组时补回原工作区；已删目录 / 已重新归组都跳过。
-    for (const { sessionId, dir, workspaceId } of [...detaching].reverse()) {
-      if (deleted.has(sessionId)) continue
+    for (const { sessionId, dir, identity, workspaceId } of [...detaching].reverse()) {
+      if (progress.deleted(sessionId)) continue
       try {
-        if (await deps.fs.exists(dir)) {
+        if ((await deps.fs.dirIdentity(dir)) === identity) {
           await deps.host.attach(sessionId, workspaceId, 'if-unassigned')
         }
       } catch (rollbackError) {
@@ -362,14 +345,19 @@ export async function executeRemoval(
       }
     }
     for (const sessionId of [...unarchived].reverse()) {
-      // 盘上还留着目录（同 sessionId 多条目录时首条删成、次条失败也算）才需要把归档位放回去。
-      if (!archivedBefore.has(sessionId) || !onDisk.has(sessionId) || !hasRemainingDir(sessionId)) continue
+      // 多份目录还有一份原件就补回归档位。同路径的新会话不能继承旧归档。
+      if (!archivedBefore.has(sessionId)) continue
       try {
-        await deps.host.archive(sessionId)
+        for (const row of progress.remaining(sessionId)) {
+          if ((await deps.fs.dirIdentity(row.dir)) !== row.identity) continue
+          await deps.host.archive(sessionId)
+          break
+        }
       } catch (rollbackError) {
         rollbackFailures.push(rollbackReason('恢复归档失败', rollbackError))
       }
     }
-    throw rollbackFailures.length === 0 ? error : withRollbackFailures(error, rollbackFailures)
+    const failure = rollbackFailures.length ? withRollbackFailures(error, rollbackFailures) : error
+    throw progress.failure(failure, currentId)
   }
 }

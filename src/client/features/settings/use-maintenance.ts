@@ -1,7 +1,7 @@
 /**
  * 面板维护三档（投影缓存 / 无主子会话 / 孤儿附件）的手动编排。状态机收在
  * `use-maintenance-section.ts` 的泛型段 module 里，三段各实例化一次；这一层只剩薄 glue：各段自己的
- * 远程调用、"没活可干"的判据与回执拼句，同样不挂 effect。写动作走 `/apply` 的 `orphan-clean` 与
+ * 远程调用、"没活可干"的判据与回执拼句，同样不挂 effect。写动作走 `apply` 的 `orphan-clean` 与
  * 两个聚合清理段；回收站清单的 `useTrashQuery` 与本 hook 互不引用。
  */
 import { useState } from 'react'
@@ -124,7 +124,10 @@ export function useOrphansSection({
 }): MaintenanceSectionView<OrphanReportWire> {
   return useMaintenanceSection<OrphanReportWire, ApplyOutcome[]>({
     scan: async () => scanText(await deps.scanOrphans(), (message) => t('trash.orphans.failure', { message })),
-    clean: (report) => (report.roots.length === 0 ? null : deps.applyOutcomes('orphan-clean', report.roots)),
+    clean: (report) =>
+      report.roots.length === 0
+        ? null
+        : deps.applyOutcomes('orphan-clean', report.roots, { purgeRevisions: report.purgeRevisions }),
     // 回执判读只住 `receipt.ts`；请求名单用这一趟点击那一刻的报告，段不自存"最近一次的名单"。
     afterClean: (outcome, report) => {
       if (!outcome.ok) {

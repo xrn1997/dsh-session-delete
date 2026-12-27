@@ -2,9 +2,10 @@
  * Node 半行为级集成：多 id 批量写从 exact Fetch 路由入口发起，落地面是生产分发器 + 真盘目录与清册。
  *
  * 覆盖「一次请求带多条 id」的 delete / restore / purge 往返，而不是直接调动词函数；单条与批量共用
- * `/apply` 一条执行路径，失败逐条回执不连坐的语义仍归 batch 单测。
+ * `apply` 一条执行路径，失败逐条回执不连坐的语义仍归 batch 单测。
  */
 import { join } from 'node:path'
+import { rename } from 'node:fs/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { trashDirOf } from '../../../src/server/services/trash/entry.js'
 import { MANIFEST_BATCH_FLUSH_SIZE, MANIFEST_CHUNK_KEY_PREFIX } from '../../../src/server/services/trash/manifest.js'
@@ -16,8 +17,10 @@ import {
   PROJECT_DIR,
   TITLE,
   WORKSPACE_ID,
+  imageIdOf,
   namesIn,
   pathExists,
+  seedImage,
   seedSession,
   trashRootOfHome,
   type SessionSpec,
@@ -611,7 +614,10 @@ describe('集成 · 批量写从路由入口走完真盘闭环', () => {
     })
     worlds.push(w)
     const ids = ['session-held', 'session-restored']
-    for (const id of ids) await seedSession(w.home, sessionOf(id))
+    const shared = imageIdOf('pending')
+    const image = await seedImage(w.home, shared)
+    await seedSession(w.home, { ...sessionOf('session-held'), images: [shared] })
+    await seedSession(w.home, sessionOf('session-restored'))
     vi.spyOn(w.manifest, 'addMany')
       .mockRejectedValueOnce(new Error('分块写入失败'))
       .mockRejectedValueOnce(new Error('首次对账仍不可写'))
@@ -626,6 +632,15 @@ describe('集成 · 批量写从路由入口走完真盘闭环', () => {
     expect(await w.manifest.list()).toEqual([])
     expect((await w.request(ROUTES.list.path)).body.ok).toBe(false)
     expect(await w.manifest.list()).toEqual([])
+    // 仅剩内存补记也足以证明离线的回收站不为空。
+    const root = trashRootOfHome(w.home)
+    const offline = join(w.home, 'offline')
+    await rename(root, offline)
+    await w.request(ROUTES.attachmentClean.path, { method: 'POST', body: {} })
+    expect(await pathExists(image)).toBe(true)
+    expect(await w.apply('delete', ['session-restored'])).toMatchObject([{ ok: false }])
+    expect(await pathExists(root)).toBe(false)
+    await rename(offline, root)
     busy = false
     await w.list()
     const rows = await w.manifest.list()
@@ -645,7 +660,7 @@ describe('集成 · 批量写从路由入口走完真盘闭环', () => {
     expect(await w.list()).toEqual([])
   })
 
-  it('一次 /apply 移入两条 → 一次恢复两条：目录与清单同步来回', async () => {
+  it('一次 apply 移入两条 → 一次恢复两条：目录与清单同步来回', async () => {
     const specs = [sessionOf('session-a'), sessionOf('session-b')]
     const w = await world(specs)
     const dirs = new Map<string, string>()
@@ -673,7 +688,7 @@ describe('集成 · 批量写从路由入口走完真盘闭环', () => {
     for (const dir of dirs.values()) expect(await pathExists(dir)).toBe(true)
   })
 
-  it('一次 /apply 彻底删除两条：清册与目录一起收口', async () => {
+  it('一次 apply 彻底删除两条：清册与目录一起收口', async () => {
     const specs = [sessionOf('session-a'), sessionOf('session-b')]
     const w = await world(specs)
     for (const spec of specs) await seedSession(w.home, spec)
@@ -685,9 +700,7 @@ describe('集成 · 批量写从路由入口走完真盘闭环', () => {
     ) as ApplyOutcome[]
     const ids = deleted.map((outcome) => entryOutcomeOf(outcome).id)
 
-    const purged = okValue(
-      await w.request(ROUTES.apply.path, { method: 'POST', body: { action: 'purge', ids } }),
-    ) as ApplyOutcome[]
+    const purged = await w.apply('purge', ids)
     expect(purged).toHaveLength(2)
     const stats = purged.map((outcome) => purgeOutcomeOf(outcome))
     expect(stats.reduce((sum, row) => sum + row.removed, 0)).toBe(2)

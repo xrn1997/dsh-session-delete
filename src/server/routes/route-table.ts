@@ -8,7 +8,7 @@ import { routeError } from '../errors.js'
 import { applyActions } from '../services/verbs/batch.js'
 import { cleanSegmentNotes } from '../services/verbs/segment-notes.js'
 import { detectedIntegrations } from '../services/trash/integrations.js'
-import { runEmptyBatch } from '../services/verbs/permanent-removal.js'
+import { listRevision, runEmptyBatch } from '../services/verbs/permanent-removal.js'
 import { reportOrphans, loadOrphanGroups } from '../services/verbs/orphan-subagents.js'
 import { readWriteProgress } from '../services/verbs/write-progress.js'
 import { readTrashDetail } from '../services/trash/detail.js'
@@ -47,29 +47,24 @@ function createRouteTable(rows: { readonly [K in RouteKey]: RouteEntry<K> }): Re
   >
 }
 
-/** `/apply` 六个动作的静态纯度：动作名单由键派生，唯一识别器也只认这些键。
- *  事实源是 `src/shared/apply-actions.ts` 的 `APPLY_ACTION_INDEX`，这里只投影；`satisfies` 是编译闸。 */
-export const APPLY_ACTION_TABLE = {
-  delete: APPLY_ACTION_INDEX.delete.purity,
-  restore: APPLY_ACTION_INDEX.restore.purity,
-  purge: APPLY_ACTION_INDEX.purge.purity,
-  count: APPLY_ACTION_INDEX.count.purity,
-  'orphan-clean': APPLY_ACTION_INDEX['orphan-clean'].purity,
-  unarchive: APPLY_ACTION_INDEX.unarchive.purity,
-} satisfies Record<ApplyAction, 'pure' | 'chained'>
-
-/** 本表自认的动作序（与 `shared/apply-actions.ts` 的规范序等值，由 `apply-actions-matrix.test` 双向钉住；不另起同名导出）。 */
-export const ROUTE_APPLY_ACTIONS = Object.keys(APPLY_ACTION_TABLE) as readonly ApplyAction[]
-
-/** `/apply` 的动作：全仓唯一识别器，纯度函数与字段闸都从这里过。不抛：不认得一律回 `undefined`，
- *  抛不抛、抛哪句话归通用解析手（{@link parseBody}）。 */
-function actionValueOf(value: unknown): ApplyAction | undefined {
-  if (typeof value !== 'string' || !Object.hasOwn(APPLY_ACTION_TABLE, value)) return undefined
+/** 纯度在未知请求体上也要安全退回写链，具体错误交给请求体校验。 */
+function actionOf(body: JsonBody): ApplyAction | undefined {
+  const value = body?.[PARAMS.action]
+  if (typeof value !== 'string' || !Object.hasOwn(APPLY_ACTION_INDEX, value)) return undefined
   return value as ApplyAction
 }
 
-function actionOf(body: JsonBody): ApplyAction | undefined {
-  return actionValueOf(body?.[PARAMS.action])
+/** 重复 ID 幂等，同一条的两个确认版本不能互相覆盖。 */
+function confirmedRevisions(ids: readonly string[], revisions: readonly string[]) {
+  const byId = new Map<string, string>()
+  for (const [index, id] of ids.entries()) {
+    const revision = revisions[index]
+    const previous = byId.get(id)
+    if (!revision || (previous !== undefined && previous !== revision))
+      throw routeError('bad-request', 400, '同一条目的确认版本不一致')
+    byId.set(id, revision)
+  }
+  return byId
 }
 
 /** 段名表逐行：键由 `createRouteTable` 派生；`Record<段名, AnyRouteSpec>` 是闸，漏段编译不过。 */
@@ -94,7 +89,10 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     read: 'list',
     response: 'json',
     // 「读清单」=「对账 + 读」，语义归 `src/server/services/trash/ledger.ts` 的 `list()`；读面由这一行选好，处理函数只消费 `read`。
-    run: async (deps, _body, read) => assembleTrashRows(deps, await read.rows()),
+    run: async (deps, _body, read) => {
+      const rows = await assembleTrashRows(deps, await read.rows())
+      return { rows, revision: listRevision(rows.map((row) => row.purgeRevision)) }
+    },
   }),
   ping: defineRoute('ping', {
     slice: 'core',
@@ -192,7 +190,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     read: 'raw',
     response: 'json',
     // 纯读：语料 + 清册 raw 索引 + 回收站目录，量「父既不在语料也不在回收站」的组字节，不动任何字节。
-    // 清理走 `/apply` 的 `orphan-clean`（先对账再扫，写动作必须进链）。
+    // 孤儿清理另走写队列，先对账再扫描。
     run: async (deps, _body, read) => reportOrphans(await loadOrphanGroups(deps, await read.rows())),
   }),
   apply: defineRoute('apply', {
@@ -201,7 +199,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
       // 边界已由字段闸拒掉不认识的动作（ADR-0090）：线上到不了这一支。留着是纵深防御——直接调
       // `run` / 纯度函数的路径也绝不把认不得的动作当成纯读插队。
       const action = actionOf(body)
-      return action === undefined ? 'chained' : APPLY_ACTION_TABLE[action]
+      return action === undefined ? 'chained' : APPLY_ACTION_INDEX[action].purity
     },
     read: 'none',
     response: 'json',
@@ -209,24 +207,18 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // 写动词的读面归动词自己（谁写谁读），路由只在读动作上选面。
     run: async (deps, body, context) => {
       const fields = body
-      let scoped = deps
-      if (
-        (fields.filterGuard?.integrationRevision !== undefined ||
-          fields.filterGuard?.integrationGroups !== undefined) &&
-        fields.action !== 'delete'
-      )
-        throw routeError('bad-request', 400, '该动作不接受第三方移入预览')
-      if (fields.selectionCode !== undefined) {
-        if (fields.action !== 'purge' && fields.action !== 'restore')
-          throw routeError('bad-request', 400, '该动作不接受清单码')
-        scoped = await guardSelection(scoped, context.selections.find, fields.selectionCode, fields.ids, context.signal)
-      }
-      const results = await applyActions(
-        scoped,
-        fields.action,
-        fields.ids,
-        fields.filterGuard === undefined ? {} : { filterGuard: fields.filterGuard },
-      )
+      const confirmed = fields.purgeRevisions
+        ? { purgeRevisions: confirmedRevisions(fields.ids, fields.purgeRevisions) }
+        : fields.undoRevisions
+          ? { undoRevisions: confirmedRevisions(fields.ids, fields.undoRevisions) }
+          : {}
+      const scoped = fields.selectionCode
+        ? await guardSelection(deps, context.selections.find, fields.selectionCode, fields.ids, context.signal)
+        : deps
+      const results = await applyActions(scoped, fields.action, fields.ids, {
+        ...(fields.filterGuard === undefined ? {} : { filterGuard: fields.filterGuard }),
+        ...confirmed,
+      })
       // 清册实现默认在摘行落盘时自动广播离场；保留兜底以兼容未提供 onRemoved 的自定义替身。
       if (deps.ledger.onRemoved === undefined && (fields.action === 'restore' || fields.action === 'purge'))
         context.selections.invalidate(results.filter((row) => row.ok).map((row) => row.id))
@@ -235,7 +227,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
   }),
   releasePreview: defineRoute('releasePreview', {
     slice: 'core',
-    // 纯读：只读索引快照、不对账、不进写链；慢测量不能堵住 /list 与 /apply（ADR-0094）。
+    // 只读清册快照，耗时的测量不阻塞清单与写入（ADR-0094）。
     purity: 'pure',
     read: 'raw',
     response: 'json',
@@ -249,9 +241,9 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // 清空回收站：聚合回执，不按条回——这是它单独一段的理由。**先对账再清**：手工搬进
     // `session-trash/` 的那一格清册里还没有行，只按 raw 索引清会留下点不开的目录。
     // 批的驱动序（计划 → 一次批一扫 → 执行 → 批尾）归 `verbs/removal-scope.ts` 的 `runEmptyBatch`：路由只声明怎么处理。
-    run: async (deps, _body, read) => {
+    run: async (deps, body, read) => {
       const rows = await read.rows()
-      const result = await runEmptyBatch(deps, rows)
+      const result = await runEmptyBatch(deps, rows, body.revision)
       if (deps.ledger.onRemoved === undefined) read.selections.invalidate(rows.map((row) => row.id))
       return result
     },

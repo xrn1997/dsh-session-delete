@@ -20,29 +20,7 @@ const HOME = '/h'
 const ID = `sha256:${'a'.repeat(64)}`
 const ID2 = `sha256:${'b'.repeat(64)}`
 const ID3 = `sha256:${'c'.repeat(64)}`
-const log = (id: string) =>
-  zlib.zstdCompressSync(
-    Buffer.from(
-      [
-        JSON.stringify({ type: 'session', version: 4, id: 'session-x', createdAt: 1, cwd: 'C:/p' }),
-        JSON.stringify({
-          type: 'user/message',
-          time: 2,
-          data: {
-            source: { kind: 'user' },
-            content: [
-              { type: 'text', text: '看图' },
-              {
-                type: 'image',
-                attachment: { attachmentId: id, mediaType: 'image/png', bytes: 3, width: 1, height: 1 },
-              },
-            ],
-          },
-        }),
-      ].join('\n') + '\n',
-      'utf8',
-    ),
-  )
+const log = (sessionId: string, id: string) => logWith(sessionId, { type: 'text', text: '看图' }, imageBlock(id))
 
 const imagePath = (id: string) => attachmentPathOf(HOME, 'image', id)
 
@@ -56,11 +34,11 @@ const imageBlock = (id: string) => ({
   attachment: { attachmentId: id, mediaType: 'image/png', bytes: 3, width: 1, height: 1 },
 })
 const fileBlock = (id: string) => ({ type: 'file', attachment: { attachmentId: id, name: 'a.pdf', bytes: 9 } })
-const logWith = (...content: unknown[]) =>
+const logWith = (sessionId: string, ...content: unknown[]) =>
   zlib.zstdCompressSync(
     Buffer.from(
       [
-        JSON.stringify({ type: 'session', version: 4, id: 'session-x', createdAt: 1, cwd: 'C:/p' }),
+        JSON.stringify({ type: 'session', version: 4, id: sessionId, createdAt: 1, cwd: 'C:/p' }),
         JSON.stringify({ type: 'user/message', time: 2, data: { source: { kind: 'user' }, content } }),
       ].join('\n') + '\n',
       'utf8',
@@ -83,7 +61,7 @@ const logWithBadLine = (id: string) =>
   zlib.zstdCompressSync(
     Buffer.from(
       [
-        JSON.stringify({ type: 'session', version: 4, id: 'session-x', createdAt: 1, cwd: 'C:/p' }),
+        JSON.stringify({ type: 'session', version: 4, id: 'session-a', createdAt: 1, cwd: 'C:/p' }),
         '{"type":"user/message","time":2,"data":',
         JSON.stringify({
           type: 'user/message',
@@ -100,7 +78,7 @@ const logTruncatedTail = (...content: unknown[]) =>
   zlib.zstdCompressSync(
     Buffer.from(
       [
-        JSON.stringify({ type: 'session', version: 4, id: 'session-x', createdAt: 1, cwd: 'C:/p' }),
+        JSON.stringify({ type: 'session', version: 4, id: 'session-b', createdAt: 1, cwd: 'C:/p' }),
         JSON.stringify({ type: 'user/message', time: 2, data: { source: { kind: 'user' }, content } }),
       ].join('\n'),
       'utf8',
@@ -191,7 +169,7 @@ describe('日志提取', () => {
   it('从 user/message 的 content 里读出图片 id', async () => {
     const dir = '/h/sessions/--p--/session-x'
     const made = makeWorld({
-      logs: { [`${dir}/session.v4.jsonl.zstd`]: log(ID) },
+      logs: { [`${dir}/session.v4.jsonl.zstd`]: log('session-x', ID) },
       files: (p) => (p === dir ? ['session.v4.jsonl.zstd'] : []),
     })
     const read = await attachmentIdsOfDir(made.deps, dir)
@@ -347,8 +325,8 @@ describe('独占计划与执行', () => {
     const remaining = '/h/sessions/--p--/session-b'
     const made = makeWorld({
       logs: {
-        [`${removed}/session.v4.jsonl.zstd`]: log(ID),
-        [`${remaining}/session.v4.jsonl.zstd`]: log(ID),
+        [`${removed}/session.v4.jsonl.zstd`]: log('session-a', ID),
+        [`${remaining}/session.v4.jsonl.zstd`]: log('session-b', ID),
       },
       dirs: (p) => (p === '/h/sessions' ? ['--p--'] : p === '/h/sessions/--p--' ? ['session-b'] : []),
       files: (p) => (p === remaining ? ['session.v4.jsonl.zstd'] : []),
@@ -363,7 +341,7 @@ describe('独占计划与执行', () => {
     const bad = '/h/session-trash/20260101T000000Z-session-bad'
     const good = '/h/session-trash/20260101T000000Z-session-good'
     const made = makeWorld({
-      logs: { [`${good}/session.v4.jsonl.zstd`]: log(ID) },
+      logs: { [`${good}/session.v4.jsonl.zstd`]: log('session-good', ID) },
       dirs: (p) => (p === '/h/sessions' ? [] : []),
       files: (p) => (p === bad ? ['session.v4.jsonl.zstd'] : p === good ? ['session.v4.jsonl.zstd'] : []),
       sizes: { [imagePath(ID)]: 7 },
@@ -379,7 +357,10 @@ describe('独占计划与执行', () => {
     const removed = '/h/session-trash/20260101T000000Z-session-a'
     const remaining = '/h/sessions/--p--/session-b'
     const made = makeWorld({
-      logs: { [`${removed}/session.v4.jsonl.zstd`]: log(ID), [`${remaining}/session.v4.jsonl.zstd`]: log(ID) },
+      logs: {
+        [`${removed}/session.v4.jsonl.zstd`]: log('session-a', ID),
+        [`${remaining}/session.v4.jsonl.zstd`]: log('session-b', ID),
+      },
       dirs: (p) => (p === '/h/sessions' ? ['--p--'] : p === '/h/sessions/--p--' ? ['session-b'] : []),
       files: (p) => (p === removed || p === remaining ? ['session.v4.jsonl.zstd', 'session.lock'] : []),
       statFile: (p) => ({ size: p.endsWith('/session.lock') ? 0 : p === imagePath(ID) ? 7 : 100 }),
@@ -394,7 +375,7 @@ describe('独占计划与执行', () => {
     const removed = '/h/session-trash/20260101T000000Z-session-a'
     const remaining = '/h/sessions/--p--/session-b'
     const made = makeWorld({
-      logs: { [`${removed}/session.v4.jsonl.zstd`]: log(ID) },
+      logs: { [`${removed}/session.v4.jsonl.zstd`]: log('session-a', ID) },
       dirs: (p) => (p === '/h/sessions' ? ['--p--'] : p === '/h/sessions/--p--' ? ['session-b'] : []),
       files: (p) => (p === removed ? ['session.v4.jsonl.zstd'] : p === remaining ? ['session.v4.jsonl.zstd'] : []),
       sizes: { [imagePath(ID)]: 7 },
@@ -408,7 +389,7 @@ describe('独占计划与执行', () => {
   it('执行期复核：计划之后另一个会话引用了同一张图 ⇒ 从计划里剔除', async () => {
     const remaining = '/h/sessions/--p--/session-b'
     const made = makeWorld({
-      logs: { [`${remaining}/session.v4.jsonl.zstd`]: log(ID) },
+      logs: { [`${remaining}/session.v4.jsonl.zstd`]: log('session-b', ID) },
       dirs: (p) => (p === '/h/sessions' ? ['--p--'] : p === '/h/sessions/--p--' ? ['session-b'] : []),
       files: (p) => (p === remaining ? ['session.v4.jsonl.zstd'] : []),
     })
@@ -445,7 +426,7 @@ describe('独占计划与执行', () => {
     const removed = '/h/session-trash/20260101T000000Z-session-a'
     const removedFiles: string[] = []
     const made = makeWorld({
-      logs: { [`${removed}/session.v4.jsonl.zstd`]: log(ID) },
+      logs: { [`${removed}/session.v4.jsonl.zstd`]: log('session-a', ID) },
       dirs: () => [],
       files: (p) => (p === removed ? ['session.v4.jsonl.zstd'] : []),
       sizes: { [imagePath(ID)]: 7 },
@@ -463,7 +444,7 @@ describe('独占计划与执行', () => {
   it('对象已不在（ENOENT）：不进计划，也不算失败、不置 skipped', async () => {
     const removed = '/h/session-trash/20260101T000000Z-session-a'
     const made = makeWorld({
-      logs: { [`${removed}/session.v4.jsonl.zstd`]: log(ID) },
+      logs: { [`${removed}/session.v4.jsonl.zstd`]: log('session-a', ID) },
       files: (p) => (p === removed ? ['session.v4.jsonl.zstd'] : []),
       statFile: (p) => {
         if (p === imagePath(ID)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
@@ -486,7 +467,7 @@ describe('独占计划与执行', () => {
     const alias = `${aliasDir}/a.pdf`
     const removedFiles: string[] = []
     const made = makeWorld({
-      logs: { [`${removed}/session.v4.jsonl.zstd`]: logWith(fileBlock(ID2)) },
+      logs: { [`${removed}/session.v4.jsonl.zstd`]: logWith('session-a', fileBlock(ID2)) },
       files: (p) => {
         if (p === removed) return ['session.v4.jsonl.zstd']
         if (p === aliasDir) return ['a.pdf']
@@ -509,7 +490,7 @@ describe('独占计划与执行', () => {
     const fileObject = attachmentPathOf(HOME, 'file', ID2)
     const aliasDir = fileAliasDirOf(HOME, ID2)
     const made = makeWorld({
-      logs: { [`${removed}/session.v4.jsonl.zstd`]: logWith(fileBlock(ID2)) },
+      logs: { [`${removed}/session.v4.jsonl.zstd`]: logWith('session-a', fileBlock(ID2)) },
       files: (p) => {
         if (p === removed) return ['session.v4.jsonl.zstd']
         if (p === aliasDir) throw new Error('EACCES: read alias dir')
@@ -529,8 +510,8 @@ describe('独占计划与执行', () => {
     const remaining = '/h/sessions/--p--/session-b'
     const made = makeWorld({
       logs: {
-        [`${removed}/session.v4.jsonl.zstd`]: logWith(imageBlock(ID), fileBlock(ID)),
-        [`${remaining}/session.v4.jsonl.zstd`]: logWith(imageBlock(ID)),
+        [`${removed}/session.v4.jsonl.zstd`]: logWith('session-a', imageBlock(ID), fileBlock(ID)),
+        [`${remaining}/session.v4.jsonl.zstd`]: logWith('session-b', imageBlock(ID)),
       },
       dirs: (p) => (p === '/h/sessions' ? ['--p--'] : p === '/h/sessions/--p--' ? ['session-b'] : []),
       files: (p) => (p === removed ? ['session.v4.jsonl.zstd'] : p === remaining ? ['session.v4.jsonl.zstd'] : []),
@@ -545,8 +526,8 @@ describe('独占计划与执行', () => {
     const remaining = '/h/sessions/--p--/session-b'
     const made = makeWorld({
       logs: {
-        [`${removed}/session.v4.jsonl.zstd`]: logWith(imageBlock(ID), fileBlock(ID)),
-        [`${remaining}/session.v4.jsonl.zstd`]: logWith(fileBlock(ID)),
+        [`${removed}/session.v4.jsonl.zstd`]: logWith('session-a', imageBlock(ID), fileBlock(ID)),
+        [`${remaining}/session.v4.jsonl.zstd`]: logWith('session-b', fileBlock(ID)),
       },
       dirs: (p) => (p === '/h/sessions' ? ['--p--'] : p === '/h/sessions/--p--' ? ['session-b'] : []),
       files: (p) => (p === removed ? ['session.v4.jsonl.zstd'] : p === remaining ? ['session.v4.jsonl.zstd'] : []),
@@ -564,7 +545,7 @@ describe('独占计划与执行', () => {
     const json = `${cacheSessions}/session-b.json`
     const made = makeWorld({
       logs: {
-        [`${removed}/session.v4.jsonl.zstd`]: log(ID),
+        [`${removed}/session.v4.jsonl.zstd`]: log('session-a', ID),
         [json]: Buffer.from(JSON.stringify({ title: 'b', attachments: [ID] }), 'utf8'),
       },
       dirs: (p) => (p === storages ? ['session_projcache'] : p === projectCache ? ['sessions'] : []),
@@ -582,7 +563,7 @@ describe('独占计划与执行', () => {
     const json = `${storages}/index.json`
     const made = makeWorld({
       logs: {
-        [`${removed}/session.v4.jsonl.zstd`]: logWith(imageBlock(ID), imageBlock(ID3), fileBlock(ID2)),
+        [`${removed}/session.v4.jsonl.zstd`]: logWith('session-a', imageBlock(ID), imageBlock(ID3), fileBlock(ID2)),
         [json]: Buffer.from(JSON.stringify({ attachments: [ID3] }), 'utf8'),
       },
       dirs: () => [],
@@ -611,7 +592,7 @@ describe('独占计划与执行', () => {
   it('活体会话快照读不出 ⇒ fail closed，不把「读不到」折成「没有引用」', async () => {
     const removed = '/h/session-trash/20260101T000000Z-session-a'
     const made = makeWorld({
-      logs: { [`${removed}/session.v4.jsonl.zstd`]: log(ID) },
+      logs: { [`${removed}/session.v4.jsonl.zstd`]: log('session-a', ID) },
       files: (p) => (p === removed ? ['session.v4.jsonl.zstd'] : []),
       sizes: { [imagePath(ID)]: 7 },
     })
@@ -634,7 +615,7 @@ describe('引用源不可读（fail closed）', () => {
     const storages = '/h/storages'
     const big = `${storages}/session_projcache.json`
     const made = makeWorld({
-      logs: { [`${removed}/session.v4.jsonl.zstd`]: log(ID) },
+      logs: { [`${removed}/session.v4.jsonl.zstd`]: log('session-a', ID) },
       files: (p) => (p === removed ? ['session.v4.jsonl.zstd'] : p === storages ? ['session_projcache.json'] : []),
       // 夹具只声明尺寸：判据本来就是 stat.size，读满 10 MiB 不增加信息。
       statFile: () => ({ size: 10 * 1024 * 1024 + 1 }),
@@ -655,8 +636,8 @@ describe('引用源不可读（fail closed）', () => {
     const unlisted = '/h/session-trash/20260101T000000Z-manual'
     const made = makeWorld({
       logs: {
-        [`${removed}/session.v4.jsonl.zstd`]: log(ID),
-        [`${unlisted}/session.v4.jsonl.zstd`]: log(ID),
+        [`${removed}/session.v4.jsonl.zstd`]: log('session-a', ID),
+        [`${unlisted}/session.v4.jsonl.zstd`]: log('manual', ID),
       },
       dirs: (p) => (p === '/h/session-trash' ? ['20260101T000000Z-session-a', '20260101T000000Z-manual'] : []),
       files: (p) => (p === removed || p === unlisted ? ['session.v4.jsonl.zstd'] : []),
@@ -692,7 +673,7 @@ describe('损坏日志按不可读处理', () => {
     const remaining = '/h/sessions/--p--/session-b'
     const made = makeWorld({
       logs: {
-        [`${removed}/session.v4.jsonl.zstd`]: log(ID),
+        [`${removed}/session.v4.jsonl.zstd`]: log('session-a', ID),
         // 剩下这条日志没有任何图片引用，但最后一行少了换行 ⇒ 少读的行可能正是共享引用
         [`${remaining}/session.v4.jsonl.zstd`]: logTruncatedTail({ type: 'text', text: 'hi' }),
       },
@@ -825,8 +806,8 @@ describe('孤儿附件扫描与清理', () => {
     return []
   }
   const worldLogs = () => ({
-    [`${ACTIVE}/${LOG}`]: log(ID),
-    [`${TRASHED}/${LOG}`]: log(ID2),
+    [`${ACTIVE}/${LOG}`]: log('session-active', ID),
+    [`${TRASHED}/${LOG}`]: log('session-trashed', ID2),
   })
   const worldSizes = () => ({ [imagePath(ID)]: 10, [imagePath(ID2)]: 20, [imagePath(ID3)]: 30 })
 
@@ -1015,7 +996,7 @@ describe('孤儿附件扫描与清理', () => {
         return worldDirs(p)
       },
       files: (p) => (p === HIDDEN_SESSION ? [LOG] : worldFiles(p)),
-      logs: { ...worldLogs(), [`${HIDDEN_SESSION}/${LOG}`]: log(ID2) },
+      logs: { ...worldLogs(), [`${HIDDEN_SESSION}/${LOG}`]: log('.session-hidden', ID2) },
     })
     const plan = await scanOrphanAttachments(made.deps)
     expect(plan.skipped).toBeUndefined()
@@ -1039,7 +1020,7 @@ describe('孤儿附件扫描与清理', () => {
         if (p === RESIDUE_HALF) return ['partial.tmp']
         return worldFiles(p)
       },
-      logs: { ...worldLogs(), [`${RESIDUE_INTACT}/${LOG}`]: log(ID3) },
+      logs: { ...worldLogs(), [`${RESIDUE_INTACT}/${LOG}`]: log('session-gone', ID3) },
     })
     const plan = await scanOrphanAttachments(made.deps)
     expect(plan.skipped).toBeUndefined()
@@ -1056,7 +1037,7 @@ describe('孤儿附件扫描与清理', () => {
         return worldDirs(p)
       },
       files: (p) => (p === ENCODED_SESSION ? [LOG] : worldFiles(p)),
-      logs: { ...worldLogs(), [`${ENCODED_SESSION}/${LOG}`]: log(ID3) },
+      logs: { ...worldLogs(), [`${ENCODED_SESSION}/${LOG}`]: log('foo~deleting-bar', ID3) },
     })
     const plan = await scanOrphanAttachments(made.deps)
     expect(plan.skipped).toBeUndefined()
@@ -1198,9 +1179,9 @@ describe('批级独占计划：一次批一扫', () => {
   it('两组共享一次剩余引用扫描：同一引用源只走一遍', async () => {
     const made = makeWorld({
       logs: {
-        [`${GA}/${LOG}`]: log(ID),
-        [`${GB}/${LOG}`]: log(ID2),
-        [`${REMAINING}/${LOG}`]: log(ID3),
+        [`${GA}/${LOG}`]: log('session-a', ID),
+        [`${GB}/${LOG}`]: log('session-b', ID2),
+        [`${REMAINING}/${LOG}`]: log('session-c', ID3),
       },
       dirs: sessionsEmpty,
       files: (p) => (p === GA || p === GB || p === REMAINING ? [LOG] : []),
@@ -1220,7 +1201,7 @@ describe('批级独占计划：一次批一扫', () => {
 
   it('候选目录的 exists 读失败只跳过该组，不把整批计划炸掉', async () => {
     const made = makeWorld({
-      logs: { [`${GB}/${LOG}`]: log(ID2) },
+      logs: { [`${GB}/${LOG}`]: log('session-b', ID2) },
       dirs: sessionsEmpty,
       files: (p) => (p === GB ? [LOG] : []),
       sizes: { [imagePath(ID2)]: 8 },
@@ -1241,7 +1222,7 @@ describe('批级独占计划：一次批一扫', () => {
 
   it('对象 stat 读不出按单归属记进自己的组：合计句在 skipped，组数在 byGroup 面', async () => {
     const made = makeWorld({
-      logs: { [`${GA}/${LOG}`]: log(ID), [`${GB}/${LOG}`]: log(ID2) },
+      logs: { [`${GA}/${LOG}`]: log('session-a', ID), [`${GB}/${LOG}`]: log('session-b', ID2) },
       dirs: sessionsEmpty,
       files: (p) => (p === GA || p === GB ? [LOG] : []),
       // ID 的 stat 抛错（权限档，不是"不在"）；ID2 正常。
@@ -1267,9 +1248,9 @@ describe('批级独占计划：一次批一扫', () => {
     // GB 的日志与剩余会话都引用 ID2 ⇒ 共享保留、不进 entries ⇒ 也不进 byGroup。
     const made = makeWorld({
       logs: {
-        [`${GA}/${LOG}`]: log(ID),
-        [`${GB}/${LOG}`]: log(ID2),
-        [`${REMAINING}/${LOG}`]: log(ID2),
+        [`${GA}/${LOG}`]: log('session-a', ID),
+        [`${GB}/${LOG}`]: log('session-b', ID2),
+        [`${REMAINING}/${LOG}`]: log('session-c', ID2),
       },
       dirs: sessionsEmpty,
       files: (p) => (p === GA || p === GB || p === REMAINING ? [LOG] : []),
@@ -1286,7 +1267,7 @@ describe('批级独占计划：一次批一扫', () => {
 
   it('同一对象被两组候选命中 ⇒ 只归第一组（对象单归属，批内相加不双计）', async () => {
     const made = makeWorld({
-      logs: { [`${GA}/${LOG}`]: log(ID), [`${GB}/${LOG}`]: log(ID) },
+      logs: { [`${GA}/${LOG}`]: log('session-a', ID), [`${GB}/${LOG}`]: log('session-b', ID) },
       dirs: () => [],
       files: (p) => (p === GA || p === GB ? [LOG] : []),
       sizes: { [imagePath(ID)]: 7 },
@@ -1302,7 +1283,7 @@ describe('批级独占计划：一次批一扫', () => {
 
   it('同 id 的两组按并集合并候选（不静默丢后一组）', async () => {
     const made = makeWorld({
-      logs: { [`${GA}/${LOG}`]: log(ID), [`${GB}/${LOG}`]: log(ID2) },
+      logs: { [`${GA}/${LOG}`]: log('session-a', ID), [`${GB}/${LOG}`]: log('session-b', ID2) },
       dirs: () => [],
       files: (p) => (p === GA || p === GB ? [LOG] : []),
       sizes: { [imagePath(ID)]: 7, [imagePath(ID2)]: 8 },
@@ -1317,7 +1298,7 @@ describe('批级独占计划：一次批一扫', () => {
 
   it('跨组共享候选目录只读一次，对象仍按组序单归属', async () => {
     const made = makeWorld({
-      logs: { [`${GA}/${LOG}`]: log(ID), [`${GB}/${LOG}`]: log(ID2) },
+      logs: { [`${GA}/${LOG}`]: log('session-a', ID), [`${GB}/${LOG}`]: log('session-b', ID2) },
       dirs: () => [],
       files: (p) => (p === GA || p === GB ? [LOG] : []),
       sizes: { [imagePath(ID)]: 7, [imagePath(ID2)]: 8 },
@@ -1350,7 +1331,7 @@ describe('批级独占计划：一次批一扫', () => {
 
   it('剩余引用源读不出 ⇒ 整体 skipped（fail closed 照旧），byGroup 空', async () => {
     const made = makeWorld({
-      logs: { [`${GA}/${LOG}`]: log(ID) },
+      logs: { [`${GA}/${LOG}`]: log('session-a', ID) },
       dirs: sessionsEmpty,
       // 剩余会话声明有日志但没有夹具 ⇒ readFile 抛 ⇒ 读不出，不折成"没有引用"。
       files: (p) => (p === GA || p === REMAINING ? [LOG] : []),

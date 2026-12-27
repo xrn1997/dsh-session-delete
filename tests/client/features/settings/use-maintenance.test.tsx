@@ -4,7 +4,7 @@
  * 这一份直接测 hook，钉四件事：
  * ① **没有自动扫描**：挂载只交初始态，一次请求都不发（没有 effect、没有定时器）；
  * ② 检查失败是可见的失败：报告回 `null` + 原文，不折成"零条"；
- * ③ 清理后必重查：孤儿会话走 `/apply` 的 `orphan-clean`，孤儿附件走 `/attachment-clean`，
+ * ③ 清理后必重查：孤儿会话走 `apply` 的 `orphan-clean`，孤儿附件走 `/attachment-clean`，
  *    投影缓存走 `/projection-clean`；中性 / 失败 / 部分计数与附件跳过按回执说，重查结果覆盖报告，
  *    重查成功后才摆这一趟后果；
  * ④ 段的不变量由构造保证：开门只有 `openPreview`（先清旧失败与旧提示）、收框只有 `cancel`
@@ -27,15 +27,8 @@ import type { ApplyAction } from '../../../../src/shared/routes.js'
 import { createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../support/fake-remote.js'
 import { failed, ok, outcomes } from '../../support/outcomes.js'
 
-const EMPTY: OrphanReportWire = { roots: [], totalSessions: 0, totalBytes: 0, missingParents: 0, groups: [] }
-const REPORT: OrphanReportWire = {
-  roots: ['session-root'],
-  totalSessions: 2,
-  totalBytes: 2048,
-  missingParents: 1,
-  groups: [{ projectDir: '--p--', sessions: 2, bytes: 2048 }],
-}
-/** 两组根：同一趟回执里"有组已不在"（中性）与"有组没清成"（失败）可以同时在场。 */
+import { EMPTY_ORPHANS as EMPTY, orphanReport } from '../../support/fixtures.js'
+const REPORT = orphanReport()
 const orphanItem = (i: number) => ({
   attachmentId: `sha256:${i.toString(16).padStart(64, '0')}`,
   bytes: 100 + i,
@@ -254,7 +247,7 @@ describe('维护编排 · 孤儿会话清理', () => {
     expect(current(result).orphans.confirm).toBe(false)
   })
 
-  it('清理走 /apply 的 orphan-clean，发报告的 roots，清完自动重查', async () => {
+  it('清理走 apply 的 orphan-clean，发报告的 roots，清完自动重查', async () => {
     const scanOrphans = vi.fn().mockResolvedValueOnce(remoteOk(REPORT)).mockResolvedValueOnce(remoteOk(EMPTY))
     const applyOutcomes = vi.fn(
       async (action: ApplyAction, ids: readonly string[]): Promise<RemoteOutcome<ApplyOutcome[]>> =>
@@ -279,7 +272,7 @@ describe('维护编排 · 孤儿会话清理', () => {
       await pending
     })
 
-    expect(applyOutcomes).toHaveBeenCalledWith('orphan-clean', ['session-root'])
+    expect(applyOutcomes).toHaveBeenCalledWith('orphan-clean', REPORT.roots, { purgeRevisions: REPORT.purgeRevisions })
     expect(scanOrphans).toHaveBeenCalledTimes(2)
     expect(current(result).orphans.report).toEqual(EMPTY)
     expect(current(result).orphans.confirm).toBe(false)
@@ -321,7 +314,7 @@ describe('维护编排 · 孤儿会话清理', () => {
     expect(current(result).orphans.secondaryNotice).toBeNull()
   })
 
-  it('not-found 是中性提示，不是失败；报告为空时也不冒充清理过', async () => {
+  it('清理前孤儿组已消失时提示跳过', async () => {
     const { result } = mount({
       scanOrphans: vi.fn(async () => remoteOk(REPORT)),
       applyOutcomes: vi.fn(

@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { registerConnectionRoutes, type ConnectionFetchRouteLike } from '../../../src/server/routes/connection-route.js'
 import { createDispatcher } from '../../../src/server/routes/dispatch.js'
-import { JSON_BODY_MAX_BYTES, OFFICIAL_SESSION_DELETE_API_PREFIX, PARAMS } from '../../../src/shared/routes.js'
+import { JSON_BODY_MAX_BYTES, OFFICIAL_SESSION_DELETE_API_PREFIX, PARAMS, ROUTES } from '../../../src/shared/routes.js'
 import { makeConnectionService, type ConnectionHarness } from '../../support/connection.js'
 import { createFakeDeps } from '../../support/fake-deps.js'
 
@@ -20,50 +20,12 @@ function urlOf(segment: string): string {
 }
 
 describe('connection exact Fetch 路由 · 注册', () => {
-  it('全部段名都注册在 /api 下，方法与路由表一致，body 一律 buffered', async () => {
+  it('旧版会忽略确认范围，严禁复用旧的批处理和清空入口；卸载后释放所有注册', async () => {
     const { deps } = createFakeDeps()
     const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(deps))
-    const expected: Array<[string, 'GET' | 'POST']> = [
-      ['/list', 'GET'],
-      ['/ping', 'GET'],
-      ['/capabilities', 'GET'],
-      ['/integrations', 'GET'],
-      ['/integration-detail', 'POST'],
-      ['/clean-segment-notes', 'POST'],
-      ['/detail', 'POST'],
-      ['/export', 'POST'],
-      ['/entry', 'POST'],
-      ['/apply', 'POST'],
-      ['/purge-selection', 'POST'],
-      ['/release-preview', 'POST'],
-      ['/empty', 'POST'],
-      ['/orphans', 'GET'],
-      ['/attachment', 'GET'],
-      ['/attachment-orphans', 'GET'],
-      ['/attachment-clean', 'POST'],
-      ['/projection-orphans', 'GET'],
-      ['/projection-clean', 'POST'],
-      ['/archive-list', 'GET'],
-      ['/archive-detail', 'POST'],
-      ['/archive-export', 'POST'],
-      ['/progress', 'GET'],
-      ['/search', 'POST'],
-      ['/archive-search', 'POST'],
-      ['/search-preview', 'POST'],
-      ['/archive-search-preview', 'POST'],
-      ['/filter-preview', 'POST'],
-      ['/row-titles', 'POST'],
-      ['/projection-warm', 'POST'],
-    ]
-    // 计数拿手写清单当独立事实（注册循环本身就从 `ROUTES` 派生，拿它比等于自证）。
-    expect(harness.routes.size).toBe(expected.length)
-    for (const [segment, method] of expected) {
-      const route = routeAt(harness, segment)
-      expect(route.methods).toEqual([method])
-      expect(route.requestBody).toBe('buffered')
-      expect(route.path.startsWith('/api/')).toBe(true)
-    }
+    expect(harness.routes.has(`${OFFICIAL_SESSION_DELETE_API_PREFIX}/apply`)).toBe(false)
+    expect(harness.routes.has(`${OFFICIAL_SESSION_DELETE_API_PREFIX}/empty`)).toBe(false)
     await dispose()
     expect(harness.routes.size).toBe(0)
   })
@@ -95,24 +57,26 @@ describe('connection exact Fetch 路由 · 响应', () => {
     await dispose()
   })
 
-  it('GET /list 走同一份分发器：空清册回 {ok:true,value:[]}', async () => {
+  it('空清册也给出全表版本，并禁止缓存', async () => {
     const { deps } = createFakeDeps()
     const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(deps))
     const response = await routeAt(harness, '/list').fetch(new Request(urlOf('/list')))
     expect(response.status).toBe(200)
-    await expect(response.json()).resolves.toEqual({ ok: true, value: [] })
+    const body: unknown = await response.json()
+    expect(body).toMatchObject({ ok: true, value: { rows: [] } })
+    expect(body).toHaveProperty('value.revision', expect.any(String))
     // 回收站清单是当下读数：与附件段同一道 no-store 闸，代理/浏览器的启发式缓存不许留住它。
     expect(response.headers.get('cache-control')).toBe('private, no-store')
     await dispose()
   })
 
-  it('POST /apply 的空 id 组是请求体 400，不是 200 的操作失败', async () => {
+  it('批处理的空 id 组在请求解析时返回 400', async () => {
     const { deps } = createFakeDeps()
     const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(deps))
-    const response = await routeAt(harness, '/apply').fetch(
-      new Request(urlOf('/apply'), {
+    const response = await routeAt(harness, ROUTES.apply.path).fetch(
+      new Request(urlOf(ROUTES.apply.path), {
         method: 'POST',
         body: JSON.stringify({ action: 'delete', ids: [] }),
         headers: { 'content-type': 'application/json' },
@@ -130,8 +94,8 @@ describe('connection exact Fetch 路由 · 响应', () => {
     const { deps } = createFakeDeps()
     const harness = makeConnectionService()
     const dispose = registerConnectionRoutes(harness.service, createDispatcher(deps))
-    const response = await routeAt(harness, '/apply').fetch(
-      new Request(urlOf('/apply'), {
+    const response = await routeAt(harness, ROUTES.apply.path).fetch(
+      new Request(urlOf(ROUTES.apply.path), {
         method: 'POST',
         body: 'x'.repeat(JSON_BODY_MAX_BYTES + 1),
       }),

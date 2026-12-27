@@ -44,7 +44,7 @@ async function world(fs = createFsPort()): Promise<IntegrationWorld> {
       projectDirOf: () => PROJECT_DIR,
       workspaceOf: () => 'ws',
       live: () => false,
-      corpus: [{ sessionId: local, projectDir: PROJECT_DIR, subagent: false }],
+      corpus: [],
     },
   })
   worlds.push(w)
@@ -85,13 +85,14 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     const w = await createWorld({ host: { corpus: [child], projectionCache: ['session-parent', 'session-unrelated'] } })
     worlds.push(w)
     const path = await seedSession(w.home, child)
+    const before = await w.orphans()
     const parent = await seedSession(w.home, { sessionId: 'session-parent' })
     const dest = join(w.home, archive, 'workspace', 'session-parent')
     await mkdir(dirname(dest), { recursive: true })
     await rename(parent, dest)
     expect(okValue(await w.request(ROUTES.orphans.path))).toMatchObject({ totalSessions: 0 })
     expect(okValue(await w.request(ROUTES.projectionOrphans.path))).toMatchObject({ count: 1 })
-    await w.apply('orphan-clean', [child.sessionId])
+    expect(await w.cleanOrphans(before)).toMatchObject([{ ok: false }])
     expect(await pathExists(path)).toBe(true)
   })
 
@@ -102,12 +103,13 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     worlds.push(w)
     await seedSession(w.home, parent)
     const childDir = await seedSession(w.home, child)
+    const before = await w.orphans()
     await seedFile(
       join(w.home, archive, 'workspace', 'parent', 'session.v4.jsonl.zstd'),
       zstdFrame(sessionLogLines({ sessionId: 'parent' })),
     )
     expect(okValue(await w.request(ROUTES.orphans.path))).toMatchObject({ totalSessions: 0 })
-    await w.apply('orphan-clean', [parent.sessionId])
+    expect(await w.cleanOrphans(before)).toMatchObject([{ ok: false }])
     expect(await pathExists(childDir)).toBe(true)
     expect(w.host.dropProjectionCache).not.toHaveBeenCalled()
   })
@@ -160,24 +162,37 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     expect(w.host.dropProjectionCache).not.toHaveBeenCalled()
   })
 
-  it('删除计划量完后才出现同名外部父时，不能沿用先前判定删除宿主孩子', async () => {
+  it.each(['读取归档', '摘工作区', '已删除父目录'])('%s时出现同名外部父，保留宿主孩子', async (timing) => {
     const child = { sessionId: 'child', projectDir: PROJECT_DIR, subagent: true, parentSessionId: 'parent' }
     const w = await createWorld({ host: { corpus: [child], members: { parent: [child] } } })
     worlds.push(w)
     const { entryId, dir } = await seedTrashDir(w.home, { sessionId: 'parent' }, w.clock.value)
     const childDir = await seedSession(w.home, child)
     await w.list()
-    w.host.isArchived.mockImplementationOnce(async () => {
+    const restoreParent = async () => {
       await seedFile(
         join(w.home, archive, 'workspace', 'parent', 'session.v4.jsonl.zstd'),
         zstdFrame(sessionLogLines({ sessionId: 'parent' })),
       )
-      return false
-    })
+    }
+    if (timing === '读取归档')
+      w.host.isArchived.mockImplementationOnce(async () => {
+        await restoreParent()
+        return false
+      })
+    else if (timing === '摘工作区') w.host.detach.mockImplementationOnce(restoreParent)
+    else {
+      const removeDir = w.fs.removeDir
+      vi.spyOn(w.fs, 'removeDir').mockImplementationOnce(async (target) => {
+        await removeDir(target)
+        await restoreParent()
+      })
+    }
     expect(await w.apply('purge', [entryId])).toMatchObject([{ ok: false }])
     expect(await pathExists(childDir)).toBe(true)
-    expect(await pathExists(dir)).toBe(true)
-    expect(w.host.dropProjectionCache).not.toHaveBeenCalled()
+    expect(await pathExists(dir)).toBe(timing !== '已删除父目录')
+    if (timing !== '已删除父目录') expect(w.host.dropProjectionCache).not.toHaveBeenCalled()
+    else expect(w.host.dropProjectionCache.mock.calls.flat(2)).not.toContain(child.sessionId)
   })
 
   it('孤儿计划量完后外部父重新出现，写前停止清理并保留孩子和投影', async () => {
@@ -192,7 +207,7 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
       )
       return false
     })
-    expect(await w.apply('orphan-clean', [child.sessionId])).toMatchObject([{ ok: false }])
+    expect(await w.cleanOrphans(await w.orphans())).toMatchObject([{ ok: false }])
     expect(await pathExists(childDir)).toBe(true)
     expect(w.host.unarchive).not.toHaveBeenCalled()
     expect(w.host.dropProjectionCache).not.toHaveBeenCalled()
@@ -223,6 +238,8 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     const sessionId = 'session-abc'
     const spec = { sessionId, images: [image], files: [file] }
     const original = await seedSession(w.home, spec)
+    const log = join(original, 'session.v4.jsonl.zstd')
+    const before = await readFile(log)
     const dest = join(w.home, workspace, sessionId)
     await mkdir(dirname(dest), { recursive: true })
     await rename(original, dest)
@@ -238,7 +255,7 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     expect(value.attachments).toMatchObject({ removed: 1, failed: 0 })
     expect(await pathExists(unused)).toBe(false)
     await rename(dest, original)
-    expect(await readFile(join(original, 'session.v4.jsonl.zstd'))).toEqual(zstdFrame(sessionLogLines(spec)))
+    expect(await readFile(log)).toEqual(before)
     expect(await readFile(img, 'utf8')).toBe('aaa')
     expect(await readFile(doc, 'utf8')).toBe('full text')
     expect(await readFile(alias, 'utf8')).toBe('full text')

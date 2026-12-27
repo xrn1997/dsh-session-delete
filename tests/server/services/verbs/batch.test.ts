@@ -1,21 +1,20 @@
-/**
- * 「这一批」的契约：去重保序、幂等（已被同批前一条带走）、逐条信封、一批一次通告、
- * 清册只读一次。
- *
- * 这些断言此前散在路由层用例里（`tests/integration/server/contract/routes.test.ts` 通过 http 看同一件事）。收成一份的直接原因：
- * 恢复的通告从动词搬到了这一层——覆盖不能跟着搬家丢掉，得在新家把它钉住。
- */
+/** 批量写入的去重保序、幂等、逐条回执、批尾通告与进度。 */
 import zlib from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
-import { applyActions } from '../../../../src/server/services/verbs/batch.js'
-import { resetWriteProgress, writeProgress } from '../../../../src/server/services/verbs/write-progress.js'
+import { applyActions, runPurgeBatch } from '../../../../src/server/services/verbs/batch.js'
+import {
+  createTrashScope,
+  executeRemoval,
+  groupRevisions,
+} from '../../../../src/server/services/verbs/permanent-removal.js'
+import { readWriteProgress } from '../../../../src/server/services/verbs/write-progress.js'
 import { ATTACHMENT_CLEANUP_SCHEMA } from '../../../../src/shared/apply-values.js'
 import { FAILURE_DETAILS_ATTACHMENTS_KEY } from '../../../../src/shared/wire.js'
 import { attachmentPathOf } from '../../../../src/server/services/trash/attachments.js'
 import type { DeleteDeps } from '../../../../src/server/deps.js'
 import type { SessionIdentity, SubagentMember } from '../../../../src/server/adapters/ports/host-port.js'
 import type { TrashLedger } from '../../../../src/server/services/trash/ledger.js'
-import { MANIFEST_BATCH_FLUSH_SIZE, type ManifestPort } from '../../../../src/server/services/trash/manifest.js'
+import { MANIFEST_BATCH_FLUSH_SIZE } from '../../../../src/server/services/trash/manifest.js'
 import {
   makeEntryId,
   sessionDirForId,
@@ -24,7 +23,12 @@ import {
 } from '../../../../src/server/services/trash/entry.js'
 import { createFakeDeps } from '../../../support/fake-deps.js'
 import { trashEntry } from '../../../support/world.js'
+import { confirmedRevisions, cleanOrphans } from '../../../support/purge.js'
 import { failBatchRemove } from '../../../support/memory-manifest.js'
+
+async function purge(deps: DeleteDeps, ids: readonly string[]) {
+  return applyActions(deps, 'purge', ids, { purgeRevisions: await confirmedRevisions(deps, ids) })
+}
 
 const NOW = Date.UTC(2026, 8, 30, 13, 5, 0)
 
@@ -43,7 +47,7 @@ const kid: TrashEntry = {
 }
 
 /** 清册读/写的次数要能被数：包一层计数，其余照旧委给内存清单。`raw()` 不算「一次真相读」，不计数。 */
-function counting(manifest: ManifestPort): TrashLedger & {
+function counting(manifest: TrashLedger): TrashLedger & {
   reads(): number
   writes(): { readonly adds: number; readonly batchAdds: number; readonly flushes: number }
 } {
@@ -52,20 +56,17 @@ function counting(manifest: ManifestPort): TrashLedger & {
   let batchAdds = 0
   let flushes = 0
   return {
+    ...manifest,
     reads: () => reads,
     writes: () => ({ adds, batchAdds, flushes }),
     list: async () => {
       reads += 1
-      return await manifest.list()
+      return await manifest.raw()
     },
-    raw: () => manifest.list(),
     add: (entry) => {
       adds += 1
       return manifest.add(entry)
     },
-    addMany: (entries) => manifest.addMany(entries),
-    remove: (id) => manifest.remove(id),
-    removeMany: (ids) => manifest.removeMany(ids),
     beginBatch: (options) => {
       const batch = manifest.beginBatch(options)
       return {
@@ -105,22 +106,30 @@ function world(
     membersAvailable: over.membersAvailable,
     workspaceOf: over.workspaceOf,
   })
-  const ledger = counting(made.manifest)
+  const ledger = counting(made.ledger)
   const deps: DeleteDeps = { ...made.deps, ledger }
   return { deps, host: made.host, fs: made.fs, manifest: ledger }
 }
 
 describe('批量层 · 一条 id 一条结果', () => {
+  it('内部入口也拒绝缺少版本的永久删除，不摘归档或清册', async () => {
+    const { deps, fs, host, manifest } = world([parent])
+    await expect(applyActions(deps, 'purge', [parent.id])).rejects.toMatchObject({ code: 'sessiondelete/not-found' })
+    expect(host.unarchive).not.toHaveBeenCalled()
+    expect(fs.removeDir).not.toHaveBeenCalled()
+    expect(await manifest.raw()).toEqual([parent])
+  })
+
   it('输入去重且保持顺序：重复 id 只出现一次', async () => {
     const { deps } = world([parent])
-    const outcomes = await applyActions(deps, 'purge', [parent.id, parent.id])
+    const outcomes = await purge(deps, [parent.id, parent.id])
     expect(outcomes.map((item) => item.id)).toEqual([parent.id])
     expect(outcomes).toHaveLength(1)
   })
 
   it('一条失败不传染下一条：成功的照回值，失败的带原文码', async () => {
     const { deps } = world([parent])
-    const outcomes = await applyActions(deps, 'purge', [parent.id, 'ghost'])
+    const outcomes = await purge(deps, [parent.id, 'ghost'])
     expect(outcomes).toHaveLength(2)
     expect(outcomes[0]).toMatchObject({ id: parent.id, ok: true })
     expect(outcomes[1]).toMatchObject({ id: 'ghost', ok: false, error: { code: 'sessiondelete/trash-empty' } })
@@ -297,7 +306,7 @@ describe('批量层 · 已被同批前一条带走 = 幂等成功', () => {
 
   it('幽灵 id 不是"被带走"：原始快照里本来就认不出 ⇒ 照样响亮失败', async () => {
     const { deps } = world([parent])
-    const outcomes = await applyActions(deps, 'purge', ['ghost'])
+    const outcomes = await purge(deps, ['ghost'])
     expect(outcomes[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/trash-empty' } })
   })
 })
@@ -318,7 +327,7 @@ describe('批量层 · 清册只读一次', () => {
   it('purge 一批 N 条：批量层读一次，清册作用域用的是那份**只读**快照', async () => {
     const { deps, manifest } = world([parent, kid])
     const spy = vi.spyOn(manifest, 'list')
-    await applyActions(deps, 'purge', [parent.id, kid.id])
+    await purge(deps, [parent.id, kid.id])
     // 一次来自批量层（原始快照），scope 的选组与收缩都在这份快照上，不再读第二遍
     expect(spy).toHaveBeenCalledTimes(1)
     expect(manifest.reads()).toBe(1)
@@ -362,18 +371,25 @@ describe('批量层 · carried 预裁决 + 第二波补跑 + 批内有界并发'
     expect(kidMoves).toHaveLength(1)
   })
 
-  it('② purge：载体（父）执行失败 ⇒ 子不再回 carried-0，走第二波补跑回自己的成功信封', async () => {
-    const { deps, manifest } = world([parent, kid])
-    // 多行计划走批内清册缓冲：失败落在那一次落盘上（不是某一行）。
-    failBatchRemove(manifest, (id) => id === parent.id)
-    const outcomes = await applyActions(deps, 'purge', [parent.id, kid.id])
-    expect(outcomes[0]).toMatchObject({ ok: false })
-    // runGroup 失败视图不动 ⇒ 同组后来者第二波重新认领、自己跑，回自己的读数（ADR-0070）。
+  it('父目录删除失败时，完成一条后再处理确认过的子目录，单独返回结果', async () => {
+    const { deps, fs, manifest } = world([parent, kid])
+    let progress
+    const remove = fs.removeDir.getMockImplementation()
+    if (!remove) throw new Error('缺少虚拟目录实现')
+    fs.removeDir.mockImplementation(async (dir) => {
+      if (dir === trashDirOf(parent.id, deps.home)) throw new Error('父目录正被占用')
+      progress = readWriteProgress()
+      await remove(dir)
+    })
+    const outcomes = await purge(deps, [parent.id, kid.id])
+    expect(outcomes[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/io' } })
+    expect(progress).toMatchObject({ status: 'running', done: 1, total: 2 })
     expect(outcomes[1]).toMatchObject({ ok: true, value: { removed: 1 } })
-    expect(outcomes[1]).not.toMatchObject({ ok: true, value: { removed: 0, freedBytes: 0 } })
+    expect(await manifest.list()).toEqual([parent])
+    expect(await fs.exists(trashDirOf(kid.id, deps.home))).toBe(false)
   })
 
-  it('② restore：载体（父）摘清册行失败 ⇒ 子第二波补跑回自己的成功信封，通告名单只带补跑回来的子', async () => {
+  it('restore 的父目录改名失败，第二波只恢复并通告子会话', async () => {
     const { deps, host, fs } = world([parent, kid])
     // 多条恢复走批内清册缓冲；成员级失败仍按成员发生在更早的 journal 步上（目录搬回失败）。
     fs.rename.mockImplementation(async (from: string) => {
@@ -390,23 +406,6 @@ describe('批量层 · carried 预裁决 + 第二波补跑 + 批内有界并发'
     expect(host.announceRestored).toHaveBeenCalledTimes(1)
     expect(host.announceRestored.mock.calls[0]?.[0]).toEqual(['session-kid'])
   })
-
-  it('第二波补跑的条目只 tick 一次：载体失败时两条各 advance 一次（done 与已处理条数同义）', async () => {
-    const { deps, manifest } = world([parent, kid])
-    // 多行计划走批内清册缓冲：失败落在那一次落盘上（不是某一行）。
-    failBatchRemove(manifest, (id) => id === parent.id)
-    resetWriteProgress()
-    const advance = vi.spyOn(writeProgress, 'advance')
-    try {
-      const outcomes = await applyActions(deps, 'purge', [parent.id, kid.id])
-      expect(outcomes[0]).toMatchObject({ ok: false })
-      expect(outcomes[1]).toMatchObject({ ok: true })
-      // 两条 = 两次：多 tick 会让第二波那条被数两遍，k/N 变成不可能完成的假进度。
-      expect(advance).toHaveBeenCalledTimes(2)
-    } finally {
-      advance.mockRestore()
-    }
-  })
 })
 // per-id 附件读数合成（批级尾 → 逐条信封）：`byGroup` 按**组归属**拆回各条——ok 支挂自己的成功回执，
 // 失败支挂自己 `error.details` 的同一格（对象读数不冒领别的条的回执），carried 幂等支不带 `attachments`
@@ -419,10 +418,10 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
   const IMAGE_B = `sha256:${'b'.repeat(64)}`
   const IMAGE_C = `sha256:${'c'.repeat(64)}`
   const imagePath = (id: string) => attachmentPathOf(HOME, 'image', id)
-  const logWith = (id: string) =>
+  const logWith = (sessionId: string, id: string) =>
     zlib.zstdCompressSync(
       Buffer.from(
-        `${JSON.stringify({ type: 'session', version: 4, id: 'session-x', createdAt: 1, cwd: 'C:/p' })}\n` +
+        `${JSON.stringify({ type: 'session', version: 4, id: sessionId, createdAt: 1, cwd: 'C:/p' })}\n` +
           `${JSON.stringify({
             type: 'user/message',
             time: 2,
@@ -461,9 +460,11 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
     })
     made.fs.listFiles.mockImplementation(async (p: string) => (images[p] === undefined ? [] : [LOG]))
     made.fs.readFile.mockImplementation(async (p: string) => {
-      const id = images[p.slice(0, p.lastIndexOf('/'))]
+      const dir = p.slice(0, p.lastIndexOf('/'))
+      const id = images[dir]
       if (id === undefined) throw new Error(`no fixture for ${p}`)
-      return logWith(id)
+      const row = seed.find((entry) => trashDirOf(entry.id, HOME) === dir)
+      return logWith(row?.sessionId ?? dir.slice(dir.lastIndexOf('/') + 1), id)
     })
     made.fs.statFile.mockImplementation(async (p: string) => ({ size: objectSizes[p] ?? 0 }))
     return made
@@ -479,7 +480,7 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
       { [dirA]: IMAGE_A, [dirB]: IMAGE_B },
       { [imagePath(IMAGE_A)]: 7, [imagePath(IMAGE_B)]: 8 },
     )
-    const outcomes = await applyActions(made.deps, 'purge', [rowA.id, rowB.id])
+    const outcomes = await purge(made.deps, [rowA.id, rowB.id])
     expect(outcomes.map((item) => (item.ok ? item.value : null))).toEqual([
       { removed: 1, freedBytes: 0, attachments: { removed: 1, freedBytes: 7, failed: 0 } },
       { removed: 1, freedBytes: 0, attachments: { removed: 1, freedBytes: 8, failed: 0 } },
@@ -500,10 +501,13 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
     made.manifest.remove = vi.fn(async (id: string) => {
       if (id === rowA.id) throw new Error('boom')
     })
-    const outcomes = await applyActions(made.deps, 'purge', [rowA.id, rowB.id])
+    const outcomes = await purge(made.deps, [rowA.id, rowB.id])
     expect(outcomes[0]).toMatchObject({
       ok: false,
-      error: { code: 'sessiondelete/io', details: { attachments: { removed: 1, freedBytes: 7, failed: 0 } } },
+      error: {
+        code: 'sessiondelete/io',
+        details: { removed: 1, failedSessionId: rowA.sessionId, attachments: { removed: 1, freedBytes: 7, failed: 0 } },
+      },
     })
     // B 的回执只念自己那组的读数（1 件 / 8 字节），不替失败的 A 记账。
     expect(outcomes[1]).toMatchObject({ ok: true, value: { attachments: { removed: 1, freedBytes: 8, failed: 0 } } })
@@ -523,7 +527,7 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
     made.manifest.remove = vi.fn(async (id: string) => {
       if (id === rowA.id) throw new Error('boom')
     })
-    const outcomes = await applyActions(made.deps, 'purge', [rowA.id, rowB.id])
+    const outcomes = await purge(made.deps, [rowA.id, rowB.id])
     expect(outcomes.map((item) => item.ok)).toEqual([false, true])
     // 两半都从信封现读：成功支 `value.attachments`、失败支 `details.attachments`（同一格名、同 schema）。
     const totals = { removed: 0, freedBytes: 0, failed: 0 }
@@ -544,11 +548,11 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
 
   it('carried 幂等支不带 attachments：缺席与 0 是两件事', async () => {
     const { deps } = world([parent, kid])
-    const outcomes = await applyActions(deps, 'purge', [parent.id, kid.id])
+    const outcomes = await purge(deps, [parent.id, kid.id])
     expect(outcomes[1]).toEqual({ id: kid.id, action: 'purge', ok: true, value: { removed: 0, freedBytes: 0 } })
   })
 
-  it('载体失败 ⇒ 子第二波补跑：被删目录的独占图随尾清掉，读数按组归属挂回失败载体的 details（附件尾修正）', async () => {
+  it('父子目录均已删除但清册写失败时，独占附件计入失败回执，补跑不得重复计数', async () => {
     const dirP = trashDirOf(parent.id, HOME)
     const dirK = trashDirOf(kid.id, HOME)
     const made = imageWorld(
@@ -559,19 +563,14 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
         [imagePath(IMAGE_B)]: 8,
       },
     )
-    // 载体删完自己的目录、摘自己的清册行时失败 ⇒ 执行视图不动；孩子自己的目录还没动过，第二波补跑会删它。
     failBatchRemove(made.manifest, (id) => id === parent.id)
-    const outcomes = await applyActions(made.deps, 'purge', [parent.id, kid.id])
-    // 两个目录都真删掉了、独占图随尾清掉、读数不能丢：对象单归属是组级（载体那组的计划覆盖整组行目录），
-    // 读数挂回失败载体的 details；补跑条自己那组没有独占图，回执带零读数——相加照旧等于尾 run 的合计。
+    const outcomes = await purge(made.deps, [parent.id, kid.id])
     expect(outcomes[0]).toMatchObject({
       ok: false,
-      error: { details: { attachments: { removed: 2, freedBytes: 15, failed: 0 } } },
+      error: { details: { removed: 2, attachments: { removed: 2, freedBytes: 15, failed: 0 } } },
     })
-    expect(outcomes[1]).toMatchObject({
-      ok: true,
-      value: { removed: 1, attachments: { removed: 0, freedBytes: 0, failed: 0 } },
-    })
+    expect(outcomes[1]).toMatchObject({ ok: false, error: { code: 'sessiondelete/not-found' } })
+    expect(made.fs.removeDir).toHaveBeenCalledTimes(2)
     expect(made.fs.removeFile).toHaveBeenCalledTimes(2)
   })
 
@@ -594,7 +593,7 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
       firstLive = false
       return true
     })
-    const outcomes = await applyActions(made.deps, 'purge', [parent.id, kid.id])
+    const outcomes = await purge(made.deps, [parent.id, kid.id])
     expect(outcomes[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/live' } })
     expect(outcomes[1]).toMatchObject({ ok: true })
     // 孩子的目录图 B 与残离子会话目录图 C 都随尾清掉；父目录还在、图 A 不许动（没删掉的目录不泄漏也不误删）。
@@ -615,17 +614,14 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
       { members: { 'session-kid': [stranded] } },
     )
     // 计划期活体只拒一次（父在跑）；批级扫描读挂起条目的盘上后代时抛（第 2 次读）——第二波即便能重试成功也不许删。
-    let liveChecks = 0
-    made.host.isLive = vi.fn(async (id: string) => id === 'session-parent' && liveChecks++ === 0)
-    const originalMembers = made.host.subagentMembersOf.getMockImplementation()
-    if (originalMembers === undefined) throw new Error('假件没有 subagentMembersOf 实现')
-    let memberReads = 0
-    made.host.subagentMembersOf = vi.fn(async (parentIds: readonly string[]) => {
-      memberReads += 1
-      if (memberReads === 2) throw new Error('语料读不出')
-      return await originalMembers(parentIds)
+    made.host.isLive.mockImplementation(async (id) => id === parent.sessionId)
+    const members = made.host.subagentMembersOf.getMockImplementation()
+    if (!members) throw new Error('缺少语料实现')
+    made.host.subagentMembersOf.mockImplementation(async (ids) => {
+      if (!ids.includes(parent.sessionId) && ids.includes(kid.sessionId)) throw new Error('子会话语料读不出')
+      return members(ids)
     })
-    const outcomes = await applyActions(made.deps, 'purge', [parent.id, kid.id])
+    const outcomes = await purge(made.deps, [parent.id, kid.id])
     expect(outcomes[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/live' } })
     // 扫描面不完整 ⇒ 补跑失败、目录一个都不动：留给人重试，不能制造孤儿附件。
     expect(outcomes[1]).toMatchObject({ ok: false, error: { code: 'sessiondelete/io' } })
@@ -642,64 +638,38 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
       { [dirP]: IMAGE_A, [dirK]: IMAGE_B, [dirS]: IMAGE_C },
       { [imagePath(IMAGE_A)]: 7, [imagePath(IMAGE_B)]: 8, [imagePath(IMAGE_C)]: 9 },
     )
-    failBatchRemove(made.manifest, (id) => id === parent.id)
-    const originalMembers = made.host.subagentMembersOf.getMockImplementation()
-    if (originalMembers === undefined) throw new Error('假件没有 subagentMembersOf 实现')
-    let kidReads = 0
-    made.host.subagentMembersOf = vi.fn(async (parentIds: readonly string[]) => {
-      if (!parentIds.includes('session-kid')) return await originalMembers(parentIds)
-      kidReads += 1
-      // 第 1 次是批首 fresh 读、第 2 次是挂起组的附件扫描读；第 3 次（第二波重规划）才长出残离子会话目录。
-      return {
-        available: true as const,
-        value: { 'session-kid': kidReads === 3 ? [stranded] : [] },
-      }
+    made.host.unarchive.mockImplementation(async (id) => {
+      if (id !== parent.sessionId) return
+      made.host.subagentMembersOf.mockResolvedValue({ available: true, value: { [kid.sessionId]: [stranded] } })
+      throw new Error('父会话取消归档失败')
     })
-
-    const outcomes = await applyActions(made.deps, 'purge', [parent.id, kid.id])
+    const outcomes = await purge(made.deps, [parent.id, kid.id])
     expect(outcomes[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/io' } })
-    expect(outcomes[1]).toMatchObject({ ok: false, error: { code: 'sessiondelete/io' } })
-    const failed = outcomes[1]
-    if (failed?.ok !== false) throw new Error('第二波补跑应当失败')
-    expect(failed.error.message).toMatch(/未进入批级附件扫描面/)
-    expect(made.fs.removeDir.mock.calls.some(([dir]) => dir === dirS)).toBe(false)
+    expect(outcomes[1]).toMatchObject({ ok: false, error: { code: 'sessiondelete/not-found' } })
+    expect(made.fs.removeDir).not.toHaveBeenCalled()
     expect(made.fs.removeFile).not.toHaveBeenCalledWith(imagePath(IMAGE_C))
   })
 
-  it('扫描时缺席的回收站目录在补跑前出现 ⇒ 第二波失败，不删未扫描目录', async () => {
+  it('确认后子目录丢失时，父组与单独补跑都保留剩余记录和附件', async () => {
     const dirP = trashDirOf(parent.id, HOME)
     const dirK = trashDirOf(kid.id, HOME)
     const made = imageWorld(
       [parent, kid],
       { [dirP]: IMAGE_A, [dirK]: IMAGE_B },
-      {
-        [imagePath(IMAGE_A)]: 7,
-        [imagePath(IMAGE_B)]: 8,
-      },
+      { [imagePath(IMAGE_A)]: 7, [imagePath(IMAGE_B)]: 8 },
     )
-    const originalExists = made.fs.exists.getMockImplementation()
-    if (originalExists === undefined) throw new Error('假件没有 exists 实现')
-    let kidPresent = false
-    made.fs.exists.mockImplementation(async (p: string) => (p === dirK ? kidPresent : await originalExists(p)))
-    // 载体删完自己的目录后失败，同时孩子目录在扫描面之后出现。
-    // 多行计划走批内清册缓冲：失败落在那一次落盘上。
-    failBatchRemove(made.manifest, (id) => {
-      if (id !== parent.id) return false
-      kidPresent = true
-      return true
-    })
-
-    const outcomes = await applyActions(made.deps, 'purge', [parent.id, kid.id])
-    expect(outcomes[0]).toMatchObject({ ok: false })
-    expect(outcomes[1]).toMatchObject({ ok: false, error: { code: 'sessiondelete/io' } })
-    const failed = outcomes[1]
-    if (failed?.ok !== false) throw new Error('第二波补跑应当失败')
-    expect(failed.error.message).toMatch(/未进入批级附件扫描面/)
-    expect(made.fs.removeDir.mock.calls.some(([dir]) => dir === dirK)).toBe(false)
-    expect(made.fs.removeFile).not.toHaveBeenCalledWith(imagePath(IMAGE_B))
+    const ids = [parent.id, kid.id]
+    const purgeRevisions = await confirmedRevisions(made.deps, ids)
+    await made.fs.removeDir(dirK)
+    made.fs.removeDir.mockClear()
+    const outcomes = await applyActions(made.deps, 'purge', ids, { purgeRevisions })
+    expect(outcomes).toMatchObject(ids.map((id) => ({ id, ok: false, error: { code: 'sessiondelete/not-found' } })))
+    expect(made.fs.removeDir).not.toHaveBeenCalled()
+    expect(made.host.unarchive).not.toHaveBeenCalled()
+    expect(made.fs.removeFile).not.toHaveBeenCalled()
   })
 
-  it('runOrphanBatch：扫描时缺席的成员目录在补跑前出现 ⇒ 第二波失败，不删未扫描目录', async () => {
+  it('孤儿清理：扫描时缺席的成员目录在补跑前出现 ⇒ 第二波失败，不删未扫描目录', async () => {
     const rootA = { sessionId: 'session-orphan-a', projectDir: '--p--', title: '甲', updatedAt: 1, bytes: 0 }
     const rootR = { sessionId: 'session-orphan-r', projectDir: '--p--', title: '乙', updatedAt: 1, bytes: 0 }
     const dirA = sessionDirForId('--p--', rootA.sessionId, HOME)
@@ -713,52 +683,46 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
       },
     )
     const originalExists = made.fs.exists.getMockImplementation()
-    const originalListDirs = made.fs.listDirs.getMockImplementation()
-    if (originalExists === undefined || originalListDirs === undefined) throw new Error('假件缺少目录读实现')
+    const read = made.fs.readFile.getMockImplementation()
+    if (!originalExists || !read) throw new Error('假件缺少目录读实现')
     let rootPresent = false
+    made.host.listSessions.mockResolvedValue({
+      available: true,
+      value: [
+        { ...rootA, subagent: true, parentSessionId: 'session-dead-a' },
+        { ...rootR, subagent: true, parentSessionId: 'session-dead-r' },
+      ],
+    })
     made.fs.exists.mockImplementation(async (p: string) => (p === dirR ? rootPresent : await originalExists(p)))
-    made.fs.listDirs.mockImplementation(async (p: string) => {
-      const names = await originalListDirs(p)
-      // 候选已读完、开始扫剩余引用源时，让挂起根目录出现；它没进过候选扫描。
-      if (p === `${HOME}/session-trash`) rootPresent = true
-      return names
+    made.fs.readFile.mockImplementation(async (path) => {
+      const bytes = await read(path)
+      if (path.startsWith(dirA)) rootPresent = true
+      return bytes
     })
     let liveChecks = 0
     made.host.isLive = vi.fn(async (id: string) => id === rootR.sessionId && liveChecks++ === 0)
-    const { runOrphanBatch } = await import('../../../../src/server/services/verbs/batch.js')
-    const outcomes = await runOrphanBatch(
-      made.deps,
-      [
-        { root: rootR, parentSessionId: 'session-dead-r', members: [rootR] },
-        { root: rootA, parentSessionId: 'session-dead-a', members: [rootA] },
-      ],
-      ['orphan-r', rootR.sessionId, 'orphan-a'],
-    )
+    const outcomes = await cleanOrphans(made.deps, ['orphan-r', rootR.sessionId, 'orphan-a'])
     expect(outcomes[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/live' } })
-    expect(outcomes[1]).toMatchObject({ ok: false, error: { code: 'sessiondelete/io' } })
+    expect(outcomes[1]).toMatchObject({ ok: false, error: { code: 'sessiondelete/not-found' } })
     expect(outcomes[2]).toMatchObject({ ok: true })
-    const failed = outcomes[1]
-    if (failed?.ok !== false) throw new Error('第二波补跑应当失败')
-    expect(failed.error.message).toMatch(/未进入批级附件扫描面/)
     expect(made.fs.removeDir.mock.calls.some(([dir]) => dir === dirR)).toBe(false)
     expect(made.fs.removeFile).not.toHaveBeenCalledWith(imagePath(IMAGE_B))
   })
 
-  it('runOrphanBatch：首条的计划被闸拒掉时，同根挂起条目的补跑目录也进批级扫描（独占图随尾清掉，不留孤儿）', async () => {
+  it('孤儿清理：首条的计划被闸拒掉时，同根挂起条目的补跑目录也进批级扫描（独占图随尾清掉，不留孤儿）', async () => {
     const root = { sessionId: 'session-orphan', projectDir: '--p--', title: '无主', updatedAt: 1, bytes: 0 }
     const dirR = sessionDirForId('--p--', 'session-orphan', HOME)
     const made = imageWorld([], { [dirR]: IMAGE_A }, { [imagePath(IMAGE_A)]: 7 })
+    made.host.listSessions.mockImplementation(async () => ({
+      available: true,
+      value: (await made.fs.exists(dirR)) ? [{ ...root, subagent: true, parentSessionId: 'session-dead' }] : [],
+    }))
     // 计划期活体只拒一次：首条（`orphan`）的计划被闸拒掉 ⇒ 这一组的目录没进任何计划；同根挂起条目
     // （`session-orphan`）补跑时闸已放行、会删根目录——它目录里的独占图必须提前进扫描面（ADR-0070 决定 5），
     // 否则目录删了、图却没人清，只剩孤儿附件。
     let liveChecks = 0
     made.host.isLive = vi.fn(async (id: string) => id === 'session-orphan' && liveChecks++ === 0)
-    const { runOrphanBatch } = await import('../../../../src/server/services/verbs/batch.js')
-    const outcomes = await runOrphanBatch(
-      made.deps,
-      [{ root, parentSessionId: 'session-dead', members: [root] }],
-      ['orphan', 'session-orphan'],
-    )
+    const outcomes = await cleanOrphans(made.deps, ['orphan', 'session-orphan'])
     expect(outcomes[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/live' } })
     expect(outcomes[1]).toMatchObject({
       ok: true,
@@ -779,11 +743,11 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
     made.fs.listDirs.mockImplementation(async (p: string) => (p === `${HOME}/session-trash` ? [rowA.id, rowB.id] : []))
     made.fs.listFiles.mockImplementation(async (p: string) => (p === dirA || p === dirB ? [LOG] : []))
     made.fs.readFile.mockImplementation(async (p: string) => {
-      if (p === `${dirB}/${LOG}`) return logWith(IMAGE_B)
+      if (p === `${dirB}/${LOG}`) return logWith(rowB.sessionId, IMAGE_B)
       throw new Error(`no fixture for ${p}`)
     })
     made.fs.statFile.mockImplementation(async (p: string) => ({ size: p === imagePath(IMAGE_B) ? 8 : 0 }))
-    const outcomes = await applyActions(made.deps, 'purge', [rowA.id, rowB.id])
+    const outcomes = await purge(made.deps, [rowA.id, rowB.id])
     const unreadable: unknown = expect.stringMatching(/1 个被删会话日志读不出/)
     expect(outcomes[0]).toEqual({
       id: rowA.id,
@@ -822,7 +786,7 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
       if (p === imagePath(IMAGE_A)) throw new Error('EACCES: stat')
       return { size: p === imagePath(IMAGE_B) ? 8 : 0 }
     })
-    const outcomes = await applyActions(made.deps, 'purge', [rowA.id, rowB.id])
+    const outcomes = await purge(made.deps, [rowA.id, rowB.id])
     const unreadable: unknown = expect.stringMatching(/1 个附件对象读不出/)
     expect(outcomes[0]).toMatchObject({
       ok: true,
@@ -854,11 +818,11 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
       p === dirA || p === dirB || p === `${HOME}/sessions/--p--/session-c` ? [LOG] : [],
     )
     made.fs.readFile.mockImplementation(async (p: string) => {
-      if (p === `${dirA}/${LOG}`) return logWith(IMAGE_A)
-      if (p === `${dirB}/${LOG}`) return logWith(IMAGE_B)
+      if (p === `${dirA}/${LOG}`) return logWith(rowA.sessionId, IMAGE_A)
+      if (p === `${dirB}/${LOG}`) return logWith(rowB.sessionId, IMAGE_B)
       throw new Error('EACCES: permission denied')
     })
-    const outcomes = await applyActions(made.deps, 'purge', [rowA.id, rowB.id])
+    const outcomes = await purge(made.deps, [rowA.id, rowB.id])
     const reason: unknown = expect.stringMatching(/无法证明独占/)
     for (const outcome of outcomes) {
       expect(outcome).toMatchObject({
@@ -883,7 +847,7 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
     made.manifest.remove = vi.fn(async () => {
       throw new Error('boom')
     })
-    const outcomes = await applyActions(made.deps, 'purge', [rowA.id, rowB.id])
+    const outcomes = await purge(made.deps, [rowA.id, rowB.id])
     expect(outcomes.map((item) => item.ok)).toEqual([false, false])
     expect(outcomes[0]).toMatchObject({
       ok: false,
@@ -904,13 +868,13 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
     made.fs.listFiles.mockImplementation(async (p: string) => (p === dirA || p === dirB ? [LOG] : []))
     made.fs.readFile.mockImplementation(async (p: string) => {
       if (p === `${dirA}/${LOG}`) throw new Error('EACCES: permission denied')
-      if (p === `${dirB}/${LOG}`) return logWith(IMAGE_B)
+      if (p === `${dirB}/${LOG}`) return logWith(rowB.sessionId, IMAGE_B)
       return Buffer.alloc(0)
     })
     made.manifest.remove = vi.fn(async (id: string) => {
       if (id === rowA.id) throw new Error('boom')
     })
-    const outcomes = await applyActions(made.deps, 'purge', [rowA.id, rowB.id])
+    const outcomes = await purge(made.deps, [rowA.id, rowB.id])
     // A 自己的「读不出」原因挂回 A 的失败 details（fail-closed 原文不丢，也不串台到 B）。
     const unreadable: unknown = expect.stringMatching(/1 个被删会话日志读不出/)
     expect(outcomes[0]).toMatchObject({
@@ -943,10 +907,10 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
       p === dirB || p === `${HOME}/sessions/--p--/session-c` ? [LOG] : [],
     )
     made.fs.readFile.mockImplementation(async (p: string) => {
-      if (p === `${dirB}/${LOG}`) return logWith(IMAGE_B)
+      if (p === `${dirB}/${LOG}`) return logWith(rowB.sessionId, IMAGE_B)
       throw new Error('EACCES: permission denied')
     })
-    const outcomes = await applyActions(made.deps, 'purge', ['ghost-absent', rowB.id])
+    const outcomes = await purge(made.deps, ['ghost-absent', rowB.id])
     expect(outcomes[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/trash-empty' } })
     expect(
       outcomes[0]?.ok === false ? outcomes[0].error.details?.[FAILURE_DETAILS_ATTACHMENTS_KEY] : undefined,
@@ -960,9 +924,9 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
 })
 
 describe('回归 · 同批异形同根与先子后父不误抹未删子', () => {
-  it('runOrphanBatch：同批传 [orphan, session-orphan] 只计划/执行一次，后者幂等 {0,0}；目录缺席时也不并发 unarchive', async () => {
+  it('孤儿清理：同批传 [orphan, session-orphan] 只计划/执行一次，后者幂等 {0,0}；目录缺席时也不并发 unarchive', async () => {
     const root = { sessionId: 'session-orphan', projectDir: '--p--', title: '无主', updatedAt: 1, bytes: 0 }
-    const made = world([])
+    const made = world([], { corpus: [{ ...root, subagent: true, parentSessionId: 'session-dead' }] })
     made.fs.exists.mockResolvedValue(false)
     let activeUnarchive = 0
     let maxUnarchive = 0
@@ -972,12 +936,7 @@ describe('回归 · 同批异形同根与先子后父不误抹未删子', () => 
       await Promise.resolve()
       activeUnarchive -= 1
     })
-    const { runOrphanBatch } = await import('../../../../src/server/services/verbs/batch.js')
-    const outcomes = await runOrphanBatch(
-      made.deps,
-      [{ root, parentSessionId: 'session-dead', members: [root] }],
-      ['orphan', 'session-orphan'],
-    )
+    const outcomes = await cleanOrphans(made.deps, ['orphan', 'session-orphan'])
     expect(outcomes).toEqual([
       {
         id: 'orphan',
@@ -994,12 +953,13 @@ describe('回归 · 同批异形同根与先子后父不误抹未删子', () => 
   it('purge 先子后父且子失败：父成功不误抹未删子，同一作用域下一轮仍可认领', async () => {
     const made = world([parent, kid])
     made.host.isLive = vi.fn(async (id: string) => id === kid.sessionId)
-    const { createTrashScope } = await import('../../../../src/server/services/verbs/permanent-removal.js')
-    const { executeRemoval } = await import('../../../../src/server/services/verbs/permanent-removal.js')
-    const { runPurgeBatch } = await import('../../../../src/server/services/verbs/batch.js')
     const rows = [parent, kid]
     const scope = createTrashScope(rows, (plan) => executeRemoval(made.deps, plan))
-    const first = await runPurgeBatch(made.deps, scope, rows, [kid.id, parent.id])
+    const confirmed = await groupRevisions(
+      made.deps,
+      rows.map((row) => ({ id: row.id, entries: [row], members: [] })),
+    )
+    const first = await runPurgeBatch(made.deps, scope, rows, [kid.id, parent.id], confirmed)
     expect(first[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/live' } })
     expect(first[1]).toMatchObject({ ok: true, value: { removed: 1 } })
     expect(scope.claimAll([kid.id])[0]?.verdict).toBe('fresh')

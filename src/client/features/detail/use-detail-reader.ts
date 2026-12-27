@@ -51,6 +51,8 @@ export interface DetailReader<S, D extends DetailBody> {
   /** 只收分页的旧失败（切主体 / 回父时）；在飞登记不动。 */
   readonly clearOlderFailure: () => void
   readonly reset: (id: string) => void
+  /** 同名换代允许立即读新版本。 */
+  readonly invalidate: (ids: ReadonlySet<string>) => void
   readonly forget: (id: string) => void
   /** 整本作废：丢缓存、在飞、保持与失败，回到首次读数（归档集变更时用）。 */
   readonly clearAll: () => void
@@ -94,6 +96,14 @@ function useInFlight(mode: 'parallel' | 'latest') {
       },
       cancel(id: string) {
         requests.get(id)?.abort()
+      },
+      invalidate(ids: ReadonlySet<string>) {
+        for (const [id, controller] of requests) {
+          if (!ids.has(id)) continue
+          controller.abort()
+          requests.delete(id)
+        }
+        show((current) => (current !== null && ids.has(current) ? null : current))
       },
       clear() {
         dispose()
@@ -233,7 +243,17 @@ export function useDetailReader<S, D extends DetailBody>(input: DetailReaderInpu
     [detailFlight, olderFlight],
   )
 
-  /** 丢这条账本缓存（与 `reset` 两步走：reset 只收分页现场、不动缓存——已合并的正文不许被打回 loading）。 */
+  const invalidate = useCallback(
+    (ids: ReadonlySet<string>) => {
+      detailFlight.invalidate(ids)
+      olderFlight.invalidate(ids)
+      setFailure((current) => (current && ids.has(current.id) ? null : current))
+      setShown((current) => (current && ids.has(idOfRef.current(current.ready.subject)) ? null : current))
+      setOlderFailure((current) => (current && ids.has(current.id) ? null : current))
+    },
+    [detailFlight, olderFlight],
+  )
+
   const forget = useCallback(
     (id: string): void => {
       ledger.forget(id)
@@ -318,6 +338,7 @@ export function useDetailReader<S, D extends DetailBody>(input: DetailReaderInpu
     retry,
     clearOlderFailure,
     reset,
+    invalidate,
     forget,
     clearAll,
   }

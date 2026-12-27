@@ -1,4 +1,5 @@
 /** 「其他」档沿面板真实装配，网络替身只提供列表、预览与回执。 */
+import { undoGuard } from '../../../client/support/fixtures.js'
 import { StrictMode } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
@@ -6,7 +7,7 @@ import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js
 import { UndoToast } from '../../../../src/client/features/write/index.js'
 import { getDefaultClientScene } from '../../../../src/client/scene.js'
 import type { IntegrationRowWire, IntegrationsWire } from '../../../../src/shared/wire.js'
-import { createFakeRemote, remoteFail, remoteOk } from '../../../client/support/fake-remote.js'
+import { listOk, createFakeRemote, remoteFail, remoteOk } from '../../../client/support/fake-remote.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
 import { deleteOutcomes, restoreOutcomes, trashRow } from '../../../client/support/outcomes.js'
 
@@ -749,7 +750,7 @@ describe('其他会话', () => {
     fireEvent.click(button('其他'))
     await screen.findByText('春季预算')
     expect(button('回收站')).toHaveAccessibleDescription('0')
-    deps.list.mockResolvedValueOnce(remoteOk([trashRow('entry-history-1', 'history-1'), trashRow('entry-old', 'old')]))
+    deps.list.mockResolvedValueOnce(listOk([trashRow('entry-history-1', 'history-1'), trashRow('entry-old', 'old')]))
     deps.integrations.mockResolvedValueOnce(
       remoteOk({
         ...report,
@@ -1047,7 +1048,7 @@ describe('其他会话', () => {
 
   it('确认精确名单后带列表版本移入，重读并保留逐条失败，只撤销实际落地的条目', async () => {
     const deps = await openList()
-    deps.list.mockResolvedValueOnce(remoteOk([trashRow('entry-history-1', 'history-1')]))
+    deps.list.mockResolvedValueOnce(listOk([trashRow('entry-history-1', 'history-1')]))
     deps.applyOutcomes
       .mockResolvedValueOnce(
         remoteOk(deleteOutcomes(['history-1', 'history-2', 'now'], ['history-2', 'now'], '位置已变化')),
@@ -1075,7 +1076,9 @@ describe('其他会话', () => {
     expect(await screen.findAllByText(/· 位置已变化/)).toHaveLength(2)
     await waitFor(() => expect(button('回收站')).toHaveAccessibleDescription('1'))
     fireEvent.click(button('撤销'))
-    await waitFor(() => expect(deps.applyOutcomes).toHaveBeenLastCalledWith('restore', ['entry-history-1']))
+    await waitFor(() =>
+      expect(deps.applyOutcomes).toHaveBeenLastCalledWith('restore', ['entry-history-1'], undoGuard('entry-history-1')),
+    )
     await screen.findByText(/会话状态已变化/)
     expect(box('勾选整段「对话 A」')).toBeDisabled()
     expect(deps.integrations).toHaveBeenCalledTimes(2)

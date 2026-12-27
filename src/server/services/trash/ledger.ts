@@ -17,8 +17,10 @@
  *
  * 与三个写动词的**串行化不在这里**（传输层的事，见 `src/server/routes/dispatch.ts` 的到达序链）：交错跑会互相踩。
  */
+import { randomUUID } from 'node:crypto'
 import type { FsPort, FsReconcilePort } from '../../adapters/ports/fs-port.js'
 import { projectDirOfCwd } from '../../adapters/ports/host-port.js'
+import { failureText, verbErrorText } from '../../errors.js'
 import { mapLimit } from '../domain/map-limit.js'
 import type { TrashEntry } from './entry.js'
 import {
@@ -55,9 +57,11 @@ export interface ReconcileDeps {
 }
 
 export interface TrashLedger extends Pick<ManifestPort, 'add' | 'addMany' | 'remove' | 'removeMany' | 'beginBatch'> {
-  /** 真相读：先对账、再交行。`/list`、`/empty` 与写动词都认这一条。 */
-  list(): Promise<TrashEntry[]>
-  /** raw 索引快照：**不对账、不写行**。只给声明为 pure 的读面；要知道"此刻真有的一切"用 `list()`。 */
+  /** 展示可保留暂时无法核实的恢复线索。写入只能使用对账成功的行。 */
+  list(intent?: 'write'): Promise<TrashEntry[]>
+  /** 区分首次使用与站点离线。已落盘或待补记的行都能证明根目录本应存在。 */
+  rootPresent(): Promise<boolean>
+  /** 只读已落盘的索引，不对账，不包含待补记行。 */
   raw(): Promise<TrashEntry[]>
   /** 订阅清册行离场事件（恢复、永久删除、清空、批摘与对账摘行在落盘后都会通知）；返回取消订阅函数。 */
   onRemoved?(listener: (ids: readonly string[]) => void): () => void
@@ -130,6 +134,7 @@ async function buildEntry(deps: ReconcileDeps, id: string): Promise<TrashEntry |
   const cwd = typeof header.cwd === 'string' ? header.cwd : undefined
   return {
     id,
+    generation: randomUUID(),
     sessionId: typeof header.id === 'string' && header.id !== '' ? header.id : decodeSessionSegment(sessionDirName),
     projectDir: projectDirOfCwd(cwd),
     workspaceId: '',
@@ -140,12 +145,29 @@ async function buildEntry(deps: ReconcileDeps, id: string): Promise<TrashEntry |
   }
 }
 
-/** 对账并回清单——**返回的就是修好之后的那份**（与 `manifest.list()` 同序：最近删除在前）。 */
-export async function reconcileTrash(deps: ReconcileDeps, retry?: Map<string, TrashEntry>): Promise<TrashEntry[]> {
-  const rows = await deps.manifest.list()
-  const root = trashRootOf(deps.home)
-  if (!(await deps.fs.exists(root))) return rows
+/** 首次使用可以没有根目录。已有清册时，缺席不能当作空站，也不能原地建一个替代根。 */
+async function trashRootPresent(
+  fs: Pick<FsPort, 'exists'>,
+  home: string,
+  hasEntries?: () => boolean | Promise<boolean>,
+): Promise<boolean> {
+  if (await fs.exists(trashRootOf(home))) return true
+  if (hasEntries && (await hasEntries()))
+    throw verbErrorText('io', failureText('trash-dir-missing'), '回收站根目录不可见，无法核实清册')
+  return false
+}
 
+/** 对账并回清单——**返回的就是修好之后的那份**（与 `manifest.list()` 同序：最近删除在前）。 */
+export async function reconcileTrash(
+  deps: ReconcileDeps,
+  retry?: Map<string, TrashEntry>,
+  intent?: 'write',
+): Promise<TrashEntry[]> {
+  const rows = await deps.manifest.list()
+  const hasEntries = () => rows.length > 0 || Boolean(retry?.size)
+  if (!(await trashRootPresent(deps.fs, deps.home, intent === 'write' ? hasEntries : undefined))) return rows
+
+  const root = trashRootOf(deps.home)
   const dirIds = new Set<string>()
   for (const name of await deps.fs.listDirs(root)) {
     if (isEntryId(name)) dirIds.add(name)
@@ -216,13 +238,15 @@ export function createTrashLedger(
     if (ids.length === 0 || removedListeners.size === 0) return
     for (const listener of removedListeners) listener(ids)
   }
-  const reconcile = (): Promise<TrashEntry[]> =>
+  const reconcile = (intent?: 'write'): Promise<TrashEntry[]> =>
     reconcileTrash(
       { fs, manifest: raw, home, ...(restore === undefined ? {} : { restore }), onRemoved: notifyRemoved },
       retry,
+      intent,
     )
   return {
     list: reconcile,
+    rootPresent: () => trashRootPresent(fs, home, async () => retry.size > 0 || (await raw.list()).length > 0),
     raw: () => raw.list(),
     onRemoved(listener) {
       removedListeners.add(listener)

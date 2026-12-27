@@ -3,6 +3,7 @@
  * 引用扫描与独占计划在 `attachment-scan.ts` / `attachment-removal.ts`。
  */
 import path from 'node:path'
+import { z } from 'zod'
 import { isAbsentPath } from '../../adapters/ports/fs-port.js'
 import { walkSessionLog, type SessionRecord } from '../log/session-log.js'
 
@@ -199,25 +200,41 @@ function contentArraysOf(record: Pick<SessionRecord, 'data'>): unknown[] {
   return out
 }
 
-/** 一条日志的附件 id 读数（图片与普通文件分桶），外加「这条日志是否完整」的判据。 */
-interface LogAttachmentIds {
-  refs: AttachmentRefSets
-  /** 有值 = 日志不完整（坏行 / 截断尾巴），它的引用集合不可信。 */
-  damaged?: string
-}
+/** v0–v4 共用的身份字段。更新宿主格式时先核实新事件的附件载体，再放开代次。 */
+const HEADER = z.object({
+  type: z.literal('session'),
+  version: z.int().min(0).max(4),
+  id: z.string().refine((id) => id.trim() !== ''),
+  createdAt: z.int().nonnegative(),
+})
 
 /**
- * `walkSessionLog` 对坏行与截断尾巴是**跳过并计数**，不抛：引用扫描只看解析出来的记录，就会把"少读了一行"当成"那一行没有引用"。
- * `.damaged` 有值 ⇒ 调用方必须按不可读处理。
+ * 只有首条记录为本代会话头、后续记录均为事件且整本闭合，引用扫描才能证明「没有引用」。
+ * `walkSessionLog` 对坏行与截断尾巴只计数，详情与检索仍可容错。
  */
-export function scanAttachmentIdsInLog(raw: Buffer): LogAttachmentIds {
+export function scanAttachmentIdsInLog(raw: Buffer) {
   const refs = emptyAttachmentRefSets()
-  const stats = walkSessionLog(raw, (record) => addEventAttachmentRefs(refs, record))
-  const damaged =
-    stats.unparsedLines > 0 || stats.truncatedTailBytes > 0
-      ? `日志不完整（坏行 ${stats.unparsedLines} 条、截断尾巴 ${stats.truncatedTailBytes} 字节）`
-      : undefined
-  return { refs, ...(damaged === undefined ? {} : { damaged }) }
+  let header: z.infer<typeof HEADER> | undefined
+  let damaged: string | undefined
+  const stats = walkSessionLog(raw, (record) => {
+    if (header === undefined) {
+      const parsed = HEADER.safeParse(record)
+      if (!parsed.success) return false
+      header = parsed.data
+      return undefined
+    }
+    if (typeof record.type !== 'string' || record.type.trim() === '' || record.type === 'session') {
+      damaged = '无效的会话事件'
+      return false
+    }
+    addEventAttachmentRefs(refs, record)
+    return undefined
+  })
+  if (stats.unparsedLines > 0 || stats.truncatedTailBytes > 0)
+    damaged = `日志不完整（坏行 ${stats.unparsedLines} 条、截断尾巴 ${stats.truncatedTailBytes} 字节）`
+  if (header === undefined || damaged !== undefined)
+    return { refs: emptyAttachmentRefSets(), damaged: damaged ?? '缺少有效会话头' }
+  return { refs, header }
 }
 
 /** 宿主日志、活体快照和外部归档都逐条汇入本轮引用集，避免为每条事件新建两份集合。 */

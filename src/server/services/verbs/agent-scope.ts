@@ -6,7 +6,7 @@ import { groupOf, indexGroups, visibleRoot } from '../trash/groups.js'
 import type { TrashEntry } from '../trash/entry.js'
 import { listTrashDirSessionIds } from '../trash/ledger.js'
 import type { VerifiedDeleteScope } from './delete-groups.js'
-import { manifestSessionIds, strandedMembersFrom, unsharedDescendants } from './permanent-removal.js'
+import { groupRevisions, manifestSessionIds, strandedMembersFrom, unsharedDescendants } from './permanent-removal.js'
 
 /** 只承载可交给模型的拒绝原因，不拼接宿主异常。 */
 export class AgentScopeError extends Error {}
@@ -17,6 +17,7 @@ type Operation = 'preview' | 'trash' | 'restore' | 'purge'
 interface Target extends SubagentMember {
   readonly title: string
   readonly entryId?: string
+  readonly generation?: string
   readonly deletedAt?: number
   readonly groupId?: string
   /** 清册行的目录字节（根与在册子会话有；盘上残留后代没有）——确认卡只读透传，不再量盘。 */
@@ -35,11 +36,11 @@ function protectCaller(call: AgentCall, id: string): void {
   }
 }
 
-/** 审批前只读索引。进入写队列后先对账，复核用的清册与后代闭包直接交给写动词，不让二次查询扩大范围。 */
+/** 审批前只读索引。入队后对账，移入按核准的成员执行，彻底删除按组版本校验。 */
 export async function agentScope(deps: DeleteDeps, call: AgentCall, executing: boolean) {
   call.signal.throwIfAborted()
   const fromTrash = call.action === 'restore' || call.action === 'purge'
-  const rows = fromTrash ? await (executing ? deps.ledger.list() : deps.ledger.raw()) : []
+  const rows = fromTrash ? await (executing ? deps.ledger.list('write') : deps.ledger.raw()) : []
   return scopeFromRows(deps, call, rows)
 }
 
@@ -57,15 +58,13 @@ export async function scopeFromRows<D extends CoreDeps>(
   deps: D,
   call: AgentCall,
   rows: readonly TrashEntry[],
-  manualIds: readonly string[] = [],
   options?: { readonly skipInvalidGroups?: boolean },
 ) {
   const { action, ids, signal } = call
   signal.throwIfAborted()
   const fromTrash = action === 'restore' || action === 'purge'
   const index = indexGroups(rows)
-  // 用户另行手选的行只参与本批子会话快照，目标复核和工具返回仍仅遍历 ids。
-  const groups = [...ids, ...manualIds].map((id) => {
+  const groups = ids.map((id) => {
     const group = groupOf(index, id)
     if (group.length && !index.byId.has(id)) {
       throw new AgentScopeError('父条目已不存在，请重新查询清单并选择现有条目')
@@ -87,6 +86,7 @@ export async function scopeFromRows<D extends CoreDeps>(
   const projects = new Map<string, string | undefined>()
   const titles = new Map<string, string>()
   const targets: { id: string; members: Target[] }[] = []
+  const purges: { id: string; entries: readonly TrashEntry[]; members: readonly SubagentMember[] }[] = []
   for (const [i, id] of ids.entries()) {
     signal.throwIfAborted()
     const group = groups[i] ?? []
@@ -127,26 +127,34 @@ export async function scopeFromRows<D extends CoreDeps>(
           title,
         })
       }
+      if (action === 'purge') purges.push({ id, entries: group, members: kids })
     } catch (error) {
       if (options?.skipInvalidGroups && error instanceof GroupScopeError) continue
       throw error
     }
     targets.push({ id, members })
   }
+  const purgeRevisions = action === 'purge' ? await groupRevisions(deps, purges) : undefined
   signal.throwIfAborted()
-  const deleteScope: VerifiedDeleteScope | undefined =
+  const verifiedDelete: VerifiedDeleteScope | undefined =
     action === 'trash' ? { members: children, projects, titles } : undefined
   return {
-    targets,
-    ...(deleteScope === undefined ? {} : { deleteScope }),
+    targets: purgeRevisions
+      ? targets.map((target) => {
+          const purgeRevision = purgeRevisions.get(target.id)
+          if (!purgeRevision) throw new AgentScopeError('无法核实彻底删除范围')
+          return { ...target, purgeRevision }
+        })
+      : targets,
+    verified: {
+      ...(purgeRevisions === undefined ? {} : { purgeRevisions }),
+      ...(verifiedDelete === undefined ? {} : { verifiedDelete }),
+    },
+    // 写链内沿用已对账的清册。宿主语料可能在附件扫描期间改变，执行器须能读到最新关系。
     scoped: fromTrash
       ? ({
           ...deps,
           ledger: { ...deps.ledger, list: () => Promise.resolve([...rows]) },
-          host: {
-            ...deps.host,
-            subagentMembersOf: () => Promise.resolve({ available: true, value: children } as const),
-          },
         } satisfies CoreDeps)
       : deps,
   }
@@ -154,5 +162,14 @@ export async function scopeFromRows<D extends CoreDeps>(
 
 function entryTarget(row: TrashEntry, groupId: string): Target {
   const { sessionId, id, projectDir, title, deletedAt, sizeBytes } = row
-  return { sessionId, entryId: id, groupId, projectDir, title, deletedAt, sizeBytes }
+  return {
+    sessionId,
+    entryId: id,
+    groupId,
+    projectDir,
+    title,
+    deletedAt,
+    sizeBytes,
+    ...(row.generation === undefined ? {} : { generation: row.generation }),
+  }
 }

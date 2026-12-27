@@ -5,8 +5,9 @@
 import zlib from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { isAbsentPath } from '../../../../src/server/adapters/ports/fs-port.js'
+import { confirmedRevisions } from '../../../support/purge.js'
 import { applyActions } from '../../../../src/server/services/verbs/batch.js'
-import { deleteSession } from '../../../../src/server/services/verbs/delete-session.js'
+import { applyDelete } from '../../../../src/server/services/verbs/delete-session.js'
 import { attachmentPathOf, scanOrphanAttachments } from '../../../../src/server/services/trash/attachments.js'
 import { trashDirOf } from '../../../../src/server/services/trash/entry.js'
 import { createFakeDeps } from '../../../support/fake-deps.js'
@@ -26,12 +27,13 @@ describe('ADR-0039 · 读错误不是缺席', () => {
   it('彻底删除：回收站目录读不出 ⇒ io 信封、清册行保留、零删除', async () => {
     const row = trashEntry('20260101T000000Z-session-a', { sessionId: 'session-a' })
     const { deps, fs, manifest } = createFakeDeps({ seed: [row], fs: { size: 0 } })
+    const purgeRevisions = await confirmedRevisions(deps, [row.id])
     fs.exists.mockImplementation(async (p: string) => {
       if (p === trashDirOf(row.id, HOME)) throw eacces('permission denied')
       return true
     })
 
-    const outcomes = await applyActions(deps, 'purge', [row.id])
+    const outcomes = await applyActions(deps, 'purge', [row.id], { purgeRevisions })
     expect(outcomes).toHaveLength(1)
     expect(outcomes[0]).toMatchObject({ id: row.id, action: 'purge', ok: false, error: { code: 'sessiondelete/io' } })
     expect(await manifest.list()).toEqual([row])
@@ -53,7 +55,14 @@ describe('ADR-0039 · 读错误不是缺席', () => {
       return true
     })
 
-    await expect(deleteSession(made.deps)('session-parent')).rejects.toThrow('EACCES: permission denied')
+    expect(await applyDelete(made.deps, ['session-parent'])).toMatchObject([
+      {
+        id: 'session-parent',
+        action: 'delete',
+        ok: false,
+        error: { code: 'sessiondelete/io', message: 'EACCES: permission denied' },
+      },
+    ])
     expect(made.fs.rename).not.toHaveBeenCalled()
     expect(made.host.detach).not.toHaveBeenCalled()
     expect(await made.manifest.list()).toEqual([])

@@ -11,7 +11,7 @@ import type { ApplyOutcome, PurgeSelectionWire, TrashRowWire, WriteProgressWire 
 import type { ApplyAction } from '../../../../src/shared/routes.js'
 import { getDefaultClientScene } from '../../../../src/client/scene.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
-import { createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
+import { listOk, createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
 import { outcomes, restoreOutcomes, trashRow } from '../../../client/support/outcomes.js'
 
 function row(entryId: string, title: string): TrashRowWire {
@@ -55,7 +55,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
     const before = row('a', '原来的会话')
     const target = row('b', '待删除的会话')
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(remoteOk([before, target])),
+      list: vi.fn().mockResolvedValue(listOk([before, target])),
       purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: 1, entries: [{ id: 'b', deletedAt: 0 }] })),
     })
     renderWide(deps)
@@ -86,7 +86,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
     getDefaultClientScene().capabilities.setPurgeSelection(true)
     const target = row('a', '待删除的会话')
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(remoteOk([target])),
+      list: vi.fn().mockResolvedValue(listOk([target])),
       purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: 1, entries: [{ id: 'a', deletedAt: 0 }] })),
     })
     renderWide(deps)
@@ -112,7 +112,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
     getDefaultClientScene().capabilities.setPurgeSelection(true)
     const target = row('a', '待删除的会话')
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(remoteOk([target])),
+      list: vi.fn().mockResolvedValue(listOk([target])),
       purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: 1, entries: [{ id: 'a', deletedAt: 0 }] })),
     })
     act(() => {
@@ -129,7 +129,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
     getDefaultClientScene().capabilities.setPurgeSelection(true)
     const lookup = defer<RemoteOutcome<PurgeSelectionWire>>()
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(remoteOk([row('a', '会话')])),
+      list: vi.fn().mockResolvedValue(listOk([row('a', '会话')])),
       purgeSelection: vi.fn().mockReturnValue(lookup.promise),
     })
     renderWide(deps)
@@ -152,7 +152,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
   it('清单码失效：预填对话框并显示错误', async () => {
     getDefaultClientScene().capabilities.setPurgeSelection(true)
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(remoteOk([row('a', '留下的会话')])),
+      list: vi.fn().mockResolvedValue(listOk([row('a', '留下的会话')])),
       purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: 0, entries: [] })),
     })
     renderWide(deps)
@@ -193,7 +193,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
     const first = row('a', '原来的会话')
     const target = row('b', '助手移入的会话')
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(remoteOk([first, target])),
+      list: vi.fn().mockResolvedValue(listOk([first, target])),
       purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: 2, entries: [{ id: 'b', deletedAt: 0 }] })),
     })
     renderWide(deps)
@@ -219,7 +219,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
     const before = row('a', '原来的勾选')
     const target = row('b', '助手移入的会话')
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(remoteOk([before, target])),
+      list: vi.fn().mockResolvedValue(listOk([before, target])),
       purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: 1, entries: [{ id: 'b', deletedAt: 0 }] })),
     })
     renderWide(deps)
@@ -252,7 +252,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
       action === 'restore' ? restore.promise : Promise.resolve(remoteOk(outcomes(action, ids))),
     )
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(remoteOk([only])),
+      list: vi.fn().mockResolvedValue(listOk([only])),
       purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: 1, entries: [{ id: 'a', deletedAt: 0 }] })),
       applyOutcomes,
       progress: vi.fn(pending),
@@ -285,7 +285,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
     const target = row('b', '助手移入的会话')
     const lookup = defer<RemoteOutcome<PurgeSelectionWire>>()
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(remoteOk([before, target])),
+      list: vi.fn().mockResolvedValue(listOk([before, target])),
       purgeSelection: vi.fn(() => lookup.promise),
     })
     renderWide(deps)
@@ -320,7 +320,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
     getDefaultClientScene().capabilities.setPurgeSelection(true)
     const lookup = defer<RemoteOutcome<PurgeSelectionWire>>()
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(remoteOk([row('a', '会话')])),
+      list: vi.fn().mockResolvedValue(listOk([row('a', '会话')])),
       purgeSelection: vi.fn().mockReturnValue(lookup.promise),
     })
     renderWide(deps)
@@ -353,7 +353,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
     getDefaultClientScene().capabilities.setPurgeSelection(true)
     const lookup = defer<RemoteOutcome<PurgeSelectionWire>>()
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(remoteOk([row('a', '会话')])),
+      list: vi.fn().mockResolvedValue(listOk([row('a', '会话')])),
       purgeSelection: vi.fn().mockReturnValue(lookup.promise),
     })
     const observer = installWidthObserver()
@@ -379,7 +379,7 @@ describe('工具回执直达回收站 · 待导入清单码', () => {
     getDefaultClientScene().capabilities.setPurgeSelection(false)
     const target = row('b', '助手移入的会话')
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(remoteOk([target])),
+      list: vi.fn().mockResolvedValue(listOk([target])),
       purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: 1, entries: [{ id: 'b', deletedAt: 0 }] })),
     })
     getDefaultClientScene().pendingPurgeImport.set({ token: 1, code: 'K7M9-X2PF' })

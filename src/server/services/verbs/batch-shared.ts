@@ -15,7 +15,7 @@ import {
 } from '../../../shared/wire.js'
 import type { ApplyAction } from '../../../shared/routes.js'
 import type { RemovalStats } from './permanent-removal.js'
-import type { TrashEntry } from '../trash/entry.js'
+import { entryWire, undoRevision, type TrashEntry } from '../trash/entry.js'
 
 function assembleOutcome<A extends ApplyAction>(
   outcome: unknown,
@@ -144,9 +144,13 @@ export function chainsOf<T>(items: readonly T[], keysOf: (item: T) => readonly s
   return chains
 }
 
-/** 波次 1：组与组之间有界并发（`BATCH_RUN_CONCURRENCY`）、组内按输入序串行；`settle` 自己收口（含失败条 tick）。 */
-export async function runWave<T>(chains: readonly (readonly T[])[], settle: (item: T) => Promise<void>): Promise<void> {
-  await mapLimit(chains, BATCH_RUN_CONCURRENCY, async (chain) => {
+/** 组间有界并发、组内按输入序串行。settle 负责单条失败与进度。 */
+export async function runWave<T>(
+  chains: readonly (readonly T[])[],
+  settle: (item: T) => Promise<void>,
+  limit = BATCH_RUN_CONCURRENCY,
+): Promise<void> {
+  await mapLimit(chains, limit, async (chain) => {
     for (const item of chain) await settle(item)
   })
 }
@@ -156,7 +160,7 @@ export async function runWave<T>(chains: readonly (readonly T[])[], settle: (ite
 export type EntrySlot =
   | { readonly kind: 'carried' }
   | { readonly kind: 'failed'; readonly error: unknown }
-  | { readonly kind: 'done'; readonly entry: TrashEntry; readonly sessionIds: readonly string[] }
+  | { readonly kind: 'done'; readonly entry: TrashEntry; readonly group: readonly TrashEntry[] }
 
 /** delete / restore 的逐条信封合成（输入序）：carried 回幂等 null、失败折错误对象、成功带清册行。 */
 export function entryReceipts(
@@ -175,9 +179,13 @@ export function entryReceipts(
     }
     if (slot.kind === 'failed') return failure(id, action, slot.error)
     if (slot.kind === 'carried') return success(id, action, null)
-    if (action === 'delete' && slot.sessionIds.length > 1)
-      return success(id, action, { ...slot.entry, movedCount: slot.sessionIds.length })
-    return success(id, action, slot.entry)
+    const entry = entryWire(slot.entry)
+    if (action === 'restore') return success(id, action, entry)
+    return success(id, action, {
+      ...entry,
+      undoRevision: undoRevision(slot.group),
+      ...(slot.group.length > 1 ? { movedCount: slot.group.length } : {}),
+    })
   })
 }
 

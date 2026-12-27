@@ -1,16 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { applyActions } from '../../../../src/server/services/verbs/batch.js'
-import { deleteSession } from '../../../../src/server/services/verbs/delete-session.js'
+import { applyDelete } from '../../../../src/server/services/verbs/delete-session.js'
 import { resetWriteProgress, writeProgress } from '../../../../src/server/services/verbs/write-progress.js'
 import { makeEntryId, sessionDirOf, trashDirOf } from '../../../../src/server/services/trash/entry.js'
-import {
-  createLogWorld,
-  expectSteps,
-  failureOf,
-  holdCalls,
-  stepProbe,
-  type LogWorldOptions,
-} from '../../../support/world.js'
+import type { ApplyOutcome } from '../../../../src/shared/wire.js'
+import { pick } from '../../../support/fixture.js'
+import { createLogWorld, expectSteps, holdCalls, stepProbe, type LogWorldOptions } from '../../../support/world.js'
 
 const HOME = '/h'
 /** 内存里那第二个 adapter（`tests/support/fake-deps.ts`）之上的一层：世界由声明式读数描述，
@@ -33,11 +28,34 @@ const deps = (over: Omit<LogWorldOptions, 'logMethods'> = {}) =>
     ],
   })
 
+function movedEntry(outcomes: readonly ApplyOutcome[]) {
+  expect(outcomes).toHaveLength(1)
+  const result = pick(outcomes, 0)
+  if (result.action !== 'delete' || !result.ok || result.value === null) {
+    throw new Error(`预期单条移入成功并带回清册行，实际 ${JSON.stringify(result)}`)
+  }
+  expect(result.id).toBe(result.value.sessionId)
+  return result.value
+}
+
+function expectIoFailure(outcomes: readonly ApplyOutcome[], cause: Error, code = 'operation-failed') {
+  expect(outcomes).toMatchObject([
+    {
+      id: 'session-abc',
+      action: 'delete',
+      ok: false,
+      error: { code: 'sessiondelete/io', details: { text: { code, params: { cause: String(cause) } } } },
+    },
+  ])
+}
+
 describe('删除动词', () => {
   it('运行中的会话一律拒绝，且不产生任何写操作', async () => {
     const { deps: d, calls, host, fs } = deps()
     host.isLive = vi.fn(async () => true)
-    await expect(deleteSession(d)('session-abc')).rejects.toMatchObject({ code: 'sessiondelete/live' })
+    expect(await applyDelete(d, ['session-abc'])).toMatchObject([
+      { id: 'session-abc', action: 'delete', ok: false, error: { code: 'sessiondelete/live' } },
+    ])
     expect(calls).toEqual([])
     expect(host.archive).not.toHaveBeenCalled()
     expect(host.unarchive).not.toHaveBeenCalled()
@@ -53,7 +71,7 @@ describe('删除动词', () => {
   it('删除前已归档的会话：不碰归档集，清单里记下"原本就是归档态"', async () => {
     const { deps: d, calls, host } = deps()
     host.isArchived = vi.fn(async () => true)
-    const { entry } = await deleteSession(d)('session-abc')
+    const entry = movedEntry(await applyDelete(d, ['session-abc']))
     expect(calls).toEqual(['detach', 'rename', 'evictLive', 'announceRemoved'])
     expect(entry).toMatchObject({ wasArchived: true })
     expect(host.archive).not.toHaveBeenCalled()
@@ -67,9 +85,7 @@ describe('删除动词', () => {
       calls.push('rename')
       throw boom
     })
-    const err = await failureOf(deleteSession(d)('session-abc'))
-    expect(err).toMatchObject({ code: 'sessiondelete/io' })
-    expect(err.cause).toBe(boom)
+    expectIoFailure(await applyDelete(d, ['session-abc']), boom)
     // 反向调用序：attach 挂回账本；归档没被碰过
     expect(calls).toEqual(['detach', 'rename', 'attach'])
   })
@@ -84,7 +100,7 @@ describe('删除动词', () => {
       if (left-- > 0) throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
       return realRename(from, to)
     })
-    const { entry } = await deleteSession(d)('session-abc')
+    const entry = movedEntry(await applyDelete(d, ['session-abc']))
     expect(fs.rename).toHaveBeenCalledTimes(3)
     expect(calls).toEqual(['detach', 'rename', 'evictLive', 'announceRemoved'])
     expect(entry.sessionId).toBe('session-abc')
@@ -100,9 +116,7 @@ describe('删除动词', () => {
     manifest.add = vi.fn(async () => {
       throw boom
     })
-    const err = await failureOf(deleteSession(d)('session-abc'))
-    expect(err).toMatchObject({ code: 'sessiondelete/io' })
-    expect(err.cause).toBe(boom)
+    expectIoFailure(await applyDelete(d, ['session-abc']), boom, 'ledger-failed')
     expect(calls).toEqual(['detach', 'rename', 'rename', 'attach'])
     const rename = fs.rename
     expect(rename.mock.calls).toEqual([
@@ -124,16 +138,14 @@ describe('删除动词', () => {
       calls.push('detach')
       throw boom
     })
-    const err = await failureOf(deleteSession(d)('session-abc'))
-    expect(err).toMatchObject({ code: 'sessiondelete/io' })
-    expect(err.cause).toBe(boom)
+    expectIoFailure(await applyDelete(d, ['session-abc']), boom)
     expect(calls).toEqual(['detach'])
     expect(fs.rename).not.toHaveBeenCalled()
   })
 
   it('成功后清单里有且只有一条，记录了原目录名、工作区与归档态', async () => {
     const { deps: d, manifest } = deps()
-    const { entry } = await deleteSession(d)('session-abc')
+    const entry = movedEntry(await applyDelete(d, ['session-abc']))
     expect(entry).toMatchObject({
       id: '20260930T130500Z-session-abc',
       sessionId: 'session-abc',
@@ -154,7 +166,7 @@ describe('删除动词', () => {
   it('未分组的会话照样能删：不摘账本，清单里工作区记空串', async () => {
     const { deps: d, calls, host } = deps()
     host.workspaceOf = vi.fn(async () => undefined)
-    const { entry } = await deleteSession(d)('session-abc')
+    const entry = movedEntry(await applyDelete(d, ['session-abc']))
     expect(calls).toEqual(['rename', 'evictLive', 'announceRemoved'])
     expect(entry).toMatchObject({ workspaceId: '', wasArchived: false })
   })
@@ -162,7 +174,9 @@ describe('删除动词', () => {
   it('只有推不出项目目录（账本 header 里查不到）才判 not-found，且零副作用', async () => {
     const { deps: d, calls, host } = deps()
     host.projectDirOf = vi.fn(async () => undefined)
-    await expect(deleteSession(d)('session-abc')).rejects.toMatchObject({ code: 'sessiondelete/not-found' })
+    expect(await applyDelete(d, ['session-abc'])).toMatchObject([
+      { id: 'session-abc', action: 'delete', ok: false, error: { code: 'sessiondelete/not-found' } },
+    ])
     expect(calls).toEqual([])
   })
 
@@ -172,7 +186,7 @@ describe('删除动词', () => {
   it('摘内存结果未知（unknown）时不发移除通告，删除照样成功', async () => {
     const { deps: d, host, manifest } = deps()
     host.evictLive = vi.fn(async () => 'unknown' as const)
-    const { entry } = await deleteSession(d)('session-abc')
+    const entry = movedEntry(await applyDelete(d, ['session-abc']))
     expect(entry).toMatchObject({ sessionId: 'session-abc', workspaceId: 'ws-1' })
     expect(await manifest.list()).toHaveLength(1)
     expect(host.evictLive).toHaveBeenCalledWith('session-abc')
@@ -191,7 +205,7 @@ describe('删除动词 · 宿主目录段编码', () => {
     const sessionId = '会话 A~'
     const encoded = '~4F1A~8BDD~0020A~007E'
     const { deps: d, fs } = deps()
-    const { entry } = await deleteSession(d)(sessionId)
+    const entry = movedEntry(await applyDelete(d, [sessionId]))
 
     expect(entry.sessionId).toBe(sessionId)
     expect(entry.id).toBe(`20260930T130500Z-${encoded}`)
@@ -203,9 +217,9 @@ describe('删除动词 · 宿主目录段编码', () => {
   it('孩子也按自己的编码段搬：父与孩子各落各自目录', async () => {
     const kid = { sessionId: 'session-a~b', projectDir: '--p--' }
     const d = deps({ members: { 'session-parent': [kid] } })
-    const { entry: parent, movedSessionIds } = await deleteSession(d.deps)('session-parent')
+    const parent = movedEntry(await applyDelete(d.deps, ['session-parent']))
 
-    expect(movedSessionIds).toEqual(['session-parent', 'session-a~b'])
+    expect(parent.movedCount).toBe(2)
     const renamedTo = d.fs.rename.mock.calls.map((call) => call[1])
     expect(renamedTo).toContain(trashDirOf(`20260930T130500Z-session-a~007Eb`, HOME))
     // 父行仍是未编码 id 的编码段（安全字母表 = 原样），孩子行的 parentEntryId 指向它。
@@ -223,7 +237,7 @@ describe('删除动词 · 级联（盘上的孩子一起进回收站）', () => 
 
   it('父搬进去之后，每个孩子各自成目录、各自一行，清册记 parentEntryId 指向父那一行', async () => {
     const d = deps({ members: { 'session-parent': [kidA, kidB] } })
-    const { entry: parent } = await deleteSession(d.deps)('session-parent')
+    const parent = movedEntry(await applyDelete(d.deps, ['session-parent']))
     const rows = await d.manifest.list()
     expect(rows.map((r) => r.sessionId).sort()).toEqual(['session-kidA', 'session-kidB', 'session-parent'])
     expect(rows.find((r) => r.sessionId === 'session-parent')?.id).toBe(parent.id)
@@ -246,16 +260,21 @@ describe('删除动词 · 级联（盘上的孩子一起进回收站）', () => 
     )
   })
 
-  it('交回这次真的搬走的成员（父 + 盘上的孩子）', async () => {
+  it('父回执计入实际搬走的孩子，同批再次请求这些孩子时返回幂等成功', async () => {
     const d = deps({ members: { 'session-parent': [kidA, kidB] } })
-    const result = await deleteSession(d.deps)('session-parent')
-    expect(result.movedSessionIds).toEqual(['session-parent', 'session-kidA', 'session-kidB'])
+    const results = await applyDelete(d.deps, ['session-parent', kidA.sessionId, kidB.sessionId])
+    expect(results).toMatchObject([
+      { id: 'session-parent', action: 'delete', ok: true, value: { sessionId: 'session-parent', movedCount: 3 } },
+      { id: kidA.sessionId, action: 'delete', ok: true, value: null },
+      { id: kidB.sessionId, action: 'delete', ok: true, value: null },
+    ])
+    expect(d.fs.rename).toHaveBeenCalledTimes(3)
   })
 
   // 语料看不见不是"盘上没有后代"，但写侧只许降级：父照样删，盘上残留留给 `GET /orphans` 兜底。
   it('语料看不见（available:false）⇒ 只删父，不因此失败', async () => {
     const d = deps({ membersAvailable: false })
-    const { entry } = await deleteSession(d.deps)('session-parent')
+    const entry = movedEntry(await applyDelete(d.deps, ['session-parent']))
     expect(entry).toMatchObject({ sessionId: 'session-parent' })
     // 写侧真的读了这一格（不是碰巧走了"没有孩子"的默认值）：缺席也必须点名问过这个父。
     expect(d.host.subagentMembersOf).toHaveBeenCalledWith(['session-parent'])
@@ -267,23 +286,33 @@ describe('删除动词 · 级联（盘上的孩子一起进回收站）', () => 
   it('宿主报了孩子但盘上没有那个目录 ⇒ 跳过它，其余照搬，不让整次删除失败', async () => {
     const d = deps({ members: { 'session-parent': [kidA, kidB] } })
     d.fs.exists = vi.fn(async (p: string) => !p.includes('session-kidB'))
-    const { entry: parent, movedSessionIds } = await deleteSession(d.deps)('session-parent')
+    const parent = movedEntry(await applyDelete(d.deps, ['session-parent']))
     const rows = await d.manifest.list()
     expect(rows.map((r) => r.sessionId).sort()).toEqual(['session-kidA', 'session-parent'])
     expect(rows.find((r) => r.sessionId === 'session-kidA')?.parentEntryId).toBe(parent.id)
-    expect(movedSessionIds).toEqual(['session-parent', 'session-kidA'])
+    expect(parent.movedCount).toBe(2)
   })
 
   // 读不出不是"盘上没有"：跳过的代价是那个孩子永远隐身（不在回收站、也不算孤儿）。
-  it('孩子目录读不出（EACCES）⇒ 整次删除失败、零写入，不按"目录缺席"跳过', async () => {
+  it('预判孩子目录缺席，执行时读不出（EACCES）仍整组失败、零写入', async () => {
     const d = deps({ members: { 'session-parent': [kidA, kidB] } })
     const eacces = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+    let firstProbe = true
     d.fs.exists = vi.fn(async (p: string) => {
-      if (p.includes('session-kidB')) throw eacces
-      return true
+      if (!p.includes('session-kidB')) return true
+      if (!firstProbe) throw eacces
+      firstProbe = false
+      return false
     })
 
-    await expect(deleteSession(d.deps)('session-parent')).rejects.toThrow('EACCES: permission denied')
+    expect(await applyDelete(d.deps, ['session-parent'])).toMatchObject([
+      {
+        id: 'session-parent',
+        action: 'delete',
+        ok: false,
+        error: { code: 'sessiondelete/io', message: eacces.message },
+      },
+    ])
     expect(d.fs.rename).not.toHaveBeenCalled()
     expect(d.host.detach).not.toHaveBeenCalled()
     expect(await d.manifest.list()).toEqual([])
@@ -292,7 +321,9 @@ describe('删除动词 · 级联（盘上的孩子一起进回收站）', () => 
   it('孩子在跑 ⇒ 整组拒绝，一个字节都不动（不替用户终止正在跑的活）', async () => {
     const d = deps({ members: { 'session-parent': [kidA, kidB] } })
     d.host.isLive = vi.fn(async (id: string) => id === 'session-kidB')
-    await expect(deleteSession(d.deps)('session-parent')).rejects.toMatchObject({ code: 'sessiondelete/live' })
+    expect(await applyDelete(d.deps, ['session-parent'])).toMatchObject([
+      { id: 'session-parent', action: 'delete', ok: false, error: { code: 'sessiondelete/live' } },
+    ])
     expect(d.fs.rename).not.toHaveBeenCalled()
     expect(d.host.archive).not.toHaveBeenCalled()
     expect(await d.manifest.list()).toEqual([])
@@ -315,14 +346,15 @@ describe('删除动词 · 步骤级 tick', () => {
     const heldEvict = holdCalls(host.evictLive)
     const { observed, at } = stepProbe()
     writeProgress.begin('delete', ['session-abc'], 1)
-    const run = deleteSession(d)('session-abc')
+    const run = applyDelete(d, ['session-abc'])
     await at(heldTitle)
     await at(heldDetach)
     await at(heldRename)
     await at(heldAdd)
     await at(heldEvict)
-    await run
+    const results = await run
     writeProgress.finish()
+    expect(movedEntry(results).sessionId).toBe('session-abc')
     expectSteps(observed, ['measuring', 'ledger', 'moving', 'ledger', 'finishing'])
   })
 })
@@ -345,7 +377,7 @@ describe('批量删除 · 预测与实况不符（执行期才出现的子目录
     const outcomes = await applyActions(d.deps, 'delete', ['session-parent', 'session-kid'])
     expect(outcomes.map((item) => item.ok)).toEqual([true, true])
     // 实况把孩子带走了 ⇒ 后来者回幂等 null：不是报错，也不是搬第二次
-    expect(outcomes[1]).toMatchObject({ ok: true, value: null })
+    expect(pick(outcomes, 1)).toMatchObject({ ok: true, value: null })
     const kidMoves = d.fs.rename.mock.calls.filter((call) => call.some((p) => p.includes('session-kid')))
     expect(kidMoves).toHaveLength(1)
     const rows = await d.manifest.list()

@@ -15,6 +15,7 @@ export interface UndoPartialFailure {
 /** 一次待撤销的事：单条移入回收站（主语是会话名）或批量移入回收站（主语是条数）；撤销动作按形分派，
  *  两条都走同一个外部恢复座位（`write-seats.ts` 的 `restoreFromUndo`）。 */
 export type UndoNotice = {
+  readonly undoRevisions: readonly string[]
   /** 每次发布递增：Toast 靠它重挂载，同一段文案连续出现两次也能重新计一次停留。 */
   seq: number
   /** 撤销失败时把原因顶上来：这时不再有「撤销」动作，只剩原文。 */

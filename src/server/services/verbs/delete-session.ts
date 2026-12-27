@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import {
   makeEntryId,
   sessionDirForId,
@@ -58,10 +59,10 @@ import {
   type EntrySlot,
 } from './batch-shared.js'
 
-export interface DeleteResult {
+interface DeleteResult {
   readonly entry: TrashEntry
   /** 这一次真的搬进回收站的成员（父 + 盘上存在的孩子）；批量层用它建同批已带走集。 */
-  readonly movedSessionIds: readonly string[]
+  readonly group: readonly TrashEntry[]
 }
 
 export interface ApplyDeleteOptions {
@@ -72,13 +73,13 @@ export interface ApplyDeleteOptions {
 /** 批尾撤销时交回实际搬回去的清册 id。仍留在回收站的目录必须保留其登记（模块私有）。 */
 type CommitRollback = (restored: string[]) => Promise<never>
 
-/** 模块私有的批级搬移上下文：单条 `deleteSession` 传空对象，外部不再暴露 10 格双向事务包。 */
+/** `applyDelete` 为组内搬移准备的批级上下文。单条与多条共用预取表和根目录闸。 */
 interface MoveExecution {
   readonly kids?: readonly SubagentMember[]
   /** 键存在即表示已核对（值为 `undefined` = 已核对为缺失，不再回查宿主）；消除 `projectDirVerified` 与重复标题字段。 */
-  readonly projects?: ReadonlyMap<string, string | undefined>
-  readonly titles?: ReadonlyMap<string, string>
-  readonly ensureTrashRoot?: () => Promise<void>
+  readonly projects: ReadonlyMap<string, string | undefined>
+  readonly titles: ReadonlyMap<string, string>
+  readonly ensureTrashRoot: () => Promise<void>
   readonly manifestBatch?: ManifestBatch
   readonly onCommitFailure?: (rollback: CommitRollback) => void
   readonly confirm?: FilterMoveChecks
@@ -101,13 +102,8 @@ interface Member {
  * ② **逐个搬**：每个成员一份 `journal`（`verbs/member-move.ts`），搬不动时它自己退回已做成的步骤；
  * ③ **组级回滚**：某成员搬不动时把已搬进去的按相反顺序退回原处，失败照抛——不留"半组在回收站、半组在原地"。
  *
- * interface 只有**一个 id**：批量的性质与组语义都不在这里（`batch.ts` / `trash/groups.ts`）；
- * 结果带回这次真的搬走的整组（`movedSessionIds`）——内部数据，不靠回调借用动词的手。
+ * `applyDelete` 按每组实际搬走的成员裁决后续请求和计数。
  */
-export function deleteSession(deps: DeleteSessionDeps): (sessionId: string) => Promise<DeleteResult> {
-  return (sessionId: string) => moveOneSession(deps, sessionId, {})
-}
-
 async function moveOneSession(deps: DeleteSessionDeps, sessionId: string, exec: MoveExecution): Promise<DeleteResult> {
   const presence = deps.presence
   let kids: readonly SubagentMember[]
@@ -119,7 +115,7 @@ async function moveOneSession(deps: DeleteSessionDeps, sessionId: string, exec: 
     kids = read.available ? (read.value[sessionId] ?? []) : []
   }
 
-  const parentProjectDir = exec.projects?.has(sessionId)
+  const parentProjectDir = exec.projects.has(sessionId)
     ? exec.projects.get(sessionId)
     : await deps.host.projectDirOf(sessionId)
   if (parentProjectDir === undefined) {
@@ -154,7 +150,7 @@ async function moveOneSession(deps: DeleteSessionDeps, sessionId: string, exec: 
   const journals: Journal[] = []
   const onCommitFailure = exec.onCommitFailure
   const batch: MoveBatch = {
-    ...(exec.ensureTrashRoot === undefined ? {} : { ensureTrashRoot: exec.ensureTrashRoot }),
+    ensureTrashRoot: exec.ensureTrashRoot,
     ...(exec.manifestBatch === undefined ? {} : { manifestBatch: exec.manifestBatch }),
     ...(exec.deferred === undefined ? {} : { deferred: exec.deferred }),
     hooks: ordinaryMoveHooks(deps, exec.confirm),
@@ -166,6 +162,7 @@ async function moveOneSession(deps: DeleteSessionDeps, sessionId: string, exec: 
         return rollbackJournals(journals, ledgerFailure(cause))
       })
   }
+  const group: TrashEntry[] = []
   const rootEntry = await moveGroup<Member, TrashEntry>({
     journals,
     root: parent,
@@ -173,7 +170,7 @@ async function moveOneSession(deps: DeleteSessionDeps, sessionId: string, exec: 
     move: async (member, rootResult) => {
       const parentEntryId = rootResult?.id
       const recheckIds = rootResult === undefined ? groupIds : [member.sessionId]
-      const prefetchedTitle = exec.titles?.get(member.sessionId)
+      const prefetchedTitle = exec.titles.get(member.sessionId)
       const move = await memberMove(
         deps,
         presence,
@@ -186,10 +183,11 @@ async function moveOneSession(deps: DeleteSessionDeps, sessionId: string, exec: 
         },
         batch,
       )
+      group.push(move.entry)
       return { journal: move.journal, result: move.entry }
     },
   })
-  return { entry: rootEntry, movedSessionIds: members.map((member) => member.sessionId) }
+  return { entry: rootEntry, group }
 }
 
 /** 已搬成的组目录互斥。组间沿用批量并发上限，组内仍按日志倒序撤销。 */
@@ -206,7 +204,7 @@ async function rollbackUncommitted(
     try {
       return await rollback(restored)
     } catch (error) {
-      return { index, error, restored, sessionIds: slot.sessionIds }
+      return { index, error, restored, sessionIds: slot.group.map((row) => row.sessionId) }
     }
   })
   const ids = groups.flatMap((group) => group?.restored ?? [])
@@ -224,6 +222,10 @@ async function rollbackUncommitted(
     const failed = failedMembers.get(bareSessionId(id))
     if (failed !== undefined && slots.get(index)?.kind === 'carried') slots.set(index, failed)
   }
+}
+
+async function prepareTrashRoot({ fs, home, ledger }: CoreDeps) {
+  if (!(await ledger.rootPresent())) await fs.ensureDir(trashRootOf(home))
 }
 
 /** 批量移入回收站（批原生入口）：清册缓冲、延迟离场通告与批尾撤销全部收在本模块内部。 */
@@ -273,7 +275,7 @@ export async function applyDelete(
   let trashRootAttempt: Promise<void> | undefined
   const ensureTrashRoot = async (): Promise<void> => {
     if (trashRootAttempt !== undefined) return await trashRootAttempt
-    const attemptDir = deps.fs.ensureDir(trashRootOf(deps.home))
+    const attemptDir = prepareTrashRoot(deps)
     trashRootAttempt = attemptDir
     try {
       await attemptDir
@@ -305,7 +307,7 @@ export async function applyDelete(
       }
       const kids = scan.kidsByParent?.get(id)
       if (confirm !== undefined && kids === undefined) throw filterChanged(id)
-      const { entry, movedSessionIds } = await moveOneSession(deps, id, {
+      const { entry, group } = await moveOneSession(deps, id, {
         ensureTrashRoot,
         projects,
         titles,
@@ -319,8 +321,8 @@ export async function applyDelete(
             }),
         ...(deferred === undefined ? {} : { deferred }),
       })
-      for (const movedId of movedSessionIds) carried.take(movedId)
-      slots.set(index, { kind: 'done', entry, sessionIds: movedSessionIds })
+      for (const row of group) carried.take(row.sessionId)
+      slots.set(index, { kind: 'done', entry, group })
     } catch (error) {
       if (verbCodeOf(error) === 'not-found') {
         try {
@@ -426,7 +428,7 @@ async function migrateConversations(deps: DeleteSessionDeps, ids: string[], guar
             },
           )
           entries.push(move.entry)
-          slots.set(index, { kind: 'done', entry: move.entry, sessionIds: [id] })
+          slots.set(index, { kind: 'done', entry: move.entry, group: [move.entry] })
           return { result: move.entry, journal: move.journal }
         },
       })
@@ -520,7 +522,8 @@ function migrationMoveHooks(
 }
 
 /** 批级共享现场：**一次批只建一次**的那几件（根目录闸、清册缓冲、待通告名单与策略钩子）。 */
-interface MoveBatch extends Pick<MoveExecution, 'ensureTrashRoot' | 'manifestBatch' | 'deferred'> {
+interface MoveBatch extends Pick<MoveExecution, 'manifestBatch' | 'deferred'> {
+  readonly ensureTrashRoot?: MoveExecution['ensureTrashRoot']
   readonly hooks: MemberMoveHooks
   onFailure?: (cause: unknown) => void
   restored?: string[]
@@ -565,6 +568,7 @@ async function memberMove(
   // 标题与字节要靠第一步读回来；条目对象先建好，那一步就地补上（`ledger.add` 是最后一件写）。
   const entry: TrashEntry = {
     id: entryId,
+    generation: randomUUID(),
     sessionId,
     projectDir,
     workspaceId: workspaceId ?? '',
@@ -587,9 +591,9 @@ async function memberMove(
         writeProgress.step('measuring')
         entry.title = prefetchedTitle ?? (await deps.host.titleOf(sessionId))
         entry.sizeBytes = await deps.fs.sizeOfDir(sessionDir)
-        // 第一笔写之前的复查（计划期与首笔写前双准入）：查完到搬目录之间可能被 resume 起来；
-        // 这里不通过就整组回滚，不替用户终止活体。
         await hooks.afterRead(sessionId, workspaceId, wasArchived, recheckIds)
+        // 先确认回收站可用，避免离线时摘掉工作区再依赖回滚。
+        await (ensureTrashRoot === undefined ? prepareTrashRoot(deps) : ensureTrashRoot())
         await assertNoLive(deps.host, recheckIds)
       },
     },
@@ -619,10 +623,9 @@ async function memberMove(
       undoOnFailure: true,
       run: async () => {
         writeProgress.step('moving')
-        await (ensureTrashRoot === undefined ? deps.fs.ensureDir(trashRootOf(deps.home)) : ensureTrashRoot())
         await moveDirectoryWithRetry(
           async (from, to) => {
-            // 摘工作区、建目录和每次等待占用解除后，重新核对绑定与活动，再搬目录。
+            // 摘工作区后和每次重试前都要复核绑定与活动。
             checkReturn = await hooks.beforeRename(recheckIds, from, to)
             await assertNoLive(deps.host, recheckIds)
             await deps.fs.rename(from, to)
@@ -635,7 +638,7 @@ async function memberMove(
         try {
           // 同一步里两格是两个动作点：搬完目录后写清册行前回到 ledger。
           writeProgress.step('ledger')
-          // 批内走缓冲：一次 `/apply` 的清册写收成一段一次原子写；单条仍走整条 add。
+          // 批内缓冲清册写入，单条直接落盘。
           if (manifestBatch === undefined) await deps.ledger.add(entry)
           else await manifestBatch.add(entry, batch.onFailure)
         } catch (error) {

@@ -2,9 +2,10 @@
  * 归档档「移入回收站 → 撤销回归档」的**用户场景层**：归档里的会话被移入回收站是可恢复动作（不弹确认框），
  * 撤销后它们回到「归档」而不是会话列表；解除归档则是显式动作、没有撤销座位。
  *
- * 判据只有 ARIA 角色、可见文本与越过 seam 的那一次 `/apply`；归档清单的重读是真实失效链（移入回收站戳
+ * 判据只有 ARIA 角色、可见文本与越过 seam 的那一次 `apply`；归档清单的重读是真实失效链（移入回收站戳
  * 回收站修订台、撤销也戳它），用假远端的返回序列把「服务端状态」摆出来即可，不钉修订台内部。
  */
+import { undoGuard } from '../../../client/support/fixtures.js'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
@@ -13,7 +14,7 @@ import type { ArchiveListWire, ArchiveRowWire } from '../../../../src/shared/wir
 import type { ApplyAction } from '../../../../src/shared/routes.js'
 import type { ApplyOutcome } from '../../../../src/shared/wire.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
-import { createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
+import { listOk, createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
 import { failed, ok, outcomes, trashRow } from '../../../client/support/outcomes.js'
 import { archiveRow } from '../../../client/support/fixtures.js'
 
@@ -54,7 +55,7 @@ function restored(entryId: string): ApplyOutcome {
 /** 归档两读合用的依赖面：`list` 恒空，`archiveList` 由用例给返回序列。 */
 function makeDeps(over: Partial<FakeRemote> = {}): FakeRemote {
   return createFakeRemote({
-    list: vi.fn(async () => remoteOk([])),
+    list: vi.fn(async () => listOk([])),
     applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) =>
       remoteOk(action === 'delete' ? ids.map((id) => landedArchiveEntry(id)) : ids.map((id) => restored(id))),
     ),
@@ -102,7 +103,7 @@ describe('归档 → 移入回收站 → 撤销回归档', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '撤销' }))
     await waitFor(() => {
-      expect(deps.applyOutcomes).toHaveBeenCalledWith('restore', ['entry-s1'])
+      expect(deps.applyOutcomes).toHaveBeenCalledWith('restore', ['entry-s1'], undoGuard('entry-s1'))
     })
     await waitFor(() => {
       expect(screen.queryByRole('alert')).toBeNull()
@@ -132,7 +133,11 @@ describe('归档 → 移入回收站 → 撤销回归档', () => {
     expect(alert).toHaveTextContent('2 条会话已移入回收站；其中已归档的，撤销后回到「归档」')
     fireEvent.click(screen.getByRole('button', { name: '撤销' }))
     await waitFor(() => {
-      expect(deps.applyOutcomes).toHaveBeenCalledWith('restore', ['entry-s1', 'entry-s2'])
+      expect(deps.applyOutcomes).toHaveBeenCalledWith(
+        'restore',
+        ['entry-s1', 'entry-s2'],
+        undoGuard('entry-s1', 'entry-s2'),
+      )
     })
   })
 

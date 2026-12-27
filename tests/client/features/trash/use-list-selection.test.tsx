@@ -13,17 +13,16 @@ import { FLAT_GROUP_KEY, groupByProject, groupRows, type ProjectGroup } from '..
 import { zhTranslate } from '../../../../src/client/lib/copy.js'
 import type { TrashEntryLike } from '../../../../src/client/api/remote.js'
 
-const row = (id: string, projectDir: string, deletedAt: number): TrashEntryLike => ({
-  id,
-  sessionId: id,
-  projectDir,
-  workspaceId: 'ws',
-  wasArchived: false,
-  deletedAt,
-  title: id,
-  sizeBytes: 10,
-  groupBytes: 10,
-})
+import { trashRow } from '../../support/fixtures.js'
+
+const row = (id: string, projectDir: string, deletedAt: number): TrashEntryLike =>
+  trashRow({
+    id,
+    sessionId: id,
+    projectDir,
+    deletedAt,
+    title: id,
+  })
 
 /** 回收站档的分组键与行键；归档档传 `updatedAt`/`sessionId` 那套（判据同源，只换键）。 */
 const trashKeys = {

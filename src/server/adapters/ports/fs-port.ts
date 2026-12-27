@@ -19,6 +19,8 @@ export interface FsPort {
    *  方法简写的隐式 `this: FsPort` 会让 `unbound-method` 把这种正常用法报成可疑。 */
   /** 路径在不在。**只有 ENOENT / ENOTDIR 回 `false`**；其余读错误照抛——读不出必须是失败，不是"没有"（ADR-0039）。 */
   exists: (p: string) => Promise<boolean>
+  /** 目录身份跨重命名稳定。同名重建要能区分，只有路径确实缺席才返回 undefined。 */
+  dirIdentity: (p: string) => Promise<string | undefined>
   /** 建目录（含中间层）。首删时 `~/.dsh/session-trash/` 还不存在，而 `rename` 不建父目录。 */
   ensureDir: (p: string) => Promise<void>
   /** 搬目录：**目标已存在一律失败**，跨卷（EXDEV）也失败并说清楚——不替换、也不偷偷改成复制
@@ -38,8 +40,8 @@ export interface FsPort {
   /** **有界头读**：只读文件开头至多 `maxBytes` 字节。对账只为读日志 header，不必为一行付整本内存；只做字节切取，
    *  不保证落在帧边界——需要的调用方按自己的容忍度判（对账丢掉最后那个不完整帧，见 `src/server/services/trash/ledger.ts`）。 */
   readFileHead: (p: string, maxBytes: number) => Promise<Buffer>
-  /** 只读的单文件读数：附件渲染与独占计划都用它（不递归、不跟随目录）。 */
-  statFile: (p: string) => Promise<{ size: number }>
+  /** 单个文件或目录的读数。引用扫描复核版本时排除读取本身会改变的访问时间。 */
+  statFile: (p: string) => Promise<{ size: number; version?: string }>
   /** 别名必须是对象的硬链接，或是内容摘要相同的普通文件（如对象已缺席的残留）。 */
   verifyFileAlias: (alias: string, object: string, sha256: string) => Promise<void>
   /** 删单个文件（不是目录）。危险能力，只挂到 `RemovalDeps` 上。 */
@@ -50,6 +52,7 @@ export interface FsPort {
  *  `coreDepsOf` 按它挑方法，所以「基础面不含删除」既在类型上、也在运行期成立。 */
 export const FS_CORE_METHODS = [
   'exists',
+  'dirIdentity',
   'ensureDir',
   'rename',
   'sizeOfDir',
@@ -130,6 +133,16 @@ async function destinationPresent(p: string): Promise<boolean> {
 export function createFsPort(): FsPort {
   return {
     exists: pathPresent,
+    async dirIdentity(p) {
+      try {
+        const info = await lstat(p, { bigint: true })
+        if (!info.isDirectory()) throw new Error(`会话目录不是普通目录：${p}`)
+        return [info.dev, info.ino, info.birthtimeNs].join('/')
+      } catch (error) {
+        if (isAbsentPath(error)) return undefined
+        throw error
+      }
+    },
     async ensureDir(p) {
       await mkdir(p, { recursive: true })
     },
@@ -215,7 +228,11 @@ export function createFsPort(): FsPort {
       }
     },
     async statFile(p) {
-      return { size: (await stat(p)).size }
+      const info = await stat(p, { bigint: true })
+      return {
+        size: Number(info.size),
+        version: [info.dev, info.ino, info.birthtimeNs, info.ctimeNs, info.mtimeNs, info.size].join('/'),
+      }
     },
     async verifyFileAlias(alias, object, sha256) {
       const leaf = await lstat(alias, { bigint: true })

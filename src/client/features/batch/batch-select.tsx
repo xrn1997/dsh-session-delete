@@ -17,7 +17,7 @@ import { IconCheckOutlineRegular } from '../../ui/icons.js'
 import { Tooltip } from '../../ui/Tooltip.js'
 
 /**
- * 一组会话的子会话计数（`/apply` 的 `action:'count'`，纯读、不进串行链）。
+ * 批量统计子会话，只读，不进入写队列。
  * **一条读不到就整份返回 null**：界面上的合计缺一条就是假数（不许拿 0 冒充没有）。
  */
 export async function fetchCounts(

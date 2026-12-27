@@ -22,8 +22,8 @@ import { FAILURE_TEXT_DETAILS_KEY, failureText, isFailureText } from '../../shar
 import { localizedFailure, localizeFailure, renderFailureText } from '../lib/failure.js'
 
 /**
- * 一条 `/apply` 结果对一个请求 id 的含义（各写入面不许再各自推导）：缺 id 是通道错误，`null` 是幂等成功，
- * orphan-clean 的 `not-found` 是中性提示，**N=1 的 `null` 是协议错**；`runWrite` 只消费同一份 verdict。
+ * 一条 `apply` 结果对一个请求 id 的含义（各写入面不许再各自推导）：缺 id 是通道错误，`null` 是幂等成功，
+ * 孤儿范围已变且整组未动时给中性提示。单条动作返回 `null` 是协议错。
  */
 export type ReceiptVerdict<A extends ApplyAction> =
   | { readonly kind: 'ok'; readonly id: string; readonly value: Exclude<ApplyValueByAction[A], null> }
@@ -44,7 +44,7 @@ export const CLIENT_UNKNOWN_CODE = 'client/unknown'
 /** 一个动作在回执读法里的两格语义（值形状住 `shared/apply-values.ts`，回执只读窄格）；
  *  `Record<ApplyAction, …>` 是编译闸：新动作忘了登记就编译不过。 */
 interface ReceiptShape {
-  /** `not-found` 算中性提示（孤儿清理把「组已不在」当成功）。 */
+  /** 范围已变且无残留副作用时可跳过。 */
   readonly neutralOnNotFound: boolean
   /** 可参与撤销/回盘的落地 id 域；`none` = 没有。 */
   readonly landed: 'entry' | 'session' | 'none'
@@ -97,7 +97,13 @@ function decode<A extends ApplyAction>(
   if (outcome.action !== action) return undefined
   const typed = outcome as Extract<ApplyOutcome, { action: A }>
   if (!typed.ok) {
-    return RECEIPT_SHAPE[action].neutralOnNotFound && typed.error.code === SESSION_DELETE_CODES['not-found']
+    const { code, details } = typed.error
+    const skipped =
+      RECEIPT_SHAPE[action].neutralOnNotFound &&
+      code === SESSION_DELETE_CODES['not-found'] &&
+      detailNumber(details, 'removed') === 0 &&
+      !details?.rollbackFailures
+    return skipped
       ? { kind: 'neutral', id: typed.id, error: localizeFailure(typed.error) }
       : { kind: 'failed', id: typed.id, error: localizeFailure(typed.error) }
   }
@@ -138,6 +144,8 @@ export function readReceipt<A extends ApplyAction>(
 export interface ReceiptSummary {
   /** 移入动作的实际成员数。随组已带走的 null 回执不重复计入。 */
   readonly movedCount?: number
+  /** 与移入成功的 landedIds 一一对应，随组带走的孩子不单列。 */
+  readonly undoRevisions?: readonly string[]
   readonly successIds: readonly string[]
   readonly neutralIds: readonly string[]
   /** failed + missing（通道没回）；neutral 单独在 `neutralIds`。 */
@@ -163,6 +171,10 @@ export interface ReceiptRead {
 function detailNumber(details: Record<string, unknown> | undefined, key: string): number {
   const value = details?.[key]
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+}
+
+export function partialRemoval(error: RemoteFailure): ReceiptSummary['partial'] {
+  return { removed: detailNumber(error.details, 'removed'), freedBytes: detailNumber(error.details, 'freedBytes') }
 }
 
 /** 成功支（含批量幂等 `already-gone`）：筛选与逐条归并共用这一条，防止两处判据漂移。 */
@@ -260,7 +272,8 @@ export function summarizeReceipt<A extends ApplyAction>(
   const failures = new Map<string, string>()
   const neutralIds: string[] = []
   const failed: { id: string; error: RemoteFailure }[] = []
-  let partial = { removed: 0, freedBytes: 0 }
+  const partial = { removed: 0, freedBytes: 0 }
+  const undoRevisions: string[] = []
   let movedCount = 0
   let segmentNotes: SegmentNotesWire | undefined
   for (const verdict of receipt.verdicts) {
@@ -270,7 +283,10 @@ export function summarizeReceipt<A extends ApplyAction>(
     }
     if (receipt.action === 'delete' && verdict.kind === 'ok') {
       const value = verdict.value
-      movedCount += typeof value === 'object' && 'movedCount' in value ? (value.movedCount ?? 1) : 1
+      if (typeof value === 'object' && 'undoRevision' in value) {
+        undoRevisions.push(value.undoRevision)
+        movedCount += value.movedCount ?? 1
+      }
     }
     if (isSuccessVerdict(verdict)) continue
     failures.set(verdict.id, failureMessage(verdict))
@@ -283,10 +299,9 @@ export function summarizeReceipt<A extends ApplyAction>(
       continue
     }
     failed.push({ id: verdict.id, error: verdict.error })
-    partial = {
-      removed: partial.removed + detailNumber(verdict.error.details, 'removed'),
-      freedBytes: partial.freedBytes + detailNumber(verdict.error.details, 'freedBytes'),
-    }
+    const stats = partialRemoval(verdict.error)
+    partial.removed += stats.removed
+    partial.freedBytes += stats.freedBytes
   }
   const landed = RECEIPT_SHAPE[receipt.action].landed
   const landedIds =
@@ -299,7 +314,7 @@ export function summarizeReceipt<A extends ApplyAction>(
   return {
     summary: {
       successIds,
-      ...(receipt.action === 'delete' ? { movedCount } : {}),
+      ...(receipt.action === 'delete' ? { movedCount, undoRevisions } : {}),
       neutralIds,
       failed,
       partial,

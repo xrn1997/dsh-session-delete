@@ -9,8 +9,7 @@
  * 直接调 dispatcher 只能看到抛错，看不到宿主真正收到的响应。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { APPLY_ACTIONS, APPLY_ACTION_INDEX, isSlowApplyRequest } from '../../../../src/shared/apply-actions.js'
-import { APPLY_VALUE_SCHEMAS } from '../../../../src/shared/apply-values.js'
+import { APPLY_ACTIONS, isSlowApplyRequest } from '../../../../src/shared/apply-actions.js'
 import { REQUEST_TIMEOUT_MS, SLOW_REQUEST_TIMEOUT_MS } from '../../../../src/client/api/remote.js'
 import {
   registerConnectionRoutes,
@@ -19,9 +18,9 @@ import {
 import { createDispatcher } from '../../../../src/server/routes/dispatch.js'
 import { makeConnectionService } from '../../../support/connection.js'
 import { toWire } from '../../../../src/server/routes/read-models.js'
-import { ROUTE_APPLY_ACTIONS, ROUTE_TABLE, routeOf } from '../../../../src/server/routes/route-table.js'
+import { ROUTE_TABLE, routeOf } from '../../../../src/server/routes/route-table.js'
 import { searchBodyOf, searchPreviewBodyOf } from '../../../../src/server/routes/search.js'
-import { REQUIRED_ENTRY_FIELDS, type TrashEntry } from '../../../../src/server/services/trash/entry.js'
+import type { TrashEntry } from '../../../../src/server/services/trash/entry.js'
 import { decodeCursor, encodeCursor, hashQuery } from '../../../../src/server/services/trash/search-text.js'
 import {
   SEARCH_QUERY_MAX,
@@ -53,6 +52,7 @@ const SAMPLES: Readonly<Record<string, unknown>> = {
   export: { entryId: 'missing-entry' },
   entry: { entryId: 'missing-entry' },
   apply: { action: 'count', ids: ['missing-id'] },
+  empty: { revision: 'r'.repeat(43) },
   releasePreview: { ids: ['missing-id'] },
   purgeSelection: { selectionCode: 'K7M9-X2PF' },
   archiveDetail: { sessionId: 'missing-session' },
@@ -290,27 +290,8 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
   })
 
   it('body：只有 JSON 段预读请求体，其余 none（GET 一律不读，流只能消费一次）', () => {
-    const jsonSegments = new Set<string>([
-      ROUTES.apply.path,
-      ROUTES.detail.path,
-      ROUTES.export.path,
-      ROUTES.entry.path,
-      ROUTES.archiveDetail.path,
-      ROUTES.integrationDetail.path,
-      ROUTES.cleanSegmentNotes.path,
-      ROUTES.archiveExport.path,
-      ROUTES.search.path,
-      ROUTES.archiveSearch.path,
-      ROUTES.searchPreview.path,
-      ROUTES.archiveSearchPreview.path,
-      ROUTES.releasePreview.path,
-      ROUTES.purgeSelection.path,
-      ROUTES.filterPreview.path,
-      ROUTES.rowTitles.path,
-      ROUTES.projectionWarm.path,
-    ])
     for (const segment of Object.values(ROUTES)) {
-      const expected = jsonSegments.has(segment.path) ? 'json' : 'none'
+      const expected = BODY_SCHEMAS[segment.body] === null ? 'none' : 'json'
       expect(`${segment.path}:${routeOf(segment.path)?.body}`).toBe(`${segment.path}:${expected}`)
     }
   })
@@ -343,7 +324,7 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
     }
   })
 
-  it('/apply 纯度按动作：count 纯读，其余五个动作进链', () => {
+  it('批量动作中仅 count 绕过写队列', () => {
     const purity = routeOf(ROUTES.apply.path)?.purity
     expect(typeof purity).toBe('function')
     const of = purity as (body: Record<string, unknown> | null) => string
@@ -376,7 +357,7 @@ describe('段名契约 · 声明面（纯度 / 读面 / body / response）', () 
   })
 })
 
-describe('段名契约 · /apply 动作矩阵', () => {
+describe('段名契约 · apply 动作矩阵', () => {
   const ROW = {
     id: 'entry-x',
     sessionId: 'session-x',
@@ -391,7 +372,7 @@ describe('段名契约 · /apply 动作矩阵', () => {
 
   /** 动作 → 允许的成功值（独立期望表，不从被测 schema 反推）。 */
   const SAMPLES: Record<ApplyAction, readonly unknown[]> = {
-    delete: [ROW, null],
+    delete: [{ ...ROW, undoRevision: 'r'.repeat(43) }, null],
     restore: [ROW, null],
     purge: [STATS],
     count: [1],
@@ -399,17 +380,9 @@ describe('段名契约 · /apply 动作矩阵', () => {
     unarchive: [1],
   }
 
-  it('六动作在索引 / 规范序 / 路由表 / 值形状表里同集同序', () => {
-    expect(Object.keys(APPLY_ACTION_INDEX)).toEqual([...APPLY_ACTIONS])
-    expect([...ROUTE_APPLY_ACTIONS]).toEqual([...APPLY_ACTIONS])
-    expect(Object.keys(APPLY_VALUE_SCHEMAS)).toEqual([...APPLY_ACTIONS])
-    expect(APPLY_ACTIONS).toHaveLength(6)
-  })
-
-  it('慢请求档：聚合写动作或一批多个 id', () => {
+  it('单次聚合删除和多条写入走慢请求档', () => {
     for (const action of APPLY_ACTIONS) {
-      const facts = APPLY_ACTION_INDEX[action]
-      expect(`${action}:${isSlowApplyRequest(action, 1)}`).toBe(`${action}:${facts.slow}`)
+      expect(isSlowApplyRequest(action, 1)).toBe(action === 'purge' || action === 'orphan-clean')
       expect(isSlowApplyRequest(action, 2)).toBe(true)
     }
     expect(REQUEST_TIMEOUT_MS).toBeLessThan(SLOW_REQUEST_TIMEOUT_MS)
@@ -576,20 +549,16 @@ describe('段名契约 · 声明面补充', () => {
       deletedAt: 1_760_000_000_000,
       title: '会话标题',
       sizeBytes: 224 * 1024,
-    } satisfies Required<Omit<TrashEntry, 'parentEntryId'>>
-    const wire = toWire(entry, { groupBytes: 4096 })
+      generation: 'internal',
+    } satisfies TrashEntry
+    const wire = toWire(entry, { groupBytes: 4096, purgeRevision: 'r'.repeat(43) })
+    expect(wire).not.toHaveProperty('generation')
     expect(Object.keys(wire).every((key) => key in TRASH_ROW_VALUE.shape)).toBe(true)
     expect(TRASH_ROW_VALUE.safeParse(wire).success).toBe(true)
     const missing: Record<string, unknown> = { ...wire }
     delete missing.groupBytes
     expect(TRASH_ROW_VALUE.safeParse(missing).success).toBe(false)
-    expect(WIRE_VALUE_GUARDS.list([missing])).toBe(false)
-  })
-
-  it('必填字段清单与清册接口的必填键集逐格一致（接口加字段而清单没跟 ⇒ 红）', () => {
-    expect(Object.keys(REQUIRED_ENTRY_FIELDS).sort()).toEqual(
-      ['id', 'sessionId', 'projectDir', 'workspaceId', 'wasArchived', 'deletedAt', 'title', 'sizeBytes'].sort(),
-    )
+    expect(WIRE_VALUE_GUARDS.list({ rows: [missing], revision: wire.purgeRevision })).toBe(false)
   })
 })
 
@@ -640,7 +609,7 @@ describe('段名契约 · 到达序（写动作串行 / 纯读豁免 / 坏 body 
     await harness.dispose()
   })
 
-  it('链被对账占住时，/apply 的 count 照样立刻回（纯读豁免跟着动作走）', async () => {
+  it('清册对账期间 count 仍能立即返回', async () => {
     const harness = harnessWith({ counts: { 'session-parent': 2 } })
     const release = holdFirstList(harness.fs)
     const listPromise = call(harness, ROUTES.list.path)

@@ -9,19 +9,18 @@ import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js
 import type { ArchiveListWire, SearchPageWire, SearchPreviewWire, TrashRowWire } from '../../../../src/shared/wire.js'
 import { installWidthObserver, type WidthObserver } from '../../support/observe-width.js'
 import { must } from '../../../support/fixture.js'
-import { createFakeRemote, remoteOk, type FakeRemote } from '../../support/fake-remote.js'
+import { listOk, createFakeRemote, remoteOk, type FakeRemote } from '../../support/fake-remote.js'
 
-const trashRow = (id: string, title: string): TrashRowWire => ({
-  id,
-  sessionId: `session-${id}`,
-  projectDir: '--p--',
-  workspaceId: 'ws',
-  wasArchived: false,
-  deletedAt: 1,
-  sizeBytes: 1024,
-  groupBytes: 1024,
-  title,
-})
+import { trashRow as listRow } from '../../support/fixtures.js'
+
+const trashRow = (id: string, title: string): TrashRowWire =>
+  listRow({
+    id,
+    sessionId: `session-${id}`,
+    sizeBytes: 1024,
+    groupBytes: 1024,
+    title,
+  })
 
 /** 与真通道一致：每次读取都交回新对象（「清单换了一版」靠对象身份识别）。 */
 const archiveListOf = (): ArchiveListWire => ({
@@ -94,7 +93,7 @@ const previewOf = (rowId: string, messageIndex = 0): SearchPreviewWire => ({
 
 function makeDeps(over: Partial<FakeRemote> = {}): FakeRemote {
   return createFakeRemote({
-    list: vi.fn(async () => remoteOk([trashRow('t1', '回收站里的会话')])),
+    list: vi.fn(async () => listOk([trashRow('t1', '回收站里的会话')])),
     archiveList: vi.fn(async () => remoteOk(archiveListOf())),
     // 两档各回自己的命中：scope 是判据，不是同一份结果换标签。
     search: vi.fn(async (input) => {
@@ -352,7 +351,7 @@ describe('两档共用检索框 · 归档档', () => {
 
   it('回收站档同样支持多选态检索：只留命中行，勾选后页脚计数不变', async () => {
     const deps = makeDeps({
-      list: vi.fn(async () => remoteOk([trashRow('t1', '回收站里的会话'), trashRow('t2', '另一条回收站会话')])),
+      list: vi.fn(async () => listOk([trashRow('t1', '回收站里的会话'), trashRow('t2', '另一条回收站会话')])),
       search: vi.fn(async () => remoteOk(page({ bodyHits: [hit('t2', 0)], total: 1 }))),
     })
     await renderWide(deps)
@@ -383,7 +382,7 @@ describe('两档共用检索框 · 归档档', () => {
 
   it('仅看已选时检索只命中未选会话，结果区显示空态并保留原勾选', async () => {
     const deps = makeDeps({
-      list: vi.fn(async () => remoteOk([trashRow('t1', '回收站里的会话'), trashRow('t2', '另一条回收站会话')])),
+      list: vi.fn(async () => listOk([trashRow('t1', '回收站里的会话'), trashRow('t2', '另一条回收站会话')])),
       search: vi.fn(async () => remoteOk(page({ bodyHits: [hit('t2', 0)], total: 1 }))),
     })
     await renderWide(deps)
@@ -400,7 +399,7 @@ describe('两档共用检索框 · 归档档', () => {
 
   it('「仅看已选 / 显示全部」住在工具行，切换时清掉检索词', async () => {
     const deps = makeDeps({
-      list: vi.fn(async () => remoteOk([trashRow('t1', '回收站里的会话'), trashRow('t2', '另一条回收站会话')])),
+      list: vi.fn(async () => listOk([trashRow('t1', '回收站里的会话'), trashRow('t2', '另一条回收站会话')])),
     })
     const { container } = await renderWide(deps)
     fireEvent.click(screen.getByRole('button', { name: '多选' }))

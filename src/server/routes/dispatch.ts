@@ -3,8 +3,7 @@
  *  请求本身不对用 4xx；操作失败回 200 + 信封；`chained` 请求串行执行。 */
 import { createProgressScope } from '../services/verbs/write-progress.js'
 import { IntegrationReader } from '../services/trash/integration-detail.js'
-import { applyActions } from '../services/verbs/batch.js'
-import type { VerifiedDeleteScope } from '../services/verbs/delete-groups.js'
+import { applyActions, type ApplyOptions } from '../services/verbs/batch.js'
 import { SESSION_DELETE_API_PREFIX } from '../../shared/routes.js'
 import type { ApplyOutcome, TrashRowWire } from '../../shared/wire.js'
 import { FS_CORE_METHODS, FS_REMOVAL_METHODS, fsSlice } from '../adapters/ports/fs-port.js'
@@ -71,6 +70,7 @@ function coreDepsOf(full: DeleteDeps): CoreDeps {
     home: full.home,
     presence: full.presence,
     config: full.config,
+    ...(full.readBindingProtection && { readBindingProtection: full.readBindingProtection }),
     // 检索 worker 面是必填格：收窄时原样带过去（丢了 `/search` 会静默退回主线程同步扫描）。
     searchScan: full.searchScan,
   }
@@ -102,9 +102,8 @@ function depsFor<S extends RouteSlice>(spec: { readonly slice: S }, slices: Slic
 }
 
 /** 进程内工具在写队列内复核后的交接形：对回收站动作固定清册/成员，对移入动作直接交出已核对的成员、目录与标题。 */
-export interface PreparedApply {
+export interface PreparedApply extends Pick<ApplyOptions, 'verifiedDelete' | 'purgeRevisions'> {
   readonly deps: DeleteDeps
-  readonly deleteScope?: VerifiedDeleteScope
 }
 
 export type AgentWriteAction = 'delete' | 'restore' | 'purge'
@@ -168,7 +167,8 @@ export function createDispatcher(
       const read: RouteRead = {
         ...context,
         rows() {
-          rowsPromise ??= spec.read === 'list' ? deps.ledger.list() : deps.ledger.raw()
+          rowsPromise ??=
+            spec.read === 'list' ? deps.ledger.list(spec.slice === 'removal' ? 'write' : undefined) : deps.ledger.raw()
           return rowsPromise
         },
       }
@@ -204,13 +204,8 @@ export function createDispatcher(
     return await withProgress(() =>
       throughChain(async () => {
         signal.throwIfAborted()
-        const prepared = await prepare(slices.full)
-        const results = await applyActions(
-          prepared.deps,
-          action,
-          ids,
-          prepared.deleteScope === undefined ? {} : { verifiedDelete: prepared.deleteScope },
-        )
+        const { deps: scoped, ...verified } = await prepare(slices.full)
+        const results = await applyActions(scoped, action, ids, verified)
         if (deps.ledger.onRemoved === undefined && (action === 'restore' || action === 'purge')) {
           selections.invalidate(results.filter((row) => row.ok).map((row) => row.id))
         }

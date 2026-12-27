@@ -22,7 +22,7 @@ export const JSON_BODY_MAX_BYTES = 1024 * 1024
 export type RouteBody = (typeof ROUTES)[keyof typeof ROUTES]['body']
 
 /** 段名表（相对前缀）。每项 `{ path, method, body }`：方法与请求体也是线上形状（ADR-0090），
- *  路由记录与浏览器半都从这里派生，不写第二份字面量。写动作统一走一段 `/apply`；
+ *  路由记录与浏览器半都从这里派生，不写第二份字面量。逐条写动作统一走 apply；
  *  单条是长度为 1 的批量，仓里不留第二条执行路径。各段语义见下。 */
 export const ROUTES = {
   list: { path: '/list', method: 'GET', body: 'none' },
@@ -43,12 +43,12 @@ export const ROUTES = {
   export: { path: '/export', method: 'POST', body: 'exportTrash' },
   /** 纯读：按条目 id 从清册取一行（不读日志）；打开摘要之外的原会话 / 子会话时用。 */
   entry: { path: '/entry', method: 'POST', body: 'entryRef' },
-  /** 一组 id 上的同一个动作；批量已选清单的子会话计数也走这里（`action: 'count'`，纯读语义）。 */
-  apply: { path: '/apply', method: 'POST', body: 'apply' },
+  /** 旧版会忽略确认字段。apply 与 empty 使用新的 exact 段，页面跨版本存活时也不能落到旧写路径。 */
+  apply: { path: '/apply-v2', method: 'POST', body: 'apply' },
   /** 纯读：确认框打开时现测选中组的「将释放」字节；不改清册、不对账、不进写链（ADR-0094）。 */
   releasePreview: { path: '/release-preview', method: 'POST', body: 'releasePreview' },
   /** 清空回收站。 */
-  empty: { path: '/empty', method: 'POST', body: 'none' },
+  empty: { path: '/empty-v2', method: 'POST', body: 'empty' },
   /** 纯读：扫描回收站之外的无主子会话（父已不在语料/回收站）。 */
   orphans: { path: '/orphans', method: 'GET', body: 'none' },
   /** 附件字节（图片/普通文件）：全仓唯一的二进制响应段，按查询串寻址。 */
@@ -91,7 +91,7 @@ export const ROUTES = {
 /** 段名 → 那一段的路径；类型闸与运行期键集比对都跟着这张表走。 */
 export type RouteName = (typeof ROUTES)[keyof typeof ROUTES]['path']
 
-export type ApplyAction = 'delete' | 'restore' | 'purge' | 'count' | 'orphan-clean' | 'unarchive'
+export type { ApplyAction } from './apply-actions.js'
 
 /** 只声明页面确认过的清理范围，不承担鉴权。旧页面没有这个头，只能看和清图片副本。 */
 export const ATTACHMENT_SCOPE_HEADER = 'x-dsh-session-delete-attachments'
@@ -123,6 +123,8 @@ export const PARAMS = {
   ids: 'ids',
   filterGuard: 'filterGuard',
   selectionCode: 'selectionCode',
+  purgeRevisions: 'purgeRevisions',
+  undoRevisions: 'undoRevisions',
   attachmentId: 'id',
   attachmentKind: 'kind',
   attachmentName: 'name',
@@ -228,6 +230,8 @@ export const SELECTION_CODE = z
   .transform((code) => (code.length === 8 ? code.slice(0, 4) + '-' + code.slice(4) : code))
 
 export const INTEGRATION_READ_KEY = z.string().regex(/^[a-f0-9]{64}$/u)
+/** 每个可见组的一次确认范围，绑定清册版本和盘上后代。 */
+export const PURGE_REVISION = z.string().regex(/^[A-Za-z0-9_-]{43}$/u)
 
 export const BODY_SCHEMAS = {
   none: null,
@@ -258,15 +262,37 @@ export const BODY_SCHEMAS = {
   entryRef: z.object({
     [PARAMS.entryId]: requiredString(PARAMS.entryId),
   }),
-  apply: z.object({
-    [PARAMS.action]: z.enum(APPLY_ACTIONS, {
-      error: `批量动作不认识：需是 ${APPLY_ACTIONS.join(' / ')} 之一`,
-    }),
-    [PARAMS.ids]: idArray(PARAMS.ids),
-    [PARAMS.filterGuard]: FILTER_MOVE_GUARD.optional(),
-    /** 导入后的手动操作仍须给出明确 ids。此字段只会额外拒绝已失效的选择。 */
-    [PARAMS.selectionCode]: SELECTION_CODE.optional(),
-  }),
+  empty: z.strictObject({ [PARAMS.revision]: PURGE_REVISION }),
+  apply: z
+    .strictObject({
+      [PARAMS.action]: z.enum(APPLY_ACTIONS, {
+        error: `批量动作不认识：需是 ${APPLY_ACTIONS.join(' / ')} 之一`,
+      }),
+      [PARAMS.ids]: idArray(PARAMS.ids),
+      [PARAMS.filterGuard]: FILTER_MOVE_GUARD.optional(),
+      /** 导入后的手动操作仍须给出明确 ids。此字段只会额外拒绝已失效的选择。 */
+      [PARAMS.selectionCode]: SELECTION_CODE.optional(),
+      [PARAMS.purgeRevisions]: z.array(PURGE_REVISION).optional(),
+      [PARAMS.undoRevisions]: z.array(PURGE_REVISION).optional(),
+    })
+    .refine(({ action, filterGuard }) => !filterGuard || action === 'delete', '只有移入接受筛选预览')
+    .refine(
+      ({ action, selectionCode }) => !selectionCode || action === 'purge' || action === 'restore',
+      '只有恢复和彻底删除接受清单码',
+    )
+    .refine(
+      ({ action, ids, purgeRevisions }) =>
+        action === 'purge' || action === 'orphan-clean'
+          ? purgeRevisions?.length === ids.length
+          : purgeRevisions === undefined,
+      '删除前须逐项确认当前范围，请刷新清单或重新检查',
+    )
+    .refine(
+      ({ action, ids, undoRevisions, selectionCode }) =>
+        undoRevisions === undefined ||
+        (action === 'restore' && selectionCode === undefined && undoRevisions.length === ids.length),
+      '撤销须逐项确认移入的条目',
+    ),
   /** 确认预览：组根 id 列表；去重、映射到可见组与测量住 `src/server/routes/read-models.ts`。 */
   releasePreview: z.object({ [PARAMS.ids]: idArray(PARAMS.ids) }),
   sessionId: z.object({

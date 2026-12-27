@@ -42,6 +42,8 @@ export const FAILURE_TEXT_CODES = [
   'workspace-changed',
   'filter-changed',
   'selection-changed',
+  'purge-changed',
+  'undo-changed',
   'orphan-scan-unavailable',
   'projection-unavailable',
   'preview-unavailable',

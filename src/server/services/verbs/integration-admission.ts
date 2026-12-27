@@ -8,7 +8,7 @@ import {
   installations,
   type Installations,
 } from '../../adapters/integrations/index.js'
-import type { CoreDeps } from '../../deps.js'
+import type { BindingProtection, CoreDeps } from '../../deps.js'
 import { failureText, toRemoteFailure, verbErrorText, withRollbackFailures } from '../../errors.js'
 import { bareSessionId, isDependentSession, sessionIdShapes } from '../domain/closure.js'
 import { sessionDirForId, sessionIdCandidatesOfTrashDirName, trashRootOf, type TrashEntry } from '../trash/entry.js'
@@ -52,7 +52,7 @@ export function migrationFailure(error: unknown) {
 interface Protection {
   home: string
   stamp: string
-  reading: Promise<{ ids: Set<string>; whole: Set<string>; incomplete: boolean } | null>
+  reading: Promise<Omit<BindingProtection, 'stamp'> | null>
 }
 const snapshots = new WeakMap<CoreDeps['host'], Protection>()
 /** 同批并发写组只合并在飞的指纹探测，落定后立即清除，后续写组仍重新 lstat。 */
@@ -106,12 +106,7 @@ async function loadProtected(deps: CoreDeps, stamp: string, profiles: Installati
   return { ids, whole, incomplete }
 }
 
-export async function checkBindings(
-  deps: CoreDeps,
-  ids: readonly string[],
-  operation?: 'ordinary-move',
-): Promise<string> {
-  if (!ids.length) return ''
+async function readProtectionFromDisk(deps: CoreDeps, ids: readonly string[]): Promise<BindingProtection> {
   // 另一组可能在本组摘工作区或重试前就开始读索引。等它读完（忽略其瞬态失败以免传染），只合并从本次复核之后开始的探测。
   await inflightStamps.get(deps.home)?.catch(() => undefined)
   const { profiles, stamp } = await probeStamp(deps.home)
@@ -127,6 +122,16 @@ export async function checkBindings(
   const protection =
     (await state.reading) ?? (await loadProtected(deps, stamp, profiles, new Set(ids.map(bareSessionId))))
   if (!protection) throw integrationChanged()
+  return { ...protection, stamp }
+}
+
+export async function checkBindings(
+  deps: CoreDeps,
+  ids: readonly string[],
+  operation?: 'ordinary-move',
+): Promise<string> {
+  if (!ids.length) return ''
+  const protection = await (deps.readBindingProtection?.(deps.home, ids) ?? readProtectionFromDisk(deps, ids))
   for (const id of ids)
     if (protection.ids.has(bareSessionId(id))) {
       throw verbErrorText('live', failureText('integration-protected', { id }), `第三方插件仍在使用该会话：${id}`)
@@ -136,7 +141,7 @@ export async function checkBindings(
     throw verbErrorText('io', failureText('integration-unavailable'), '无法核实第三方插件的会话绑定，请检查来源')
   if (operation === 'ordinary-move' && ids.some((id) => protection.whole.has(bareSessionId(id))))
     throw verbErrorText('live', failureText('integration-whole'), '这条会话属于多段对话，请到「其他」确认整段迁移')
-  return stamp
+  return protection.stamp
 }
 
 /** 只认服务端从整段对话重算的集合。不接收旧版按行提交、缺段、夹带、替代写法或跨组重复。 */

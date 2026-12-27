@@ -18,7 +18,7 @@ import {
 } from '../../../src/shared/routes.js'
 import {
   createHttpRemote,
-  moveFitsRequest,
+  applyFitsRequest,
   probeChannel,
   CHANNEL_SHAPE_MESSAGE,
   type RemoteOutcome,
@@ -31,8 +31,8 @@ it('移入名单按包含确认范围的整份 JSON 计 UTF-8 字节，恰好到
   const guard = { extraIds: [], ownedIds: ['界'], integrationGroups: ['对话'], integrationRevision: 'a'.repeat(64) }
   const body = JSON.stringify({ action: 'delete', ids: ['界'], filterGuard: guard })
   const padding = 'a'.repeat(JSON_BODY_MAX_BYTES - new TextEncoder().encode(body).byteLength)
-  expect(moveFitsRequest(['界' + padding], guard)).toBe(true)
-  expect(moveFitsRequest(['界' + padding + 'a'], guard)).toBe(false)
+  expect(applyFitsRequest('delete', ['界' + padding], guard)).toBe(true)
+  expect(applyFitsRequest('delete', ['界' + padding + 'a'], guard)).toBe(false)
 })
 
 /** 齐全的回收站单条详情：信封判形要求基座字段到场（少一格 ⇒ 通道按形状不对落地）。 */
@@ -64,8 +64,9 @@ const RESTORED_ROW: TrashEntryWire = {
   sizeBytes: 1,
 }
 
-/** `GET /list` 的一行：清册八格 + 现算的 `groupBytes`（缺它 ⇒ 形状不对）。 */
-const LIST_ROW = { ...RESTORED_ROW, groupBytes: 1 }
+import { trashRow, orphanReport } from '../support/fixtures.js'
+
+const LIST_ROW = trashRow({ ...RESTORED_ROW, groupBytes: 1 })
 
 afterEach(() => {
   // 断言失败时也把 fetch 还原；否则下一条用例会拿着上一条的 stub 跑（新增用例不再依赖 finally）。
@@ -106,8 +107,8 @@ describe('createHttpRemote · 文档挂载点', () => {
     await remote.archiveList()
     await remote.archiveDetail('session-a')
     await remote.filterPreview({ unownedOnly: true })
-    await remote.applyOutcomes('purge', ['e1'])
-    await remote.emptyTrash()
+    await remote.applyOutcomes('purge', ['e1'], { purgeRevisions: [LIST_ROW.purgeRevision] })
+    await remote.emptyTrash('l'.repeat(43))
     await remote.progress()
 
     expect(paths).toEqual([
@@ -268,13 +269,7 @@ describe('createHttpRemote · 非信封 JSON 的诊断（issue #8 第 1 条）',
 })
 
 describe('createHttpRemote · orphans 那一趟（各段里的 `GET /orphans`）', () => {
-  const report = {
-    roots: ['session-root'],
-    totalSessions: 2,
-    totalBytes: 2048,
-    missingParents: 1,
-    groups: [{ projectDir: '--p--', sessions: 2, bytes: 2048 }],
-  }
+  const report = orphanReport()
   const envelope = (value: unknown) =>
     new Response(JSON.stringify({ ok: true, value }), { headers: { 'content-type': 'application/json' } })
 
@@ -322,9 +317,11 @@ describe('createHttpRemote · 孤儿附件两段（各段里的 `GET /attachment
     const remote = createHttpRemote()
     await remote.applyOutcomes('delete', ['session-a'])
     await remote.applyOutcomes('restore', ['e1'])
-    await remote.applyOutcomes('purge', ['e1'])
-    await remote.applyOutcomes('orphan-clean', ['session-b'])
-    await remote.emptyTrash()
+    await remote.applyOutcomes('purge', ['e1'], { purgeRevisions: [LIST_ROW.purgeRevision] })
+    await remote.applyOutcomes('orphan-clean', ['session-b'], {
+      purgeRevisions: orphanReport(['session-b']).purgeRevisions,
+    })
+    await remote.emptyTrash('l'.repeat(43))
     await remote.scanAttachmentOrphans()
     await remote.cleanAttachmentOrphans()
     await remote.cleanAttachmentOrphans('cache-only')
@@ -372,13 +369,11 @@ describe('createHttpRemote · 孤儿附件两段（各段里的 `GET /attachment
   })
 })
 
-// 2026-10-17 批量重构：写动词从「一条一段」收成一段 `POST /apply`（body `{action, ids}`，
-// 回逐条 `ApplyOutcome`）。这里钉通道的两件事：**只发一次请求**，以及**单条的失败不在信封层找**。
-describe('createHttpRemote · /apply 一段管所有动作', () => {
+describe('createHttpRemote · 批量动作与逐条回执', () => {
   const envelope = (value: unknown) =>
     new Response(JSON.stringify({ ok: true, value }), { headers: { 'content-type': 'application/json' } })
 
-  it('POST 到 /apply，请求体是 { action, ids }（字段名与 Node 半同源）', async () => {
+  it('批量恢复按勾选顺序发送动作和条目 ID', async () => {
     const calls: Array<{ path: string; init?: RequestInit }> = []
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
       calls.push({ path, init })
@@ -394,7 +389,7 @@ describe('createHttpRemote · /apply 一段管所有动作', () => {
     vi.unstubAllGlobals()
   })
 
-  it('查码只向查询段发送清单码，手动提交仍向 /apply 发送明确勾选的 ids', async () => {
+  it('查码只发清单码，提交时按勾选顺序配对条目与版本', async () => {
     const selectionCode = 'K7M9-X2PF'
     const selection = { total: 1, entries: [{ id: 'e1', deletedAt: 123 }] }
     const calls: unknown[] = []
@@ -407,12 +402,45 @@ describe('createHttpRemote · /apply 一段管所有动作', () => {
     expect(calls).toEqual([
       [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.purgeSelection.path, 'POST', { selectionCode }],
     ])
-    await remote.applyOutcomes('purge', ['e1'], { selectionCode })
+    const other = trashRow({ id: 'e2' })
+    await remote.applyOutcomes('purge', ['e2', 'e1'], {
+      selectionCode,
+      purgeRevisions: [other.purgeRevision, LIST_ROW.purgeRevision],
+    })
     expect(pick(calls, 1)).toEqual([
       OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.apply.path,
       'POST',
-      { action: 'purge', ids: ['e1'], selectionCode },
+      {
+        action: 'purge',
+        ids: ['e2', 'e1'],
+        selectionCode,
+        purgeRevisions: [other.purgeRevision, LIST_ROW.purgeRevision],
+      },
     ])
+  })
+
+  it('超过字节预算时保留勾选与版本的顺序，后续请求失败不抹去已完成的回执', async () => {
+    const ids = Array.from({ length: 5 }, (_, index) => String(index) + '界'.repeat(95_000))
+    const purgeRevisions = ids.map((_, index) => String(index).repeat(43))
+    const posted: string[] = []
+    const sent: string[] = []
+    vi.stubGlobal('fetch', async (_path: string, init: RequestInit) => {
+      if (typeof init.body !== 'string') throw new Error('期望 JSON 请求体')
+      expect(new TextEncoder().encode(init.body).byteLength).toBeLessThanOrEqual(JSON_BODY_MAX_BYTES)
+      const body = JSON.parse(init.body) as { ids: string[]; purgeRevisions: string[] }
+      const offset = posted.length
+      posted.push(...body.ids)
+      sent.push(...body.purgeRevisions)
+      if (offset > 0) return new Response(null, { status: 503 })
+      return envelope(body.ids.map((id) => ({ id, action: 'purge', ok: true, value: { removed: 1, freedBytes: 2 } })))
+    })
+    const result = await createHttpRemote().applyOutcomes('purge', ids, { purgeRevisions })
+    expect(posted.length).toBeGreaterThan(1)
+    expect(posted.every((id, index) => id === ids[index] && sent[index] === purgeRevisions[index])).toBe(true)
+    if (!result.ok) throw new Error(result.failure.message)
+    expect(result.value.map(({ id }) => id[0])).toEqual(['0', '1', '2', '3', '4'])
+    expect(pick(result.value, 0).ok).toBe(true)
+    expect(pick(result.value, 4).ok).toBe(false)
   })
 
   it('维护移入随请求发送确认过的随行会话和工作区范围', async () => {
@@ -426,14 +454,19 @@ describe('createHttpRemote · /apply 一段管所有动作', () => {
     expect(bodies).toEqual([{ action: 'delete', ids: ['root'], filterGuard }])
   })
 
-  it('清空是另一段 /empty：聚合回执，不带 ids', async () => {
+  it('清空仅提交清单给出的全表版本，载荷大小与条目数无关', async () => {
     const calls: Array<{ path: string; init?: RequestInit }> = []
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
       calls.push({ path, init })
       return envelope({ removed: 3, freedBytes: 1 })
     })
-    await expect(createHttpRemote().emptyTrash()).resolves.toMatchObject({ ok: true, value: { removed: 3 } })
+    const revision = 'z'.repeat(43)
+    await expect(createHttpRemote().emptyTrash(revision)).resolves.toMatchObject({
+      ok: true,
+      value: { removed: 3 },
+    })
     expect(pick(calls, 0).path).toBe(`${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.empty.path}`)
+    expect(pick(calls, 0).init?.body).toBe(JSON.stringify({ revision }))
     vi.unstubAllGlobals()
   })
 

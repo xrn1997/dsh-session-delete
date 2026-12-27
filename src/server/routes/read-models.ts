@@ -27,16 +27,16 @@ import {
 } from '../../shared/wire.js'
 
 /* ---------------- GET /list 行投影 ---------------- */
-/** 行投影的只读数容器：`groupBytes` 必填；其余缺席 = 这次没算，不是 0。 */
-type TrashRowReadouts = { readonly groupBytes: number } & Partial<
-  Pick<TrashRowWire, 'subagentCount' | 'strandedSubagents' | 'workspaceMissing' | 'projectRank'>
->
+/** 每行必带移入时的合计与确认版本，其他读数按需提供。 */
+type TrashRowReadouts = Pick<TrashRowWire, 'groupBytes' | 'purgeRevision'> &
+  Partial<Pick<TrashRowWire, 'subagentCount' | 'strandedSubagents' | 'workspaceMissing' | 'projectRank'>>
 
 /** 清册行 → 线上行：清册字段走 `entryWire`（多一个必填字段会编译错），这里只补 `/list` 只读数。 */
 export function toWire(row: TrashEntry, readouts: TrashRowReadouts): TrashRowWire {
   return {
     ...entryWire(row),
     // 组合计由只读计划按清册快照算好递进来；这里只搬运，不碰盘。
+    purgeRevision: readouts.purgeRevision,
     groupBytes: readouts.groupBytes,
     // 只读数逐格显式列出（不 `...readouts`）：缺席 = 这次没算，不是 0，也不许被一个宽 spread 带进来。
     ...(readouts.subagentCount === undefined ? {} : { subagentCount: readouts.subagentCount }),
@@ -47,12 +47,11 @@ export function toWire(row: TrashEntry, readouts: TrashRowReadouts): TrashRowWir
 }
 
 /** 装配成「一行 = 一组」：孩子折进父行，父行不在时孩子自己占一行（否则看不见也清不掉）。
- *  派生值只加在这次回信上、不落清册；取数失败照抛。字节与计数只由 `planGroups` 一处算。 */
+ *  派生值不落清册。目录身份读取失败只让相关组失去确认版本。 */
 export async function assembleTrashRows(deps: CoreDeps, rows: readonly TrashEntry[]): Promise<TrashRowWire[]> {
   // 「折进谁」与「谁露面」由 `trash/groups.ts` 算出：**接得住孩子的只有根行**。
   const groups = visibleGroups(rows)
-  // 三个取数面可并行：`planGroups` 只算计数与快照合计、`isWorkspaceMissing` 按**工作区**去重后只读、顺序位表一次读；
-  // 同一工作区的多组行问一次就够（工作区缺失是工作区的属性，不是行的）。按工作区键控，不靠下标。
+  // 同一工作区的多组只向宿主询问一次，和组计划、排序并行读取。
   const workspaces = new Map(groups.map(({ root }) => [root.workspaceId, root]))
   const [planned, missingByWorkspace, ranks] = await Promise.all([
     planGroups(deps, rows, groups),
@@ -66,10 +65,11 @@ export async function assembleTrashRows(deps: CoreDeps, rows: readonly TrashEntr
   ])
   const gone = new Map(missingByWorkspace)
 
-  return planned.map(({ root, groupBytes, subagentCount, strandedCount }) => {
+  return planned.map(({ root, purgeRevision, groupBytes, subagentCount, strandedCount }) => {
     // 项目不在账本里 ⇒ 没有序位，这一格不落键（不是 0）。
     const projectRank = ranks.get(root.projectDir)
     return toWire(root, {
+      purgeRevision,
       groupBytes,
       ...(projectRank === undefined ? {} : { projectRank }),
       ...(subagentCount === 0 ? {} : { subagentCount }),
@@ -159,6 +159,5 @@ export async function loadReleasePreview(
 ): Promise<ReleasePreviewWire> {
   if (signal?.aborted) return { groups: [] }
   const groups = visibleGroups(rows)
-  const measured = await measureGroups(deps, rows, groups, ids, signal)
-  return { groups: measured.map((group) => ({ id: group.root.id, bytes: group.releaseBytes })) }
+  return { groups: await measureGroups(deps, rows, groups, ids, signal) }
 }

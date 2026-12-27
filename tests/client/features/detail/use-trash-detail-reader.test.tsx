@@ -11,9 +11,8 @@ import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { RemoteOutcome, TrashDetailLike } from '../../../../src/client/api/remote.js'
 import type { TrashDetailBlockWire, TrashEntryWire } from '../../../../src/shared/wire.js'
-import { createClientScene } from '../../../../src/client/scene.js'
+import { createClientScene, getDefaultClientScene } from '../../../../src/client/scene.js'
 import { ClientSceneProvider } from '../../../../src/client/state/scene-context.js'
-import { readCachedTrashDetail, writeTrashDetail } from '../../../../src/client/state/trash-snapshot.js'
 import {
   useTrashDetailReader,
   type TrashDetailReaderInput,
@@ -90,7 +89,7 @@ function mount(options: MountOptions = {}) {
 
 describe('详情读路 · 账本与在飞', () => {
   it('命中账本不重读；未命中才读一次，成功后写账本', async () => {
-    writeTrashDetail('a', detailOf('a'))
+    getDefaultClientScene().snapshot.writeDetail('a', detailOf('a'))
     const m = mount({ subject: A })
     await act(async () => {
       await m.result.current.ensure('a')
@@ -103,7 +102,7 @@ describe('详情读路 · 账本与在飞', () => {
       await m2.result.current.ensure('b')
     })
     expect(m2.detail).toHaveBeenCalledWith('b', undefined, expect.anything())
-    expect(readCachedTrashDetail('b')?.entryId).toBe('b')
+    expect(getDefaultClientScene().snapshot.readDetail('b')?.entryId).toBe('b')
     expect(m2.result.current.detail.kind).toBe('ready')
   })
 
@@ -117,7 +116,7 @@ describe('详情读路 · 账本与在飞', () => {
       await m.result.current.ensure('a')
     })
     expect(m.result.current.detail).toEqual({ kind: 'failed', subject: A, message: '读不出来' })
-    expect(readCachedTrashDetail('a')).toBeUndefined()
+    expect(getDefaultClientScene().snapshot.readDetail('a')).toBeUndefined()
 
     await act(async () => {
       m.result.current.retry()
@@ -130,7 +129,7 @@ describe('详情读路 · 账本与在飞', () => {
   })
 
   it('prefetch 只热身：不把当前详情顶成 loading，之后选中它不再重读', async () => {
-    writeTrashDetail('a', detailOf('a'))
+    getDefaultClientScene().snapshot.writeDetail('a', detailOf('a'))
     const pending = deferred<RemoteOutcome<TrashDetailLike>>()
     const detail = vi.fn(async (id: string) => (id === 'b' ? pending.promise : remoteOk(detailOf(id))))
     const m = mount({ subject: A, detail })
@@ -173,7 +172,7 @@ describe('详情读路 · 账本与在飞', () => {
       await Promise.resolve()
     })
     // 账本热了，但失败是用户已经看见的结论：预取不许替用户把它换成正文。
-    expect(readCachedTrashDetail('a')?.entryId).toBe('a')
+    expect(getDefaultClientScene().snapshot.readDetail('a')?.entryId).toBe('a')
     expect(m.result.current.detail).toEqual({ kind: 'failed', subject: A, message: '读不出来' })
 
     await act(async () => {
@@ -187,7 +186,7 @@ describe('详情读路 · 账本与在飞', () => {
   })
 
   it('prefetch 失败不记账、也不把当前主体按成 failed', async () => {
-    writeTrashDetail('a', detailOf('a'))
+    getDefaultClientScene().snapshot.writeDetail('a', detailOf('a'))
     const detail = vi.fn(async () => remoteFail({ code: 'client/unknown', message: 'b 读不出来' }))
     const m = mount({ subject: A, detail })
     await act(async () => {
@@ -196,7 +195,7 @@ describe('详情读路 · 账本与在飞', () => {
     await act(async () => {
       await Promise.resolve()
     })
-    expect(readCachedTrashDetail('b')).toBeUndefined()
+    expect(getDefaultClientScene().snapshot.readDetail('b')).toBeUndefined()
     expect(m.result.current.detail).toEqual({ kind: 'ready', subject: A, detail: detailOf('a') })
   })
 
@@ -204,7 +203,7 @@ describe('详情读路 · 账本与在飞', () => {
     // 点击常落在预取的 150ms 之后、读数回来之前：选中借的是预取那一次请求（在飞去重不发第二条），
     // 预取的失败就是选中的失败。再按 quiet 哑掉，这一条就只剩一个没有在飞、没有失败块、账本也没
     // 命中的 loading，没有任何东西再来推它。
-    writeTrashDetail('a', detailOf('a'))
+    getDefaultClientScene().snapshot.writeDetail('a', detailOf('a'))
     const pending = deferred<RemoteOutcome<TrashDetailLike>>()
     const detail = vi.fn(async (id: string) => (id === 'b' ? pending.promise : remoteOk(detailOf(id))))
     const m = mount({ subject: A, detail })
@@ -222,7 +221,7 @@ describe('详情读路 · 账本与在飞', () => {
       await Promise.resolve()
     })
     expect(m.result.current.detail).toEqual({ kind: 'failed', subject: B, message: '读不出来' })
-    expect(readCachedTrashDetail('b')).toBeUndefined()
+    expect(getDefaultClientScene().snapshot.readDetail('b')).toBeUndefined()
   })
 
   it('卸载后晚到的详情读数不落账本', async () => {
@@ -237,7 +236,7 @@ describe('详情读路 · 账本与在飞', () => {
       pending.resolve(remoteOk(detailOf('a')))
       await Promise.resolve()
     })
-    expect(readCachedTrashDetail('a')).toBeUndefined()
+    expect(getDefaultClientScene().snapshot.readDetail('a')).toBeUndefined()
   })
 
   it('卸载后晚到的失败不碰账本：新挂载刚写下的那条还在', async () => {
@@ -249,12 +248,12 @@ describe('详情读路 · 账本与在飞', () => {
     })
     m.unmount()
     // 新挂载（或清单对账）在这期间写下的同一条：旧挂载晚到的失败不许把它 forget 掉。
-    writeTrashDetail('a', detailOf('a'))
+    getDefaultClientScene().snapshot.writeDetail('a', detailOf('a'))
     await act(async () => {
       pending.resolve(remoteFail({ code: 'client/unknown', message: '读不出来' }))
       await Promise.resolve()
     })
-    expect(readCachedTrashDetail('a')?.entryId).toBe('a')
+    expect(getDefaultClientScene().snapshot.readDetail('a')?.entryId).toBe('a')
   })
 
   it('当前主体被账本淘汰（64 条上限）后自己补读，不留在没有在飞的骨架', async () => {
@@ -268,8 +267,9 @@ describe('详情读路 · 账本与在飞', () => {
     })
     expect(m.result.current.detail.kind).toBe('ready')
 
-    for (let i = 0; i < 70; i += 1) writeTrashDetail(`h${String(i)}`, detailOf(`h${String(i)}`))
-    expect(readCachedTrashDetail('a')).toBeUndefined()
+    for (let i = 0; i < 70; i += 1)
+      getDefaultClientScene().snapshot.writeDetail(`h${String(i)}`, detailOf(`h${String(i)}`))
+    expect(getDefaultClientScene().snapshot.readDetail('a')).toBeUndefined()
 
     // 账本是模块级 Map，让 memo 重算一次（真实路径上由另一次读数落地的版本信号 / 清单换版触发）。
     m.rerender({ deps: m.deps, subject: A, topLevel: true, present: () => true })
@@ -287,7 +287,7 @@ describe('详情读路 · 账本与在飞', () => {
 
 describe('详情读路 · 保持（holding）', () => {
   it('上一条已不在清单里 ⇒ 不 holding，走 loading', () => {
-    writeTrashDetail('a', detailOf('a'))
+    getDefaultClientScene().snapshot.writeDetail('a', detailOf('a'))
     const pending = deferred<RemoteOutcome<TrashDetailLike>>()
     const detail = vi.fn(async () => pending.promise)
     const m = mount({ subject: A, detail })
@@ -299,7 +299,7 @@ describe('详情读路 · 保持（holding）', () => {
   })
 
   it('孩子视图（topLevel=false）不 holding', () => {
-    writeTrashDetail('a', detailOf('a'))
+    getDefaultClientScene().snapshot.writeDetail('a', detailOf('a'))
     const pending = deferred<RemoteOutcome<TrashDetailLike>>()
     const detail = vi.fn(async () => pending.promise)
     const m = mount({ subject: A, detail })
@@ -315,7 +315,7 @@ describe('详情读路 · 更早一页', () => {
   const tail = detailOf('a', { blocks: [block('10', '尾')], olderCursor: 10 })
 
   it('按账本游标读，拼到前面、更新游标并写回账本', async () => {
-    writeTrashDetail('a', tail)
+    getDefaultClientScene().snapshot.writeDetail('a', tail)
     const page = detailOf('a', { blocks: [block('0', '早')], olderCursor: null })
     const detail = vi.fn(async () => remoteOk(page))
     const m = mount({ subject: A, detail })
@@ -328,11 +328,11 @@ describe('详情读路 · 更早一页', () => {
       subject: A,
       detail: { ...tail, blocks: [block('0', '早'), block('10', '尾')], olderCursor: null },
     })
-    expect(readCachedTrashDetail('a')?.olderCursor).toBeNull()
+    expect(getDefaultClientScene().snapshot.readDetail('a')?.olderCursor).toBeNull()
   })
 
   it('在飞时 loadingOlder 为真，重复调用不重复读', async () => {
-    writeTrashDetail('a', tail)
+    getDefaultClientScene().snapshot.writeDetail('a', tail)
     const pending = deferred<RemoteOutcome<TrashDetailLike>>()
     const detail = vi.fn(async () => pending.promise)
     const m = mount({ subject: A, detail })
@@ -352,8 +352,8 @@ describe('详情读路 · 更早一页', () => {
   })
 
   it('晚到的页不落屏：主体已经切走', async () => {
-    writeTrashDetail('a', tail)
-    writeTrashDetail('b', detailOf('b'))
+    getDefaultClientScene().snapshot.writeDetail('a', tail)
+    getDefaultClientScene().snapshot.writeDetail('b', detailOf('b'))
     const pending = deferred<RemoteOutcome<TrashDetailLike>>()
     const detail = vi.fn(async () => pending.promise)
     const m = mount({ subject: A, detail })
@@ -364,12 +364,12 @@ describe('详情读路 · 更早一页', () => {
     await act(async () => {
       pending.resolve(remoteOk(detailOf('a', { blocks: [block('0', '早')] })))
     })
-    expect(readCachedTrashDetail('a')).toBe(tail)
+    expect(getDefaultClientScene().snapshot.readDetail('a')).toBe(tail)
     expect(m.result.current.olderFailure).toBeNull()
   })
 
   it('失败只坏分页：正文仍是 ready，原文单独一格；reset 收掉', async () => {
-    writeTrashDetail('a', tail)
+    getDefaultClientScene().snapshot.writeDetail('a', tail)
     const detail = vi.fn(async () => remoteFail({ code: 'client/unknown', message: '读不出更早的页' }))
     const m = mount({ subject: A, detail })
     await act(async () => {
@@ -385,7 +385,7 @@ describe('详情读路 · 更早一页', () => {
   })
 
   it('reset 收掉分页现场；不会把已合并的正文打回 loading', async () => {
-    writeTrashDetail('a', tail)
+    getDefaultClientScene().snapshot.writeDetail('a', tail)
     const detail = vi.fn(async () => remoteFail({ code: 'client/unknown', message: '读不出' }))
     const m = mount({ subject: A, detail })
     await act(async () => {
@@ -420,7 +420,7 @@ describe('详情读路 · 更早一页', () => {
       pending.resolve(remoteOk(detailOf('a')))
       await read
     })
-    expect(readCachedTrashDetail('a')).toBeUndefined()
+    expect(getDefaultClientScene().snapshot.readDetail('a')).toBeUndefined()
   })
 
   // 行被清单收走时，150ms 的预取计时器可能正好还没落地：一次迟到的意图不许把 `reset` 的作废
@@ -445,7 +445,7 @@ describe('详情读路 · 更早一页', () => {
       await read
     })
     expect(detail).toHaveBeenCalledTimes(1)
-    expect(readCachedTrashDetail('a')).toBeUndefined()
+    expect(getDefaultClientScene().snapshot.readDetail('a')).toBeUndefined()
   })
 
   it('挂载在自定义 ClientSceneProvider 下时只读写该场景的快照账本，不串默认场景（ADR-0067）', async () => {
@@ -463,12 +463,12 @@ describe('详情读路 · 更早一页', () => {
 
     expect(result.current.detail).toMatchObject({ kind: 'ready', detail: { logTitle: 'from-custom-scene' } })
     expect(detail).not.toHaveBeenCalled()
-    expect(readCachedTrashDetail('a')).toBeUndefined()
+    expect(getDefaultClientScene().snapshot.readDetail('a')).toBeUndefined()
 
     await act(async () => {
       await result.current.ensure('b')
     })
     expect(customScene.snapshot.readDetail('b')?.logTitle).toBe('from-remote')
-    expect(readCachedTrashDetail('b')).toBeUndefined()
+    expect(getDefaultClientScene().snapshot.readDetail('b')).toBeUndefined()
   })
 })

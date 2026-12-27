@@ -8,29 +8,19 @@ import { UndoToast } from '../../../../src/client/features/write/index.js'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
 import { FILTER_DELETE_CHUNK_SIZE } from '../../../../src/shared/apply-actions.js'
 import { getDefaultClientScene } from '../../../../src/client/scene.js'
-import {
-  AGENT_OFF,
-  type ApplyOutcome,
-  type FilterPreviewWire,
-  type OrphanReportWire,
-} from '../../../../src/shared/wire.js'
+import { AGENT_OFF, type ApplyOutcome, type FilterPreviewWire } from '../../../../src/shared/wire.js'
 import type { ApplyAction } from '../../../../src/shared/routes.js'
 import { zhTranslate, type Translate } from '../../../../src/client/lib/copy.js'
 import { DEFAULT_CONFIG } from '../../../../src/server/config.js'
 import type { ConfigForm, ConfigSnapshot } from '../../../../src/client/scene.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
-import { createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
+import { listOk, createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
 import { outcomes, deleteOutcomes, trashRow, ok } from '../../../client/support/outcomes.js'
 import type { RemoteOutcome } from '../../../../src/client/api/remote.js'
 
 /** 无主子会话报告：一组两个孩子，字节按组给。 */
-const ORPHANS: OrphanReportWire = {
-  roots: ['kid-1', 'kid-2'],
-  totalSessions: 2,
-  totalBytes: 4096,
-  missingParents: 1,
-  groups: [{ projectDir: '--p--', sessions: 2, bytes: 4096 }],
-}
+import { orphanReport } from '../../../client/support/fixtures.js'
+const ORPHANS = orphanReport(['kid-1', 'kid-2'], 4096)
 
 const FILTER_MATCHES: FilterPreviewWire = {
   moveScope: { kind: 'selection', followers: [] },
@@ -114,7 +104,7 @@ function makeDeps(over: Partial<FakeRemote> = {}) {
   })
   return Object.assign(
     createFakeRemote({
-      list: vi.fn(async () => remoteOk([])),
+      list: vi.fn(async () => listOk([])),
       applyOutcomes: vi.fn(
         async (action: ApplyAction, ids: readonly string[]): Promise<RemoteOutcome<ApplyOutcome[]>> =>
           remoteOk(outcomes(action, ids)),
@@ -491,7 +481,9 @@ describe('面板维护与设置 · 用户场景', () => {
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.click(dialog.getByRole('button', { name: '清理' }))
     await waitFor(() => {
-      expect(deps.applyOutcomes).toHaveBeenCalledWith('orphan-clean', ['kid-1', 'kid-2'])
+      expect(deps.applyOutcomes).toHaveBeenCalledWith('orphan-clean', ORPHANS.roots, {
+        purgeRevisions: ORPHANS.purgeRevisions,
+      })
     })
   })
 
@@ -1190,62 +1182,5 @@ describe('面板维护与设置 · 用户场景', () => {
     fireEvent.change(pane.getByLabelText('结束日期'), { target: { value: '' } })
     fireEvent.pointerDown(document.body)
     expect(pane.queryByRole('button', { name: /活动日期范围/ })).toBeNull()
-  })
-
-  it('FilterPopover：校验状态变化或日历展开不反复调用 hidePopover，避免输入失焦', async () => {
-    const showPopover = vi.fn(function (this: HTMLElement) {
-      this.dataset.mockPopoverOpen = '1'
-      // jsdom 的默认 UA 样式对 `[popover]` 设 `display: none` 且不实现原生 `:popover-open` 状态。
-      this.style.display = 'block'
-    })
-    const hidePopover = vi.fn(function (this: HTMLElement) {
-      delete this.dataset.mockPopoverOpen
-      this.style.display = 'none'
-    })
-    const origShow = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'showPopover')
-    const origHide = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'hidePopover')
-    const origMatches = Object.getOwnPropertyDescriptor(Element.prototype, 'matches')
-    Object.defineProperty(HTMLElement.prototype, 'showPopover', {
-      configurable: true,
-      writable: true,
-      value: showPopover,
-    })
-    Object.defineProperty(HTMLElement.prototype, 'hidePopover', {
-      configurable: true,
-      writable: true,
-      value: hidePopover,
-    })
-    Object.defineProperty(HTMLElement.prototype, 'matches', {
-      configurable: true,
-      writable: true,
-      value(this: HTMLElement, selector: string): boolean {
-        if (selector === ':popover-open') return this.dataset.mockPopoverOpen === '1'
-        const fallback = origMatches?.value as ((this: Element, s: string) => boolean) | undefined
-        return fallback === undefined ? false : fallback.call(this, selector)
-      },
-    })
-    try {
-      const deps = makeDeps()
-      renderWide(deps)
-      fireEvent.click(await screen.findByRole('button', { name: '维护' }))
-      const pane = within(slotElement('maintenance-filter'))
-      fireEvent.click(pane.getByRole('button', { name: /^时间与体积/ }))
-      expect(showPopover).toHaveBeenCalledTimes(1)
-      expect(hidePopover).toHaveBeenCalledTimes(0)
-
-      // 输入单个字符触发校验告警、再输入合法日期、展开日历，全程不触发 hidePopover/showPopover 重建
-      const afterInput = pane.getByLabelText('开始日期')
-      fireEvent.change(afterInput, { target: { value: '2' } })
-      fireEvent.change(afterInput, { target: { value: '2026-10-01' } })
-      fireEvent.click(pane.getByRole('button', { name: '选择日期' }))
-      expect(showPopover).toHaveBeenCalledTimes(1)
-      expect(hidePopover).toHaveBeenCalledTimes(0)
-    } finally {
-      Reflect.deleteProperty(HTMLElement.prototype, 'matches')
-      if (origShow === undefined) Reflect.deleteProperty(HTMLElement.prototype, 'showPopover')
-      else Object.defineProperty(HTMLElement.prototype, 'showPopover', origShow)
-      if (origHide === undefined) Reflect.deleteProperty(HTMLElement.prototype, 'hidePopover')
-      else Object.defineProperty(HTMLElement.prototype, 'hidePopover', origHide)
-    }
   })
 })

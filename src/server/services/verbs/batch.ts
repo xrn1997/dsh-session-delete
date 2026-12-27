@@ -1,8 +1,4 @@
-/**
- * 「这一批」的对外入口：`POST /apply` 的落点与动作分派。
- * 批驱动按动作分在 `delete-session.ts` / `restore-session.ts` / `batch-purge.ts`，共享件在 `batch-shared.ts`；本文件只保留
- * 进度生命周期、纯读的 `count` 与幂等的 `unarchive`，并把其余公开面原样再导出。
- */
+/** 批量动作分派与进度管理。各写路径维护自己的分组和执行策略。 */
 import { writeProgress } from './write-progress.js'
 import type { AttachmentScopeOption, CoreDeps, DeleteDeps } from '../../deps.js'
 import type { ApplyAction, FilterMoveGuard } from '../../../shared/routes.js'
@@ -16,7 +12,7 @@ import type { VerifiedDeleteScope } from './delete-groups.js'
 
 export { createSessionCarried, preAdjudicateSession } from './batch-shared.js'
 export type { SessionBatchCarried, SessionClaim, SessionPreClaim, StatsOutcome } from './batch-shared.js'
-export { runOrphanBatch, runPurgeBatch } from './batch-purge.js'
+export { runPurgeBatch } from './batch-purge.js'
 
 /** 批量已选清单的子会话计数：一次问完整批（`subagentMembersOf` 本来就是批量口）。
  *  宿主口缺席按 0；真读失败则整次调用失败，浏览器半按"读不到"把整句不说。 */
@@ -38,9 +34,11 @@ async function applyUnarchive(deps: CoreDeps, ids: readonly string[]): Promise<A
 export interface ApplyOptions {
   readonly filterGuard?: FilterMoveGuard
   readonly verifiedDelete?: VerifiedDeleteScope
+  readonly purgeRevisions?: ReadonlyMap<string, string>
+  readonly undoRevisions?: ReadonlyMap<string, string>
 }
 
-/** `POST /apply` 的落点：进度记录的 begin/finish 包在最外层；`count` 是纯读、不 begin。 */
+/** 仅写动作上报进度，整批结束后回到空闲状态。 */
 export async function applyActions(
   deps: DeleteDeps & AttachmentScopeOption,
   action: ApplyAction,
@@ -58,11 +56,11 @@ export async function applyActions(
           ...(options.verifiedDelete === undefined ? {} : { verifiedScope: options.verifiedDelete }),
         })
       case 'restore':
-        return await applyRestore(deps, wanted)
+        return await applyRestore(deps, wanted, options.undoRevisions)
       case 'purge':
-        return await applyPurge(deps, wanted)
+        return await applyPurge(deps, wanted, options.purgeRevisions)
       case 'orphan-clean':
-        return await applyOrphanClean(deps, wanted)
+        return await applyOrphanClean(deps, wanted, options.purgeRevisions)
       case 'unarchive':
         return await applyUnarchive(deps, wanted)
     }

@@ -2,6 +2,7 @@
  * 场景 seam（`src/client/scene.ts`）：两份场景互不共享、Provider 下发传入的那一份、无 Provider 回退
  * 进程场景。每个用例一份新场景由 `support/setup.ts` 装好。
  */
+import { undoGuard } from './support/fixtures.js'
 import { createElement, type ReactElement } from 'react'
 import { act, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
@@ -89,7 +90,7 @@ describe('场景实例 · 互不共享', () => {
   it('撤销台 / 批量选中 / 删除动作现场：一份实例里的动作不出现在另一份', () => {
     const a = createClientScene()
     const b = createClientScene()
-    a.undo.publishOne({ entryId: 'e1', title: '标题' })
+    a.undo.publishOne({ ...undoGuard('e1'), entryId: 'e1', title: '标题' })
     a.batchSelection.enter()
     a.batchSelection.toggle({ sessionId: 'session-a', title: '标题' })
     a.deleteAction.request({ sessionId: 'session-a', title: '标题' })
@@ -133,7 +134,7 @@ describe('场景实例 · Provider 下发', () => {
 
     act(() => {
       scene.trashRevisions.invalidate()
-      scene.undo.publishOne({ entryId: 'e1', title: '标题' })
+      scene.undo.publishOne({ ...undoGuard('e1'), entryId: 'e1', title: '标题' })
       scene.batchSelection.enter()
       scene.deleteAction.request({ sessionId: 'session-a', title: '标题' })
       scene.hostRows.register('session-a', { title: '甲', live: false })
@@ -142,7 +143,7 @@ describe('场景实例 · Provider 下发', () => {
 
     // 默认场景（自由函数）里的公告不进这棵 Provider 树。
     act(() => {
-      publishUndoBatchNotice({ entryIds: ['default-only'], n: 9 })
+      publishUndoBatchNotice({ ...undoGuard('default-only'), entryIds: ['default-only'], n: 9 })
     })
     expect(probeText()).toBe('rev:1|notice:e1|selecting:yes|delete:session-a|rows:1')
   })
@@ -150,13 +151,13 @@ describe('场景实例 · Provider 下发', () => {
   it('无 Provider：回退进程场景，默认场景 reset 不动私有场景', () => {
     const privateScene = createClientScene()
     privateScene.snapshot.reloadSucceeded([ROW])
-    privateScene.undo.publishOne({ entryId: 'private', title: '标题' })
+    privateScene.undo.publishOne({ ...undoGuard('private'), entryId: 'private', title: '标题' })
 
     render(createElement(Probe))
     expect(probeText()).toBe('rev:0|notice:-|selecting:no|delete:-|rows:0')
 
     act(() => {
-      publishUndoBatchNotice({ entryIds: ['e1', 'e2'], n: 2 })
+      publishUndoBatchNotice({ ...undoGuard('e1', 'e2'), entryIds: ['e1', 'e2'], n: 2 })
     })
     expect(probeText()).toContain('notice:batch:e1,e2')
 
@@ -172,7 +173,7 @@ describe('场景实例 · Provider 下发', () => {
     const scene: ClientScene = createClientScene()
     const searchTarget = (): void => {}
     scene.snapshot.reloadSucceeded([ROW])
-    scene.undo.publishOne({ entryId: 'e1', title: '标题' })
+    scene.undo.publishOne({ ...undoGuard('e1'), entryId: 'e1', title: '标题' })
     scene.batchSelection.enter()
     scene.hostRows.register('session-a', { title: '甲', live: false })
     scene.deleteAction.request({ sessionId: 'session-a', title: '标题' })
@@ -214,9 +215,9 @@ describe('场景实例 · Provider 下发', () => {
 
 describe('场景安装 · 注册面', () => {
   it('已有默认场景时沿用它：返回默认那一份、旧状态不丢、候选实例不被采纳', () => {
-    publishUndoBatchNotice({ entryIds: ['kept'], n: 1 })
+    publishUndoBatchNotice({ ...undoGuard('kept'), entryIds: ['kept'], n: 1 })
     const candidate = createClientScene()
-    candidate.undo.publishOne({ entryId: 'candidate', title: '候选' })
+    candidate.undo.publishOne({ ...undoGuard('candidate'), entryId: 'candidate', title: '候选' })
 
     const installed = installClientScene(candidate)
 
@@ -235,7 +236,7 @@ describe('场景安装 · 注册面', () => {
   it('`replace` 换新：采纳候选、旧现场原样留着，返回的就是候选那一份', () => {
     const before = getDefaultClientScene()
     act(() => {
-      publishUndoBatchNotice({ entryIds: ['old'], n: 1 })
+      publishUndoBatchNotice({ ...undoGuard('old'), entryIds: ['old'], n: 1 })
     })
     const candidate = createClientScene()
 
@@ -254,7 +255,7 @@ describe('场景安装 · 注册面', () => {
     expect(probeText()).toBe('rev:0|notice:-|selecting:no|delete:-|rows:0')
 
     act(() => {
-      publishUndoBatchNotice({ entryIds: ['same-account'], n: 1 })
+      publishUndoBatchNotice({ ...undoGuard('same-account'), entryIds: ['same-account'], n: 1 })
     })
     expect(probeText()).toContain('notice:batch:same-account')
   })

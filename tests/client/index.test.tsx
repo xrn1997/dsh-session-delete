@@ -69,17 +69,9 @@ interface Registration {
   component: ComponentType<Record<string, unknown>>
 }
 
-const ROW: TrashEntryLike = {
-  id: 'a',
-  sessionId: 'session-a',
-  projectDir: '--p--',
-  workspaceId: 'ws',
-  wasArchived: false,
-  deletedAt: 1,
-  title: '/code-review',
-  sizeBytes: 224 * 1024,
-  groupBytes: 224 * 1024,
-}
+import { trashRow, EMPTY_ORPHANS, undoRevisionOf } from './support/fixtures.js'
+
+const ROW: TrashEntryLike = trashRow({ title: '/code-review', sizeBytes: 224 * 1024, groupBytes: 224 * 1024 })
 
 const DETAIL: TrashDetailLike = {
   entryId: 'a',
@@ -108,6 +100,8 @@ function okOutcomes(action: ApplyAction, ids: readonly string[]): ApplyOutcome[]
     if (action === 'orphan-clean')
       return { id, action, ok: true as const, value: { removed: 1, freedBytes: 224 * 1024 } }
     if (action === 'unarchive') return { id, action, ok: true as const, value: 1 }
+    if (action === 'delete')
+      return { id, action, ok: true as const, value: { ...ROW, undoRevision: undoRevisionOf(ROW.id) } }
     return { id, action, ok: true as const, value: ROW }
   })
 }
@@ -115,7 +109,7 @@ function okOutcomes(action: ApplyAction, ids: readonly string[]): ApplyOutcome[]
 /** 假 `fetch` 的**线上面**：按段回信封。它不是浏览器半的通道 interface——那一条由生产实现
  *  解析这一层；这里只模拟宿主 `/api` 真正发回来的 JSON。 */
 interface EnvelopeRemote {
-  list(): Promise<RemoteResult<TrashEntryLike[]>>
+  list(): Promise<RemoteResult<{ rows: TrashEntryLike[]; revision: string }>>
   ping(): Promise<RemoteResult<string>>
   capabilities(): Promise<RemoteResult<{ warm: boolean }>>
   orphans(): Promise<RemoteResult<OrphanReportWire>>
@@ -129,13 +123,13 @@ interface EnvelopeRemote {
 /** 一个**与实现同形**的线上面：九个 JSON 段各回一个信封（写动词全走 `apply`；附件字节段是二进制，不经这层）。 */
 function rawRemote(overrides: Partial<EnvelopeRemote> = {}): EnvelopeRemote {
   return {
-    list: async () => ({ ok: true, value: [ROW] }),
+    list: async () => ({ ok: true, value: { rows: [ROW], revision: 'l'.repeat(43) } }),
     ping: async () => ({ ok: true, value: 'pong' }),
     // 缺省「有能力」：既有用例都在补暖区里找按钮；要测隐藏就覆盖成 `{ warm: false }`。
     capabilities: async () => ({ ok: true, value: { warm: true } }),
     orphans: async () => ({
       ok: true,
-      value: { roots: [], totalSessions: 0, totalBytes: 0, missingParents: 0, groups: [] },
+      value: EMPTY_ORPHANS,
     }),
     detail: async () => ({ ok: true, value: DETAIL }),
     apply: async (action, ids) => ({ ok: true, value: okOutcomes(action, ids) }),
@@ -171,11 +165,9 @@ function installFetch(raw: EnvelopeRemote, channel: Channel = 'up'): { calls: Fe
     // 两条纯读要有座位：面板挂载读详情、批量浮条防抖问一次计数
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.detail.path]: async (body) =>
       raw.detail(body['entryId'] as string, body['before'] as number | undefined),
-    // 写动词一段收口：`/apply` 按 body 里的动作与 ids 分派（与 Node 半那张路由表同形）
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.apply.path]: async (body) =>
       raw.apply(body['action'] as never, body['ids'] as string[]),
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.empty.path]: async () => raw.empty(),
-    // 残留条那一份纯读报告（清理不在这里，仍是 `/apply` 的第五个动作）
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.orphans.path]: async () => raw.orphans(),
     // 维护卡的孤儿附件：报告纯读、清理聚合写
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.attachmentOrphans.path]: async () => raw.attachmentOrphans(),
@@ -541,7 +533,7 @@ describe('apply 的装配面', () => {
     expect(document.head.querySelectorAll(selector)).toHaveLength(0)
   })
 
-  it('探测走 GET /ping（不碰清单）；删除与撤销各发一次 POST /apply', async () => {
+  it('激活时只探测连通性，移入和撤销各提交一次', async () => {
     const apply = vi.fn(async (action: ApplyAction, ids: readonly string[]) => ({
       ok: true as const,
       value: okOutcomes(action, ids),
@@ -571,7 +563,7 @@ describe('apply 的装配面', () => {
       {
         path: `${OFFICIAL_SESSION_DELETE_API_PREFIX}${ROUTES.apply.path}`,
         method: 'POST',
-        body: { action: 'restore', ids: ['a'] },
+        body: { action: 'restore', ids: ['a'], undoRevisions: [undoRevisionOf(ROW.id)] },
       },
     ])
   })
@@ -637,7 +629,7 @@ describe('apply 的装配面', () => {
   // 真的场景实例与失效通告台。
   it('删除成功后回收站面板立刻刷新出那一条（不用切走再回来）', async () => {
     let rows: TrashEntryLike[] = []
-    const list = vi.fn(async () => ({ ok: true, value: rows }) as const)
+    const list = vi.fn(async () => ({ ok: true, value: { rows, revision: 'l'.repeat(43) } }) as const)
     const { registered } = await bootstrap(
       rawRemote({
         list,

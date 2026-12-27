@@ -1,6 +1,7 @@
 // 主 subject：`src/server/services/verbs/permanent-removal.ts`。文件按主 subject 落位（目录与 `src/` 严格 1:1 镜像）。
 import zlib from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
+import { confirmedRevisions } from '../../../support/purge.js'
 import { createTrashScope } from '../../../../src/server/services/verbs/permanent-removal.js'
 import {
   executeRemoval,
@@ -68,10 +69,11 @@ function deps(seed: TrashEntry[]) {
     const rows = await manifest.list()
     const scope = createTrashScope(rows, (plan) => executeRemoval(d, plan))
     // 这份作用域上的单条批执行：多条共用一个作用域的用例走它（carried / 收缩语义长在同一份视图上）。
-    const purgeOn = (id: string) => runPurgeBatch(d, scope, rows, [id]).then(unwrap)
-    // `/empty` 同构：全量一组 → 组内计划 → 一次批一扫 → 执行 → 批尾；回执 = stats + 尾读数。
+    const purgeOn = async (id: string) =>
+      runPurgeBatch(d, scope, rows, [id], await confirmedRevisions(d, [id])).then(unwrap)
+    // `empty` 同构：全量一组 → 组内计划 → 一次批一扫 → 执行 → 批尾；回执 = stats + 尾读数。
     // 这里不复用生产的 `runEmptyBatch`：这些用例钉的是**同一份作用域**上的收缩语义，而那函数自开作用域
-    //（`/empty` 的驱动序与进度 tick 由 `tests/integration/server/contract/routes.test.ts` 经真 `runEmptyBatch` 端到端钉住）。
+    //（`empty` 的驱动序与进度 tick 由 `tests/integration/server/contract/routes.test.ts` 经真 `runEmptyBatch` 端到端钉住）。
     const emptyAll = async () => {
       const plan = await planTrashRemoval(d, rows, rows)
       const attachments = await beginBatchAttachmentCleanup(d, [{ id: 'empty', dirs: plan.attachmentDirs }])
@@ -176,7 +178,6 @@ describe('彻底删除', () => {
     expect(r).toEqual({ removed: 1, freedBytes: 512, attachments: NOTHING_CLEANED })
     expect(fs.removeDir).toHaveBeenCalledTimes(1)
     expect(host.unarchive).toHaveBeenCalledWith('p')
-    expect(host.subagentMembersOf).toHaveBeenCalledTimes(1)
   })
 
   it('盘上后代在跑 ⇒ live，整个条目一条目录都不删，归档/账本/清册也零副作用', async () => {

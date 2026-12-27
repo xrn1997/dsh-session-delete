@@ -63,6 +63,8 @@ const KEY_OF: Record<FailureTextCode, CopyKey> = {
   'integration-stale': 'failure.integration-stale',
   'integration-unreadable': 'failure.integration-unreadable',
   'selection-changed': 'failure.selection-changed',
+  'purge-changed': 'failure.purge-changed',
+  'undo-changed': 'failure.undo-changed',
   'orphan-scan-unavailable': 'failure.orphan-scan-unavailable',
   'projection-unavailable': 'failure.projection-unavailable',
   'preview-unavailable': 'failure.preview-unavailable',

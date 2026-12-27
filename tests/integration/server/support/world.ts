@@ -110,9 +110,15 @@ export function zstdFrame(lines: readonly string[]): Buffer {
   return zlib.zstdCompressSync(Buffer.from(`${lines.join('\n')}\n`, 'utf8'))
 }
 
+/** 宿主按首帧单独读取会话头，后续每帧可以包含多条事件。 */
+export function zstdSessionLog(lines: readonly string[]): Buffer {
+  if (lines.length <= 1) return zstdFrame(lines)
+  return Buffer.concat([zstdFrame(lines.slice(0, 1)), zstdFrame(lines.slice(1))])
+}
+
 async function writeSessionLog(dir: string, spec: SessionSpec): Promise<void> {
   await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, LOG_NAME), zstdFrame(sessionLogLines(spec)))
+  await writeFile(join(dir, LOG_NAME), zstdSessionLog(sessionLogLines(spec)))
 }
 
 /** 在 `sessions/<projectDir>/<段>/` 下种一条真会话：返回它的目录。 */

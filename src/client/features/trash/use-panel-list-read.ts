@@ -40,8 +40,6 @@ export interface PanelListRead<R, M> {
   readonly refreshing: boolean
   /** 唯一重读入口：挂载、显式重试、写后、失效通告都走这一条；属性声明是因为会被摘下来交给 `useGatedRefresh`。 */
   readonly reload: () => Promise<void>
-  /** 聚合写失败等「读数之外」的失败落面：作废在飞读、跑 `onFailure`、把清单打成 failure。 */
-  readonly fail: (message: string) => void
 }
 
 export function usePanelListRead<R, M>(spec: PanelListReadSpec<R, M>): PanelListRead<R, M> {
@@ -117,23 +115,5 @@ export function usePanelListRead<R, M>(spec: PanelListReadSpec<R, M>): PanelList
     return run
   }, [doRead, latest])
 
-  /** 读数之外的失败落面（聚合写失败）：旧行与快照一起作废，在飞旧读不许再盖回新态。 */
-  const fail = useCallback(
-    (message: string): void => {
-      ticket.invalidate()
-      abortRef.current?.abort()
-      abortRef.current = null
-      setRefreshing(false)
-      latest.current.onFailure?.(message)
-      setState({ status: 'failure', message })
-    },
-    [latest, ticket],
-  )
-
-  return {
-    state,
-    refreshing,
-    reload,
-    fail,
-  }
+  return { state, refreshing, reload }
 }

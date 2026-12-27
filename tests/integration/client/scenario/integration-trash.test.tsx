@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
 import { getDefaultClientScene } from '../../../../src/client/scene.js'
 import type { IntegrationsWire } from '../../../../src/shared/wire.js'
-import { createFakeRemote, remoteFail, remoteOk } from '../../../client/support/fake-remote.js'
+import { listOk, createFakeRemote, remoteFail, remoteOk } from '../../../client/support/fake-remote.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
 import { ok, purgeOutcomes, trashRow } from '../../../client/support/outcomes.js'
 
@@ -49,7 +49,7 @@ async function openConversations(width = 1200) {
   const scene = getDefaultClientScene()
   scene.capabilities.applyProbe({ warm: true, integrations: true })
   const deps = createFakeRemote()
-  deps.list.mockResolvedValueOnce(remoteOk([other, old])).mockResolvedValue(remoteOk([other, old, recent]))
+  deps.list.mockResolvedValueOnce(listOk([other, old])).mockResolvedValue(listOk([other, old, recent]))
   deps.integrations.mockResolvedValue(remoteOk(report))
   const observer = installWidthObserver()
   render(<TrashPanel deps={deps} />)
@@ -66,7 +66,7 @@ describe('整段对话在回收站管理', () => {
     const deps = await openConversations()
     fireEvent.click(button('在回收站管理'))
     fireEvent.click(await screen.findByRole('button', { name: '彻底删除 2 条' }))
-    deps.list.mockResolvedValue(remoteOk([other]))
+    deps.list.mockResolvedValue(listOk([other]))
     deps.applyOutcomes.mockResolvedValueOnce(
       remoteOk([
         ok('purge', old.id, { removed: 1, freedBytes: 28, segmentNotes }),
@@ -144,7 +144,7 @@ describe('整段对话在回收站管理', () => {
     })
     deps.list.mockImplementationOnce(async () => {
       await pending
-      return remoteOk([other])
+      return listOk([other])
     })
     deps.applyOutcomes.mockResolvedValueOnce(
       remoteOk([
@@ -166,7 +166,7 @@ describe('整段对话在回收站管理', () => {
     const scene = getDefaultClientScene()
     scene.capabilities.applyProbe({ warm: true, integrations: true })
     const deps = createFakeRemote()
-    deps.list.mockResolvedValueOnce(remoteOk([])).mockResolvedValue(remoteOk([other, old, recent]))
+    deps.list.mockResolvedValueOnce(listOk([])).mockResolvedValue(listOk([other, old, recent]))
     deps.integrations.mockResolvedValue(remoteOk(report))
     const observer = installWidthObserver()
     render(<TrashPanel deps={deps} />)
@@ -197,7 +197,11 @@ describe('整段对话在回收站管理', () => {
     expect(deps.applyOutcomes).not.toHaveBeenCalled()
     deps.applyOutcomes.mockResolvedValueOnce(remoteOk(purgeOutcomes([old.id, recent.id])))
     fireEvent.click(confirm.getByRole('button', { name: '彻底删除' }))
-    await waitFor(() => expect(deps.applyOutcomes).toHaveBeenCalledWith('purge', [old.id, recent.id]))
+    await waitFor(() =>
+      expect(deps.applyOutcomes).toHaveBeenCalledWith('purge', [old.id, recent.id], {
+        purgeRevisions: [old.purgeRevision, recent.purgeRevision],
+      }),
+    )
     expect(deps.emptyTrash).not.toHaveBeenCalled()
   })
 
@@ -209,7 +213,7 @@ describe('整段对话在回收站管理', () => {
     ['发现遗留子会话', [old, { ...recent, strandedSubagents: 1 }]],
   ] as const)('回收站%s时留在原档，不勾选部分名单', async (_reason, rows) => {
     const deps = await openConversations()
-    deps.list.mockResolvedValueOnce(remoteOk([...rows]))
+    deps.list.mockResolvedValueOnce(listOk([...rows]))
     fireEvent.click(button('在回收站管理'))
     expect(await screen.findByRole('alert')).toHaveTextContent(/未勾选/)
     expect(button('其他')).toHaveAttribute('aria-pressed', 'true')
@@ -237,7 +241,7 @@ describe('整段对话在回收站管理', () => {
     })
     deps.list.mockImplementationOnce(async () => {
       await pending
-      return remoteOk([old, recent])
+      return listOk([old, recent])
     })
     fireEvent.click(button('在回收站管理'))
     expect(button('在回收站管理')).toBeDisabled()

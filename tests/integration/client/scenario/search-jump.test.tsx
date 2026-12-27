@@ -17,7 +17,7 @@ import type {
   TrashRowWire,
 } from '../../../../src/shared/wire.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
-import { createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
+import { listOk, createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
 import { trashRow } from '../../../client/support/outcomes.js'
 
 /** 一条回收站行（标题是用户在清单里认这条的唯一凭据）。 */
@@ -122,7 +122,7 @@ function renderWide(deps: FakeRemote) {
 /** 面板依赖面：清单两行、检索与详情按用例给。 */
 function makeDeps(over: Partial<FakeRemote> = {}): FakeRemote {
   return createFakeRemote({
-    list: vi.fn(async () => remoteOk([row('a', '竞品调研'), row('b', '基线')])),
+    list: vi.fn(async () => listOk([row('a', '竞品调研'), row('b', '基线')])),
     detail: vi.fn(async (entryId: string) =>
       remoteOk(
         detailOf(
@@ -285,7 +285,7 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
       ),
     )
     const deps = makeDeps({
-      list: vi.fn(async () => remoteOk([{ ...trashRow('a', id), title: '竞品调研' }, row('b', '基线')])),
+      list: vi.fn(async () => listOk([{ ...trashRow('a', id), title: '竞品调研' }, row('b', '基线')])),
       detail,
       search: vi.fn(async () =>
         remoteOk({
@@ -348,7 +348,7 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
     )
     const deps = makeDeps({
       list: vi.fn(async () =>
-        remoteOk([
+        listOk([
           { ...trashRow('a', rootId), title: '竞品调研' },
           { ...trashRow('kid', childId), title: '孩子会话', parentEntryId: 'a' },
         ]),
@@ -417,7 +417,7 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
     )
     const deps = makeDeps({
       list: vi.fn(async () =>
-        remoteOk([
+        listOk([
           { ...trashRow('a', rootId), title: '竞品调研' },
           { ...trashRow('kid', childId), title: '孩子会话', parentEntryId: 'a' },
         ]),
@@ -491,7 +491,7 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
     )
     const deps = makeDeps({
       list: vi.fn(async () =>
-        remoteOk([
+        listOk([
           { ...trashRow('a', 'session-aaaa0000-0000-4000-8000-000000000000'), title: '竞品调研' },
           { ...trashRow('kid', childId), title: '孩子会话', parentEntryId: 'a' },
         ]),
@@ -535,7 +535,7 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
     const entry = vi.fn(async () => remoteFail({ code: 'sessiondelete/trash-empty', message: '回收站里没有这一条' }))
     const deps = makeDeps({
       list: vi.fn(async () =>
-        remoteOk([{ ...trashRow('a', 'session-aaaa0000-0000-4000-8000-000000000000'), title: '竞品调研' }]),
+        listOk([{ ...trashRow('a', 'session-aaaa0000-0000-4000-8000-000000000000'), title: '竞品调研' }]),
       ),
       detail,
       entry,
@@ -595,7 +595,7 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
     )
     const deps = makeDeps({
       list: vi.fn(async () =>
-        remoteOk([
+        listOk([
           { ...trashRow('a', 'session-aaaa0000-0000-4000-8000-000000000000'), title: '竞品调研' },
           { ...trashRow('kid', childId), title: '孩子会话', parentEntryId: 'a' },
         ]),
@@ -684,7 +684,7 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
     }
     const deps = makeDeps({
       list: vi.fn(async () =>
-        remoteOk([
+        listOk([
           { ...trashRow('a', 'session-aaaa0000-0000-4000-8000-000000000000'), title: '竞品调研' },
           { ...trashRow('kid', childId), title: '孩子会话', parentEntryId: 'a' },
         ]),

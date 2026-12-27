@@ -7,6 +7,7 @@
  * 用例只翻自己关心的那一格，不再各自拿对象字面量凑依赖、也不再用 `as never` 跨过 interface——
  * 打洞意味着这个 interface 没被验证。
  */
+import { EMPTY_ORPHANS } from './fixtures.js'
 import { vi } from 'vitest'
 import {
   type ArchiveDetailLike,
@@ -16,19 +17,18 @@ import {
   type SearchPageLike,
   type SessionDeleteRemote,
   type TrashDetailLike,
+  type TrashEntryLike,
 } from '../../../src/client/api/remote.js'
-import type {
-  ApplyOutcome,
-  FilterPreviewWire,
-  OrphanReportWire,
-  RemoteFailure,
-  WriteProgressWire,
-} from '../../../src/shared/wire.js'
+import type { ApplyOutcome, FilterPreviewWire, RemoteFailure, WriteProgressWire } from '../../../src/shared/wire.js'
 import type { ApplyAction, ExportMode } from '../../../src/shared/routes.js'
 import { outcomes } from './outcomes.js'
 import type { Mocked } from '../../support/mocked.js'
 
 /** 成功支：操作本来该给的值 → 通道的落地面。 */
+export function listOk(rows: TrashEntryLike[], revision = 'l'.repeat(43)) {
+  return remoteOk({ rows, revision: rows.some((row) => row.purgeRevision === null) ? null : revision })
+}
+
 export function remoteOk<T>(value: T): RemoteOutcome<T> {
   return { ok: true, value }
 }
@@ -41,14 +41,6 @@ export function remoteFail(failure: RemoteFailure): RemoteOutcome<never> {
 
 /** 唯一的假件类型：每个方法一枚可断言的 `vi.fn`，交回 `Promise<RemoteOutcome<T>>`（与生产同形）。 */
 export type FakeRemote = Mocked<SessionDeleteRemote>
-
-export const EMPTY_ORPHANS: OrphanReportWire = {
-  roots: [],
-  totalSessions: 0,
-  totalBytes: 0,
-  missingParents: 0,
-  groups: [],
-}
 
 /** 最安静的一份详情：只服务"面板能读出来"的缺省，具体用例自己覆盖字段。 */
 const DETAIL_FIXTURE: TrashDetailLike = {
@@ -121,10 +113,10 @@ const DEFAULTS: SessionDeleteRemote = {
   cleanSegmentNotes: async () => remoteOk({ removed: 0, freedBytes: 0 }),
   integrationDetail: async (sessionId) =>
     remoteOk({ ...ARCHIVE_DETAIL_FIXTURE, sessionId, source: 'session' as const }),
-  list: async () => remoteOk([]),
+  list: async () => listOk([]),
   purgeSelection: async () => remoteOk({ total: 0, entries: [] }),
   // 缺省测不到：确认框落「无法测量」；用例自己覆盖成具体字节。
-  releasePreview: async () => remoteOk({ groups: [] }),
+  releasePreview: async () => remoteFail({ code: 'sessiondelete/io', message: '无法测量' }),
   scanOrphans: async () => remoteOk(EMPTY_ORPHANS),
   scanAttachmentOrphans: async () => remoteOk({ count: 0, totalBytes: 0, items: [] }),
   cleanAttachmentOrphans: async () => remoteOk({ removed: 0, freedBytes: 0, failed: 0 }),
@@ -157,8 +149,7 @@ const DEFAULTS: SessionDeleteRemote = {
   progress: async () => remoteOk<WriteProgressWire>({ status: 'idle' }),
 }
 
-/** 只需要一段 `/apply` 的座位测试：通道形状的函数直接就是 deps（断言仍打原来那枚 mock）。
- *  `progress` 给安静的 `idle` 缺省——认领轮询的用例在 `use-write-progress.test.ts` 自己驱动节奏。 */
+/** 只注入写入结果，进度默认空闲。 */
 export function applyDeps(
   applyOutcomes: (action: ApplyAction, ids: readonly string[]) => Promise<RemoteOutcome<ApplyOutcome[]>>,
 ): OneShotDeps {
@@ -207,7 +198,7 @@ export function createFakeRemote(over: Partial<FakeRemote> = {}): FakeRemote {
     searchPreview: vi.fn(async (input: Parameters<SessionDeleteRemote['searchPreview']>[0]) =>
       DEFAULTS.searchPreview(input),
     ),
-    emptyTrash: vi.fn(async () => DEFAULTS.emptyTrash()),
+    emptyTrash: vi.fn(async (revision: string) => DEFAULTS.emptyTrash(revision)),
     progress: vi.fn(async () => DEFAULTS.progress()),
   }
   return { ...defaults, ...over }

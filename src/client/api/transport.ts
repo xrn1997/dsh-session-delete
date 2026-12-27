@@ -44,6 +44,7 @@ function requestInit(route: RouteSeg, payload: Record<string, unknown>, scope: A
 export function diagnosticFailure(status: number): RemoteFailure {
   if (status === 401) return channelFailure(UNAUTHENTICATED_MESSAGE, 'unauthenticated')
   if (status === 403) return channelFailure(UNTRUSTED_MESSAGE, 'untrusted-origin')
+  if (status === 404) return channelFailure('接口不存在，请重启宿主并强制刷新页面。', 'route-missing')
   return channelFailure(`取数通道回的不是信封（HTTP ${String(status)}）`, 'channel-not-envelope', { status })
 }
 

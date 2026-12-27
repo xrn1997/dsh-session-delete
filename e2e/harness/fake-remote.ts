@@ -1,5 +1,5 @@
 /**
- * Playwright 浏览器台架的内存假远端：只实现 `TrashPanel` 用到的那一窄面。
+ * Playwright 浏览器台架的内存假远端，供会话菜单、撤销提示和回收站面板共用。
  * 与 `tests/client/support/fake-remote.ts` 同一套落地面（成功 / 失败都是数据），但不依赖 vitest。
  */
 import type { ArchiveDetailLike, SessionDeleteRemote, TrashDetailLike } from '../../src/client/api/remote.js'
@@ -20,7 +20,8 @@ const entryOf = (entryId: string, title: string): TrashEntryWire => ({
   projectDir: PROJECT_DIR,
   workspaceId: 'ws-playwright',
   wasArchived: false,
-  deletedAt: Date.now() - 60_000,
+  // 不同标签页中的初始条目必须属于同一代，只有新移入才改变范围。
+  deletedAt: 1_730_000_000_000,
   title,
   sizeBytes: 2048,
 })
@@ -33,6 +34,7 @@ const subagentsSizeBytes = subagents.reduce((sum, row) => sum + row.sizeBytes, 0
 
 const rowOf = (entryId: string, title: string): TrashRowWire => ({
   ...entryOf(entryId, title),
+  purgeRevision: entryId.padEnd(43, '_'),
   ...(entryId === 'entry-a'
     ? { subagentCount: subagents.length, groupBytes: 2048 + subagentsSizeBytes }
     : { groupBytes: 2048 }),
@@ -166,6 +168,24 @@ const zeroCleanup: AttachmentCleanupWire = { removed: 0, freedBytes: 0, failed: 
 
 let trash: TrashRowWire[] = [rowOf('entry-a', '会话甲'), rowOf('entry-b', '会话乙')]
 let archive: ArchiveRowWire[] = [archiveRowOf('archive-a', '归档甲')]
+const active = { ...rowOf('entry-active', '本周工作'), sessionId: 'active' }
+let listed = true
+
+/** 模拟宿主会话清单。彻底删除和恢复都会移走回收站行，只有恢复会让原行回来。 */
+export function currentSession() {
+  return listed ? active : null
+}
+
+// 两个已打开的标签页共享台架写入。收到通知的页面先更新假远端，面板依然要自己重读。
+const changes = new BroadcastChannel('dsh-session-delete.e2e.trash')
+export function watchExternalTrash(reload: () => void): void {
+  changes.onmessage = ({ data }: MessageEvent<{ trash: TrashRowWire[]; listed: boolean }>) => {
+    trash = data.trash
+    listed = data.listed
+    reload()
+  }
+}
+
 const notePreview = { groupId: 'assistant', label: '开发助手', revision: 'b'.repeat(64), count: 1, bytes: 26 }
 let notesOnly = false
 let notePresent = true
@@ -173,10 +193,14 @@ let notePresent = true
 const ok = <T>(value: T): { ok: true; value: T } => ({ ok: true, value })
 
 function applyOutcome(action: ApplyAction, id: string): ApplyOutcome {
+  if (action === 'restore' && id === active.id) return { id, action, ok: true, value: active }
   if (action === 'restore') return { id, action, ok: true, value: entryOf(id, `会话 ${id}`) }
   if (action === 'purge') return { id, action, ok: true, value: { removed: 1, freedBytes: 2048 } }
   if (action === 'unarchive') return { id, action, ok: true, value: 1 }
-  if (action === 'delete') return { id, action, ok: true, value: entryOf(`entry-${id}`, `会话 ${id}`) }
+  if (action === 'delete') {
+    const entry = id === active.sessionId ? active : entryOf(`entry-${id}`, `会话 ${id}`)
+    return { id, action, ok: true, value: { ...entry, undoRevision: id.padEnd(43, '_') } }
+  }
   if (action === 'orphan-clean') return { id, action, ok: true, value: { removed: 0, freedBytes: 0 } }
   return { id, action, ok: true, value: 0 }
 }
@@ -318,14 +342,21 @@ export const fakeRemote: SessionDeleteRemote = {
       blocks: detail.blocks.map((block) => (reply && block.kind === 'assistant' ? { ...block, text: reply } : block)),
     })
   },
-  list: async () => ok(trash),
+  list: async () => ok({ rows: trash, revision: 'l'.repeat(43) }),
   purgeSelection: async (code) =>
     code === 'K7M9-X2PF'
       ? ok({ total: 1, entries: trash.filter((row) => row.id === 'entry-b') })
       : ok({ total: 0, entries: [] }),
   releasePreview: async (ids) =>
-    ok({ groups: ids.map((id) => ({ id, bytes: trash.find((row) => row.id === id)?.groupBytes ?? 2048 })) }),
-  scanOrphans: async () => ok({ roots: [], totalSessions: 0, totalBytes: 0, missingParents: 0, groups: [] }),
+    ok({
+      groups: trash
+        .filter((row) => ids.includes(row.id))
+        .flatMap(({ id, groupBytes, purgeRevision }) =>
+          purgeRevision === null ? [] : [{ id, bytes: groupBytes, purgeRevision }],
+        ),
+    }),
+  scanOrphans: async () =>
+    ok({ roots: [], purgeRevisions: [], totalSessions: 0, totalBytes: 0, missingParents: 0, groups: [] }),
   scanAttachmentOrphans: async () => ok({ count: 0, totalBytes: 0, items: [] }),
   cleanAttachmentOrphans: async () => ok(zeroCleanup),
   cleanSegmentNotes: async (groupId, revision) => {
@@ -406,11 +437,13 @@ export const fakeRemote: SessionDeleteRemote = {
   }),
   applyOutcomes: async (action, ids) => {
     if (action === 'restore' || action === 'purge') {
+      if (action === 'restore' && ids.includes(active.id) && trash.some((row) => row.id === active.id)) listed = true
       trash = trash.filter((row) => !ids.includes(row.id))
     }
     if (action === 'delete') {
+      if (ids.includes(active.sessionId)) listed = false
       trash = trash.concat(
-        ...(ids.includes('active') ? [{ ...rowOf('entry-active', '本周工作'), sessionId: 'active' }] : []),
+        ...(ids.includes(active.sessionId) ? [active] : []),
         ...archive
           .filter((row) => ids.includes(row.sessionId))
           .map((row) => ({ ...rowOf('entry-' + row.sessionId, row.title), sessionId: row.sessionId })),
@@ -419,6 +452,7 @@ export const fakeRemote: SessionDeleteRemote = {
     if (action === 'unarchive' || action === 'delete') {
       archive = archive.filter((row) => !ids.includes(row.sessionId))
     }
+    if (action === 'delete' || action === 'restore' || action === 'purge') changes.postMessage({ trash, listed })
     const results = ids.map((id) => applyOutcome(action, id))
     const first = results[0]
     if (first?.ok && first.action === 'purge' && ids.includes('entry-active') && ids.includes('entry-archive-a')) {
@@ -430,6 +464,7 @@ export const fakeRemote: SessionDeleteRemote = {
   emptyTrash: async () => {
     const removed = trash.length
     trash = []
+    changes.postMessage({ trash, listed })
     return ok({ removed, freedBytes: removed * 2048, attachments: zeroCleanup })
   },
   progress: async () => ok({ status: 'idle' }),

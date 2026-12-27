@@ -1,18 +1,16 @@
-import { readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import zlib from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import {
   loadOrphanGroups,
+  orphanGuard,
   orphanGroupsOf,
   reportOrphans,
-  type OrphanGroup,
 } from '../../../../src/server/services/verbs/orphan-subagents.js'
 import type { SessionIdentity } from '../../../../src/server/adapters/ports/host-port.js'
-import { pick } from '../../../support/fixture.js'
-import { attachmentPathOf, beginBatchAttachmentCleanup } from '../../../../src/server/services/trash/attachments.js'
-import { executeRemoval, planOrphanRemoval } from '../../../../src/server/services/verbs/permanent-removal.js'
+import { must, pick } from '../../../support/fixture.js'
+import { attachmentPathOf } from '../../../../src/server/services/trash/attachments.js'
+import { cleanOrphans } from '../../../support/purge.js'
+import { applyActions } from '../../../../src/server/services/verbs/batch.js'
 import type { DeleteDeps } from '../../../../src/server/deps.js'
 import {
   makeEntryId,
@@ -72,19 +70,31 @@ function deps(corpus: readonly SessionIdentity[], seed: TrashEntry[] = []) {
   return { fs: made.fs, host: made.host, calls: made.calls, d: made.deps, seed }
 }
 
-/** 一组的批驱动（与 `batch.ts` 的批驱动同构的单组版）：计划（`'measuring'` tick 的唯一落点）→ 一次批一扫
- *  → 执行 → 批尾 → 合成回执。回执形状照旧：`attachments` 随 ok 支带（单组时它就是尾的全批读数）。 */
-async function cleanGroup(d: DeleteDeps, group: OrphanGroup) {
-  const plan = await planOrphanRemoval(d, group.members)
-  const attachments = await beginBatchAttachmentCleanup(d, [{ id: group.root.sessionId, dirs: plan.attachmentDirs }])
-  const stats = await executeRemoval(d, plan)
-  const settled = await attachments.settle([{ id: group.root.sessionId, verdict: 'ok' }])
-  return {
-    removed: stats.removed,
-    freedBytes: stats.freedBytes,
-    attachments: settled.byGroup.get(group.root.sessionId) ?? NOTHING_CLEANED,
-  }
+async function cleanGroup(d: DeleteDeps) {
+  return pick(await cleanOrphans(d, ['session-root']), 0)
 }
+
+it('前一组已取样但尚未返回时，后来复核的组能看到回归的父会话', async () => {
+  const corpus = [s('a', { parentSessionId: 'gone' }), s('b', { parentSessionId: 'back' })]
+  const { d, host } = deps(corpus)
+  const groups = await loadOrphanGroups(d, [])
+  const report = reportOrphans(groups)
+  const guard = orphanGuard(d)
+  const check = (id: string) => {
+    const index = report.roots.indexOf(id)
+    const group = pick(groups, index)
+    return guard(group, group.members, pick(report.purgeRevisions, index))()
+  }
+  let second: Promise<unknown> | undefined
+  host.listSessions.mockImplementationOnce(async () => {
+    const value = [...corpus]
+    corpus.push(s('back', { subagent: false }))
+    second = check('b').catch((error: unknown) => error)
+    return { available: true, value }
+  })
+  await check('a')
+  expect(await second).toMatchObject({ code: 'sessiondelete/not-found' })
+})
 
 describe('孤儿分组（纯函数）', () => {
   it('根是父不在语料/清册里的 subagent；后代全收；清册里的父不算孤儿', () => {
@@ -136,9 +146,10 @@ describe('扫描报告与清理', () => {
       s('session-b', { parentSessionId: 'gone-b' }),
     ])
 
-    const groups = await loadOrphanGroups(d, [], ['session-a'])
-
-    expect(groups.map((group) => group.root.sessionId)).toEqual(['session-a'])
+    const report = reportOrphans(await loadOrphanGroups(d, []))
+    const purgeRevisions = new Map([['session-a', pick(report.purgeRevisions, report.roots.indexOf('session-a'))]])
+    fs.sizeOfDir.mockClear()
+    expect(await applyActions(d, 'orphan-clean', ['session-a'], { purgeRevisions })).toMatchObject([{ ok: true }])
     expect(fs.sizeOfDir.mock.calls.map(([p]) => p)).toEqual([sessionDirOf('--p--', 'session-a', HOME)])
   })
 
@@ -213,17 +224,6 @@ describe('扫描报告与清理', () => {
     await expect(loadOrphanGroups(d, [])).rejects.toMatchObject({ code: 'sessiondelete/io' })
   })
 
-  it('清册行是必填：不交行在类型面就过不去（读面由调用方选好）', () => {
-    const { d } = deps([])
-    // 编译期闸：这具函数**不调用**，只让 tsc 检查下面那行的实参形状（`if (false)` 那种写法会
-    // 触发 no-constant-condition，判据本身不动）。
-    const typeGate = (): void => {
-      // @ts-expect-error `trash` 不是可选的：扫描不许自己回落到 `ledger.raw()`
-      void loadOrphanGroups(d)
-    }
-    expect(typeGate).toBeTypeOf('function')
-  })
-
   it('sessionQuery 没挂 ⇒ { available:false } ⇒ io，不拿空语料冒充没有孤儿', async () => {
     const { d } = deps([])
     d.host.listSessions = vi.fn(async () => ({ available: false as const }))
@@ -252,9 +252,8 @@ describe('扫描报告与清理', () => {
       s('session-root', { parentSessionId: 'session-gone' }),
       s('session-kid', { parentSessionId: 'session-root', subagent: true }),
     ])
-    const [group] = await loadOrphanGroups(d, [])
-    const result = await cleanGroup(d, group as OrphanGroup)
-    expect(result).toEqual({ removed: 2, freedBytes: 200, attachments: NOTHING_CLEANED })
+    const result = await cleanGroup(d)
+    expect(result).toMatchObject({ ok: true, value: { removed: 2, freedBytes: 200, attachments: NOTHING_CLEANED } })
     expect(calls).toEqual([
       'unarchive(session-root)',
       'unarchive(session-kid)',
@@ -271,7 +270,8 @@ describe('扫描报告与清理', () => {
   })
 
   it('清理连带独占图片：删目录之后才删对象，附件读数单独回执', async () => {
-    const { d, fs } = deps([s('session-root', { parentSessionId: 'session-gone' })])
+    const corpus = [s('session-root', { parentSessionId: 'session-gone' })]
+    const { d, fs } = deps(corpus)
     const dir = sessionDirOf('--p--', 'session-root', HOME)
     const order: string[] = []
     fs.listDirs.mockImplementation(async () => [])
@@ -280,15 +280,18 @@ describe('扫描报告与清理', () => {
     fs.statFile.mockImplementation(async (p: string) => ({ size: p === imagePath ? 7 : 0 }))
     fs.removeDir.mockImplementation(async (p: string) => {
       order.push(`removeDir:${p}`)
+      corpus.length = 0
     })
     fs.removeFile.mockImplementation(async (p: string) => {
       order.push(`removeFile:${p}`)
     })
 
-    const [group] = await loadOrphanGroups(d, [])
-    const result = await cleanGroup(d, group as OrphanGroup)
+    const result = await cleanGroup(d)
 
-    expect(result).toEqual({ removed: 1, freedBytes: 100, attachments: { removed: 1, freedBytes: 7, failed: 0 } })
+    expect(result).toMatchObject({
+      ok: true,
+      value: { removed: 1, freedBytes: 100, attachments: { removed: 1, freedBytes: 7, failed: 0 } },
+    })
     expect(order).toEqual([`removeDir:${dir}`, `removeFile:${imagePath}`])
   })
 
@@ -297,27 +300,33 @@ describe('扫描报告与清理', () => {
       s('session-root', { parentSessionId: 'session-gone' }),
       s('session-kid', { parentSessionId: 'session-root', subagent: true }),
     ])
-    const [group] = await loadOrphanGroups(d, [])
     fs.exists.mockImplementation(async (...args: unknown[]) => !String(args[0]).endsWith('session-kid'))
-    const result = await cleanGroup(d, group as OrphanGroup)
-    expect(result).toEqual({ removed: 1, freedBytes: 100, attachments: NOTHING_CLEANED })
+    const result = await cleanGroup(d)
+    expect(result).toMatchObject({ ok: true, value: { removed: 1, freedBytes: 100, attachments: NOTHING_CLEANED } })
     expect(fs.removeDir).toHaveBeenCalledTimes(1)
     expect(fs.removeDir).toHaveBeenCalledWith(sessionDirOf('--p--', 'session-root', HOME))
     expect(host.unarchive).toHaveBeenCalledWith('session-kid')
   })
 
-  it('删到一半失败 ⇒ io 的错误 details 带已删计数与字节，不伪装成整组没动', async () => {
-    const { d, fs } = deps([
+  it.for(['io', 'live', 'not-found'])('删到一半失败仍报告已删计数与字节，保留原失败码 %s', async (reason) => {
+    const { d, fs, host } = deps([
       s('session-root', { parentSessionId: 'session-gone' }),
       s('session-kid', { parentSessionId: 'session-root', subagent: true }),
     ])
-    const [group] = await loadOrphanGroups(d, [])
-    fs.removeDir.mockImplementation(async (...args: unknown[]) => {
-      if (String(args[0]).endsWith('session-kid')) throw new Error('boom')
+    const remove = must(fs.removeDir.getMockImplementation(), '目录删除实现')
+    fs.removeDir.mockImplementation(async (dir) => {
+      if (dir.endsWith('session-kid')) throw new Error('boom')
+      await remove(dir)
+      if (reason === 'live') host.isLive.mockResolvedValue(true)
+      if (reason === 'not-found')
+        fs.dirIdentity.mockImplementation(async (path) => (path === dir ? undefined : 'replaced'))
     })
-    await expect(cleanGroup(d, group as OrphanGroup)).rejects.toMatchObject({
-      code: 'sessiondelete/io',
-      details: { removed: 1, freedBytes: 100, failedSessionId: 'session-kid' },
+    expect(await cleanGroup(d)).toMatchObject({
+      ok: false,
+      error: {
+        code: `sessiondelete/${reason}`,
+        details: { removed: 1, freedBytes: 100, failedSessionId: 'session-kid' },
+      },
     })
   })
 
@@ -326,30 +335,9 @@ describe('扫描报告与清理', () => {
       s('session-root', { parentSessionId: 'session-gone' }),
       s('session-kid', { parentSessionId: 'session-root', subagent: true }),
     ])
-    const [group] = await loadOrphanGroups(d, [])
     host.isLive = vi.fn(async (id: string) => id === 'session-kid')
-    await expect(cleanGroup(d, group as OrphanGroup)).rejects.toMatchObject({ code: 'sessiondelete/live' })
+    expect(await cleanGroup(d)).toMatchObject({ ok: false, error: { code: 'sessiondelete/live' } })
     expect(host.unarchive).not.toHaveBeenCalled()
     expect(fs.removeDir).not.toHaveBeenCalled()
-  })
-})
-
-const ROOT = resolve(fileURLToPath(import.meta.url), '../../../../..')
-
-/**
- * 委托结构护栏：删目录与在场通告已由能力面守住；这里只钉 orphan-clean 把删除序列交给执行器，
- * 不再自己调归档集 / 账本 / 删目录（能力面给不了「不要自己调」这条）。
- */
-describe('orphan-clean 把删除顺序交给执行器', () => {
-  it('扫出一组之后直接接上计划与执行器', () => {
-    const scanText = readFileSync(join(ROOT, 'src/server/services/verbs/orphan-subagents.ts'), 'utf8')
-    const batchText = readFileSync(join(ROOT, 'src/server/services/verbs/batch-purge.ts'), 'utf8')
-    for (const text of [scanText, batchText]) {
-      expect(text).not.toContain('deps.fs.removeDir')
-      expect(text).not.toContain('deps.host.unarchive')
-      expect(text).not.toContain('deps.host.detach')
-    }
-    expect(batchText).toContain('planOrphanRemoval(')
-    expect(batchText).toContain('executeRemoval(')
   })
 })

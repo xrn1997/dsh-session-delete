@@ -10,6 +10,7 @@ import {
 import { SESSION_DELETE_CODES, type ApplyOutcome } from '../../../src/shared/wire.js'
 
 const row = (id: string) => ({
+  undoRevision: id.padEnd(43, '_'),
   id,
   sessionId: `session-${id}`,
   projectDir: '--p--',
@@ -123,10 +124,10 @@ describe('readReceipt', () => {
 })
 
 describe('summarizeReceipt', () => {
-  it('中性、失败与部分计数一次算好，座位不再自己 walk verdict', () => {
+  it('孤儿组消失可跳过，已经部分删除或回滚失败时必须报告', () => {
     const receipt = readReceipt(
       'orphan-clean',
-      ['a', 'b', 'c'],
+      ['a', 'b', 'c', 'd', 'e'],
       [
         { id: 'a', action: 'orphan-clean', ok: true, value: { removed: 1, freedBytes: 2 } },
         {
@@ -141,13 +142,33 @@ describe('summarizeReceipt', () => {
           ok: false,
           error: { code: SESSION_DELETE_CODES.io, message: 'boom', details: { removed: 3, freedBytes: 9 } },
         },
+        {
+          id: 'd',
+          action: 'orphan-clean',
+          ok: false,
+          error: {
+            code: SESSION_DELETE_CODES['not-found'],
+            message: 'changed',
+            details: { removed: 1, freedBytes: 4 },
+          },
+        },
+        {
+          id: 'e',
+          action: 'orphan-clean',
+          ok: false,
+          error: {
+            code: SESSION_DELETE_CODES['not-found'],
+            message: 'rollback',
+            details: { rollbackFailures: ['attach'] },
+          },
+        },
       ],
     )
     const { summary, failures } = summarizeReceipt(receipt)
     expect(summary.successIds).toEqual(['a'])
     expect(summary.neutralIds).toEqual(['b'])
-    expect(summary.failed.map((item) => item.id)).toEqual(['c'])
-    expect(summary.partial).toEqual({ removed: 3, freedBytes: 9 })
+    expect(summary.failed.map((item) => item.id)).toEqual(['c', 'd', 'e'])
+    expect(summary.partial).toEqual({ removed: 4, freedBytes: 13 })
     expect(failures.get('b')).toBe('gone')
     expect(failures.get('c')).toBe('boom')
     expect(summary.anySuccess).toBe(true)
@@ -210,7 +231,7 @@ describe('summarizeReceipt', () => {
   // seen=false 的那条路：ok 但这一条没有半点附件读数（老服务端 / 这一组根本没附件）⇒ 摘要不许
   // 拿零冒充"清过"，整个字段缺席。`attachments: null` 是畸形线上值，同样按没有读数处理（不炸）。
 
-  // 一段 `/apply` 可能带多条回执（批量彻底删除），附件读数要相加——失败条的读数住自己 `details` 的
+  // 一段 `apply` 可能带多条回执（批量彻底删除），附件读数要相加——失败条的读数住自己 `details` 的
   // 同一格，按批相加的总量照样收（不然总量缺角、与尾 run 的合计对不上）；`skipped` 按出现序分段去重
   // 拼接，让失败条的候选读不出与成功条的复核失败都能上屏。
   it('附件读数跨多条回执相加（含失败条的 details）；skipped 分段去重拼接', () => {

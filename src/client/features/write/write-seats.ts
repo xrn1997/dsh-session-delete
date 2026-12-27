@@ -1,9 +1,4 @@
-/**
- * 逐条 `/apply` 的写入链一个家：座位只拥有「这次是谁在写、交哪些材质、闸在哪」，七个座位共用同一条
- * 生命周期与**按 action 的收尾顺序**（收尾一个家是 ADR-0013，闸面用判别联合）。面板重读与清空回收站
- * 的收尾住 `use-trash-query.ts`。闸包住整趟：给了 `gate` 就把 apply → settle → refresh 一起包进去——
- * refresh 落在闸外时旧清单还在屏上，同一个动作能被再点一次；被挡回的那趟什么都不落地，交回 blocked。
- */
+/** 逐条写入共用执行、回执结算和刷新流程（ADR-0013）。刷新完成前保持忙态，防止用户按旧清单重复提交。 */
 import type { Translate } from '../../lib/copy.js'
 import type { ClientScene } from '../../scene.js'
 import type { BusyGate, GateRun } from './busy-gate.js'
@@ -12,7 +7,6 @@ import type { PickItem } from '../../state/batch-selection-store.js'
 import { readReceipt, summarizeReceipt, type ReceiptSummary } from '../../api/receipt.js'
 import { afterDelete, afterRestore, forgetMainView } from '../../state/main-view.js'
 import { invalidateTrash } from '../../state/trash-store.js'
-import { writeSucceeded } from '../../state/trash-snapshot.js'
 import {
   clearUndoNotice,
   dismissUndoNotice,
@@ -27,9 +21,6 @@ import {
 } from '../../state/undo-notices.js'
 import type { RemoteFailure } from '../../../shared/wire.js'
 import type { ApplyAction, FilterMoveGuard } from '../../../shared/routes.js'
-
-/** 显式场景只在给了的时候传给状态层自由函数：旧调用（测试）不传时保持原参数形状。 */
-const sceneArgs = (scene: ClientScene | undefined): [] | [ClientScene] => (scene === undefined ? [] : [scene])
 
 /** 有座位的动作：写入链只服务这四支；新增动作默认落进这里，穷尽闸会编译错直到补上它的收尾。 */
 export type SeatedAction = Exclude<ApplyAction, 'count' | 'orphan-clean'>
@@ -76,11 +67,11 @@ export async function deleteSessionFromMenu(
     scene,
     presentation: {
       invalidate: () => {
-        invalidateTrash(...sceneArgs(scene))
+        invalidateTrash(scene)
       },
       // N=1 只可能有一条 `ok`（单条读法把幂等空值折成协议错）；settlement 只在有落点时发布，名单非空。
-      publishUndo: ({ entryIds, archived }) =>
-        publishUndoNotice({ entryId: entryIds[0], title: input.title, archived }, ...sceneArgs(scene)),
+      publishUndo: ({ entryIds, archived, undoRevisions }) =>
+        publishUndoNotice({ entryId: entryIds[0], title: input.title, archived, undoRevisions }, scene),
     },
     gate,
     refresh: input.refresh,
@@ -110,20 +101,11 @@ export async function deleteSessionsFromBatch(
     scene,
     presentation: {
       invalidate: () => {
-        invalidateTrash(...sceneArgs(scene))
+        invalidateTrash(scene)
       },
-      publishUndo: ({ entryIds, n, archived, partialFailure }) =>
-        publishUndoBatchNotice(
-          {
-            entryIds,
-            n,
-            archived,
-            ...(partialFailure === undefined ? {} : { partialFailure }),
-          },
-          ...sceneArgs(scene),
-        ),
+      publishUndo: (notice) => publishUndoBatchNotice(notice, scene),
       publishBatchFailure: (reasons) => {
-        publishFailureNotice(reasons, ...sceneArgs(scene))
+        publishFailureNotice(reasons, scene)
       },
     },
     gate,
@@ -154,7 +136,7 @@ export async function moveSessionsFromMaintenance(
         ? noPresentation('delete')
         : {
             invalidate: () => {
-              invalidateTrash(...sceneArgs(scene))
+              invalidateTrash(scene)
             },
           },
     guard: options?.filterGuard,
@@ -169,7 +151,7 @@ export async function restoreFromUndo(
   deps: OneShotDeps,
   notice: UndoNotice,
   t: Translate,
-  scene?: ClientScene,
+  scene: ClientScene,
 ): Promise<void> {
   // 没有落点的撤销是假按钮：单条形拿不到条目 id 时早退（批量空名单由组件挡住）。
   const ids = notice.kind === 'one' ? [notice.entryId] : notice.entryIds
@@ -179,20 +161,19 @@ export async function restoreFromUndo(
     action: 'restore',
     ids,
     single: notice.kind === 'one',
+    guard: { undoRevisions: notice.undoRevisions },
     scene,
     // 主视图重开归 settlement（外部恢复不带 panelSeat）；清单失效并按成功名单丢详情账本
     // （写成功即丢，不等清单重读——面板未挂载时也要丢）。
     presentation: {
       invalidate: () => {
-        invalidateTrash(...sceneArgs(scene))
+        invalidateTrash(scene)
       },
-      writeSucceeded: (entryIds) => {
-        writeSucceeded(entryIds, ...sceneArgs(scene))
-      },
+      writeSucceeded: (entryIds) => scene.snapshot.writeSucceeded(entryIds),
     },
   })
   if (!outcome.ok) {
-    failNotice(notice, outcome.failure.message, ...sceneArgs(scene))
+    failNotice(notice, outcome.failure.message, scene)
     return
   }
   const reasons = formatBatchFailureReasons(outcome.failures)
@@ -201,19 +182,17 @@ export async function restoreFromUndo(
     failNotice(
       notice,
       outcome.failures.size > 1 ? t('undo.failedBatch', { n: outcome.failures.size, reasons }) : reasons,
-      ...sceneArgs(scene),
+      scene,
     )
     return
   }
   // 成功只收掉自己那条：期间发布的新移入回收站横幅不能被顺手清掉。
-  if (ownsNotice(notice, ...sceneArgs(scene))) clearUndoNotice(...sceneArgs(scene))
+  if (ownsNotice(notice, scene)) clearUndoNotice(scene)
 }
 
-/** 面板两个 `/apply` 座位共用的那一半：依赖、条目 id、闸、重读与账本失效。 */
+/** 面板恢复和永久删除共用的写入依赖。 */
 interface PanelWriteInput<A extends 'restore' | 'purge'> {
-  guard?: { readonly selectionCode: string } | undefined
   deps: OneShotDeps
-  ids: readonly string[]
   gate: BusyGate
   scene?: ClientScene | undefined
   /** 属性声明：这两枚回调被摘下来交给 `runWrite`，实现不读 `this`。 */
@@ -223,8 +202,14 @@ interface PanelWriteInput<A extends 'restore' | 'purge'> {
   failureSink?: FailureSink
 }
 
-/** 面板恢复另要两样：单条读法，以及 already-gone 回执缺行时反查 sessionId 的当前清单。 */
+interface PanelPurgeInput extends PanelWriteInput<'purge'> {
+  entries: readonly TrashEntryLike[]
+  selectionCode?: string
+}
+
 interface PanelRestoreInput extends PanelWriteInput<'restore'> {
+  ids: readonly string[]
+  guard?: { readonly selectionCode: string } | undefined
   single?: boolean
   entries: readonly TrashEntryLike[] | null
 }
@@ -244,7 +229,7 @@ export function restoreFromPanel(input: PanelRestoreInput): Promise<GateRun<Writ
     presentation: {
       panelSeat: true,
       dismissUndo: (entryIds) => {
-        dismissUndoNotice(entryIds, ...sceneArgs(input.scene))
+        dismissUndoNotice(entryIds, input.scene)
       },
       writeSucceeded: input.writeSucceeded,
     },
@@ -255,16 +240,21 @@ export function restoreFromPanel(input: PanelRestoreInput): Promise<GateRun<Writ
 }
 
 /** 面板彻底删除座位：永久删除也让指向这些条目的撤销横幅熄灭（settlement 的 purge 支负责）。 */
-export function purgeFromPanel(input: PanelWriteInput<'purge'>): Promise<GateRun<WriteOutcome<'purge'>>> {
+export function purgeFromPanel(input: PanelPurgeInput): Promise<GateRun<WriteOutcome<'purge'>>> {
+  const purgeRevisions = input.entries.map((row) => row.purgeRevision)
+  if (!purgeRevisions.every((value) => value !== null)) return Promise.resolve({ kind: 'blocked' })
   return runWrite({
     deps: input.deps,
     action: 'purge',
-    ids: input.ids,
-    guard: input.guard,
+    ids: input.entries.map((row) => row.id),
+    guard: {
+      purgeRevisions,
+      ...(input.selectionCode ? { selectionCode: input.selectionCode } : {}),
+    },
     scene: input.scene,
     presentation: {
       dismissUndo: (entryIds) => {
-        dismissUndoNotice(entryIds, ...sceneArgs(input.scene))
+        dismissUndoNotice(entryIds, input.scene)
       },
       writeSucceeded: input.writeSucceeded,
     },
@@ -318,6 +308,7 @@ type WritePresentationByAction = {
      *  `archived` = 落地条目里有已归档会话（撤销回「归档」）；`partialFailure` 与横幅同一次原子发布。 */
     publishUndo?(landed: {
       readonly entryIds: readonly [string, ...string[]]
+      readonly undoRevisions: readonly string[]
       readonly n: number
       readonly archived: boolean
       readonly partialFailure?: UndoPartialFailure
@@ -364,14 +355,16 @@ function settleWrite<A extends SeatedAction>(
     case 'delete': {
       // 判别式不收窄 type 参数：三支各做一次具名窄化。
       const seat = presentation as WritePresentationByAction['delete']
-      afterDelete(success.summary.successIds, ...sceneArgs(scene))
+      afterDelete(success.summary.successIds, scene)
       seat.invalidate?.()
       const reasons = formatBatchFailureReasons(success.failures)
       const [first, ...rest] = success.summary.anySuccess ? success.summary.landedIds : []
-      if (first !== undefined) {
+      const { undoRevisions } = success.summary
+      if (first !== undefined && undoRevisions?.length === success.summary.landedIds.length) {
         const entryIds: [string, ...string[]] = [first, ...rest]
         seat.publishUndo?.({
           entryIds,
+          undoRevisions,
           n: success.summary.successIds.length,
           archived: success.summary.landedArchivedIds.length > 0,
           ...(reasons === undefined ? {} : { partialFailure: { count: success.failures.size, reasons } }),
@@ -386,11 +379,11 @@ function settleWrite<A extends SeatedAction>(
       const seat = presentation as WritePresentationByAction['restore']
       // restore 的落地名单域是会话 id（回盘名单），与 delete 的条目 id 不混用。
       const restored = success.summary.landedIds
-      if (seat.panelSeat !== true) afterRestore(restored, ...sceneArgs(scene))
+      if (seat.panelSeat !== true) afterRestore(restored, scene)
       seat.invalidate?.()
       if (!success.summary.anySuccess) return
       seat.dismissUndo?.(success.summary.successIds)
-      if (seat.panelSeat === true) forgetMainView(restored, ...sceneArgs(scene))
+      if (seat.panelSeat === true) forgetMainView(restored, scene)
       seat.writeSucceeded?.(success.summary.successIds)
       return
     }
@@ -413,7 +406,6 @@ function settleWrite<A extends SeatedAction>(
   }
 }
 
-/** 一次逐条 `/apply` 写入的输入面（模块私有）：座位交上来的就是这张表的自己那几格。 */
 interface WriteInput<A extends SeatedAction> {
   readonly guard?: ApplyGuard | undefined
   readonly deps: OneShotDeps
@@ -449,7 +441,7 @@ async function runWrite<A extends SeatedAction>(
 ): Promise<GateRun<WriteOutcome<A>> | WriteOutcome<A>> {
   // 请求 id 去重保序在闸外一次算好：失败落点的 `clear` 也按这一份（被挡回也要清）。
   const ids = [...new Set(input.ids)]
-  // `clear` 落在闸外——挡回来的一趟一次 /apply 都不发，旧原文照样作废；没跑就没有结论可铺，不 set。
+  // 重试即清除旧错误，被忙态拦截时不写入新结论。
   input.failureSink?.clear(ids)
 
   const lifecycle = async (): Promise<WriteOutcome<A>> => {

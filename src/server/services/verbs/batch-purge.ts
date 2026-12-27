@@ -14,30 +14,110 @@ import {
   type BatchAttachmentSession,
 } from '../trash/attachments.js'
 import {
+  checkPurgeRevision,
+  purgeChanged,
   executeRemoval,
   manifestSessionIds,
   planOrphanRemoval,
   planTrashRemoval,
   plannedAttachmentDirs,
   strandedMembersFrom,
+  strandedGuard,
   unsharedDescendants,
   createTrashScope,
   type RemovalPlan,
   type RemovalStats,
   type TrashScope,
 } from './permanent-removal.js'
-import { loadOrphanGroups, type OrphanGroup } from './orphan-subagents.js'
+import { readOrphanCandidates, orphanChanged, orphanGuard, type OrphanGroup } from './orphan-subagents.js'
 import { writeProgress } from './write-progress.js'
 import { remainingSegmentNotes } from './segment-notes.js'
-import { chainsOf, receiptsOf, runWave, unique, verdictOf, type IdSlot, type StatsOutcome } from './batch-shared.js'
+import {
+  BATCH_RUN_CONCURRENCY,
+  chainsOf,
+  receiptsOf,
+  runWave,
+  unique,
+  verdictOf,
+  type IdSlot,
+  type StatsOutcome,
+} from './batch-shared.js'
 import type { ApplyOutcome } from '../../../shared/wire.js'
 
-export async function applyPurge(deps: ScopedRemovalDeps, ids: readonly string[]): Promise<ApplyOutcome[]> {
+// 等待全库复核的计划也占内存。批量窗口只限制在途计划，I/O 仍使用普通写并发上限。
+const REMOVAL_WINDOW = 256
+const CHECK_IDLE_MS = 50
+
+/** 等待全库复核的组交还 I/O 名额，让后续组也能到达检查点。只放行已经到达的组，
+ * 慢端口阻塞时单独开下一轮。链内的下一个计划仍须等前一个彻底完成。 */
+function removalRunner(deps: ScopedRemovalDeps) {
+  const removedDirs = new Set<string>()
+  const checkStranded = strandedGuard(deps)
+  const waiting: (() => void)[] = []
+  let active = 0
+  let round: { ready: Promise<void>; start: () => void; timer: NodeJS.Timeout } | undefined
+
+  const enter = async () => {
+    if (active < BATCH_RUN_CONCURRENCY) active++
+    else await new Promise<void>((resolve) => waiting.push(resolve))
+  }
+  const leave = () => {
+    const next = waiting.shift()
+    if (next) next()
+    else if (--active === 0) round?.start()
+  }
+  const together = async (check: () => Promise<void>) => {
+    if (!round) {
+      let release: () => void
+      const ready = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const start = () => {
+        clearTimeout(timer)
+        round = undefined
+        release()
+      }
+      // 只在迟迟没有新组到达时提前放行。正常由最后一个交还名额的组立即启动。
+      const timer = setTimeout(start, CHECK_IDLE_MS)
+      round = { ready, start, timer }
+    } else round.timer.refresh()
+    const { ready } = round
+    leave()
+    try {
+      await ready
+      await check()
+    } finally {
+      await enter()
+    }
+  }
+  return async (plan: RemovalPlan, orphanCheck?: (removedId?: string) => Promise<void>) => {
+    await enter()
+    try {
+      const check =
+        plan.kind === 'orphan'
+          ? orphanCheck && ((_plan: RemovalPlan, removedId?: string) => orphanCheck(removedId))
+          : checkStranded
+      return await executeRemoval(deps, plan, {
+        removedDirs,
+        ...(check && { recheck: (current, removedId) => together(() => check(current, removedId)) }),
+      })
+    } finally {
+      leave()
+    }
+  }
+}
+
+export async function applyPurge(
+  deps: ScopedRemovalDeps,
+  ids: readonly string[],
+  revisions: ReadonlyMap<string, string> | undefined,
+): Promise<ApplyOutcome[]> {
+  if (!revisions) throw purgeChanged()
   const wanted = unique(ids)
-  const rows = await deps.ledger.list()
+  const rows = await deps.ledger.list('write')
   // 删的能力不在作用域手里（类型面也够不着 `removeDir`），按调用点注入执行器。
-  const scope = createTrashScope(rows, (plan) => executeRemoval(deps, plan))
-  const results = await runPurgeBatch(deps, scope, rows, wanted)
+  const scope = createTrashScope(rows, removalRunner(deps))
+  const results = await runPurgeBatch(deps, scope, rows, wanted, revisions)
   const first = results[0]
   if (first?.ok && first.action === 'purge' && results.every((result) => result.ok)) {
     const preview = await remainingSegmentNotes(deps, rows, wanted).catch(() => undefined)
@@ -92,6 +172,7 @@ async function executeStatsWaves<Item extends { readonly index: number; readonly
         closeSlot(slots, item.index, { kind: 'failed', error })
       }
     },
+    REMOVAL_WINDOW,
   )
   await runWave2(attachments)
   const { byGroup } = await attachments.settle(
@@ -109,6 +190,7 @@ export async function runPurgeBatch(
   scope: TrashScope,
   rows: readonly TrashEntry[],
   wanted: readonly string[],
+  revisions: ReadonlyMap<string, string>,
 ): Promise<StatsOutcome[]> {
   const claims = scope.claimAll(wanted)
   /** 整批只算一次「清册里的会话 id 集」：计划 / 挂起扫描都吃它，不再逐组重建（批量面的 n² 就在这里）。 */
@@ -153,11 +235,9 @@ export async function runPurgeBatch(
     }
     if (claim.verdict === 'carried') continue
     try {
-      prepared.push({
-        index,
-        id: claim.id,
-        plan: await planTrashRemoval(deps, rows, claim.group, manifestIds, candidatesFor(claim.group), copies),
-      })
+      const plan = await planTrashRemoval(deps, rows, claim.group, manifestIds, candidatesFor(claim.group), copies)
+      checkPurgeRevision(plan, revisions.get(claim.id))
+      prepared.push({ index, id: claim.id, plan })
     } catch (error) {
       closeSlot(slots, index, { kind: 'failed', error })
     }
@@ -220,8 +300,9 @@ export async function runPurgeBatch(
         }
         try {
           const plan = await planTrashRemoval(deps, rows, again.group, manifestIds, undefined, copies)
+          checkPurgeRevision(plan, revisions.get(claim.id))
           const removalDirs = [
-            ...plan.trash.filter((row) => row.present).map((row) => row.dir),
+            ...plan.trash.filter((row) => row.identity !== undefined).map((row) => row.dir),
             ...plan.members.map((member) => member.dir),
           ]
           assertWave2Scanned(attachments, removalDirs)
@@ -237,25 +318,27 @@ export async function runPurgeBatch(
 /**
  * 清一批无主子会话（父已被彻底删掉、孩子还留在 `sessions/` 里的那些）。
  */
-export async function applyOrphanClean(deps: ScopedRemovalDeps, ids: readonly string[]): Promise<ApplyOutcome[]> {
-  const wanted = unique(ids)
-  const groups = await loadOrphanGroups(deps, await deps.ledger.list(), wanted)
-  return await runOrphanBatch(deps, groups, wanted)
-}
-
-/** `applyOrphanClean` 的批驱动核：与 purge 共用同一条波次与附件尾驱动。 */
-export async function runOrphanBatch(
+export async function applyOrphanClean(
   deps: ScopedRemovalDeps,
-  groups: readonly OrphanGroup[],
-  wanted: readonly string[],
+  ids: readonly string[],
+  revisions: ReadonlyMap<string, string> | undefined,
 ): Promise<StatsOutcome[]> {
-  const byRoot = new Map(groups.map((group) => [bareSessionId(group.root.sessionId), group]))
+  const wanted = unique(ids)
+  const { all, externalCopies } = await readOrphanCandidates(deps, await deps.ledger.list('write'))
+  const byRoot = new Map(all.map((group) => [bareSessionId(group.root.sessionId), group]))
+  const guard = orphanGuard(deps)
+  const run = removalRunner(deps)
+  const prepare = async (group: OrphanGroup, id: string) => {
+    const plan = await planOrphanRemoval(deps, group.members, externalCopies)
+    return { plan, recheck: guard(group, plan.members, revisions?.get(id)) }
+  }
   const slots = new Map<number, IdSlot>()
   const prepared: Array<{
     readonly index: number
     readonly id: string
     readonly bare: string
     readonly plan: RemovalPlan
+    readonly recheck: (removedId?: string) => Promise<void>
   }> = []
   const deferred: Array<{
     readonly index: number
@@ -270,7 +353,7 @@ export async function runOrphanBatch(
     if (group === undefined) {
       closeSlot(slots, index, {
         kind: 'failed',
-        error: verbErrorText('not-found', failureText('session-missing', { id }), `不再是可清理的无主子会话：${id}`),
+        error: orphanChanged(id),
       })
       continue
     }
@@ -280,7 +363,12 @@ export async function runOrphanBatch(
     }
     seenRoots.add(bare)
     try {
-      prepared.push({ index, id, bare, plan: await planOrphanRemoval(deps, group.members, group.externalCopies) })
+      prepared.push({
+        index,
+        id,
+        bare,
+        ...(await prepare(group, id)),
+      })
     } catch (error) {
       closeSlot(slots, index, { kind: 'failed', error })
     }
@@ -304,7 +392,7 @@ export async function runOrphanBatch(
     scan,
     prepared,
     async (item) => {
-      const stats = await executeRemoval(deps, item.plan)
+      const stats = await run(item.plan, item.recheck)
       succeededRoots.add(item.bare)
       return stats
     },
@@ -315,9 +403,10 @@ export async function runOrphanBatch(
           continue
         }
         try {
-          const plan = await planOrphanRemoval(deps, item.group.members, item.group.externalCopies)
+          const { plan, recheck } = await prepare(item.group, item.id)
           assertWave2Scanned(attachments, plan.attachmentDirs)
-          closeSlot(slots, item.index, { kind: 'done', stats: await executeRemoval(deps, plan) })
+          const stats = await run(plan, recheck)
+          closeSlot(slots, item.index, { kind: 'done', stats })
           succeededRoots.add(item.bare)
         } catch (error) {
           closeSlot(slots, item.index, { kind: 'failed', error })

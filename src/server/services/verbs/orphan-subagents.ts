@@ -1,33 +1,25 @@
+import { createHash } from 'node:crypto'
+import { batchRead } from '../domain/batch-read.js'
 import { bareSessionId, orphanRootsOf } from '../domain/closure.js'
 import type { SessionIdentity } from '../../adapters/ports/host-port.js'
 import type { TrashEntry } from '../trash/entry.js'
 import { listTrashDirSessionIds } from '../trash/ledger.js'
-import { externalPresenceSnapshot, verifiedCopies, type ExternalCopies } from '../trash/external-sessions.js'
+import { externalPresenceSnapshot, verifiedCopies } from '../trash/external-sessions.js'
 import type { OrphanReportWire } from '../../../shared/wire.js'
 import type { CoreDeps } from '../../deps.js'
 import { failureText, verbErrorText } from '../../errors.js'
 import { measureMemberGroups } from './permanent-removal.js'
 
-/** 组里一个人的盘上身份（字节是**扫描那一刻**量的，清理时按目录重量一次，不拿这份快照冒充准数）。 */
-export interface OrphanMember {
-  readonly sessionId: string
-  readonly projectDir: string
+/** 只输出给维护报告的读数。执行器重新测量，版本不依赖字节数。 */
+interface MeasuredOrphan extends SessionIdentity {
   readonly bytes: number
+  readonly identity?: string
 }
 
-/** 一组无主子会话：根是那"父没了"的依赖子会话，`members` 是它的**传递闭包**（含根自己）。 */
-export interface OrphanGroup {
-  readonly externalCopies?: ExternalCopies
-  readonly root: OrphanMember
+export interface OrphanGroup<T extends SessionIdentity = SessionIdentity> {
+  readonly root: T
   readonly parentSessionId: string
-  readonly members: readonly OrphanMember[]
-}
-
-/** {@link orphanGroupsOf} 的中间形状：还没量字节的那一组（纯函数不碰盘）。 */
-interface RawGroup {
-  readonly root: SessionIdentity
-  readonly parentSessionId: string
-  readonly members: readonly [SessionIdentity, ...SessionIdentity[]]
+  readonly members: readonly T[]
 }
 
 /**
@@ -39,23 +31,18 @@ interface RawGroup {
  * 同一条记录只归一组（`claimed`）——数据里真出现环时结果是"少数一条"，不是把一个会话删两遍。
  * 归堆与去重**两边都去 `session-` 前缀**：同一个父在两代宿主里写法不同。
  */
-export function orphanGroupsOf(corpus: readonly SessionIdentity[], otherSessionIds: readonly string[]): RawGroup[] {
+export function orphanGroupsOf(corpus: readonly SessionIdentity[], otherSessionIds: readonly string[]): OrphanGroup[] {
   // 语料、回收站与外部会话共同保护父。闭包、防环与成组次序都在纯核心里。
   const known = [...corpus.map((session) => session.sessionId), ...otherSessionIds]
   return orphanRootsOf(corpus, known)
 }
 
-/** **纯扫描，不对账、不写清册行**（`/orphans` 声明为 pure）：清册行由调用方选好交进来（`/orphans` 交 raw 索引、
- *  `orphan-clean` 交对账后的行）；手工搬入 / 崩溃半途尚未成行的条目另按 `session-trash/` 目录名保护。
- *  `listSessions()` 回 `{ available: false }` 时**必须抛**：那是宿主的会话语料服务没挂，拿缺席当空语料会报"零条孤儿"的假话；
- *  `roots` 只收请求点名的组、**在量字节之前过滤**，否则点一组会把整个家所有孤儿的树都递归量一遍。 */
-export async function loadOrphanGroups(
+/** 检查与写前复核共用。只问归属，不递归量盘，也不在读路径触发对账。 */
+export async function readOrphanCandidates(
   deps: CoreDeps,
-  /** 调用方选好并交来的清册行：`/orphans` 交 `read.rows()`，`orphan-clean` 交 `ledger.list()`。 */
   trash: readonly TrashEntry[],
-  /** 只要这些根（两边都去 `session-` 前缀再比）；缺席 = 全量扫描。 */
-  roots?: readonly string[],
-): Promise<readonly OrphanGroup[]> {
+  removed: readonly SessionIdentity[] = [],
+) {
   const verifyExternal = await externalPresenceSnapshot(deps.home)
   const read = await deps.host.listSessions()
   if (!read.available) {
@@ -65,7 +52,12 @@ export async function loadOrphanGroups(
       '无主子会话扫描需要宿主的 sessionQuery.listSessions',
     )
   }
-  const corpus = read.value
+  // 根目录已删时宿主可能立即摘掉它。仅为核对原闭包补回本轮亲自删除的节点，绝不覆盖新记录。
+  let corpus = read.value
+  if (removed.length) {
+    const present = new Set(corpus.map((row) => bareSessionId(row.sessionId)))
+    corpus = [...corpus, ...removed.filter((row) => !present.has(bareSessionId(row.sessionId)))]
+  }
   // 回收站目录是外部真相：还没进清册行（手工搬入 / 批写尚未落盘 / 对账没认出的行）的条目也保护其父会话，
   // 否则孩子会被当成"父没了"直接删盘。目录读不出照旧响亮失败，不能拿"没看见"当"没有父"。
   let trashDirSessionIds: string[]
@@ -83,23 +75,68 @@ export async function loadOrphanGroups(
   const externalIds = await verifyExternal()
   const external = new Set(externalIds.map(bareSessionId))
   const externalCopies = verifiedCopies(external, verifyExternal)
-  const candidates = external.size ? corpus.filter((row) => !external.has(bareSessionId(row.sessionId))) : corpus
-  const all = orphanGroupsOf(candidates, [
-    ...trash.map((entry) => entry.sessionId),
-    ...trashDirSessionIds,
-    ...externalIds,
-  ])
-  const wanted = roots === undefined ? undefined : new Set(roots.map((root) => bareSessionId(root)))
-  const groups = wanted === undefined ? all : all.filter((group) => wanted.has(bareSessionId(group.root.sessionId)))
-  // 拍平测：组×成员合成一张任务表走同一道上限，不叠成 8×8×sizeOfDir(16) 的乘积并发。
-  const buckets = await measureMemberGroups<SessionIdentity, OrphanMember>(
+  const preserved = [...trash.map((entry) => entry.sessionId), ...trashDirSessionIds, ...externalIds]
+  const protectedIds = new Set(preserved.map(bareSessionId))
+  // 同名子会话已有受保护副本时，也保留宿主侧的这一支。
+  const candidates = protectedIds.size
+    ? corpus.filter((row) => !protectedIds.has(bareSessionId(row.sessionId)))
+    : corpus
+  const all = orphanGroupsOf(candidates, preserved)
+  return { all, externalCopies }
+}
+
+type OrphanDirs = readonly { readonly sessionId: string; readonly identity?: string }[]
+
+function orphanRevision(group: OrphanGroup, dirs: OrphanDirs) {
+  const identities = new Map(dirs.map((dir) => [dir.sessionId, dir.identity]))
+  const members = group.members
+    .map(({ sessionId, projectDir, parentSessionId, createdAt }) =>
+      JSON.stringify([sessionId, projectDir, parentSessionId, createdAt, identities.get(sessionId)]),
+    )
+    .sort()
+  return createHash('sha256')
+    .update(JSON.stringify([group.root.sessionId, group.parentSessionId, members]))
+    .digest('base64url')
+}
+
+export function orphanChanged(id: string) {
+  return verbErrorText('not-found', failureText('session-missing', { id }), `无主子会话范围已变化，请重新检查：${id}`)
+}
+
+/** 先对报告和实测目录，再在每个写入检查点重新核实父子关系。 */
+export function orphanGuard(deps: CoreDeps) {
+  const read = batchRead(async (removed: readonly (SessionIdentity | undefined)[]) => {
+    const { all } = await readOrphanCandidates(
+      deps,
+      await deps.ledger.raw(),
+      removed.filter((row) => row !== undefined),
+    )
+    return new Map(all.map((group) => [bareSessionId(group.root.sessionId), group]))
+  })
+  return (group: OrphanGroup, dirs: OrphanDirs, expected: string | undefined) => {
+    const id = group.root.sessionId
+    if (orphanRevision(group, dirs) !== expected) throw orphanChanged(id)
+    return async (removedId?: string) => {
+      const removed = removedId === undefined ? undefined : group.members.find((row) => row.sessionId === removedId)
+      const fresh = (await read(removed)).get(bareSessionId(id))
+      if (!fresh || orphanRevision(fresh, dirs) !== expected) throw orphanChanged(id)
+    }
+  }
+}
+
+export async function loadOrphanGroups(
+  deps: CoreDeps,
+  trash: readonly TrashEntry[],
+): Promise<readonly OrphanGroup<MeasuredOrphan>[]> {
+  const { all: groups } = await readOrphanCandidates(deps, trash)
+  const buckets = await measureMemberGroups<SessionIdentity, MeasuredOrphan>(
     deps,
     groups.map((group) => group.members),
     'absent',
     (member, dir) => ({
-      sessionId: member.sessionId,
-      projectDir: member.projectDir,
+      ...member,
       bytes: dir?.bytes ?? 0,
+      ...(dir ? { identity: dir.identity } : {}),
     }),
   )
   return groups.map((group, groupIndex) => {
@@ -107,12 +144,12 @@ export async function loadOrphanGroups(
     if (root === undefined) {
       throw new Error(`orphan group unexpectedly empty for parent ${group.parentSessionId}`)
     }
-    return { root, parentSessionId: group.parentSessionId, members: [root, ...rest], externalCopies }
+    return { root, parentSessionId: group.parentSessionId, members: [root, ...rest] }
   })
 }
 
 /** 收成报告：根清单 + 闭包总数/总字节 + 失踪父的**去重计数** + 按项目目录分摊（按字节从多到少排）。 */
-export function reportOrphans(groups: readonly OrphanGroup[]): OrphanReportWire {
+export function reportOrphans(groups: readonly OrphanGroup<MeasuredOrphan>[]): OrphanReportWire {
   const projects = new Map<string, { sessions: number; bytes: number }>()
   let totalSessions = 0
   let totalBytes = 0
@@ -128,6 +165,7 @@ export function reportOrphans(groups: readonly OrphanGroup[]): OrphanReportWire 
   }
   return {
     roots: groups.map((group) => group.root.sessionId),
+    purgeRevisions: groups.map((group) => orphanRevision(group, group.members)),
     totalSessions,
     totalBytes,
     missingParents: new Set(groups.map((group) => bareSessionId(group.parentSessionId))).size,

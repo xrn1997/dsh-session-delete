@@ -111,7 +111,7 @@ describe('回收站对账', () => {
       },
     })
     const rows = await reconcileTrash(deps)
-    expect(rows).toEqual([
+    expect(rows).toMatchObject([
       {
         id: extra,
         sessionId: 'session-new',
@@ -123,6 +123,7 @@ describe('回收站对账', () => {
         sizeBytes: 512,
       },
     ])
+    expect(await reconcileTrash(deps)).toEqual(rows)
   })
 
   it('header 缺席 id ⇒ sessionId 回落到目录名里那段原目录名；缺席 cwd ⇒ `_no-cwd`', async () => {

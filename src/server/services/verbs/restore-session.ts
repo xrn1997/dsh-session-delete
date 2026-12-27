@@ -1,4 +1,11 @@
-import { parseEntryId, restoreTargetDir, sessionDirOf, trashDirOf, type TrashEntry } from '../trash/entry.js'
+import {
+  parseEntryId,
+  restoreTargetDir,
+  sessionDirOf,
+  trashDirOf,
+  undoRevision,
+  type TrashEntry,
+} from '../trash/entry.js'
 import { createShrinkingView, type GroupClaim } from '../trash/groups.js'
 import { isWorkspaceMissingError, type HostIdentityPort } from '../../adapters/ports/host-port.js'
 import type { CoreDeps } from '../../deps.js'
@@ -294,9 +301,13 @@ async function rollbackUncommittedRestores(
 }
 
 /** 批量恢复：整批只读一次清册，收缩视图与批内清册缓冲收在本模块内部。 */
-export async function applyRestore(deps: CoreDeps, ids: readonly string[]): Promise<ApplyOutcome[]> {
+export async function applyRestore(
+  deps: CoreDeps,
+  ids: readonly string[],
+  undoRevisions?: ReadonlyMap<string, string>,
+): Promise<ApplyOutcome[]> {
   const wanted = unique(ids)
-  const carried = createShrinkingView(await deps.ledger.list())
+  const carried = createShrinkingView(await deps.ledger.list('write'))
   const table = carried.claimAll(wanted)
   const committedEntryIds = new Set<string>()
   const manifestBatch =
@@ -341,6 +352,9 @@ export async function applyRestore(deps: CoreDeps, ids: readonly string[]): Prom
         return
       }
       const group = claim.verdict === 'fresh' ? claim.group : []
+      if (undoRevisions && (group[0]?.id !== id || undoRevision(group) !== undoRevisions.get(id))) {
+        throw verbErrorText('not-found', failureText('undo-changed'), '此次移入的条目已变化，请前往回收站核对')
+      }
       const run = restoreSession(
         deps,
         manifestBatch,
@@ -359,7 +373,7 @@ export async function applyRestore(deps: CoreDeps, ids: readonly string[]): Prom
       const entryIds = group.map((row) => row.id)
       groupEntryIds.set(index, entryIds)
       carried.takeRows(entryIds)
-      slots.set(index, { kind: 'done', entry, sessionIds: group.map((row) => row.sessionId) })
+      slots.set(index, { kind: 'done', entry, group })
     } catch (error) {
       slots.set(index, { kind: 'failed', error })
     } finally {
@@ -397,7 +411,7 @@ export async function applyRestore(deps: CoreDeps, ids: readonly string[]): Prom
   const restored: string[] = []
   for (const [index] of wanted.entries()) {
     const slot = slots.get(index)
-    if (slot?.kind === 'done') restored.push(...slot.sessionIds)
+    if (slot?.kind === 'done') for (const row of slot.group) restored.push(row.sessionId)
   }
   if (restored.length > 0) {
     writeProgress.step('finishing')

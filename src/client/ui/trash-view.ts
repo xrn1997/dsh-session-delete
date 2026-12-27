@@ -76,11 +76,6 @@ export const FLAT_GROUP_KEY = '__dsh-session-delete__flat'
 /** 清单排序方式：按文件夹分组（默认），或按时间平铺（倒序 / 正序）。两档各记一份，随档位常驻。 */
 export type ListSortMode = 'folder' | 'time-desc' | 'time-asc'
 
-/** 排序开关的循环序：文件夹 → 时间倒序 → 时间正序 → 文件夹。 */
-export function nextListSortMode(mode: ListSortMode): ListSortMode {
-  return mode === 'folder' ? 'time-desc' : mode === 'time-desc' ? 'time-asc' : 'folder'
-}
-
 /** 「全部折叠」的置灰判据：只有按文件夹才有组头与折叠；两个按时间的平铺方式没有组可折叠。 */
 export function groupsCollapsible(mode: ListSortMode): boolean {
   return mode === 'folder'

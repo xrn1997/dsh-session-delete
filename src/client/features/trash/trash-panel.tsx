@@ -401,9 +401,7 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
         </a>
       </div>
 
-      {/* 上一趟写动作的附件那半句（彻底删除 / 清空）：它**不是清单状态**，
-          清单读不出来，所以摆在清单之外；文案与"什么时候该有这句"都归 `use-trash-query.ts`。 */}
-      <Notice message={trashTab.query.attachmentNotice} gapBelow />
+      <Notice message={trashTab.query.writeNotice} gapBelow />
       {notes.notice}
 
       {activeTrack.view}
@@ -413,18 +411,16 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
         <TrashConfirm
           deps={deps}
           pending={trashTab.controller.pending}
-          pendingEntries={trashTab.controller.pendingEntries}
           busy={trashTab.controller.busy}
           t={t}
           onCancel={trashTab.controller.cancelPending}
-          onConfirmPurge={() => {
+          onConfirm={() => {
             // 删除回执还要等清册重读。离开本档后，摘要改由「其他」里的最新清单提供。
             const ticket = purgeReviews.issue()
-            void trashTab.controller.confirmPurge().then((preview) => {
+            void trashTab.controller.confirmPending().then((preview) => {
               if (preview && ticket.current) notes.review(preview)
             })
           }}
-          onConfirmRestore={(ids) => void trashTab.controller.confirmApply('restore', ids)}
         />
       )}
     </div>

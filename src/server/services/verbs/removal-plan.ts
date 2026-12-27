@@ -2,12 +2,22 @@
  * 永久删除的**只读计划**：测量目录 / 字节 / 账本归属、筛盘上后代、组计划与清册计划。
  * 计划函数不动盘；活体准入在计划阶段、任何写之前完成（首笔写前再复查一次，ADR-0027）。
  */
+import {
+  DIRECTORY_CONCURRENCY,
+  directoryIdentities,
+  groupPaths,
+  listRevision,
+  versionOf,
+  purgeChanged,
+  plannedDirectories,
+} from './removal-revision.js'
 import { sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
-import type { TrashGroupView } from '../trash/groups.js'
+import { visibleGroups, type TrashGroupView } from '../trash/groups.js'
 import type { SubagentMember } from '../../adapters/ports/host-port.js'
 import { externalCopyIds, type ExternalCopies } from '../trash/external-sessions.js'
 import { isMissing } from '../trash/attachments.js'
 import { failureText, verbErrorText } from '../../errors.js'
+import { batchRead } from '../domain/batch-read.js'
 import { mapLimit } from '../domain/map-limit.js'
 import { bareSessionId, firstByBare } from '../domain/closure.js'
 import type { CoreDeps } from '../../deps.js'
@@ -15,38 +25,34 @@ import { writeProgress } from './write-progress.js'
 import { assertNoLive } from './live-admission.js'
 
 export interface MeasuredMemberDir {
+  readonly identity: string
   readonly dir: string
   readonly bytes: number
 }
 
-/** 一条成员被删之前要记下的三件：目录、字节、账本归属（缺席 = 未分组）。`/list` 的只读计划不吃它（零账本读）。 */
-export interface PlannedMemberRemoval {
+/** 列表不读工作区账本，只有删除计划需要记录原归属。 */
+export interface PlannedMemberRemoval extends MeasuredMemberDir {
   readonly sessionId: string
-  readonly dir: string
-  readonly bytes: number
   readonly workspaceId?: string
 }
 
-/** 一条目录的盘上读数：在不在 + 实测字节（不在 = 0 字节）。 */
 interface DirProbe {
-  readonly present: boolean
+  readonly identity: string | undefined
   readonly bytes: number
 }
 
-/** 递归测量遇到 ENOENT 时，预览可按缺席处理，删除计划必须复核根目录（ADR-0078）。 */
 type DirRacePolicy = 'absent' | 'throw'
 
-/** `exists → sizeOfDir` 的唯一一条度量口径（成员目录与回收站目录共用）：先问在不在，再量字节；缺席（ENOENT / ENOTDIR）才是不在，
- *  别的错误照旧响亮（ADR-0039）。**递归里撞到的 ENOENT 不等于根目录没了**：子文件恰在这一拍消失时会报同一个码。
- *  写计划（`race: 'throw'`）要再确认根目录也不在——否则跳过删目录、照样摘清册行，留下「行没了、目录还在」的孤儿；
- *  读路径（`race: 'absent'`）没有删除动作，沿用瞬态竞态折叠：清单面板不因一次瞬态竞态整张读失败。 */
+/** 先记录目录身份再量字节。递归量取时丢失子文件不代表根目录消失，
+ * 删除计划必须再次核实根目录。预览可以把瞬时缺失视为空（ADR-0078）。 */
 async function probeDir(deps: CoreDeps, dir: string, race: DirRacePolicy): Promise<DirProbe> {
-  if (!(await deps.fs.exists(dir))) return { present: false, bytes: 0 }
+  const identity = await deps.fs.dirIdentity(dir)
+  if (identity === undefined) return { identity, bytes: 0 }
   try {
-    return { present: true, bytes: await deps.fs.sizeOfDir(dir) }
+    return { identity, bytes: await deps.fs.sizeOfDir(dir) }
   } catch (error) {
-    // 写计划：`sizeOfDir` 的递归 ENOENT 可能是子文件消失；只有根目录也读不到才是"目录不在"。
-    if (isMissing(error) && (race === 'absent' || !(await deps.fs.exists(dir)))) return { present: false, bytes: 0 }
+    if (isMissing(error) && (race === 'absent' || !(await deps.fs.exists(dir))))
+      return { identity: undefined, bytes: 0 }
     throw error
   }
 }
@@ -61,36 +67,22 @@ export async function measureMemberDir(
   // 目录按宿主目录段拼（`sessionDirForId`）：`sessionId` 是原始 id，宿主编码后才是目录名。
   const dir = sessionDirForId(member.projectDir, member.sessionId, deps.home)
   const probe = await probeDir(deps, dir, race)
-  return probe.present ? { dir, bytes: probe.bytes } : undefined
+  return probe.identity === undefined ? undefined : { dir, identity: probe.identity, bytes: probe.bytes }
 }
 
 /** 一条成员的**测量**读数：身份两格 + 目录 + 实测字节；没有账本归属格（归属只有 `delete` 动词才读）。 */
-export interface MeasuredMember {
+export interface MeasuredMember extends MeasuredMemberDir {
   readonly sessionId: string
   readonly projectDir: string
-  readonly dir: string
-  readonly bytes: number
 }
 
-/** 只测量目录与字节，跳过缺席的成员。预览不需要账本归属，逐个查归属会增加宿主调用，查询失败还会阻断预览。 */
-async function measureMembers(
-  deps: CoreDeps,
-  members: readonly { readonly sessionId: string; readonly projectDir: string }[],
-  race: DirRacePolicy,
-  signal?: AbortSignal,
-): Promise<MeasuredMember[]> {
-  const results = await mapLimit(
-    members,
-    16,
-    async (member): Promise<MeasuredMember | undefined> => {
-      const measured = await measureMemberDir(deps, member, race)
-      return measured === undefined
-        ? undefined
-        : { sessionId: member.sessionId, projectDir: member.projectDir, ...measured }
-    },
-    { ...(signal === undefined ? {} : { signal }) },
-  )
-  return results.filter((item): item is MeasuredMember => item !== undefined)
+/** 只测量实存目录。附件候选面无需查询工作区。 */
+async function measureMembers(deps: CoreDeps, members: readonly SubagentMember[]): Promise<MeasuredMember[]> {
+  const results = await mapLimit(members, 16, async (member) => {
+    const measured = await measureMemberDir(deps, member, 'throw')
+    return measured ? { sessionId: member.sessionId, projectDir: member.projectDir, ...measured } : undefined
+  })
+  return results.filter((item) => item !== undefined)
 }
 
 /** 拍平并有界并发测量多组成员目录，再按原组号分桶返回；`measureGroups` 与 `loadOrphanGroups` 共用。 */
@@ -122,39 +114,29 @@ async function planMemberRemovals(
   deps: CoreDeps,
   members: readonly { readonly sessionId: string; readonly projectDir: string }[],
 ): Promise<PlannedMemberRemoval[]> {
-  const measuredMembers = await measureMembers(deps, members, 'throw')
+  const measuredMembers = await measureMembers(deps, members)
   return mapLimit(measuredMembers, 16, async (measured): Promise<PlannedMemberRemoval> => {
     const workspaceId = await deps.host.workspaceOf(measured.sessionId)
     return {
       sessionId: measured.sessionId,
       dir: measured.dir,
+      identity: measured.identity,
       bytes: measured.bytes,
       ...(workspaceId === undefined ? {} : { workspaceId }),
     }
   })
 }
 
-/** 回收站里的一条要删的行：目录、在不在、实测字节（缺席 = 0）。purge 与释放量预览都由它量。 */
-export interface PlannedTrashRow {
+/** 释放量预览允许目录缺席，提交时必须能核实每条清册行。 */
+export interface PlannedTrashRow extends DirProbe {
   readonly entry: TrashEntry
   readonly dir: string
-  readonly present: boolean
-  readonly bytes: number
 }
 
-/** 量一条回收站行；目录不在回 `present: false` / 0 字节（目录不在不等于清册行不用摘）。`race` 同 {@link measureMemberDir}。 */
 async function measureTrashRow(deps: CoreDeps, entry: TrashEntry, race: DirRacePolicy): Promise<PlannedTrashRow> {
   const dir = trashDirOf(entry.id, deps.home)
   const probe = await probeDir(deps, dir, race)
-  return { entry, dir, present: probe.present, bytes: probe.bytes }
-}
-
-/** 扁平化候选与组号绑成一条记录：全局去重仍只走 `firstByBare`，不再维护两条等长数组与一张按对象身份反查的表。 */
-interface GroupedMember {
-  readonly sessionId: string
-  readonly projectDir: string
-  readonly member: SubagentMember
-  readonly groupIndex: number
+  return { entry, dir, ...probe }
 }
 
 /** 一份清册快照里的会话 id 集（bare 归一）。批量面一次算好、多处复用，避免每个组重建一份 n 行的 Set。 */
@@ -167,49 +149,15 @@ function groupParentIds({ root, kids }: TrashGroupView): string[] {
   return [root.sessionId, ...kids.map((row) => row.sessionId)]
 }
 
-/** 一份 `subagentMembersOf` 读数按清册组分桶：排除全部清册 id、按 bare 全局去重（`firstByBare`）、
- *  同一个 bare id 只认遍历顺序里第一次出现的那条。判据与宿主读面无关，批级一次读与逐组读共用这一份。 */
-function strandedBuckets(
-  read: Record<string, readonly SubagentMember[]>,
-  manifestIds: ReadonlySet<string>,
-  groups: readonly (readonly string[])[],
-): SubagentMember[][] {
-  // 每条候选与它第一次出现的组号绑成一条记录；全局去重仍走 `firstByBare`——跨根共享的后代只算给先出现的组根。
-  const flat: GroupedMember[] = []
-  groups.forEach((parents, groupIndex) => {
-    for (const parentId of parents) {
-      for (const member of read[parentId] ?? []) {
-        if (manifestIds.has(bareSessionId(member.sessionId))) continue
-        flat.push({ sessionId: member.sessionId, projectDir: member.projectDir, member, groupIndex })
-      }
-    }
-  })
-  const out: SubagentMember[][] = groups.map(() => [])
-  for (const entry of firstByBare(flat)) {
-    const bucket = out[entry.groupIndex]
-    // 组号来自 `groups.forEach` 的下标，必在界内；这一句只满足 `noUncheckedIndexedAccess`。
-    if (bucket === undefined) {
-      throw verbErrorText(
-        'io',
-        failureText('operation-failed', { cause: entry.member.sessionId }),
-        `子会话分组越界：${entry.member.sessionId}`,
-      )
-    }
-    bucket.push(entry.member)
-  }
-  return out
-}
-
-/**
- * 盘上后代的选择判据（purge 的批级入口）：把一次 `subagentMembersOf` 的读数按**一个组的父名单**切候选。
- * 组内仍走 `firstByBare`（同一条会话的两种写法只算一次）；批级一次读的调用方按组各调一次，判据与逐组读完全同一份。
- */
+/** 一次确认覆盖一个组的全部后代。共享后代在各自组内可见，合计字节和实际删除时再跨组去重。 */
 export function strandedMembersFrom(
   read: Record<string, readonly SubagentMember[]>,
   manifestIds: ReadonlySet<string>,
   parentIds: readonly string[],
 ): SubagentMember[] {
-  return strandedBuckets(read, manifestIds, [parentIds])[0] ?? []
+  return firstByBare(
+    parentIds.flatMap((id) => read[id] ?? []).filter((member) => !manifestIds.has(bareSessionId(member.sessionId))),
+  )
 }
 
 /** 外部仍有同名父时，宿主里的孩子不能随本插件副本清理。无后代的清单不必读取外部目录。 */
@@ -250,14 +198,7 @@ export async function unsharedDescendants(
   )
 }
 
-/**
- * 盘上后代的选择判据（`/list` 与 purge 共用）：`subagentMembersOf` 一次问全部父，再按 `bareSessionId` **排除全部清册 id**，
- * 同一个 bare id 只认**遍历顺序里第一次**出现的那条（去重口径住 `firstByBare`）。语料看不见 ⇒ 每个根按空成员收（盘上残留留给 `GET /orphans`）。
- * 结果按传入的清册组原序分组、组内保持各父交回的顺序。
- *
- * **单行读数与单行回执可能差一条**：同一个 bare id 挂在两个组根下时，全局去重只把它算给第一个根；单独 purge 那一组时它仍算进那一组
- * ⇒ 那条的 `releaseBytes` 与 `freedBytes` 在共享后代上可以不等（全部可见行之和与 `/empty` 的回执仍相等）。数据有环或两代写法混杂才撞上。
- */
+/** 一批只读一次语料。宿主不提供时只处理清册行，盘上残留留给孤儿检查。 */
 async function selectStrandedMembers(
   deps: CoreDeps,
   manifestIds: ReadonlySet<string>,
@@ -267,22 +208,69 @@ async function selectStrandedMembers(
 ): Promise<SubagentMember[][]> {
   const read = await deps.host.subagentMembersOf([...new Set(groups.flat())])
   if (!read.available) return groups.map(() => [])
-  return strandedBuckets(await unsharedDescendants(deps, read.value, copies, signal), manifestIds, groups)
+  const children = await unsharedDescendants(deps, read.value, copies, signal)
+  return groups.map((parents) => strandedMembersFrom(children, manifestIds, parents))
 }
 
-/** 列表读的一组：只有计数与清册快照合计（O(行)），零递归 `sizeOfDir`。
- *  `strandedCount` 仍过一遍 `exists`（单次 stat、不递归），保住「盘上已删的幽灵后代不计数」的既有口径。 */
+/** 同一批已到达复核点的组共读一次，逐组只核对计划内后代，不能扩张删除范围。 */
+export function strandedGuard(deps: CoreDeps) {
+  const read = batchRead(async (plans: readonly RemovalPlan[]) => {
+    const parents = [...new Set(plans.flatMap((plan) => plan.trash.map(({ entry }) => entry.sessionId)))]
+    const copies = plans[0]?.externalCopies
+    if (plans.some((plan) => plan.externalCopies !== copies)) throw purgeChanged()
+    const snapshot = await deps.host.batchSessionSnapshot(parents)
+    if (snapshot.status === 'ready') return unsharedDescendants(deps, snapshot.snapshot.members, copies)
+    const result = await deps.host.subagentMembersOf(parents)
+    if (!result.available) throw purgeChanged()
+    return unsharedDescendants(deps, result.value, copies)
+  })
+  return async (plan: RemovalPlan) => {
+    const children = await read(plan)
+    const dirs = new Set<string>()
+    for (const { entry } of plan.trash) {
+      for (const member of children[entry.sessionId] ?? []) {
+        dirs.add(sessionDirForId(member.projectDir, member.sessionId, deps.home))
+      }
+    }
+    if (plan.members.some((member) => !dirs.has(member.dir))) throw purgeChanged()
+  }
+}
+
+export type RemovalTarget = PlannedTrashRow | PlannedMemberRemoval
+
+export function targetSession(row: RemovalTarget) {
+  return 'entry' in row ? row.entry.sessionId : row.sessionId
+}
+
+/** 写前目录须仍是原件，清理孤儿后代时已删的根路径须仍为空缺。 */
+export async function checkRemovalDir(
+  deps: CoreDeps,
+  plan: RemovalPlan,
+  row: RemovalTarget,
+  state: 'planned' | 'removed' = 'planned',
+) {
+  if ((await deps.fs.dirIdentity(row.dir)) === (state === 'removed' ? undefined : row.identity)) return
+  if (plan.kind === 'trash') throw purgeChanged()
+  throw verbErrorText(
+    'not-found',
+    failureText('session-missing', { id: targetSession(row) }),
+    '孤儿会话目录已变化，请重新检查',
+  )
+}
+
+export async function checkRemovalDirs(deps: CoreDeps, plan: RemovalPlan) {
+  await mapLimit([...plan.trash, ...plan.members], DIRECTORY_CONCURRENCY, (row) => checkRemovalDir(deps, plan, row))
+}
+
 export interface GroupPlan extends TrashGroupView {
+  readonly purgeRevision: string | null
   /** 清册快照合计：父 + 在册孩子的 `sizeBytes`。**不是**盘上实测，也不是「可释放」。 */
   readonly groupBytes: number
   readonly subagentCount: number
   readonly strandedCount: number
 }
 
-/**
- * `/list` 的默认读：一行 = 一组的计数 + 清册快照合计。**不量盘**（零 `sizeOfDir`）；盘上后代只问一次
- * `exists` 判在不在。复杂度 O(行)，不随回收站内文件总数增长（ADR-0094）。
- */
+/** 每个目录只读取一次身份，大小取清册，无递归遍历（ADR-0094）。 */
 export async function planGroups(
   deps: CoreDeps,
   rows: readonly TrashEntry[],
@@ -290,50 +278,35 @@ export async function planGroups(
 ): Promise<GroupPlan[]> {
   const manifestIds = manifestSessionIds(rows)
   const candidates = await selectStrandedMembers(deps, manifestIds, groups.map(groupParentIds))
-  const strandedCounts = await mapLimit(candidates, VISIBLE_MEASURE_CONCURRENCY, async (members) => {
-    let count = 0
-    for (const member of members) {
-      // 单次 exists：只要「还在不在」，不递归量尺寸（那是确认预览的事）。
-      if (await deps.fs.exists(sessionDirForId(member.projectDir, member.sessionId, deps.home))) count += 1
-    }
-    return count
-  })
-  return groups.map(({ root, kids }, index) => ({
+  const paths = groups.map(({ root, kids }, index) => ({
     root,
     kids,
-    groupBytes: root.sizeBytes + kids.reduce((sum, kid) => sum + kid.sizeBytes, 0),
-    subagentCount: kids.length,
-    strandedCount: strandedCounts[index] ?? 0,
+    ...groupPaths(deps.home, [root, ...kids], candidates[index] ?? []),
   }))
+  const unreadable = new Set<string>()
+  const identities = await directoryIdentities(deps, paths, unreadable)
+  return paths.map((group) => {
+    const { root, kids } = group
+    const unavailable =
+      group.trash.some((dir) => identities.get(dir) === undefined) || group.members.some((dir) => unreadable.has(dir))
+    return {
+      root,
+      kids,
+      ...(unavailable ? { purgeRevision: null, strandedCount: 0 } : versionOf(group, identities)),
+      groupBytes: root.sizeBytes + kids.reduce((sum, kid) => sum + kid.sizeBytes, 0),
+      subagentCount: kids.length,
+    }
+  })
 }
 
-/** 释放量预览的一组：`releaseBytes` 是这一组**实测**会释放的字节；`members` 是测量读数（无账本归属格）。 */
-export interface VisibleTrashGroup extends TrashGroupView {
-  readonly trash: readonly PlannedTrashRow[]
-  readonly members: readonly MeasuredMember[]
-  readonly releaseBytes: number
-  readonly subagentBytes: number
-  readonly strandedBytes: number
-  readonly strandedCount: number
-}
-
-/** 释放量预览的盘上测量预算：一次可能选中几百组、每组几百孩子，无界 `Promise.all`
- *  会把上千个 `exists` / `sizeOfDir` 挂起抢同一个盘；它与逐行读数的旋钮分家（那边是宿主投影读，同一个数没有同一条理由）。
- *  回收站行与组内孩子排同一条队列（≤8）；成员候选拍平成一张任务表另走一条（≤16），不叠出乘积并发。 */
-const VISIBLE_MEASURE_CONCURRENCY = 8
-
-/**
- * `/release-preview` 按选中的组实测回收站目录与成员目录，和 purge 共用测量逻辑（ADR-0094）。
- * 盘上后代经 `selectStrandedMembers` 选出；目录不在的成员不进 `members`。成员测量**零账本读**。
- * 回收站行/组内孩子有界 8、成员候选拍平有界 16；输出按 `groups` 原序（`mapLimit` 按 index 落位），首个失败原样抛。
- */
+/** 按清单顺序分摊实际字节。共用后代只计量一次，每个组版本仍包含自己的完整成员。 */
 export async function measureGroups(
   deps: CoreDeps,
   rows: readonly TrashEntry[],
   groups: readonly TrashGroupView[],
   ids?: readonly string[],
   signal?: AbortSignal,
-): Promise<VisibleTrashGroup[]> {
+) {
   signal?.throwIfAborted()
   const manifestIds = manifestSessionIds(rows)
   const selected = ids === undefined ? groups : selectGroupsByIds(groups, ids)
@@ -341,40 +314,40 @@ export async function measureGroups(
   signal?.throwIfAborted()
   const measured = await mapLimit(
     selected.flatMap(({ root, kids }) => [root, ...kids]),
-    VISIBLE_MEASURE_CONCURRENCY,
+    DIRECTORY_CONCURRENCY,
     (entry) => measureTrashRow(deps, entry, 'absent'),
     { ...(signal === undefined ? {} : { signal }) },
   )
   // 拍平测：成员候选合成一张任务表走同一道上限（16），不叠成 8×16×sizeOfDir(16) 的乘积并发。
+  const seen = new Set<string>()
   const memberGroups = await measureMemberGroups<SubagentMember, MeasuredMember>(
     deps,
-    candidates,
+    candidates.map((group) =>
+      group.filter((member) => {
+        const bare = bareSessionId(member.sessionId)
+        if (seen.has(bare)) return false
+        seen.add(bare)
+        return true
+      }),
+    ),
     'absent',
     (member, dir) =>
       dir === undefined ? undefined : { sessionId: member.sessionId, projectDir: member.projectDir, ...dir },
     signal,
   )
+  const identities = new Map([...measured, ...memberGroups.flat()].map((row) => [row.dir, row.identity]))
   let offset = 0
   return selected.map(({ root, kids }, index) => {
-    const trash = measured.slice(offset, offset + 1 + kids.length)
+    const group = groupPaths(deps.home, [root, ...kids], candidates[index] ?? [])
+    const trash = measured.slice(offset, offset + group.entries.length)
     offset += trash.length
-    const members = memberGroups[index] ?? []
-    const strandedBytes = totalBytes(members)
-    return {
-      root,
-      kids,
-      trash,
-      members,
-      releaseBytes: totalBytes(trash) + strandedBytes,
-      subagentBytes: totalBytes(trash.slice(1)),
-      strandedBytes,
-      strandedCount: members.length,
-    }
+    const { purgeRevision } = versionOf(group, identities)
+    return { id: root.id, bytes: totalBytes(trash) + totalBytes(memberGroups[index] ?? []), purgeRevision }
   })
 }
 
 /** 按 id 选组：id 可以是组根或折进来的孩子，先映射到组根再去重；不在可见组里的 id 直接忽略
- *  （客户端按「无法测量」落，不把寻址失败当整次预览失败）。 */
+ *  调用方可以据此识别需要重新确认的组。 */
 function selectGroupsByIds(groups: readonly TrashGroupView[], ids: readonly string[]): readonly TrashGroupView[] {
   const rootOf = new Map<string, string>()
   for (const group of groups) {
@@ -390,9 +363,7 @@ function selectGroupsByIds(groups: readonly TrashGroupView[], ids: readonly stri
   return groups.filter((group) => wanted.has(group.root.id))
 }
 
-/** 一次永久删除的只读计划：哪些目录要删、各自实测多少字节、哪些会话要先摘归档集。`kind` 同时决定执行器在**删目录阶段**
- *  失败时交不交部分回执：`trash` 不带、`orphan` 带 `{removed, freedBytes, failedSessionId}`——回执与 `kind` 在生产里 1:1，
- *  所以由它派生，不另存一份会跟它漂移的字段。 */
+/** 永久删除的只读计划。附件对象由批尾单独复核与结算。 */
 export interface RemovalPlan {
   /** 仍有外部副本的会话保留投影。整批共用同一份集合。 */
   readonly externalCopies?: ExternalCopies
@@ -402,8 +373,7 @@ export interface RemovalPlan {
   readonly unarchive: readonly string[]
   /** 计划量到的合计；成功回执的 freedBytes 只念它。 */
   readonly bytes: number
-  /** 本组被删目录（附件候选来源）：批驱动交给 `beginBatchAttachmentCleanup`（一次批一扫）。
-   *  附件字节**不进** `bytes`（那是会话目录的释放量）；附件读数单独走批尾的回执。 */
+  /** 供批级附件扫描汇总的候选目录。 */
   readonly attachmentDirs: readonly string[]
 }
 
@@ -411,11 +381,43 @@ function totalBytes(items: readonly { readonly bytes: number }[]): number {
   return items.reduce((total, item) => total + item.bytes, 0)
 }
 
+/** 清空只量一次全表。用同一份计划中的实存目录核对每个可见组，任一变化都不开始写。 */
+export async function planEmpty(deps: CoreDeps, rows: readonly TrashEntry[], expected: string): Promise<RemovalPlan> {
+  const groups = visibleGroups(rows)
+  const known = manifestSessionIds(rows)
+  const copies = await externalCopyIds(deps.home)
+  const candidates = await selectStrandedMembers(deps, known, groups.map(groupParentIds), copies)
+  const plan = await planTrashRemoval(deps, rows, rows, known, firstByBare(candidates.flat()), copies)
+  if (plan.trash.some((row) => row.identity === undefined)) throw purgeChanged()
+  const identities = plannedDirectories(plan)
+  const revisions = groups.map(({ root, kids }, index) => {
+    const group = groupPaths(deps.home, [root, ...kids], candidates[index] ?? [])
+    return versionOf(group, identities).purgeRevision
+  })
+  if (listRevision(revisions) !== expected) throw purgeChanged()
+  return plan
+}
+
+/** 共享后代的组在同一串行链上。前组真删掉的目录不再认领，失败未删的由后组接手。 */
+export function remainingPlan(plan: RemovalPlan, removed?: ReadonlySet<string>): RemovalPlan {
+  if (!removed?.size || !plan.members.some((member) => removed.has(member.dir))) return plan
+  const members = plan.members.filter((member) => !removed.has(member.dir))
+  return {
+    ...plan,
+    members,
+    unarchive: [
+      ...new Set([...plan.trash.map((row) => row.entry.sessionId), ...members.map((member) => member.sessionId)]),
+    ],
+    attachmentDirs: plan.attachmentDirs.filter((dir) => !removed.has(dir)),
+    bytes: totalBytes(plan.trash) + totalBytes(members),
+  }
+}
+
 /**
  * purge 的删除计划：`targets` 由调用方按组语义选好，这里只量、只筛、只查活体。**计划函数是执行前的第一道闸**——
  * 计划与第一笔写之间的窗口由 `executeRemoval` 在首笔写前复查。
  *
- * - `trash` 按 targets 原序逐个实测（目录缺席的行 `present:false` / 0 字节，但清册行仍要摘）；盘上后代经 `selectStrandedMembers` 选出。
+ * - `trash` 按 targets 原序逐个实测（目录缺席时身份为空，HTTP 永久删除拒绝这一组）；盘上后代经 `selectStrandedMembers` 选出。
  * - `members` 只收盘上还有目录的成员；`unarchive` = targets + 这些成员（只摘真要碰的 id）。
  * - `attachmentDirs` = 本组被删目录（附件候选来源），独占判定提到批级（`planBatchAttachmentRemoval` 一次扫描）。
  * - 活体准入在量目录与任何写之前逐个查 targets 与**全部枚举到的**盘上后代；没有跳过它的开关（执行器首笔写前还会复查）。
@@ -446,7 +448,7 @@ export async function planTrashRemoval(
     ...stranded.map((member) => member.sessionId),
   ])
   // 批量 purge 的 targets 可能一次上百条：盘上测量同样走那份有界预算，不拿宿主并发换自己的省事。
-  const trash = await mapLimit(targets, VISIBLE_MEASURE_CONCURRENCY, (entry) => measureTrashRow(deps, entry, 'throw'))
+  const trash = await mapLimit(targets, DIRECTORY_CONCURRENCY, (entry) => measureTrashRow(deps, entry, 'throw'))
   const members = await planMemberRemovals(deps, stranded)
   // 独占判定提到批级：这里只吐本组被删目录（附件候选来源），一次批一扫由批驱动做。
   const attachmentDirs = [...trash.map((row) => row.dir), ...members.map((member) => member.dir)]
@@ -482,7 +484,7 @@ export async function plannedAttachmentDirs(
     const candidates = (
       await selectStrandedMembers(deps, manifestIds, [targets.map((entry) => entry.sessionId)], copies)
     ).flat()
-    const members = await measureMembers(deps, candidates, 'throw')
+    const members = await measureMembers(deps, candidates)
     return { dirs: [...dirs, ...members.map((member) => member.dir)], complete: true }
   } catch {
     return { dirs, complete: false }
@@ -494,7 +496,6 @@ export async function plannedAttachmentDirs(
  * - `members` 只收盘上还有目录的成员，`bytes` 只算这些实测值；`unarchive` 覆盖**全部传入成员**（含目录缺席）——
  *   它们可能还挂在归档集里，重试时不会再长出一条幽灵 id。
  * - live 准入覆盖**全部传入成员**（含目录缺席）：任一在跑就整组拒绝。`attachmentDirs` = 本组被删目录，独占判定在批级做。
- * - 回执由 `kind:'orphan'` 派生：删目录阶段失败时执行器交回 `{removed, freedBytes, failedSessionId}`。
  */
 export async function planOrphanRemoval(
   deps: CoreDeps,

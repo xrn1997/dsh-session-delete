@@ -4,11 +4,12 @@
  * 这一条链横跨三个座位：会话菜单动作（支持层 `SessionMenu`，走生产的 `createSessionMenuContribution`）只写移入现场
  * → `DeleteActionHost` 在 overlay 上认领并跑写链
  * → `UndoToast` 读通知台出横幅 → 「撤销」走外部恢复座位 → 恢复成功后**主视图重开**（`main-view.ts`）。
- * 判据只有 ARIA 角色、可见文本、越过 seam 的 `/apply` 入参与主视图两个动作（`clearMain` / `openSession`），
+ * 判据只有 ARIA 角色、可见文本、越过 seam 的 `apply` 入参与主视图两个动作（`clearMain` / `openSession`），
  * 不钉 controller / hook / 行上 `data-*`。
  *
  * 主视图是宿主服务：这里只给一个窄替身，并把「打开它的元素」「清单里有没有这条会话」摆成真宿主那两格。
  */
+import { undoGuard } from '../../../client/support/fixtures.js'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { DeleteActionHost, UndoToast } from '../../../../src/client/features/write/index.js'
@@ -80,7 +81,7 @@ function restored(entryId: string, sessionId: string): ApplyOutcome {
   return ok('restore', entryId, trashRow(entryId, sessionId))
 }
 
-/** 面板依赖面：本文件只翻 `/apply` 那一格，其余走假远端缺省。 */
+/** 面板依赖面：本文件只翻 `apply` 那一格，其余走假远端缺省。 */
 function makeDeps(over: Partial<FakeRemote> = {}): FakeRemote {
   return createFakeRemote({ ...over })
 }
@@ -128,7 +129,7 @@ describe('移入回收站 → 撤销横幅 → 恢复 → 重新打开', () => {
     fireEvent.click(screen.getByRole('button', { name: '撤销' }))
 
     await waitFor(() => {
-      expect(applyOutcomes).toHaveBeenCalledWith('restore', ['entry-session-a'])
+      expect(applyOutcomes).toHaveBeenCalledWith('restore', ['entry-session-a'], undoGuard('entry-session-a'))
     })
     await waitFor(() => {
       expect(ui.openSession).toHaveBeenCalledWith('session-a')
@@ -159,7 +160,7 @@ describe('移入回收站 → 撤销横幅 → 恢复 → 重新打开', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '撤销' }))
     await waitFor(() => {
-      expect(applyOutcomes).toHaveBeenCalledWith('restore', ['entry-session-a'])
+      expect(applyOutcomes).toHaveBeenCalledWith('restore', ['entry-session-a'], undoGuard('entry-session-a'))
     })
     expect(ui.openSession).not.toHaveBeenCalled()
     expect(ui.current()).toBe('session-other')

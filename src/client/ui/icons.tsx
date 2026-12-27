@@ -1,6 +1,6 @@
 /**
  * 与 dsh-novel 共用的图标在各自的 ui/icons.tsx 保存一份，保持相同的路径、笔宽与端点。
- * 16 / 20 格图标除**十枚自绘字形**（恢复箭头、开盖垃圾桶、检索放大镜、多选两态、排序三态、目录列表、导入）外逐条抄自
+ * 16 / 20 格图标除**自绘字形**（恢复箭头、开盖垃圾桶、检索放大镜、多选两态、排序三态、目录列表、导入）外逐条抄自
  * `@deepseek-ai/dsh-client-ui-primitives` 的明文产物（出处与改写规则见 `ui.css` 头注）。
  *
  * 只留本插件用到的：垃圾桶（常规与开盖）、警示、文件夹（开盖填充 / 闭盒描边）、**实心三角**（分组头悬停时的
@@ -19,8 +19,6 @@
  * - `IconSearchOutlineRegular`（检索框与结果视图）：官方集里没有放大镜字形，按同一 16×16 / 1px 描边自绘。
  * - `IconMultiSelectStack`（「多选」入口）：官方集里没有「多选 / 多份选择」字形，取自用户 2026-12-02 样张、
  *   按同一 16×16 / 1px 描边重画（叠层勾选框：前框 + 勾 + 右下一条叠层线，比单框更达意）。
- * - `IconMultiSelectExit`（「退出多选」）：同一份用户样张的「框 + 叉」，多选态检索框已退场，这枚叉不与
- *   清除 ✕ 同排出现。
  * - `IconSortDescOutlineRegular` / `IconSortAscOutlineRegular` / `IconSortFolderOutlineRegular`（排序三态）：
  *   官方集里没有排序字形，按同一 16×16 / 1px 描边自绘。三枚共用「三横线递减」，右下分别换下箭头 /
  *   上箭头 / 小文件夹；字形跟当前排序方式（文件夹 / 时间倒序 / 时间正序）。
@@ -224,18 +222,6 @@ export function IconFolderCloseRegular({ size }: IconProps): ReactElement {
   )
 }
 
-/** 分组头悬停时替换文件夹的折叠指示（官方 `IconTriangleRightFillRegular`）；展开时旋转 90°。 */
-export function IconTriangleRightFillRegular({ size }: IconProps): ReactElement {
-  return (
-    <IconFrame size={size}>
-      <path
-        d="M5.5 4.5C5.5 4.40714 5.52586 4.31612 5.57467 4.23713C5.62349 4.15815 5.69334 4.09431 5.77639 4.05279C5.85945 4.01126 5.95242 3.99368 6.0449 4.00202C6.13738 4.01036 6.22572 4.04429 6.3 4.1L10.967 7.6C11.0291 7.64657 11.0795 7.70697 11.1142 7.77639C11.1489 7.84582 11.167 7.92238 11.167 8C11.167 8.07762 11.1489 8.15418 11.1142 8.22361C11.0795 8.29303 11.0291 8.35343 10.967 8.4L6.3 11.9C6.22572 11.9557 6.13738 11.9896 6.0449 11.998C5.95242 12.0063 5.85945 11.9887 5.77639 11.9472C5.69334 11.9057 5.62349 11.8419 5.57467 11.7629C5.52586 11.6839 5.5 11.5929 5.5 11.5V4.5Z"
-        fill="currentColor"
-      />
-    </IconFrame>
-  )
-}
-
 /** 折叠头与标准档「工作步骤」组「展开中」那一枚（官方 `IconChevronDownOutlineRegular`，`viewBox`/`d` 逐字）。 */
 export function IconChevronDownOutlineRegular({ size }: IconProps): ReactElement {
   return (
@@ -330,17 +316,6 @@ export function IconMultiSelectStack({ size }: IconProps): ReactElement {
       <rect x="2.5" y="2.5" width="9" height="9" rx="2.5" stroke="currentColor" />
       <path d="M4.6 7.1 6.1 8.7 9.4 5.3" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M6 13.5H10.5C12.05 13.5 13.5 12.05 13.5 10.5V6" stroke="currentColor" strokeLinecap="round" />
-    </IconFrame>
-  )
-}
-
-/** 退出多选：**本插件自绘**的框 + 叉（16×16 / 1px；同一份用户样张）。 */
-export function IconMultiSelectExit({ size }: IconProps): ReactElement {
-  return (
-    <IconFrame size={size}>
-      <rect x="2.5" y="2.5" width="11" height="11" rx="3" stroke="currentColor" />
-      <path d="M5.6 5.6 10.4 10.4" stroke="currentColor" strokeLinecap="round" />
-      <path d="M10.4 5.6 5.6 10.4" stroke="currentColor" strokeLinecap="round" />
     </IconFrame>
   )
 }

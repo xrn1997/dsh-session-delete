@@ -1,7 +1,4 @@
-/**
- * 清册作用域：purge 这条写路径的「拿目标」owner。快照与收缩视图实例留在本模块、不外露。
- * 计划与执行分别在 `removal-plan.ts` / `removal-execute.ts`。
- */
+/** 清册作用域按组认领目标，成功后收缩视图。失败组仍可在第二轮认领，物理删除与补偿归执行器。 */
 import type { TrashEntry } from '../trash/entry.js'
 import { createShrinkingView, type GroupClaim, type IdGroupClaim } from '../trash/groups.js'
 import type { ScopedRemovalDeps } from '../../deps.js'
@@ -9,25 +6,9 @@ import type { AttachmentCleanupWire } from '../../../shared/wire.js'
 import { rollbackReason, withRollbackFailures } from '../../errors.js'
 import { beginBatchAttachmentCleanup, type BatchAttachmentSettlement } from '../trash/attachments.js'
 import { writeProgress } from './write-progress.js'
-import { planTrashRemoval, type RemovalPlan } from './removal-plan.js'
-import { executeRemoval, type RemovalExecutor, type RemovalStats } from './removal-execute.js'
+import { planEmpty, type RemovalPlan } from './removal-plan.js'
+import { executeRemoval, removalFailure, type RemovalExecutor, type RemovalStats } from './removal-execute.js'
 
-/**
- * **清册作用域**：purge 这条写路径的「拿目标」owner。调用方交进一份清册快照（报告与 orphan-clean 入口不经作用域），
- * 快照与**收缩视图实例**从此归本模块、**不外露**（持有机制住 `createShrinkingView`，判据仍住 `groups.ts`）。
- *
- * 批驱动面三件（一次批一扫的批驱动序第一步与执行步）：`claimAll` **输入序预裁决**——fresh 带整组 / carried / absent，
- * 演化循环住 `createShrinkingView` 的 `claimAll`（唯一一份，与 restore 的同批判据同一个家）；`runGroup` **只执行**
- * 一组的计划（计划由批驱动先做：一次批一扫要吃全部组的 `attachmentDirs`），**成功才**收缩视图——失败视图不动、
- * 下一轮还能认领（第二波补跑的前提）；`purgeAll` 全量一组只执行（批尾由 `/empty` 行驱动接）。
- *
- * 彻底删除：这里只做两件事——拿目标、把计划交给执行器；删的能力**不在这个作用域手里**（执行器由调用方按调用点注入，
- * 作用域连 `removeDir` 都够不着）。量目录、筛盘上后代、活体准入与「先退归档集、再摘账本、最后删目录」的顺序都住
- * `removal-plan.ts` / `removal-execute.ts`，别在这里再长出一段手写步骤。
- * **不做回滚**：目录删掉就没有退回去这回事；带部分计数的 `details` 回执只属于 `orphan-clean`。
- * 附件读数不在这一层：那是批级附件句柄（`beginBatchAttachmentCleanup`）的读数，由批驱动合成进逐条回执——carried 幂等回执
- * **不带** `attachments`，那一趟没有读数，缺席与 0 是两件事。
- */
 export interface TrashScope {
   /** 一批 id 的输入序预裁决：`fresh` 带整组；carried / absent 没有组可交（判别联合不给误用的机会）。 */
   claimAll(ids: readonly string[]): readonly IdGroupClaim[]
@@ -64,14 +45,18 @@ export function createTrashScope(rows: readonly TrashEntry[], execute: RemovalEx
   }
 }
 
-/** `/empty` 的聚合回执（不按条回）：清掉的条数与字节 + 批尾附件读数。 */
+/** 清空返回整站读数和批尾附件合计。 */
 export interface EmptyBatchResult {
   readonly removed: number
   readonly freedBytes: number
   readonly attachments: AttachmentCleanupWire
 }
 
-export async function runEmptyBatch(deps: ScopedRemovalDeps, rows: readonly TrashEntry[]): Promise<EmptyBatchResult> {
+export async function runEmptyBatch(
+  deps: ScopedRemovalDeps,
+  rows: readonly TrashEntry[],
+  revision: string,
+): Promise<EmptyBatchResult> {
   // 清空一趟也报进度：身份就是当时那些行的 id、总数 = 当时行数，落定必回 idle。
   writeProgress.begin(
     'empty',
@@ -82,7 +67,7 @@ export async function runEmptyBatch(deps: ScopedRemovalDeps, rows: readonly Tras
     const scope = createTrashScope(rows, (plan) =>
       executeRemoval(deps, plan, { onRowDone: () => writeProgress.advance() }),
     )
-    const plan = await planTrashRemoval(deps, rows, rows)
+    const plan = await planEmpty(deps, rows, revision)
     const attachments = await beginBatchAttachmentCleanup(deps, [{ id: 'empty', dirs: plan.attachmentDirs }], {
       onStart: () => writeProgress.step('attachments'),
     })
@@ -94,7 +79,8 @@ export async function runEmptyBatch(deps: ScopedRemovalDeps, rows: readonly Tras
     try {
       settled = await attachments.settle([{ id: 'empty', verdict: outcome.ok ? 'ok' : 'failed' }])
     } catch (tailError) {
-      throw outcome.ok ? tailError : withRollbackFailures(outcome.error, [rollbackReason('附件尾失败', tailError)])
+      if (outcome.ok) throw removalFailure(tailError, outcome.stats)
+      throw withRollbackFailures(outcome.error, [rollbackReason('附件尾失败', tailError)])
     }
     if (!outcome.ok) throw outcome.error
     return { removed: outcome.stats.removed, freedBytes: outcome.stats.freedBytes, attachments: settled.total }

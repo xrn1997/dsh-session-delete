@@ -19,7 +19,7 @@ import { createMessageExtractor } from '../../src/server/services/trash/search-c
 import { normalizeParentIds } from '../../src/server/adapters/ports/host-identity-port.js'
 import { createBatchSelectionScene } from '../../src/client/state/batch-selection-store.js'
 import { readAttachmentResponse } from '../../src/server/routes/attachment.js'
-import { executeRemoval } from '../../src/server/services/verbs/removal-execute.js'
+import { executeRemoval, planTrashRemoval } from '../../src/server/services/verbs/permanent-removal.js'
 import { createFakeDeps } from '../support/fake-deps.js'
 import { PARAMS, ROUTES } from '../../src/shared/routes.js'
 import { createWorld, okValue } from '../integration/server/support/api.js'
@@ -338,14 +338,7 @@ describe.skipIf(!enabled)('性能基线', () => {
       sizeBytes: 10,
     }))
     const { deps, host } = createFakeDeps({ seed })
-    const plan = {
-      kind: 'trash' as const,
-      trash: seed.map((entry) => ({ entry, dir: `/h/session-trash/${entry.id}`, present: false, bytes: 0 })),
-      members: [],
-      unarchive: [],
-      attachmentDirs: [],
-      bytes: 0,
-    }
+    const plan = await planTrashRemoval(deps, seed, seed)
     const t0 = performance.now()
     const stats = await executeRemoval(deps, plan)
     const ms = Number((performance.now() - t0).toFixed(2))

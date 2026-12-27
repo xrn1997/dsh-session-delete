@@ -4,8 +4,9 @@
  * 现场是生产件加一枚支持层入口：会话菜单里的多选入口（支持层 `SessionMenu`，直接走生产的
  * `createSessionMenuContribution`）、宿主行上的勾选控件（`BatchPickButton` +
  * 真宿主行替身 `data-row-key`）、浮条与撤销横幅（`BatchBar` / `UndoToast`）。判据只有 ARIA 角色、可见文本、
- * 越过 seam 的那一次 `/apply`（delete / restore 的入参与顺序）；不钉 store 内部、不钉计数问句的节奏。
+ * 越过 seam 的那一次 `apply`（delete / restore 的入参与顺序）；不钉 store 内部、不钉计数问句的节奏。
  */
+import { undoGuard } from '../../../client/support/fixtures.js'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BatchPickButton, BatchBar } from '../../../../src/client/features/batch/index.js'
@@ -104,7 +105,7 @@ describe('批量移入回收站 · 用户场景', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '撤销' }))
     await waitFor(() => {
-      expect(applyOutcomes).toHaveBeenCalledWith('restore', ['entry-s1'])
+      expect(applyOutcomes).toHaveBeenCalledWith('restore', ['entry-s1'], undoGuard('entry-s1'))
     })
     await waitFor(() => {
       expect(screen.queryByRole('alert')).toBeNull()
@@ -129,7 +130,7 @@ describe('批量移入回收站 · 用户场景', () => {
     expect(alert).toHaveTextContent('2 条会话已移入回收站')
     fireEvent.click(screen.getByRole('button', { name: '撤销' }))
     await waitFor(() => {
-      expect(applyOutcomes).toHaveBeenCalledWith('restore', ['entry-s1', 'entry-s2'])
+      expect(applyOutcomes).toHaveBeenCalledWith('restore', ['entry-s1', 'entry-s2'], undoGuard('entry-s1', 'entry-s2'))
     })
     await waitFor(() => {
       expect(screen.queryByRole('alert')).toBeNull()

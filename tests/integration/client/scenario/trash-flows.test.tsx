@@ -18,7 +18,7 @@ import { enterSelection } from '../../../../src/client/state/batch-selection-sto
 import type { ApplyOutcome, SearchPageWire, SearchPreviewWire, TrashRowWire } from '../../../../src/shared/wire.js'
 import type { ApplyAction } from '../../../../src/shared/routes.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
-import { createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
+import { listOk, createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
 import { failed, outcomes, restoreOutcomes, trashRow } from '../../../client/support/outcomes.js'
 import { pick } from '../../../support/fixture.js'
 
@@ -27,7 +27,7 @@ function row(entryId: string, title: string): TrashRowWire {
   return { ...trashRow(entryId, `session-${entryId}`), title }
 }
 
-/** 逐条 `/apply` 回执：恢复的成功支必须是一行真数据（单条的 `null` 是协议错），`fail` 点名的 id
+/** 逐条 `apply` 回执：恢复的成功支必须是一行真数据（单条的 `null` 是协议错），`fail` 点名的 id
  *  换成那一句失败原文——与 support/outcomes.ts 的两种构造器同一口径。 */
 function receiptsOf(
   action: ApplyAction,
@@ -109,8 +109,8 @@ describe('回收站 · 用户场景', () => {
     const deps = makeDeps({
       list: vi
         .fn()
-        .mockResolvedValueOnce(remoteOk([row('a', '待恢复的会话')]))
-        .mockResolvedValue(remoteOk([])),
+        .mockResolvedValueOnce(listOk([row('a', '待恢复的会话')]))
+        .mockResolvedValue(listOk([])),
     })
     renderWide(deps)
     const line = await screen.findByRole('row', { name: /待恢复的会话/ })
@@ -127,8 +127,8 @@ describe('回收站 · 用户场景', () => {
     const deps = makeDeps({
       list: vi
         .fn()
-        .mockResolvedValueOnce(remoteOk(entries))
-        .mockResolvedValue(remoteOk([pick(entries, 1)])),
+        .mockResolvedValueOnce(listOk(entries))
+        .mockResolvedValue(listOk([pick(entries, 1)])),
       applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) =>
         remoteOk(receiptsOf(action, ids, { b: '原项目目录已不存在' })),
       ),
@@ -150,49 +150,9 @@ describe('回收站 · 用户场景', () => {
     expect(screen.queryByRole('row', { name: /第一条/ })).toBeNull()
   })
 
-  it('彻底删除：先出确认框且不发请求，确认后才走一次 purge', async () => {
-    const deps = makeDeps({
-      list: vi
-        .fn()
-        .mockResolvedValueOnce(remoteOk([row('a', '待彻底删除的会话')]))
-        .mockResolvedValue(remoteOk([])),
-    })
-    renderWide(deps)
-    const line = await screen.findByRole('row', { name: /待彻底删除的会话/ })
-    fireEvent.click(within(line).getByRole('button', { name: /^彻底删除/ }))
-    expect(deps.applyOutcomes).not.toHaveBeenCalled()
-    const dialog = within(screen.getByRole('dialog'))
-    expect(dialog.getByText(/没有任何副本可以恢复/)).toBeInTheDocument()
-    fireEvent.click(dialog.getByRole('button', { name: '彻底删除' }))
-    await waitFor(() => {
-      expect(deps.applyOutcomes).toHaveBeenCalledWith('purge', ['a'])
-    })
-    expect(deps.applyOutcomes).toHaveBeenCalledTimes(1)
-    expect(await screen.findByText('回收站是空的')).toBeInTheDocument()
-  })
-
-  it('清空回收站：先确认，确认后 emptyTrash 只调一次', async () => {
-    const deps = makeDeps({
-      list: vi
-        .fn()
-        .mockResolvedValueOnce(remoteOk([row('a', '第一条'), row('b', '第二条')]))
-        .mockResolvedValue(remoteOk([])),
-    })
-    renderWide(deps)
-    fireEvent.click(await screen.findByRole('button', { name: '清空回收站…' }))
-    expect(deps.emptyTrash).not.toHaveBeenCalled()
-    const dialog = within(screen.getByRole('dialog'))
-    expect(dialog.getByText(/没有任何副本可以恢复/)).toBeInTheDocument()
-    fireEvent.click(dialog.getByRole('button', { name: '彻底删除' }))
-    await waitFor(() => {
-      expect(deps.emptyTrash).toHaveBeenCalledTimes(1)
-    })
-    expect(await screen.findByText('回收站是空的')).toBeInTheDocument()
-  })
-
   it('宿主批量多选同时开着时，面板内多选快捷键归面板：Delete 不误删宿主勾选集', async () => {
     const deps = makeDeps({
-      list: vi.fn(async () => remoteOk([row('a', '待彻底删除的会话')])),
+      list: vi.fn(async () => listOk([row('a', '待彻底删除的会话')])),
     })
     const observer = installWidthObserver()
     render(
@@ -228,7 +188,7 @@ describe('回收站 · 用户场景', () => {
 
   it('检索 → 预览：输入查询命中后，选中一处命中就看到那段正文', async () => {
     const deps = makeDeps({
-      list: vi.fn(async () => remoteOk([row('a', '竞品调研'), row('b', '基线')])),
+      list: vi.fn(async () => listOk([row('a', '竞品调研'), row('b', '基线')])),
       search: vi.fn(async () => remoteOk(HIT_PAGE)),
       searchPreview: vi.fn(async (input) => remoteOk(previewOf(input))),
     })

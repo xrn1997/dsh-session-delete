@@ -1,36 +1,17 @@
-/**
- * 面板控制器（`use-trash-panel-controller.ts`）的状态机。
- *
- * 这一份直接测 hook，不经过面板：闸（`useBusyGate`，判据住 `busy-gate.test.tsx`）、选中/详情账本、清场/自动选中/
- * 失效重读、下钻与写动作派发这几组判据此前只能"整块渲染面板 + 造一个远程假件"才够得着，
- * 现在它们是这个 module 的 interface。替身只有三样：假的 query（`list` + `reload` 计数 + emptyTrash）、
- * 假的闸、可控落地的 deferred。
- * Esc 交还焦点那条判据住 `trash-nav.test.tsx`：控制器只管 `back()` 这一个入口，不查 DOM。
- *
- * 行为口径与 `trash-panel.tsx` 现有的函数体逐条对齐：命中账本不重读、失败不记账、清单换版时
- * 选中不见才让位、自动选中只认「尚未选中」、失效通告只戳一次重读、动作成功丢详情账本、
- * 失败原文按条目留。
- */
+// 控制选中、下钻和详情请求的到达次序。写入行为由完整面板场景覆盖。
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { RemoteOutcome, TrashDetailLike, TrashEntryLike } from '../../../../src/client/api/remote.js'
-import type { ApplyOutcome } from '../../../../src/shared/wire.js'
 import type { TrashDetailBlockWire, TrashEntryWire } from '../../../../src/shared/wire.js'
-import {
-  readTrashSnapshot,
-  writeTrashDetail,
-  reloadSucceeded,
-  noteSelection,
-} from '../../../../src/client/state/trash-snapshot.js'
+import { getDefaultClientScene } from '../../../../src/client/scene.js'
 import { invalidateTrash } from '../../../../src/client/state/trash-store.js'
-import { type BusyGate, type GateRun } from '../../../../src/client/features/write/busy-gate.js'
+import type { BusyGate } from '../../../../src/client/features/write/busy-gate.js'
 import {
   useTrashPanelController,
   type TrashPanelControllerInput,
 } from '../../../../src/client/features/trash/use-trash-panel-controller.js'
 import type { TrashListState } from '../../../../src/client/features/trash/use-trash-query.js'
 import { createFakeRemote, remoteFail, remoteOk } from '../../support/fake-remote.js'
-import { purgeOutcomes } from '../../support/outcomes.js'
 import { trashRow } from '../../support/fixtures.js'
 
 const A: TrashEntryLike = trashRow()
@@ -112,44 +93,33 @@ interface Over {
   readOnPick?: boolean
   /** 回收站档是否活动；缺省 true = 面板正看着回收站档。 */
   active?: boolean
-  busy?: boolean
-  /** 需要观察闸 / 真实 busy 时换一枚自己的闸（缺省放行）。 */
-  gate?: BusyGate
 }
 
 function harness() {
   // 用例直接操纵它的 mock（`mockImplementationOnce` 等）；控制器只认这一面通道。
   const deps = createFakeRemote({
     detail: vi.fn(async (id: string) => remoteOk(detailOf(id))),
-    applyOutcomes: vi.fn(async () => remoteOk([] as ApplyOutcome[])),
   })
   const reload = vi.fn(async (): Promise<void> => {})
-  // `TrashQuery.emptyTrash` 交回 `GateRun<boolean>`：`kind:'blocked'` = 被闸挡回、没跑；
-  // `kind:'ran'` 的 `value` 是清了（`true`）或没清成（`false`）。不是聚合回执（回执在 use-trash-query 里）。
-  // 真实实现自己会套 `around` + 重读（`reload`），所以控制器对 `kind:'all'` 不再补第二层。
-  const emptyTrash = vi.fn(async (): Promise<GateRun<boolean>> => ({ kind: 'ran', value: true }))
-  // 附件读数上屏归 query（拼句子与清旧提示都在那一侧）；这里只钉"控制器把哪一份交过去"。
-  const noteAttachmentCleanup = vi.fn<(value: unknown) => void>((): void => {})
   const input = (over: Over = {}): TrashPanelControllerInput => ({
-    // 控制器只读这两条：`detail` 给读详情，`applyOutcomes` 给恢复/批量的那一段 `/apply`。
     deps,
-    gate: over.gate ?? (over.busy === true ? { ...openGate, busy: true } : openGate),
+    gate: openGate,
     query: {
       list:
         over.list ??
         (over.entries === null || over.entries === undefined
           ? { status: 'loading' as const }
-          : { status: 'ready' as const, rows: over.entries }),
+          : { status: 'ready' as const, rows: over.entries, revision: 'r'.repeat(43) }),
       reload,
-      emptyTrash,
-      noteAttachmentCleanup,
+      emptyTrash: async () => ({ kind: 'ran', value: true }),
+      refreshAfterWrite: reload,
     },
     ordered: over.ordered ?? [],
     canAutoSelect: over.canAutoSelect ?? false,
     ...(over.readOnPick === undefined ? {} : { readOnPick: over.readOnPick }),
     active: over.active ?? true,
   })
-  return { deps, reload, emptyTrash, noteAttachmentCleanup, input }
+  return { deps, reload, input }
 }
 
 function mount(over: Over = {}) {
@@ -250,9 +220,9 @@ describe('面板控制器 · 选中与详情账本', () => {
 
 describe('面板控制器 · 首帧快照与预取', () => {
   it('挂载时从快照恢复选中与详情：首帧就是 ready，不读第二次', () => {
-    reloadSucceeded([A, B])
-    noteSelection('b')
-    writeTrashDetail('b', detailOf('b'))
+    getDefaultClientScene().snapshot.reloadSucceeded([A, B])
+    getDefaultClientScene().snapshot.noteSelection('b')
+    getDefaultClientScene().snapshot.writeDetail('b', detailOf('b'))
     const m = mount({ entries: [A, B] })
     expect(m.result.current.selectedId).toBe('b')
     expect(m.result.current.detail).toMatchObject({ kind: 'ready', subject: { id: 'b' } })
@@ -282,7 +252,7 @@ describe('面板控制器 · 详情保持', () => {
 
 describe('面板控制器 · 详情分页', () => {
   it('loadOlder：按账本里的 olderCursor 读更早一页，拼到前面、更新游标并写回快照', async () => {
-    reloadSucceeded([A])
+    getDefaultClientScene().snapshot.reloadSucceeded([A])
     const m = mount({ entries: [A] })
     const tail = { ...detailOf('a'), blocks: [userBlock('尾', '10')], olderCursor: 10 }
     const older = { ...detailOf('a'), blocks: [userBlock('早', '0')], olderCursor: null }
@@ -303,7 +273,7 @@ describe('面板控制器 · 详情分页', () => {
       detail: { ...tail, blocks: [userBlock('早', '0'), userBlock('尾', '10')], olderCursor: null },
     })
     // 合并后的更早页也要写回首帧快照：面板重挂后不能丢页。
-    expect(readTrashSnapshot()?.details.get('a')).toEqual({
+    expect(getDefaultClientScene().snapshot.read()?.details.get('a')).toEqual({
       ...tail,
       blocks: [userBlock('早', '0'), userBlock('尾', '10')],
       olderCursor: null,
@@ -395,22 +365,31 @@ describe('面板控制器 · 孩子视图', () => {
     expect(m.deps.detail).toHaveBeenCalledWith('kid', undefined, expect.anything())
   })
 
-  it('openChild：父详情摘要外（超过条数闸）也按 id 从清册取行打开', async () => {
+  it('搜索打开摘要外的子会话，父组换代后同名子会话读到新正文', async () => {
+    const { snapshot } = getDefaultClientScene()
+    snapshot.reloadSucceeded([A])
     const m = mount({ entries: [A] })
-    m.deps.detail.mockImplementation(async (id: string) => remoteOk(detailOf(id)))
-    m.deps.entry.mockResolvedValueOnce(remoteOk(KID))
+    m.deps.entry.mockResolvedValue(remoteOk(KID))
+    let text = '旧正文'
+    m.deps.detail.mockImplementation(async (id) => remoteOk({ ...detailOf(id), blocks: [userBlock(text)] }))
     await act(async () => {
       await m.result.current.select(A)
     })
-    let outcome: Awaited<ReturnType<typeof m.result.current.openChild>> | undefined
     await act(async () => {
-      outcome = await m.result.current.openChild(KID.id)
+      await m.result.current.openChild(KID.id)
     })
-    expect(outcome).toEqual({ kind: 'opened' })
-    expect(m.deps.entry).toHaveBeenCalledWith(KID.id)
-    expect(m.result.current.selectedId).toBe('a')
-    expect(m.result.current.childView).toEqual(KID)
-    expect(m.result.current.detail).toMatchObject({ kind: 'ready', subject: KID })
+    expect(m.result.current.detail).toMatchObject({ kind: 'ready', subject: KID, detail: { blocks: [{ text }] } })
+    const fresh = { ...A, purgeRevision: 'n'.repeat(43) }
+    text = '新正文'
+    act(() => {
+      snapshot.reloadSucceeded([fresh])
+      m.update({ entries: [fresh] })
+    })
+    await waitFor(() => expect(m.result.current.detail).toMatchObject({ kind: 'ready', subject: fresh }))
+    await act(async () => {
+      await m.result.current.openChild(KID.id)
+    })
+    expect(m.result.current.detail).toMatchObject({ kind: 'ready', subject: KID, detail: { blocks: [{ text }] } })
   })
 
   it('openChild：清册回包晚到但选中已换行 ⇒ blocked，不切孩子视图', async () => {
@@ -478,9 +457,6 @@ describe('面板控制器 · 孩子视图', () => {
     })
     expect(m.result.current.drilled).toBe(false)
   })
-
-  // 分页读面跟着详情主体走：孩子的 id 不等于清单选中，只认选中的话孩子这一页永远"不在加载"、
-  // 失败原文也无处上屏（按钮看着可点，读失败却静默）。
 })
 
 // 单级判据（入口只在主体是清单选中那条时交出）的唯一实现住在控制器的 `detailNav`：
@@ -503,79 +479,6 @@ describe('面板控制器 · detailNav（单级判据一个家）', () => {
     })
     expect(m.result.current.childView).toBeNull()
     expect(m.result.current.detail).toMatchObject({ kind: 'ready', subject: A })
-  })
-
-  // title 交**原文**（判据住控制器，控制器不碰翻译）：未命名兜底由视图按 t 处理。
-})
-
-describe('面板控制器 · 恢复与确认动作', () => {
-  // 与 `confirmApply 顶层失败` 同一条判据：失败只说"这一次调用没办成"，不说"盘上没动"——
-  // 写可能已经成了、响应断在路上；逐条失败也可能是组回滚留下的半套，只有重读能定。
-
-  it('confirmApply 成功：成功条目丢账本、失败留行、pending 收起、清单只重读一次', async () => {
-    const m = mount({ entries: [A, B] })
-    await act(async () => {
-      await m.result.current.select(A)
-    })
-    act(() => {
-      m.result.current.request({ kind: 'entries', ids: ['a', 'b'] })
-    })
-    expect(m.result.current.pending).toEqual({ kind: 'entries', ids: ['a', 'b'] })
-
-    m.deps.applyOutcomes.mockResolvedValueOnce(remoteOk(purgeOutcomes(['a', 'b'], ['b'], '第二条删不掉')))
-    const refreshBefore = m.reload.mock.calls.length
-    await act(async () => {
-      await m.result.current.confirmApply('purge', ['a', 'b'])
-    })
-    expect(m.deps.applyOutcomes).toHaveBeenCalledWith('purge', ['a', 'b'])
-    expect(m.result.current.pending).toBeNull()
-    expect(m.result.current.actionFailure).toEqual({ b: '第二条删不掉' })
-    expect(m.reload).toHaveBeenCalledTimes(refreshBefore + 1)
-
-    // 成功的那条账本已丢：再选它必须重读，否则会摆着已经被删掉的那一世的详情。
-    const fresh = deferred<RemoteOutcome<TrashDetailLike>>()
-    m.deps.detail.mockImplementationOnce(() => fresh.promise)
-    act(() => {
-      void m.result.current.select(A)
-    })
-    expect(m.deps.detail).toHaveBeenCalledTimes(2)
-    expect(m.result.current.detail).toEqual({ kind: 'loading', subject: A })
-  })
-
-  // 与单条 `restore` 同款：再点一次先清掉这一趟碰到的那几行旧失败，别让上一次原文挂着。
-
-  it('confirmPurge 清空：走 emptyTrash、不套第二层 around，成功只收框', async () => {
-    /** 只数"套了几层闸"：清空自己已经包了同一枚闸，控制器不该再套第二层。 */
-    const aroundCalls: Array<() => Promise<unknown>> = []
-    const around = async <T,>(task: () => Promise<T>) => {
-      aroundCalls.push(task)
-      return { kind: 'ran' as const, value: await task() }
-    }
-    const m = mount({ entries: [A], gate: { busy: false, around } })
-    await act(async () => {
-      await m.result.current.select(A)
-    })
-    act(() => {
-      m.result.current.request({ kind: 'all', ids: ['a'] })
-    })
-    const refreshBefore = m.reload.mock.calls.length
-
-    await act(async () => {
-      await m.result.current.confirmPurge()
-    })
-    expect(m.emptyTrash).toHaveBeenCalledTimes(1)
-    expect(m.deps.applyOutcomes).not.toHaveBeenCalled()
-    // 清空自己已经包了同一枚闸与重读，控制器再套一层会让外层 busy 提前落下。
-    expect(aroundCalls).toHaveLength(0)
-    expect(m.result.current.pending).toBeNull()
-    expect(m.reload).toHaveBeenCalledTimes(refreshBefore)
-    // 重读、撤销熄灭与详情账本作废都归 `emptyTrash` 那一趟（它拥有挂载归属）；
-    // 控制器只收框——模拟的 emptyTrash 没真的清账本，选中仍命中账本、不重读。
-    act(() => {
-      void m.result.current.select(A)
-    })
-    expect(m.deps.detail).toHaveBeenCalledTimes(1)
-    expect(m.result.current.detail.kind).toBe('ready')
   })
 })
 

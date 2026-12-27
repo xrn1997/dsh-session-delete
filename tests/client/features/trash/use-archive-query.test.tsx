@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { useArchiveQuery } from '../../../../src/client/features/trash/use-archive-query.js'
 import { invalidateArchive } from '../../../../src/client/state/archive-store.js'
 import { invalidateTrash } from '../../../../src/client/state/trash-store.js'
-import { readTrashSnapshot } from '../../../../src/client/state/trash-snapshot.js'
+import { getDefaultClientScene } from '../../../../src/client/scene.js'
 import type { ArchiveListWire, ArchiveRowWire } from '../../../../src/shared/wire.js'
 import type { RemoteOutcome, SessionDeleteRemote } from '../../../../src/client/api/remote.js'
 
@@ -195,8 +195,8 @@ describe('归档清单查询（use-archive-query）', () => {
     await act(async () => {
       await m.result.current.reload()
     })
-    expect(readTrashSnapshot()).toBeNull()
+    expect(getDefaultClientScene().snapshot.read()).toBeNull()
     m.unmount()
-    expect(readTrashSnapshot()).toBeNull()
+    expect(getDefaultClientScene().snapshot.read()).toBeNull()
   })
 })

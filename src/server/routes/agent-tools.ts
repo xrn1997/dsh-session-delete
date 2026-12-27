@@ -250,11 +250,11 @@ async function write(dispatch: AgentDispatcher, call: AgentWriteCall, approved: 
     call.action === 'trash' ? 'delete' : call.action,
     call.ids,
     async (deps) => {
-      const { targets, scoped, deleteScope } = await agentScope(deps, call, true)
+      const { targets, scoped, verified } = await agentScope(deps, call, true)
       if (approved !== undefined && JSON.stringify(targets) !== approved)
         throw new AgentScopeError('操作范围已变化，请重新请求批准')
       check()
-      return { deps: scoped, ...(deleteScope === undefined ? {} : { deleteScope }) }
+      return { deps: scoped, ...verified }
     },
     call.signal,
   )

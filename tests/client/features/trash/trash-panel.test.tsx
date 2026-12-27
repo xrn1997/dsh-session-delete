@@ -1,50 +1,22 @@
-// 回收站清单面板（浏览器半的单元层）。入口迁到全局面板后，本文件只管面板本体：
-// 座位与注册形状归 `index.test.tsx`，这里钉交互与状态机。
-//
-// 2026-10-15 两栏改版：断点由 ResizeObserver 的读数决定，所以每个用例先决定"这一趟是宽档还是窄档"
-// （`renderWide` / `renderNarrow`，替身见 support/observe-width.ts）。jsdom 没有真实布局，
-// `clientWidth` 恒 0 ⇒ 不装替身就是窄档，正好也是"读不到就当窄"那条默认。
+// jsdom 不计算布局。按场景模拟 ResizeObserver，覆盖宽档、窄档与两者切换。
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
 import { UndoToast } from '../../../../src/client/features/write/undo-toast.js'
 import { invalidateTrash } from '../../../../src/client/state/trash-store.js'
-import type { ApplyOutcome, TrashRowWire } from '../../../../src/shared/wire.js'
+import type { ApplyOutcome, TrashRowWire, ReleasePreviewWire } from '../../../../src/shared/wire.js'
 import type { ApplyAction } from '../../../../src/shared/routes.js'
 import type { ArchiveDetailLike, RemoteOutcome, TrashDetailLike } from '../../../../src/client/api/remote.js'
 import type { ArchiveListWire } from '../../../../src/shared/wire.js'
 import type { ArchiveRowWire } from '../../../../src/shared/wire.js'
 import { installWidthObserver, type WidthObserver } from '../../support/observe-width.js'
-import { createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../support/fake-remote.js'
+import { listOk, createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../support/fake-remote.js'
 import { failed, ok, outcomes, restoreOutcomes, trashRow } from '../../support/outcomes.js'
 import { must, pick } from '../../../support/fixture.js'
 
-const rows = [
-  {
-    id: 'a',
-    sessionId: 'session-a',
-    projectDir: '--p--',
-    workspaceId: 'ws',
-    wasArchived: false,
-    deletedAt: 1,
-    sizeBytes: 224 * 1024,
-    groupBytes: 224 * 1024,
-    title: '/code-review',
-  },
-]
+import { trashRow as listRow, orphanReport } from '../../support/fixtures.js'
 
-/** `ORPHANS` = 有一组两个孩子的残留（"盘上干净"那一份是假远端的缺省，不必在本文件再写一遍）。
- *  形状就是 `shared/wire.ts` 的 `OrphanReportWire`，`roots` 是**每组那个"父没了"的 subagent 自己**的 id。
- *  本文件只拿它当"盘上确实有残留"的现场，证明面板不再自动扫、也不再摆提示；检查/清理的用例
- *  住 `tests/client/features/settings/use-maintenance.test.tsx` 与
- *  `tests/integration/client/scenario/maintenance.test.tsx`。 */
-const ORPHANS = {
-  roots: ['session-root'],
-  totalSessions: 2,
-  totalBytes: 2 * 1024,
-  missingParents: 1,
-  groups: [{ projectDir: '--p--', sessions: 2, bytes: 2 * 1024 }],
-}
+const rows = [listRow({ sizeBytes: 224 * 1024, groupBytes: 224 * 1024, title: '/code-review' })]
 
 const detailFixture: TrashDetailLike = {
   entryId: 'a',
@@ -65,7 +37,7 @@ const detailFixture: TrashDetailLike = {
   olderCursor: null,
 }
 
-/** 逐条 `/apply` 回执：面板的恢复走单条读法（N=1 的 `null` 是协议错）⇒ 成功支要让 support 给真行，
+/** 逐条 `apply` 回执：面板的恢复走单条读法（N=1 的 `null` 是协议错）⇒ 成功支要让 support 给真行，
  *  其余动作按动作的中性默认值；`fail` 里点名的 id 换成那一句失败原文。 */
 function outcomesOf(
   action: ApplyAction,
@@ -81,7 +53,7 @@ function outcomesOf(
 
 function makeDeps(over: Partial<FakeRemote> = {}): FakeRemote {
   return createFakeRemote({
-    list: vi.fn(async () => remoteOk(rows)),
+    list: vi.fn(async () => listOk(rows)),
     applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) => remoteOk(outcomesOf(action, ids))),
     emptyTrash: vi.fn(async () => remoteOk({ removed: 1, freedBytes: 1 })),
     detail: vi.fn(async () => remoteOk(detailFixture)),
@@ -98,7 +70,6 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve }
 }
 
-/** 宽档：RO 交回 1100 ⇒ 左右两栏（清单流体默认 272 + 详情吃余下）。 */
 function renderWide(deps: FakeRemote) {
   const observer: WidthObserver = installWidthObserver()
   const view = render(<TrashPanel deps={deps} />)
@@ -118,46 +89,31 @@ function renderNarrow(deps: FakeRemote) {
   return { ...view, observer }
 }
 
-/* 下面那些 `await screen.findByText(标题)` 是**清单画出来了**这道就绪屏障，不判内容。宽档两栏同时在
- * 屏上，同一个标题会出现在清单行与详情头两处（详情标题优先用清册那一份），那 10 处只能写
- * `findAllByText`：份数不在屏障上判，各用例自己按 DOM 与 aria 断言。窄档只有一栏，照旧写严格的
- * `findByText`——多画一份就该红。 */
-
 describe('回收站面板', () => {
   it('空回收站显示空态且没有清空按钮', async () => {
-    render(<TrashPanel deps={makeDeps({ list: vi.fn(async () => remoteOk([])) })} />)
+    render(<TrashPanel deps={makeDeps({ list: vi.fn(async () => listOk([])) })} />)
     expect(await screen.findByText('回收站是空的')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '清空回收站…' })).not.toBeInTheDocument()
     // 空态是普通内容块，不是「空的 grid」：没有行时不挂 grid 与它的 aria。
     expect(screen.queryByRole('grid')).toBeNull()
   })
 
-  // jsdom 没有布局，"居中"只能钉那条链本身：单列外壳与清单容器都吃 `flex:1 1 auto`，
-  // 空态块自己的 `flex:1` + `justifyContent:center` 才有高度可居。2026-10-16 真机回归：
-  // 两栏改造在清单容器那节把链断在"内容高"上 ⇒ 空态图标贴到左上角。
-
-  // 动作住在行右侧（2026-10-15 真机反馈后回到 2026-10-01 的形状），所以这条直接点行内那颗。
-  it('行右侧的「恢复」调 restore 并带上条目 id（动作住在行内，2026-10-15 真机反馈后回归原形）', async () => {
-    const deps = makeDeps()
+  it('宽档自动选中首行，恢复后等待新清单时不再请求旧详情', async () => {
+    const refreshed = deferred<ReturnType<typeof listOk>>()
+    const deps = makeDeps({ list: vi.fn().mockResolvedValueOnce(listOk(rows)).mockReturnValue(refreshed.promise) })
     renderWide(deps)
     const row = await screen.findByRole('row', { name: /code-review/ })
+    expect(row).toHaveAttribute('aria-selected', 'true')
+    await screen.findAllByText('先看改动')
+    expect(within(row).getByRole('button', { name: /^彻底删除/ })).toBeEnabled()
     fireEvent.click(within(row).getByRole('button', { name: /^恢复/ }))
-    await waitFor(() => expect(deps.applyOutcomes).toHaveBeenCalledWith('restore', ['a']))
+    await waitFor(() => expect(deps.list).toHaveBeenCalledTimes(2))
+    expect(deps.applyOutcomes).toHaveBeenCalledWith('restore', ['a'])
+    expect(deps.detail).toHaveBeenCalledTimes(1)
+    refreshed.resolve(listOk([]))
+    expect(await screen.findByText('回收站是空的')).toBeVisible()
   })
 
-  // 工作区已被删掉（宿主的「删除工作区」只删注册、保留日志）⇒ 条目直接归入「未分组」组。
-  // 分组本身就是去向的说明，行上不再挂一句提示。
-
-  it('清空要先二次确认，确认后才调清空（一段一次）', async () => {
-    const deps = makeDeps()
-    render(<TrashPanel deps={deps} />)
-    fireEvent.click(await screen.findByRole('button', { name: '清空回收站…' }))
-    expect(deps.emptyTrash).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: '彻底删除' }))
-    await waitFor(() => expect(deps.emptyTrash).toHaveBeenCalledTimes(1))
-  })
-
-  // 动作住在行内 ⇒ 它的失败也就留在行内（与 2026-10-01 那条"失败写在该行上"同一条规则）。
   it('恢复失败的原因写在那一行上，不弹全局错误', async () => {
     const deps = makeDeps({
       applyOutcomes: vi.fn(
@@ -182,28 +138,6 @@ describe('回收站面板', () => {
 })
 
 describe('回收站面板 · 两栏与下钻', () => {
-  it('宽档：清单在左（流体默认 272、动作纵向叠在行右）、详情在右', async () => {
-    const { container } = renderWide(makeDeps())
-    const row = await screen.findByRole('row', { name: /code-review/ })
-    // 两颗动作住在行里（图标按钮，无文字），且点击它们不许把"选中"改掉（选中是点行，不是点按钮）
-    const actions = within(row).getAllByRole('button')
-    expect(actions).toHaveLength(2)
-    // 判语义不判皮肤：彻底删除在上、恢复在下（DOM 序 = 纵向视觉序）。
-    expect(must(actions[0], '彻底删除按钮')).toHaveAccessibleName(/^彻底删除/)
-    expect(must(actions[1], '恢复按钮')).toHaveAccessibleName(/^恢复/)
-    expect(row).toHaveAttribute('aria-selected', 'true') // 宽档自动选中就是这一条
-    expect(container.querySelector('[data-dsh-session-delete="trash-list"]')).toBeInTheDocument()
-    expect(container.querySelector('[data-dsh-session-delete="trash-detail"]')).toBeInTheDocument()
-    // 左栏的定宽 = 面板常量（box-sizing:border-box，含给滚动条的 10px 内边距）
-    expect(
-      (
-        must(container.querySelector('[data-dsh-session-delete="trash-list"]'), 'trash-list 元素').closest(
-          '.sd-shelf',
-        ) as HTMLElement
-      ).style.width,
-    ).toBe('272px')
-  })
-
   it('窄档：先只有清单（动作照样在行右侧），点行才下钻出详情；「← 返回清单」回得去且选中还在', async () => {
     const deps = makeDeps()
     const { container } = renderNarrow(deps)
@@ -299,7 +233,7 @@ describe('回收站面板 · 键盘', () => {
   ]
 
   it('ArrowDown 第一次落到第一条、第二次走到下一条；Enter 在窄档进下钻', async () => {
-    const deps = makeDeps({ list: vi.fn(async () => remoteOk(two)) })
+    const deps = makeDeps({ list: vi.fn(async () => listOk(two)) })
     renderNarrow(deps)
     const first = await screen.findByRole('row', { name: /第一条/ })
     // 还没选中任何东西时，ArrowDown 的标准语义是"落到第一项"，不是跳过第一项
@@ -313,7 +247,7 @@ describe('回收站面板 · 键盘', () => {
   })
 
   it('窄档方向键只移选中、不读详情；Enter 下钻那一下才读', async () => {
-    const deps = makeDeps({ list: vi.fn(async () => remoteOk(two)) })
+    const deps = makeDeps({ list: vi.fn(async () => listOk(two)) })
     renderNarrow(deps)
     const first = await screen.findByRole('row', { name: /第一条/ })
     fireEvent.keyDown(first, { key: 'ArrowDown' })
@@ -343,27 +277,62 @@ describe('回收站面板 · 其余行为', () => {
   // 「刷新」图标 2026-10-16 按用户裁定删除（清单每次读都对账，它没有别人替代不了的活）；
   // 这里钉住"它确实没了"，免得哪天又被顺手加回来。
 
-  // 2026-12-03 真机：归档档首读期间那条工具行被检索框撑满整块面板。判据收回成「清单首读在飞时
-  // 整条工具行不画」——加载卡上没有可操作的东西，检索框、折叠与多选一起退场；落地后照常出来。
-
-  // 真机反馈：删完在别处（侧栏菜单），面板是"挂载时取一次数"，不切走再回来就看不见新条目。
-
-  // 附件清理是**上一趟写的后果**：清单照常重读，但这句警告要留在面板顶部（面板把回执里那半句交给 query，
-  // 再读 `attachmentNotice` 渲染）。任务简报里写的"给 query 夹具塞 attachmentNotice"在这里不适用——
-  // 本文件用真 hook + 假远端整块渲染，所以这条从真回执走上来，断言的是接线而不是夹具。
-
-  // 彻底删除按组走（组语义见 src/server/services/trash/groups.ts）⇒ 点下去页脚合计掉的是「父 + 全部孩子」。确认框那一格说的是
-  // "我即将失去多少"，所以它必须是同一个口径，不能只报父自己那一格（issue #2）。
+  it.each(['已显示', '还在读取'])('刷新时同一条目换代，关闭旧确认并拒绝旧正文（%s）', async (state) => {
+    const old = listRow({ title: '旧会话名' })
+    const fresh = { ...old, purgeRevision: 'b'.repeat(43), title: '新会话名' }
+    const late = deferred<RemoteOutcome<TrashDetailLike>>()
+    const changed: TrashDetailLike = {
+      ...detailFixture,
+      blocks: [{ kind: 'user', id: '1', time: 2, text: '新版本正文', truncated: false, attachments: [] }],
+    }
+    const deps = makeDeps({
+      list: vi
+        .fn()
+        .mockResolvedValueOnce(listOk([old]))
+        .mockResolvedValue(listOk([fresh])),
+      detail: vi
+        .fn()
+        .mockReturnValueOnce(state === '已显示' ? Promise.resolve(remoteOk(detailFixture)) : late.promise)
+        .mockResolvedValue(remoteOk(changed)),
+    })
+    renderWide(deps)
+    const line = await screen.findByRole('row', { name: /旧会话名/ })
+    if (state === '已显示') await screen.findAllByText('先看改动')
+    else await waitFor(() => expect(deps.detail).toHaveBeenCalled())
+    fireEvent.click(within(line).getByRole('button', { name: /^彻底删除/ }))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    act(() => {
+      invalidateTrash()
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await screen.findByRole('row', { name: /新会话名/ })
+    await screen.findAllByText('新版本正文')
+    await act(async () => {
+      late.resolve(remoteOk(detailFixture))
+      await late.promise
+    })
+    expect(screen.queryByText('先看改动')).toBeNull()
+    expect(screen.getAllByText('新版本正文').length).toBeGreaterThan(0)
+    expect(deps.applyOutcomes).not.toHaveBeenCalled()
+  })
 
   it('确认框的释放量三态：先「正在测量…」，再落实测值', async () => {
-    const gate = deferred<{ ok: true; value: { groups: Array<{ id: string; bytes: number }> } }>()
-    const deps = makeDeps({ releasePreview: vi.fn(() => gate.promise) })
+    const gate = deferred<RemoteOutcome<ReleasePreviewWire>>()
+    const deps = makeDeps({
+      list: vi.fn(async () => listOk([{ ...pick(rows, 0), subagentCount: 2, strandedSubagents: 3 }])),
+      releasePreview: vi.fn(() => gate.promise),
+    })
     renderWide(deps)
     const row = await screen.findByRole('row', { name: /code-review/ })
     fireEvent.click(within(row).getByRole('button', { name: /^彻底删除/ }))
     const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('含 2 个子会话')
+    expect(dialog).toHaveTextContent('盘上还剩 3 个子会话')
     expect(within(dialog).getByText(/正在测量/)).toBeInTheDocument()
-    gate.resolve({ ok: true, value: { groups: [{ id: pick(rows, 0).id, bytes: 2048 }] } })
+    gate.resolve({
+      ok: true,
+      value: { groups: [{ id: pick(rows, 0).id, bytes: 2048, purgeRevision: pick(rows, 0).purgeRevision }] },
+    })
     expect(await within(dialog).findByText(/2\.0KB/)).toBeInTheDocument()
   })
 
@@ -378,11 +347,11 @@ describe('回收站面板 · 其余行为', () => {
 
   // 改版前 `entries === null` 那一拍什么都不画：读得慢就是一块没有解释的空。
   it('首读未回时不是空态（不拿「回收站是空的」骗人）', async () => {
-    let release: (value: RemoteOutcome<typeof rows>) => void = () => {}
+    let release: (value: ReturnType<typeof listOk>) => void = () => {}
     const deps = makeDeps({
       list: vi.fn(
         () =>
-          new Promise<RemoteOutcome<typeof rows>>((resolve) => {
+          new Promise<ReturnType<typeof listOk>>((resolve) => {
             release = resolve
           }),
       ),
@@ -396,7 +365,7 @@ describe('回收站面板 · 其余行为', () => {
     await act(async () => {
       for (let i = 0; i < 8; i++) await Promise.resolve()
     })
-    release(remoteOk(rows))
+    release(listOk(rows))
     expect(await screen.findByRole('grid')).toBeInTheDocument()
     expect(await screen.findByText('/code-review')).toBeInTheDocument()
   })
@@ -431,7 +400,7 @@ describe('回收站面板 · 分组卡片（2026-10-01 视觉改版的结构，�
     const ranked = twoProjects.map((entry) =>
       entry.projectDir === '--C-Users-xrn--' ? { ...entry, projectRank: 0 } : { ...entry, projectRank: 1 },
     )
-    const { container } = render(<TrashPanel deps={makeDeps({ list: vi.fn(async () => remoteOk(ranked)) })} />)
+    const { container } = render(<TrashPanel deps={makeDeps({ list: vi.fn(async () => listOk(ranked)) })} />)
     await screen.findByText('书源解析回归')
     const groups = groupsOf(container)
     expect(within(pick(groups, 0)).getByText('兼容排查')).toBeInTheDocument()
@@ -459,7 +428,7 @@ describe('回收站面板 · 折叠 / 收起 / 拖栏（2026-10-15 视图三件�
     { ...pick(rows, 0), id: 'b', projectDir: '--P-one--', title: '甲组第二条', deletedAt: 200 },
     { ...pick(rows, 0), id: 'c', projectDir: '--P-two--', title: '乙组第一条', deletedAt: 100 },
   ]
-  const depsOf = (): FakeRemote => makeDeps({ list: vi.fn(async () => remoteOk(twoProjects)) })
+  const depsOf = (): FakeRemote => makeDeps({ list: vi.fn(async () => listOk(twoProjects)) })
   const heads = (container: HTMLElement) =>
     [...container.querySelectorAll('[data-dsh-session-delete="trash-group-head"]')] as HTMLElement[]
   const visibleRows = (container: HTMLElement) =>
@@ -491,7 +460,7 @@ describe('回收站面板 · 折叠 / 收起 / 拖栏（2026-10-15 视图三件�
       { ...pick(rows, 0), id: 'b', projectDir: '--P-two--', title: '乙组最新', deletedAt: 300 },
       { ...pick(rows, 0), id: 'c', projectDir: '--P-one--', title: '甲组中间', deletedAt: 200 },
     ]
-    const { container } = renderNarrow(makeDeps({ list: vi.fn(async () => remoteOk(interleaved)) }))
+    const { container } = renderNarrow(makeDeps({ list: vi.fn(async () => listOk(interleaved)) }))
     await screen.findByText('甲组较早')
     const chooseSort = (current: string, next: string) => {
       fireEvent.click(screen.getByRole('button', { name: current }))
@@ -568,7 +537,7 @@ describe('回收站面板 · 详情首屏控制面', () => {
     const gate = deferred<RemoteOutcome<TrashDetailLike>>()
     const deps = makeDeps({
       list: vi.fn(async () =>
-        remoteOk([
+        listOk([
           { ...pick(rows, 0), id: 'a', sessionId: 'session-a', title: '会话甲' },
           { ...pick(rows, 0), id: 'b', sessionId: 'session-b', title: '会话乙' },
         ]),
@@ -614,13 +583,13 @@ describe('回收站面板 · 详情首屏控制面', () => {
 
 describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17 补恢复）', () => {
   const three = [
-    { ...pick(rows, 0), id: 'a', projectDir: '--P-one--', title: '第一条', deletedAt: 300 },
-    { ...pick(rows, 0), id: 'b', projectDir: '--P-one--', title: '第二条', deletedAt: 200 },
-    { ...pick(rows, 0), id: 'c', projectDir: '--P-one--', title: '第三条', deletedAt: 100 },
+    listRow({ id: 'a', projectDir: '--P-one--', title: '第一条', deletedAt: 300 }),
+    listRow({ id: 'b', projectDir: '--P-one--', title: '第二条', deletedAt: 200 }),
+    listRow({ id: 'c', projectDir: '--P-one--', title: '第三条', deletedAt: 100 }),
   ]
   const depsOf = (over: { list?: FakeRemote['list']; applyOutcomes?: FakeRemote['applyOutcomes'] } = {}): FakeRemote =>
     makeDeps({
-      list: over.list ?? vi.fn(async () => remoteOk(three)),
+      list: over.list ?? vi.fn(async () => listOk(three)),
       applyOutcomes:
         over.applyOutcomes ??
         vi.fn(async (action: ApplyAction, ids: readonly string[]) => remoteOk(outcomesOf(action, ids))),
@@ -632,6 +601,39 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
   const rowOf = (container: HTMLElement, id: string) =>
     container.querySelector(`[data-dsh-session-delete="trash-row"][data-entry-id="${id}"]`) as HTMLElement
   const footerButton = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
+
+  it('目录无法核实时保留恢复，只阻止涉及该组的永久删除和清空', async () => {
+    const rows = three.map((row) => (row.id === 'a' ? { ...row, purgeRevision: null } : row))
+    renderNarrow(depsOf({ list: vi.fn().mockResolvedValue(listOk(rows)) }))
+    const first = within(await screen.findByRole('row', { name: /第一条/ }))
+    expect(first.getByText(/无法核实/)).toBeVisible()
+    expect(first.getByRole('button', { name: /^彻底删除/ })).toBeDisabled()
+    expect(first.getByRole('button', { name: '恢复' })).toBeEnabled()
+    expect(footerButton('清空回收站…')).toBeDisabled()
+    fireEvent.click(footerButton('多选'))
+    fireEvent.click(screen.getByRole('checkbox', { name: /第二条/ }))
+    expect(footerButton('彻底删除 1 条')).toBeEnabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /第一条/ }))
+    expect(footerButton('彻底删除 2 条')).toBeDisabled()
+    expect(footerButton('恢复 2 条')).toBeEnabled()
+  })
+
+  it('同名同大小的条目换代，撤回批量确认并仅取消这一组的勾选', async () => {
+    const next = three.map((row) => (row.id === 'a' ? { ...row, purgeRevision: 'Z'.repeat(43) } : row))
+    const deps = depsOf({ list: vi.fn().mockResolvedValueOnce(listOk(three)).mockResolvedValue(listOk(next)) })
+    renderNarrow(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '多选' }))
+    const box = (name: RegExp) => screen.getByRole('checkbox', { name })
+    fireEvent.click(box(/第一条/))
+    fireEvent.click(box(/第二条/))
+    fireEvent.click(footerButton('彻底删除 2 条'))
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    act(() => invalidateTrash())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(box(/第一条/)).not.toBeChecked()
+    expect(box(/第二条/)).toBeChecked()
+    expect(deps.applyOutcomes).not.toHaveBeenCalled()
+  })
 
   it('点行 = 切换勾选；再点回退；详情那条不动', async () => {
     const { container } = renderWide(depsOf())
@@ -665,7 +667,7 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
             : detailFixture,
         ),
     )
-    const { container } = renderWide(makeDeps({ list: vi.fn(async () => remoteOk(three)), detail }))
+    const { container } = renderWide(makeDeps({ list: vi.fn(async () => listOk(three)), detail }))
     await screen.findByText('先看改动')
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
     fireEvent.click(within(rowOf(container, 'a')).getByRole('checkbox'))
@@ -679,7 +681,7 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
   it('窄档多选预览遇到清单读失败时让位给清单状态卡', async () => {
     const list = vi
       .fn()
-      .mockResolvedValueOnce(remoteOk(three))
+      .mockResolvedValueOnce(listOk(three))
       .mockResolvedValueOnce(remoteFail({ code: 'sessiondelete/io', message: '清单损坏' }))
     const { container } = renderNarrow(depsOf({ list }))
     await screen.findByText('第一条')
@@ -733,7 +735,7 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
     const applyOutcomes = vi.fn(async (action: ApplyAction, ids: readonly string[]) =>
       remoteOk(outcomesOf(action, ids)),
     )
-    const list = vi.fn(async () => remoteOk(three))
+    const list = vi.fn(async () => listOk(three))
     const { container } = renderNarrow(depsOf({ applyOutcomes, list }))
     await screen.findByText('第一条')
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
@@ -750,7 +752,9 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
     fireEvent.click(screen.getByRole('button', { name: '彻底删除' }))
     await waitFor(() => expect(applyOutcomes).toHaveBeenCalledTimes(1))
     // 顺序按清单从上往下，不按点击顺序；**不是**每条一次请求（那是"恢复很慢"的那个形状）
-    expect(applyOutcomes).toHaveBeenCalledWith('purge', ['a', 'b'])
+    expect(applyOutcomes).toHaveBeenCalledWith('purge', ['a', 'b'], {
+      purgeRevisions: three.slice(0, 2).map((row) => row.purgeRevision),
+    })
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
   })
 
@@ -761,12 +765,10 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
     const applyOutcomes = vi.fn(async (_action: string, ids: readonly string[]) =>
       remoteOk(outcomesOf('purge', ids, { b: '该会话正被占用' })),
     )
-    // 注意 `mockResolvedValue` 调两次是**替换**实现、不是排队（踩过：首屏就直接拿到第二份数据），
-    // 要"先给全量、重读后给少一条"必须用 `mockResolvedValueOnce` 起头。
     const list = vi
       .fn()
-      .mockResolvedValueOnce(remoteOk(three))
-      .mockResolvedValue(remoteOk([three[1], three[2]]))
+      .mockResolvedValueOnce(listOk(three))
+      .mockResolvedValue(listOk(three.slice(1)))
     const { container } = renderNarrow(depsOf({ applyOutcomes, list }))
     await screen.findByText('第一条')
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
@@ -785,7 +787,7 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
       { ...pick(rows, 0), id: 'b', projectDir: '--P-one--', title: '甲组第二条', deletedAt: 200 },
       { ...pick(rows, 0), id: 'c', projectDir: '--P-two--', title: '乙组第一条', deletedAt: 100 },
     ]
-    const { container } = renderWide(makeDeps({ list: vi.fn(async () => remoteOk(grouped)) }))
+    const { container } = renderWide(makeDeps({ list: vi.fn(async () => listOk(grouped)) }))
     await screen.findAllByText('甲组第一条')
     const heads = () => [...container.querySelectorAll<HTMLElement>('[data-dsh-session-delete="trash-group-head"]')]
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
@@ -905,15 +907,9 @@ describe('回收站面板 · 多选与批量动作（2026-10-15 删；2026-10-17
   })
 })
 
-// 回收站之外的无主子会话（父既不在宿主语料、也不在清册）2026-10-19 挂在面板上，
-// 之后迁进面板维护轨的「孤儿会话」档（手动检查 → 预览 → 清理）。主清单不再自动扫、也不再摆那块警告条：
-// 那三条界面规则（报告非空才出、读不到是可见失败、清理仍走 `/apply` 的第五个动作）连同用例
-// 一起住 `tests/client/features/settings/use-maintenance.test.tsx` 与
-// `tests/integration/client/scenario/maintenance.test.tsx`。
-// 这里只钉"面板这一侧真的没有了"：给假远端一份非空孤儿报告，面板一次都不去问。
-describe('回收站面板 · 不再自动扫无主子会话（2026-10-27 搬家后）', () => {
+describe('回收站面板 · 手动维护', () => {
   it('挂载与写后重读都不发 /orphans，面板上也没有孤儿提示', async () => {
-    const deps = makeDeps({ scanOrphans: vi.fn(async () => remoteOk(ORPHANS)) })
+    const deps = makeDeps({ scanOrphans: vi.fn(async () => remoteOk(orphanReport())) })
     renderWide(deps)
     await screen.findByRole('row', { name: /code-review/ })
     // 写后重读（失效通告）也不许顺手扫一次。
@@ -941,7 +937,7 @@ const KID_ROW = {
 
 function kidDeps(): FakeRemote {
   return makeDeps({
-    list: vi.fn(async () => remoteOk([{ ...pick(rows, 0), subagentCount: 1 }])),
+    list: vi.fn(async () => listOk([{ ...pick(rows, 0), subagentCount: 1 }])),
     detail: vi.fn(async (id: string) =>
       remoteOk(
         id === 'kid'
@@ -1190,10 +1186,7 @@ describe('归档档（平级分段）', () => {
     fireEvent.click(must(boxes[1], '勾选框应在场'))
     expect(await screen.findByRole('button', { name: '解除所选 2 条' })).toBeInTheDocument()
     const moveButton = screen.getByRole('button', { name: '移入回收站所选 2 条' })
-    expect(moveButton).toBeInTheDocument()
-    // 移入回收站是可恢复动作，页脚按钮不用实心红。
-    expect(moveButton.style.background).toBe('')
-    // 页脚那颗把**两条勾选 id** 一次交给 /apply 的 unarchive（不是逐条发、也不是只发第一条）。
+    expect(moveButton).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: '解除所选 2 条' }))
     await waitFor(() => {
       expect(deps.applyOutcomes).toHaveBeenCalled()

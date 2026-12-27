@@ -19,7 +19,7 @@ export function bodyOf(route: { readonly body: RouteBody }): BodyKind {
   return route.body === 'none' || route.body === 'query' ? 'none' : 'json'
 }
 
-/** 到达序：`pure` 不进链；`chained` 进链；函数形式给 `/apply` 用（`count` 是纯读）。 */
+/** 仅 apply 按动作选择是否进入写队列。 */
 export type Purity = 'pure' | 'chained' | ((body: JsonBody) => 'pure' | 'chained')
 /** 清册读面：`none` 不读、`list` 先对账、`raw` 索引快照；与纯度是两条独立的轴。 */
 export type ReadKind = 'none' | 'list' | 'raw'
@@ -42,7 +42,7 @@ export interface RouteContext {
   readonly purgeSelectionAvailable?: () => boolean
 }
 
-/** 路由交给处理函数的读能力：读段与 `/empty` 只能从这一面取行，不能自己挑 `list()` / `raw()`（`/apply` 的写动词读面归动词自己）。 */
+/** 路由按契约选择清册读面，apply 内的写动作自行决定何时对账。 */
 export interface RouteRead extends RouteContext {
   rows(): Promise<readonly TrashEntry[]>
 }

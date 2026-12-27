@@ -14,7 +14,7 @@ import {
 import { ROUTES } from '../../../src/shared/routes.js'
 import { DEFAULT_CONFIG } from '../../../src/server/config.js'
 import { pick } from '../../support/fixture.js'
-import { createWorld } from './support/api.js'
+import { createWorld, purgeBody } from './support/api.js'
 import { PROJECT_DIR, WORKSPACE_ID, seedSession, seedTrashDir, pathExists } from './support/world.js'
 
 const cleanups: (() => Promise<void>)[] = []
@@ -79,8 +79,10 @@ async function setup(patch: Partial<AgentPermissions>, withApproval = true, with
   }
   const lookup = (selectionCode: string) =>
     w.request(ROUTES.purgeSelection.path, { method: 'POST', body: { selectionCode } })
-  const manual = (selectionCode: string, ids: string[], action = 'purge') =>
-    w.request(ROUTES.apply.path, { method: 'POST', body: { action, ids, selectionCode } })
+  const manual = async (selectionCode: string, ids: string[], action = 'purge') => {
+    const body = action === 'purge' ? purgeBody(await w.list(), ids) : { action, ids }
+    return w.request(ROUTES.apply.path, { method: 'POST', body: { ...body, selectionCode } })
+  }
   return { ...w, tools, request, approval, question, session, dispose, run, lookup, manual }
 }
 
@@ -1400,6 +1402,31 @@ it('仅发码在读取关联成员期间发生同毫秒恢复再移入，旧快�
   expect(await w.list()).toMatchObject([{ id }])
   const fresh = codeOf(await w.run('purge', { ids: [id] }))
   expect((await w.lookup(fresh)).body).toMatchObject({ ok: true, value: { entries: [{ id }] } })
+})
+
+it.each(['confirm', 'manual'] as const)('同名目录被替换而清册不变，已给出的 %s 授权失效', async (purge) => {
+  const w = await setup({ enabled: true, purge }, false, true)
+  const spec = { sessionId: 'one' }
+  const target = await seedTrashDir(w.home, spec, 1000)
+  const { id } = pick(await w.list(), 0)
+  const replace = async () => {
+    await w.fs.rename(target.dir, w.home + '/previous')
+    await seedTrashDir(w.home, spec, 1000)
+  }
+  if (purge === 'confirm') {
+    w.question.mockImplementationOnce(async (request) => {
+      await replace()
+      return { answers: [{ id: 'purge', selected: [approvalIntentOf(request).approve] }] }
+    })
+    await expect(w.run('purge', { ids: [id] })).rejects.toThrow('变化')
+  } else {
+    const code = codeOf(await w.run('purge', { ids: [id] }))
+    await replace()
+    expect((await w.lookup(code)).body).toMatchObject({ ok: true, value: { entries: [] } })
+    expect((await w.manual(code, [id])).body.ok).toBe(false)
+  }
+  expect(await pathExists(target.dir)).toBe(true)
+  expect(w.host.unarchive).not.toHaveBeenCalled()
 })
 
 it('对账摘行后同毫秒重建条目，清单码失效', async () => {

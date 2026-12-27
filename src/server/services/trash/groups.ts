@@ -99,7 +99,7 @@ export type IdGroupClaim = { readonly id: string } & GroupClaim
  * 或对账刚摘掉它）必须照样响亮报 `trash-empty`。**所以判据是快照的原始形状，不是当前形状**：原始快照里认得出而当前视图已空 ⇒ 同批带走的。
  */
 export function claimOf(index: GroupIndex, id: string, present: (id: string) => boolean): GroupClaim {
-  if (!index.byId.has(id) && !index.kidsByParent.has(id)) return { verdict: 'absent' }
+  if (!index.byId.has(id)) return { verdict: 'absent' }
   const group = groupOf(index, id, present)
   return group.length === 0 ? { verdict: 'carried' } : { verdict: 'fresh', group }
 }

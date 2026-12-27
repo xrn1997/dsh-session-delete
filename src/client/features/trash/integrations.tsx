@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { IntegrationSourceWire, SegmentNotesWire, TrashRowWire } from '../../../shared/wire.js'
-import { moveFitsRequest } from '../../api/remote.js'
+import { applyFitsRequest } from '../../api/remote.js'
 import type { Translate } from '../../lib/copy.js'
 import { useClientScene } from '../../scene.js'
 import { writeDetail } from '../../state/detail-ledger.js'
@@ -140,7 +140,7 @@ export function IntegrationsView({
       integrationRevision: list.meta.revision,
       integrationGroups: pending.map((group) => group.id),
     }
-    return { ids, guard, tooLarge: !moveFitsRequest(ids, guard) }
+    return { ids, guard, tooLarge: !applyFitsRequest('delete', ids, guard) }
   }, [pending, list])
   const progress = useWriteProgress(deps, { action: 'delete', ids }, pending !== null && gate.busy)
   const readBlocked = refreshing || gate.busy || checking !== null

@@ -1,5 +1,6 @@
 import { mkdir, readFile, readdir, realpath, rename, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { zstdCompressSync } from 'node:zlib'
 import { expect, it, vi } from 'vitest'
 import { DEFAULT_CONFIG } from '../../../src/server/config.js'
 import { MANIFEST_BATCH_FLUSH_SIZE } from '../../../src/server/services/trash/manifest.js'
@@ -7,7 +8,16 @@ import { ROUTES } from '../../../src/shared/routes.js'
 import { WIRE_VALUE_GUARDS } from '../../../src/shared/wire.js'
 import { pick } from '../../support/fixture.js'
 import { createWorld, okValue, type IntegrationWorld } from './support/api.js'
-import { PROJECT_DIR, seedFile, seedSession, pathExists, sessionLogLines, zstdFrame } from './support/world.js'
+import {
+  PROJECT_DIR,
+  seedFile,
+  seedSession,
+  seedTrashDir,
+  pathExists,
+  sessionLogLines,
+  zstdFrame,
+  zstdSessionLog,
+} from './support/world.js'
 
 async function bot(w: IntegrationWorld, current = 'current') {
   await mkdir(join(w.home, 'bot'), { recursive: true })
@@ -496,11 +506,34 @@ it('第三方 · 普通移入和清空都不能绕开新的聊天绑定，解除
   await bot(w, 'other')
   expect(await w.apply('delete', ['session-current'])).toMatchObject([{ ok: true }])
   await bot(w)
-  await w.request(ROUTES.empty.path, { method: 'POST', body: {} })
+  expect(
+    (
+      await w.request(ROUTES.empty.path, {
+        method: 'POST',
+        body: { revision: (await w.listing()).revision },
+      })
+    ).body,
+  ).toMatchObject({ ok: false, error: { code: 'sessiondelete/live' } })
   expect(await w.list()).toHaveLength(1)
   await bot(w, 'other')
   await w.empty()
   expect(await w.list()).toHaveLength(0)
+})
+
+it('彻底删除 · 摘工作区时其他插件接管了子会话，保留整组和工作区', async ({ onTestFinished }) => {
+  const child = { sessionId: 'session-current', projectDir: PROJECT_DIR }
+  const w = await createWorld({ host: { members: { parent: [child] } } })
+  onTestFinished(() => w.cleanup())
+  await profile(w, 'web', { 'ds-bot': '*' })
+  const { entryId, dir } = await seedTrashDir(w.home, { sessionId: 'parent' }, w.clock.value)
+  const kept = await seedSession(w.home, child)
+  w.host.detach.mockImplementationOnce(() => bot(w))
+  expect(await w.apply('purge', [entryId])).toMatchObject([
+    { ok: false, error: { code: 'sessiondelete/live', details: { text: { code: 'integration-protected' } } } },
+  ])
+  expect(await pathExists(dir)).toBe(true)
+  expect(await pathExists(kept)).toBe(true)
+  expect(w.host.attach).toHaveBeenCalledWith(child.sessionId, 'ws-1', 'if-unassigned')
 })
 
 it.for(['摘工作区时', '目录占用重试前'])(
@@ -818,6 +851,85 @@ async function external(w: IntegrationWorld, root: string, sessionId: string) {
   return { target, path }
 }
 
+it.each(['头和消息合帧', '头跨帧', '头后多空行', '空行在头前', '换行在下一帧'])(
+  '外部归档 · %s 时可预览，拒绝迁移并保留原件',
+  async (defect) => {
+    const sessionId = 'session-framing'
+    const w = await createWorld({ host: { corpus: [], projectDirOf: () => undefined, workspaceOf: () => undefined } })
+    try {
+      await profile(w, 'web')
+      const { target, path } = await external(w, archiveRoot, sessionId)
+      const file = join(target, 'session.v4.jsonl.zstd')
+      const lines = sessionLogLines({ sessionId, text: '保留预览' })
+      const header = pick(lines, 0)
+      const event = pick(lines, 1)
+      let original = zstdFrame(lines)
+      if (defect === '头跨帧')
+        original = Buffer.concat([zstdCompressSync(header.slice(0, 10)), zstdFrame([header.slice(10), event])])
+      if (defect === '头后多空行') original = Buffer.concat([zstdFrame([header, '']), zstdFrame([event])])
+      if (defect === '空行在头前') original = Buffer.concat([zstdFrame(['']), zstdFrame([header]), zstdFrame([event])])
+      if (defect === '换行在下一帧') original = Buffer.concat([zstdCompressSync(header), zstdFrame(['', event])])
+      await writeFile(file, original)
+      const { revision, sources } = await inspect(w)
+      const group = pick(pick(sources, 0).groups, 0)
+      const row = pick(group.members, 0)
+      const detail = await w.request(ROUTES.integrationDetail.path, {
+        method: 'POST',
+        body: { sessionId, readKey: row.readKey },
+      })
+      expect(okValue(detail)).toMatchObject({ blocks: [{ kind: 'user', text: '保留预览' }] })
+      expect(await migrate(w, revision, [sessionId], [group.id])).toMatchObject([{ ok: false }])
+      expect(row.movable).toBe(false)
+      expect(await readFile(file)).toEqual(original)
+      expect(await pathExists(path)).toBe(false)
+      expect(await w.list()).toEqual([])
+    } finally {
+      await w.cleanup()
+    }
+  },
+)
+
+/** RFC 8878 单段、单个原始块。用空格补齐 JSON 行，让窗口恰好缺一字节或只读到下一帧的首字节。 */
+function headerAtWindowEdge(line: string, delta: number) {
+  const size = 64 * 1024 + delta - 10
+  const frame = Buffer.alloc(size + 10, 0x20)
+  frame.writeUInt32LE(0xfd2fb528)
+  frame[4] = 0x60
+  frame.writeUInt16LE(size - 256, 5)
+  frame.writeUIntLE((size << 3) | 1, 7, 3)
+  frame.write(line, 10)
+  frame[frame.length - 1] = 10
+  return frame
+}
+
+it.for([-1, 1])('外部归档 · 独立会话头与读取窗口相差 %i 字节时仍可核实并迁移', async (delta, { onTestFinished }) => {
+  const w = await createWorld({ host: { corpus: [], projectDirOf: () => undefined, workspaceOf: () => undefined } })
+  onTestFinished(() => w.cleanup())
+  await profile(w, 'web')
+  const sessionId = 'session-large-header'
+  const { target } = await external(w, archiveRoot, sessionId)
+  const lines = sessionLogLines({ sessionId })
+  const first = headerAtWindowEdge(pick(lines, 0), delta)
+  await writeFile(join(target, 'session.v4.jsonl.zstd'), Buffer.concat([first, zstdFrame(lines.slice(1))]))
+  const { revision, sources } = await inspect(w)
+  const group = pick(pick(sources, 0).groups, 0)
+  expect(group.members).toMatchObject([{ sessionId, movable: true }])
+  expect(await migrate(w, revision, [sessionId], [group.id])).toMatchObject([{ ok: true }])
+})
+
+it('回收站已有的合帧日志仍可按原样取回', async ({ onTestFinished }) => {
+  const w = await createWorld({ host: { corpus: [] } })
+  onTestFinished(() => w.cleanup())
+  const sessionId = 'session-rescue'
+  const { entryId, dir } = await seedTrashDir(w.home, { sessionId }, w.clock.value)
+  const raw = zstdFrame(sessionLogLines({ sessionId }))
+  await writeFile(join(dir, 'session.v4.jsonl.zstd'), raw)
+  const entry = pick(await w.list(), 0)
+  await mkdir(join(w.home, 'sessions', entry.projectDir), { recursive: true })
+  expect(await w.apply('restore', [entryId])).toMatchObject([{ ok: true }])
+  expect(await readFile(join(w.home, 'sessions', entry.projectDir, sessionId, 'session.v4.jsonl.zstd'))).toEqual(raw)
+})
+
 it.each([
   [archiveRoot, 'dsh-light-guard'],
   [recoveryRoot, 'dsh-bot'],
@@ -1013,7 +1125,7 @@ it.each(['无序号', '缺操作', '无消息ID', '角色错误', '跳号', '缺
       if (defect === '角色错误') event.data.role = 'assistant'
       if (defect === '跳号') event.seq = 1
       if (defect === '缺继承标记') header.isSeeded = true
-      const original = Buffer.concat([zstdFrame([JSON.stringify(header)]), zstdFrame([JSON.stringify(event)])])
+      const original = zstdSessionLog([JSON.stringify(header), JSON.stringify(event)])
       await writeFile(file, original)
       const report = await inspect(w)
       const group = pick(pick(report.sources, 0).groups, 0)
@@ -1062,7 +1174,8 @@ it.each(['重装', '目录占用', '换同名日志', '完整性失败', '清册
       const group = pick(pick(sources, 0).groups, 0)
       if (fault === '重装') await profile(w, 'desktop', { 'dsh-qingzhou': '*' })
       if (fault === '目录占用') await mkdir(path)
-      if (fault === '换同名日志') await writeFile(file, zstdFrame(sessionLogLines({ sessionId: id, createdAt: 100 })))
+      if (fault === '换同名日志')
+        await writeFile(file, zstdSessionLog(sessionLogLines({ sessionId: id, createdAt: 100 })))
       if (fault === '清册失败') vi.spyOn(w.domain, 'put').mockRejectedValueOnce(Error('put failed'))
       const original = await readFile(file)
       expect(await migrate(w, revision, [id], [group.id])).toMatchObject([{ ok: false }])
@@ -1092,7 +1205,7 @@ it.for(['/work/project', '', null])(
       origin: 'side',
       parentSession: 'session-root',
     })
-    await writeFile(join(entry.target, 'session.v4.jsonl.zstd'), zstdFrame(lines))
+    await writeFile(join(entry.target, 'session.v4.jsonl.zstd'), zstdSessionLog(lines))
     const { sources } = await inspect(w)
     expect(sources.flatMap((s) => s.groups.map((g) => g.blocked))).toEqual(['dependent', 'dependent'])
     expect(JSON.stringify(sources)).not.toContain(w.home)
@@ -1136,7 +1249,14 @@ it('插件保持安装时，归档解除、恢复、永久删除和清空不能�
   expect(await w.apply('restore', [original.id])).toMatchObject([{ ok: false, error: { code: 'sessiondelete/live' } }])
   expect(await w.apply('purge', [original.id])).toMatchObject([{ ok: false, error: { code: 'sessiondelete/live' } }])
   expect(await w.apply('delete', ['free'])).toMatchObject([{ ok: true }])
-  expect((await w.request(ROUTES.empty.path, { method: 'POST', body: {} })).body).toMatchObject({
+  expect(
+    (
+      await w.request(ROUTES.empty.path, {
+        method: 'POST',
+        body: { revision: (await w.listing()).revision },
+      })
+    ).body,
+  ).toMatchObject({
     ok: false,
     error: { code: 'sessiondelete/live' },
   })
@@ -1197,7 +1317,7 @@ it('外部残留 · 预览兼容的精简头缺少宿主必填字段时不允许
   const { target } = await external(w, archiveRoot, 'old')
   const lines = sessionLogLines({ sessionId: 'old' })
   lines[0] = JSON.stringify({ type: 'session', version: 4, id: 'old', cwd: '/work/project', createdAt: 1 })
-  await writeFile(join(target, 'session.v4.jsonl.zstd'), zstdFrame(lines))
+  await writeFile(join(target, 'session.v4.jsonl.zstd'), zstdSessionLog(lines))
   const { sources, revision } = await inspect(w)
   const group = pick(pick(sources, 0).groups, 0)
   expect(group.members).toMatchObject([{ location: 'external', movable: false }])
@@ -1260,7 +1380,14 @@ it('安装中的 AuraBot 旧声明格式不完整也能保护当前聊天，主�
   )
   expect(await w.apply('delete', ['active'])).toMatchObject([{ ok: false, error: { code: 'sessiondelete/live' } }])
   await writeFile(path, '{')
-  expect((await w.request(ROUTES.empty.path, { method: 'POST', body: {} })).body).toMatchObject({ ok: false })
+  expect(
+    (
+      await w.request(ROUTES.empty.path, {
+        method: 'POST',
+        body: { revision: (await w.listing()).revision },
+      })
+    ).body,
+  ).toMatchObject({ ok: false })
   expect(await w.list()).toHaveLength(1)
   await profile(w, 'web')
   await w.empty()
@@ -1387,7 +1514,7 @@ it('外部 v4 日志含 isSeeded + session/end-seed、replace 操作与插件自
       data: { note: 'custom' },
     }),
   ]
-  const raw = zstdFrame(richLines)
+  const raw = zstdSessionLog(richLines)
   await writeFile(join(target, 'session.v4.jsonl.zstd'), raw)
   const { revision, sources } = await inspect(w)
   const group = pick(pick(sources, 0).groups, 0)

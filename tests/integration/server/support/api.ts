@@ -30,7 +30,13 @@ import {
   ROUTES,
   type ApplyAction,
 } from '../../../../src/shared/routes.js'
-import type { ApplyOutcome, AttachmentCleanupWire, TrashRowWire } from '../../../../src/shared/wire.js'
+import type {
+  ApplyOutcome,
+  AttachmentCleanupWire,
+  TrashRowWire,
+  TrashListWire,
+  OrphanReportWire,
+} from '../../../../src/shared/wire.js'
 import {
   createFakeHost,
   unavailableAttachments,
@@ -69,10 +75,26 @@ export interface IntegrationWorld {
   /** 删除时刻的时钟：条目 id 由它算出；跨两次删除的用例显式 `advance`。 */
   readonly clock: { value: number; advance(ms: number): void }
   request(path: string, init?: CallInit): Promise<ApiResponse>
+  listing(): Promise<TrashListWire>
   list(): Promise<TrashRowWire[]>
-  apply(action: ApplyAction, ids: readonly string[]): Promise<ApplyOutcome[]>
+  orphans(): Promise<OrphanReportWire>
+  cleanOrphans(report: OrphanReportWire): Promise<ApplyOutcome[]>
+  apply(action: Exclude<ApplyAction, 'orphan-clean'>, ids: readonly string[]): Promise<ApplyOutcome[]>
   empty(): Promise<EmptyBatchResult>
   cleanup(): Promise<void>
+}
+
+export function purgeBody(rows: readonly TrashRowWire[], ids: readonly string[]) {
+  const revisions = new Map(rows.map((row) => [row.id, row.purgeRevision]))
+  return {
+    action: 'purge',
+    ids,
+    purgeRevisions: ids.map((id) => {
+      const revision = revisions.get(id)
+      if (!revision) throw new Error(`缺少回收站条目的确认版本 ${id}`)
+      return revision
+    }),
+  }
 }
 
 export interface WorldOptions {
@@ -157,6 +179,8 @@ export async function createWorld(over: WorldOptions = {}): Promise<IntegrationW
     return { status: response.status, body: (await response.json()) as ApiEnvelope }
   }
 
+  const listing = async () => okValue(await request(ROUTES.list.path)) as TrashListWire
+  const list = async () => (await listing()).rows
   return {
     home,
     fs,
@@ -168,14 +192,22 @@ export async function createWorld(over: WorldOptions = {}): Promise<IntegrationW
     dispatch,
     clock,
     request,
-    async list() {
-      return okValue(await request(ROUTES.list.path)) as TrashRowWire[]
+    listing,
+    list,
+    async orphans() {
+      return okValue(await request(ROUTES.orphans.path)) as OrphanReportWire
+    },
+    async cleanOrphans({ roots, purgeRevisions }) {
+      const body = { action: 'orphan-clean', ids: roots, purgeRevisions }
+      return okValue(await request(ROUTES.apply.path, { method: 'POST', body })) as ApplyOutcome[]
     },
     async apply(action, ids) {
-      return okValue(await request(ROUTES.apply.path, { method: 'POST', body: { action, ids } })) as ApplyOutcome[]
+      const body = action === 'purge' ? purgeBody(await list(), ids) : { action, ids }
+      return okValue(await request(ROUTES.apply.path, { method: 'POST', body })) as ApplyOutcome[]
     },
     async empty() {
-      return okValue(await request(ROUTES.empty.path, { method: 'POST', body: {} })) as EmptyBatchResult
+      const { revision } = await listing()
+      return okValue(await request(ROUTES.empty.path, { method: 'POST', body: { revision } })) as EmptyBatchResult
     },
     async cleanup() {
       await dispose()
@@ -200,7 +232,7 @@ export function failureOf(response: ApiResponse): { status: number; code: string
   return { status: response.status, code: response.body.error.code, message: response.body.error.message }
 }
 
-/** `/apply` 逐条回执里的清册行（`delete` / `restore` 的成功值）。 */
+/** `apply` 逐条回执里的清册行（`delete` / `restore` 的成功值）。 */
 export function entryOutcomeOf(outcome: ApplyOutcome | undefined): TrashEntry {
   if (outcome === undefined || !outcome.ok) throw new Error('期望移入回收站 / 恢复的成功回执')
   const value = outcome.value
@@ -208,7 +240,7 @@ export function entryOutcomeOf(outcome: ApplyOutcome | undefined): TrashEntry {
   return value as TrashEntry
 }
 
-/** `/apply` 逐条回执里的彻底删除聚合读数（含逐组的附件读数）。 */
+/** `apply` 逐条回执里的彻底删除聚合读数（含逐组的附件读数）。 */
 export function purgeOutcomeOf(outcome: ApplyOutcome | undefined): {
   removed: number
   freedBytes: number

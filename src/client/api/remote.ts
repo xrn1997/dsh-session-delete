@@ -4,6 +4,8 @@
  *
  * 路径与方法只从 `src/shared/routes.ts` 的 `ROUTES` 投影，地址归 `api-base.ts`；鉴权归宿主 `/api`（ADR-0033）。
  */
+import { requestApply, type ApplyGuard } from './apply.js'
+export { applyFitsRequest, type ApplyGuard } from './apply.js'
 import { isSlowApplyRequest } from '../../shared/apply-actions.js'
 import {
   PROGRESS_TIMEOUT_MS,
@@ -51,40 +53,16 @@ import {
   type TrashDetailWire,
   type TrashEntryWire,
   type TrashRowWire,
+  type TrashListWire,
   type WireValueGuard,
   type WriteProgressWire,
 } from '../../shared/wire.js'
-import {
-  JSON_BODY_MAX_BYTES,
-  PARAMS,
-  ROUTES,
-  type ApplyAction,
-  type ExportMode,
-  type FilterMoveGuard,
-} from '../../shared/routes.js'
+import { PARAMS, ROUTES, type ApplyAction, type ExportMode } from '../../shared/routes.js'
 
 /** 下面这些只读面都是 `shared/wire.ts` 的别名：形状的家只在那边（`ADR-0003`）。 */
 export type TrashEntryLike = TrashRowWire
 
 export type PurgeResultLike = PurgeStatsWire
-export type ApplyGuard = FilterMoveGuard | { readonly selectionCode: string }
-
-function applyBody(action: ApplyAction, ids: readonly string[], guard?: ApplyGuard) {
-  return {
-    [PARAMS.action]: action,
-    [PARAMS.ids]: ids,
-    ...(guard === undefined
-      ? {}
-      : 'selectionCode' in guard
-        ? { [PARAMS.selectionCode]: guard.selectionCode }
-        : { [PARAMS.filterGuard]: guard }),
-  }
-}
-
-/** 「其他」的版本约束覆盖整份清单，分批会让第二批拿着已经失效的版本。 */
-export function moveFitsRequest(ids: readonly string[], guard: FilterMoveGuard): boolean {
-  return new TextEncoder().encode(JSON.stringify(applyBody('delete', ids, guard))).byteLength <= JSON_BODY_MAX_BYTES
-}
 
 /** 回收站单条详情：线上只有日志里读出来的那几件，清册已有字段不过线（组件按 `entryId` 与手上清单配对）；
  *  例外是 `subagents`——孩子不在客户端清单里，只能随详情过线（单级随详情带出）；摘要只供展示，
@@ -131,7 +109,7 @@ export interface SessionDeleteRemote {
     before?: number,
     signal?: AbortSignal,
   ): Promise<RemoteOutcome<IntegrationDetailWire>>
-  list(signal?: AbortSignal): Promise<RemoteOutcome<TrashEntryLike[]>>
+  list(signal?: AbortSignal): Promise<RemoteOutcome<TrashListWire>>
   purgeSelection(selectionCode: string, signal?: AbortSignal): Promise<RemoteOutcome<PurgeSelectionWire>>
   /** 纯读：确认框打开时现测选中组的「将释放」字节；缺席的 id = 测不到（客户端落「无法测量」）。 */
   releasePreview(ids: readonly string[], signal?: AbortSignal): Promise<RemoteOutcome<ReleasePreviewWire>>
@@ -198,15 +176,14 @@ export interface SessionDeleteRemote {
     guard?: ApplyGuard,
     signal?: AbortSignal,
   ): Promise<RemoteOutcome<ApplyOutcome[]>>
-  emptyTrash(): Promise<RemoteOutcome<PurgeResultLike>>
+  emptyTrash(revision: string): Promise<RemoteOutcome<PurgeResultLike>>
   /** 纯读：在飞写入的进度快照（`idle` = 没写在飞，是成功值不是失败）。进度是小读，走独立短上限。 */
   progress(signal?: AbortSignal): Promise<RemoteOutcome<WriteProgressWire>>
 }
 
 export type ProgressDeps = Pick<SessionDeleteRemote, 'progress'>
 
-/** 需要那一段 `/apply` 的组件只要这一段 deps（写动作走 `./write-seats.ts` 的七个座位）；
- *  `progress` 随身是因为写身份认领轮询（`./use-write-progress.ts`）跟写动作同一批组件进出，共用一份 deps。 */
+/** 发起写动作和认领相应进度的组件共用这一组依赖。 */
 export type OneShotDeps = Pick<SessionDeleteRemote, 'applyOutcomes' | 'progress'>
 
 /**
@@ -271,7 +248,7 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
         signal,
       ),
     // 清单测量工作量随回收站会话数量线性变长，大批量移入后需走慢请求档防 30s 超时。
-    list: (signal) => requestOutcome<TrashEntryLike[]>(ROUTES.list, {}, WIRE_VALUE_GUARDS.list, slowTimeoutMs, signal),
+    list: (signal) => requestOutcome<TrashListWire>(ROUTES.list, {}, WIRE_VALUE_GUARDS.list, slowTimeoutMs, signal),
     purgeSelection: (selectionCode, signal) =>
       requestOutcome<PurgeSelectionWire>(
         ROUTES.purgeSelection,
@@ -449,14 +426,20 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
       ),
     // 慢请求分档：聚合写恒慢；其余动作一批多个 id 时也慢（逐条搬目录 / 写清册随条数线性增长）。
     applyOutcomes: (action, ids, guard, signal) =>
-      requestOutcome<ApplyOutcome[]>(
-        ROUTES.apply,
-        applyBody(action, ids, guard),
-        WIRE_VALUE_GUARDS.apply,
+      requestApply(
+        action,
+        ids,
+        guard,
         isSlowApplyRequest(action, ids.length) || (guard && 'integrationRevision' in guard) ? slowTimeoutMs : timeoutMs,
         signal,
       ),
-    emptyTrash: () => requestOutcome<PurgeResultLike>(ROUTES.empty, {}, WIRE_VALUE_GUARDS.empty, slowTimeoutMs),
+    emptyTrash: (revision) =>
+      requestOutcome<PurgeResultLike>(
+        ROUTES.empty,
+        { [PARAMS.revision]: revision },
+        WIRE_VALUE_GUARDS.empty,
+        slowTimeoutMs,
+      ),
     // 进度是遥测小读：独立短上限，半开连接不把 300ms 轮询的脸冻在旧帧。
     progress: (signal) =>
       requestOutcome<WriteProgressWire>(ROUTES.progress, {}, WIRE_VALUE_GUARDS.progress, PROGRESS_TIMEOUT_MS, signal),

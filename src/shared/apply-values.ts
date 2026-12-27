@@ -1,11 +1,6 @@
-/**
- * `/apply` 成功值的**唯一声明**：清册行、聚合回执、数字三族形状各一枚 zod schema。
- * **值形状只声明一次、guard 由 schema 派生**：`wire.ts` 的类型与 `WIRE_VALUE_GUARDS.apply` 都从这里来。
- *
- * 用 zod 而不是自研 DSL：类型与判形同源这件事 zod 天生就有，没必要自己写一遍再维护它。
- */
+/** 批量动作的成功值由 zod 统一声明，类型与运行时校验共享同一份定义。 */
 import { z } from 'zod'
-import { BODY_SCHEMAS, type ApplyAction } from './routes.js'
+import { BODY_SCHEMAS, PURGE_REVISION, type ApplyAction } from './routes.js'
 
 /** 数字：zod v4 的 `z.number()` 本身就拒 `NaN` / `Infinity`（与线上判形同一口径，不必再挂 `.finite()`）。 */
 const FINITE = z.number()
@@ -77,7 +72,10 @@ export const PURGE_STATS_ATTACHMENTS_SCHEMA = PURGE_STATS_SCHEMA.pick({ attachme
  *  count / unarchive 是一个数。**动作 → 值形状的唯一一份**（`satisfies` 是编译闸）。 */
 export const APPLY_VALUE_SCHEMAS = {
   // 仅随回执交付本次实际搬入的组大小，不写入清册；null 为同批已带走。
-  delete: TRASH_ENTRY_SCHEMA.extend({ movedCount: z.number().int().positive().optional() }).nullable(),
+  delete: TRASH_ENTRY_SCHEMA.extend({
+    undoRevision: PURGE_REVISION,
+    movedCount: z.number().int().positive().optional(),
+  }).nullable(),
   restore: TRASH_ENTRY_OR_NULL_SCHEMA,
   purge: PURGE_STATS_SCHEMA.extend({ segmentNotes: SEGMENT_NOTES_SCHEMA.optional() }),
   count: NUMBER_SCHEMA,

@@ -47,6 +47,7 @@ export type {
   TrashDetailTextBlockWire,
   TrashDetailToolBlockWire,
   TrashDetailWire,
+  TrashListWire,
   TrashRowWire,
 } from './wire-values.js'
 export * from './wire-guards.js'

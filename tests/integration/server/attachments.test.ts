@@ -1,7 +1,7 @@
 /**
  * Node 半行为级集成：附件红线在真盘上的完整闭环。
  *
- * 只走路由入口：移入回收站（`/apply delete`）→ 彻底删除（`/apply purge`）/ 清空（`/empty`），
+ * 只走路由入口：移入回收站（`apply delete`）→ 彻底删除（`apply purge`）/ 清空（`empty`），
  * 断言落在**真文件系统**上：`.dsh` 内独占的图片与普通文件副本（含文件名别名）随永久删除消失，
  * 请求图片缓存整体失效，共享引用 / 源文件一个字节都不动；剩余引用源读不出时整趟跳过（fail closed）。
  *
@@ -22,7 +22,14 @@ import { ATTACHMENT_SCOPE_HEADER, PARAMS, ROUTES } from '../../../src/shared/rou
 import type { AttachmentOrphanReportWire } from '../../../src/shared/wire.js'
 import type { FakeHostOptions } from '../../support/fake-deps.js'
 import { pick } from '../../support/fixture.js'
-import { createWorld, entryOutcomeOf, okValue, purgeOutcomeOf, type IntegrationWorld } from './support/api.js'
+import {
+  createWorld,
+  entryOutcomeOf,
+  okValue,
+  purgeBody,
+  purgeOutcomeOf,
+  type IntegrationWorld,
+} from './support/api.js'
 import {
   CWD,
   PROJECT_DIR,
@@ -44,6 +51,14 @@ afterEach(async () => {
 
 async function world(over: Parameters<typeof createWorld>[0] = {}): Promise<IntegrationWorld> {
   const made = await createWorld(over)
+  const rows = over.host?.corpus
+  if (rows) {
+    // 这些会话只在盘上，移入回收站后从宿主清单消失。
+    made.host.listSessions.mockImplementation(async () => {
+      const present = await Promise.all(rows.map((row) => pathExists(sessionDirOf(made.home, row))))
+      return { available: true, value: rows.filter((_, index) => present[index]) }
+    })
+  }
   worlds.push(made)
   return made
 }
@@ -442,7 +457,7 @@ describe('集成 · 附件只随永久删除清独占副本（真盘）', () => 
     expect(await pathExists(imagePath)).toBe(false)
   })
 
-  it('/empty 的聚合回执带批尾附件合计：两条独占图都清掉', async () => {
+  it('empty 的聚合回执带批尾附件合计：两条独占图都清掉', async () => {
     const specs = [sessionA({ images: [EXCLUSIVE] }), sessionA({ sessionId: 'session-b', images: [SECOND] })]
     const w = await world({ host: hostOptions(specs) })
     const firstPath = await seedImage(w.home, EXCLUSIVE)
@@ -501,7 +516,7 @@ describe('集成 · 附件只随永久删除清独占副本（真盘）', () => 
     expect(await pathExists(cacheFinal)).toBe(false)
   })
 
-  it('旧页面只预览和清理图片，彻底删除也不越过原确认范围', async () => {
+  it('未声明附件范围时只预览和清理图片，彻底删除也不越界', async () => {
     const w = await world({ host: hostOptions([sessionA()]) })
     const image = await seedImage(w.home, EXCLUSIVE)
     const file = await seedFile(attachmentPathOf(w.home, 'file', EXCLUSIVE), 'exclusive')
@@ -509,7 +524,9 @@ describe('集成 · 附件只随永久删除清独占副本（真盘）', () => 
     const cache = await seedFile(join(w.home, 'cache', 'attachments', 'request-images', 'aa', 'a'.repeat(64)), 'cache')
     const entry = await trashSession(w, sessionA({ images: [EXCLUSIVE], files: [{ id: EXCLUSIVE, name: 'a.pdf' }] }))
     const headers = { 'content-type': 'application/json' }
-    okValue(await w.request(ROUTES.apply.path, { method: 'POST', body: { action: 'purge', ids: [entry.id] }, headers }))
+    okValue(
+      await w.request(ROUTES.apply.path, { method: 'POST', body: purgeBody(await w.list(), [entry.id]), headers }),
+    )
     expect(await pathExists(image)).toBe(false)
     const orphan = await seedImage(w.home, SECOND)
     const report = okValue(await w.request(ROUTES.attachmentOrphans.path, { headers }))
@@ -619,8 +636,11 @@ describe('集成 · 附件只随永久删除清独占副本（真盘）', () => 
         ...fs,
         readFile: async (path) => {
           const oldLog = await fs.readFile(path)
-          await seedSession(w.home, { ...spec, images: [SHARED] })
-          live = false
+          // 只刷盘退出一次。退出后复核新日志时已没有写入者。
+          if (live) {
+            await seedSession(w.home, { ...spec, images: [SHARED] })
+            live = false
+          }
           return oldLog
         },
       },

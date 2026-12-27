@@ -14,6 +14,13 @@ const PREFIX_BYTES = 64 * 1024
 const MAX_HEADER_BYTES = 1024 * 1024
 const HEADER = z.object({ type: z.literal('session'), version: z.literal(4), id: externalSessionId })
 
+export interface ExternalHeader {
+  readonly record: SessionRecord
+  readonly independentFrame: boolean
+}
+
+type HeaderVisitor = (record: SessionRecord, independentFrame: boolean) => void
+
 export async function sessionLogIn(files: ExternalFiles, dir: string, onExtraFile: () => void) {
   let log: string | undefined
   for await (const entry of files.children(dir)) {
@@ -38,18 +45,21 @@ export function readRecords(
   raw: Buffer,
   segment: string,
   compressed: boolean,
-  sink?: { purpose: 'preview' | 'proof'; consume: (record: SessionRecord) => void },
-  onHeader?: (record: SessionRecord) => void,
+  sink?: { purpose: 'preview' | 'proof' | 'migration'; consume: (record: SessionRecord) => void },
+  onHeader?: HeaderVisitor,
 ): string {
   const consume = sink?.consume
-  const requireTerminator = sink?.purpose === 'proof'
+  const requireTerminator = sink?.purpose === 'proof' || sink?.purpose === 'migration'
+  // DSH 恢复后先独立解首帧读头。明文、仅从流中截出的首行、跨帧拼出的头都不能证明这一点。
+  let independentFrame = false
   let sessionId: string | undefined
   const visit = (record: SessionRecord): false | undefined => {
     if (sessionId === undefined) {
+      if (sink?.purpose === 'migration' && !independentFrame) throw new UnrestorableLog()
       const header = HEADER.safeParse(record)
       if (!header.success || sessionDirSegmentOf(header.data.id) !== segment) throw new UnsupportedExternalLayout()
       sessionId = header.data.id
-      onHeader?.(record)
+      onHeader?.(record, independentFrame)
       if (!consume) return false
       consume(record)
       return
@@ -60,11 +70,12 @@ export function readRecords(
   }
   const headerOnly = !consume
   if (compressed) {
-    const stats = walkSessionLog(
-      raw,
-      visit,
-      headerOnly ? { tolerateTruncatedTail: true, maxDecompressedBytes: MAX_HEADER_BYTES } : {},
-    )
+    const stats = walkSessionLog(raw, visit, {
+      ...(headerOnly ? { tolerateTruncatedTail: true, maxDecompressedBytes: MAX_HEADER_BYTES } : {}),
+      onFirstFrame(singleLine) {
+        independentFrame = singleLine
+      },
+    })
     // 完整但没有换行的最后一条 JSON 可用于展示，附件证明仍要求所有事件闭合。
     if (stats.unparsedLines > 0 || (requireTerminator && stats.truncatedTailBytes > 0)) throw new Error()
   } else {
@@ -86,7 +97,7 @@ export function readRecords(
 }
 
 /** 压缩帧大于探测窗口或单帧解压超限时，只取第一条完整记录。不能用这个结果证明附件引用完整。 */
-async function firstLine(raw: Buffer): Promise<Buffer | undefined> {
+async function firstLine(raw: Buffer) {
   const decoder = zlib.createZstdDecompress({
     finishFlush: zlib.constants.ZSTD_e_continue,
     params: { [zlib.constants.ZSTD_d_windowLogMax]: 25 },
@@ -101,7 +112,7 @@ async function firstLine(raw: Buffer): Promise<Buffer | undefined> {
     size += part.length
     if (size > MAX_HEADER_BYTES) throw new UnsupportedExternalLayout()
     parts.push(part)
-    if (end !== -1) return Buffer.concat(parts, size)
+    if (end !== -1) return { line: Buffer.concat(parts, size), hasMore: end + 1 < chunk.length }
   }
   return undefined
 }
@@ -111,7 +122,7 @@ export async function readSessionHeaderId(
   path: string,
   segment: string,
   mode: 'report' | 'presence',
-  onHeader?: (record: SessionRecord) => void,
+  onHeader?: HeaderVisitor,
 ) {
   const compressed = path.endsWith('.zstd')
   const raw = await files.read(path, PREFIX_BYTES)
@@ -125,12 +136,20 @@ export async function readSessionHeaderId(
     // 维护时不能把截断帧当成依据。大首帧改走有大小上限的完整性校验，损坏时仍拒绝清理。
     if (mode === 'presence')
       return readRecords(await files.read(path), segment, compressed, { purpose: 'proof', consume: () => undefined })
-    // 常规多帧日志走上面的同步快路。只有首行还没解出时才扩展一次输入窗口。
-    const line = compressed ? await firstLine(raw) : undefined
-    if (line) return readRecords(line, segment, false, undefined, onHeader)
+    // 首行后还有数据或解压已越界，首帧就不可能是合规的独立头。只保留预览，避免为大合帧再读一遍。
+    const first = compressed ? await firstLine(raw) : undefined
+    if (first && (first.hasMore || overflow)) return readRecords(first.line, segment, false, undefined, onHeader)
     if (raw.length < PREFIX_BYTES) throw error
     const more = await files.read(path, MAX_HEADER_BYTES + (compressed ? 128 * 1024 : 0))
-    const head = compressed ? await firstLine(more) : more
+    // 窗口可能截在会话头、校验和或下一帧 magic 中间。扩窗后先核实帧边界，再退到仅供预览的首行。
+    if (compressed) {
+      try {
+        return readRecords(more, segment, true, undefined, onHeader)
+      } catch (cause) {
+        if (cause instanceof UnsupportedExternalLayout) throw cause
+      }
+    }
+    const head = compressed ? (first ?? (await firstLine(more)))?.line : more
     if (!head || head.indexOf(10) < 0) throw error
     return readRecords(head, segment, false, undefined, onHeader)
   }
@@ -256,7 +275,7 @@ function verifyMigrationLog(raw: Buffer, segment: string) {
     if (item.role !== role) throw new UnrestorableLog()
   }
   try {
-    const id = readRecords(raw, segment, true, { purpose: 'proof', consume })
+    const id = readRecords(raw, segment, true, { purpose: 'migration', consume })
     if (state.seeded !== state.endSeed) throw new UnrestorableLog()
     return id
   } catch {
@@ -283,18 +302,18 @@ export class ExternalLog {
     files: ExternalFiles,
     dir: string,
     file: string,
-    header: SessionRecord | undefined,
+    header: ExternalHeader | undefined,
     matchProject: boolean,
   ) {
     const stamp = files.stamp(file)
     this.sizeBytes = files.size(file)
     this.#directoryStamp = files.stamp(dir)
-    const parsed = origin.safeParse(header)
+    const parsed = origin.safeParse(header?.record)
     this.dependent = parsed.success && isDependentOrigin(parsed.data.origin)
     this.parentId = this.dependent ? parsed.data?.parentSession : undefined
     // 回收站回放和崩溃恢复均只认规范 zstd 日志。项目只从已验头推导，不用外部清单给的路径。
-    const restorable = restorableHeader.safeParse(header)
-    if (restorable.success && file.endsWith('.zstd')) {
+    const restorable = restorableHeader.safeParse(header?.record)
+    if (restorable.success && header?.independentFrame) {
       const project = projectDirOfCwd(restorable.data.cwd)
       if (!matchProject || project === parent) this.projectDir = project
     }

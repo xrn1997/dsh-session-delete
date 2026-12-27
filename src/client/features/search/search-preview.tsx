@@ -38,7 +38,7 @@ export interface SearchPreviewProps {
   readonly onNext: () => void
   readonly onOpenDetail: () => void
   readonly onRestore: () => void
-  readonly onPurge: () => void
+  readonly onPurge: (() => void) | undefined
   /** 两颗动作的文案由调用方给：回收站档是恢复 / 彻底删除，归档档是解除归档 / 移入回收站。 */
   readonly restoreLabel: string
   /** 主动作图标：缺省是回收站的「恢复」箭头；归档档换官方 `unarchive-outline`（与行内解除归档同一枚）。 */
@@ -156,7 +156,7 @@ export function SearchPreview({
           size="sm"
           className={purgeDanger ? 'sd-danger-ghost' : undefined}
           {...(purgeDanger ? { style: QUIET_DANGER } : {})}
-          disabled={busy}
+          disabled={busy || !onPurge}
           onClick={onPurge}
         >
           {purgeLabel}

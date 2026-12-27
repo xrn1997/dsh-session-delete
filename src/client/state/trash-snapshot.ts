@@ -1,21 +1,28 @@
 /**
- * 回收站面板的**首帧快照**与**详情账本**：上一次成功读到的清单、选中与详情，跨面板挂载留一份。
- * 面板是宿主 `main` 的 keyed 占用者，卸载再挂载；状态只活组件里就会在 loading → 两栏 → 骨架之间轮换。
- * 收成可实例化场景（`createTrashSnapshotScene`），由 `scene.ts` 的 `ClientScene` 聚合；读一次、不订阅。
- * 详情账本独立于清单快照存在；它不是清单状态第四态，也不是持久化。**失败时整份丢掉**——读不到就不许
- * 拿旧行冒充此刻的回收站。也不记折叠集、列宽、孩子视图（视图状态不跨挂载记住，避免与切换回顶冲突）。
- * **何时丢什么**收进意图名（ADR-0048）：`reloadSucceeded` 只管成功；`reloadFailed` /
- * `emptiedTrash` 见各自方法注；`writeSucceeded` 按落地名单丢详情，不等清单重读。
+ * 场景内保留上一份成功的清单、选中项和有界详情缓存，供面板重新挂载时绘制首帧。
+ * 同一目录名可重复入站。组变化时通知读者作废请求，防止迟到的详情覆盖新版本。
  */
 import { writeDetail } from './detail-ledger.js'
 import type { TrashDetailLike, TrashEntryLike } from '../api/remote.js'
-import { getDefaultClientScene } from './scene-context.js'
 
 /** 快照的形状：只搬清册/详情线上已有的只读事实，不带时间戳或"读了几次"这类读数。 */
 export interface TrashSnapshot {
   readonly rows: readonly TrashEntryLike[]
   readonly selectedId: string | null
   readonly details: ReadonlyMap<string, TrashDetailLike>
+}
+
+/** 目录 id 可能在同一秒重用。除了服务端的组版本，也核对摘要，避免旧读数配上新标题。 */
+export function sameTrashGroup(previous: TrashEntryLike, current: TrashEntryLike | undefined): boolean {
+  if (previous === current) return true
+  return (
+    current !== undefined &&
+    previous.purgeRevision !== null &&
+    previous.purgeRevision === current.purgeRevision &&
+    previous.deletedAt === current.deletedAt &&
+    previous.sizeBytes === current.sizeBytes &&
+    previous.title === current.title
+  )
 }
 
 /** 一台首帧快照 + 详情账本：意图名与可观察规则住类型，实例互不串味。 */
@@ -26,8 +33,12 @@ export interface TrashSnapshotScene {
   readDetail(entryId: string): TrashDetailLike | undefined
   /** 写入一份**成功**的清单读数：复制数组、按上一份清单修剪详情账本，选中行不在了就置空。 */
   reloadSucceeded(rows: readonly TrashEntryLike[]): void
+  /** 对账发现离站或换代时，同步取消在途读，避免旧响应重新写回。 */
+  onInvalidated(listener: (ids: ReadonlySet<string>) => void): () => void
   /** 记下选中行；没有清单快照时无处可挂，直接忽略。 */
   noteSelection(entryId: string | null): void
+  /** 子会话可能来自搜索，父详情中不一定有它的摘要。 */
+  trackChild(parentId: string, childId: string): void
   /** 记下一条成功读到的详情（写时复制）；失败不写。 */
   writeDetail(entryId: string, detail: TrashDetailLike): void
   /** 丢掉一条详情（恢复 / 彻底删除成功、或那一条的读数失败）。 */
@@ -46,27 +57,50 @@ export function createTrashSnapshotScene(): TrashSnapshotScene {
   let snapshot: TrashSnapshot | null = null
   let details: Map<string, TrashDetailLike> = new Map()
 
+  const invalidated = new Set<(ids: ReadonlySet<string>) => void>()
+  // 父详情可能先于孩子被淘汰。只跟踪实际访问过的孩子，随组版本一起清除。
+  const children = new Map<string, Set<string>>()
+  function invalidate(entryIds: Iterable<string>) {
+    const stale = new Set(entryIds)
+    if (!stale.size) return
+    for (const id of stale) {
+      for (const child of children.get(id) ?? []) stale.add(child)
+      children.delete(id)
+    }
+    const next = new Map(details)
+    for (const id of stale) next.delete(id)
+    details = next
+    if (snapshot) snapshot = { ...snapshot, details }
+    for (const listener of invalidated) listener(stale)
+  }
   const scene: TrashSnapshotScene = {
+    onInvalidated(listener) {
+      invalidated.add(listener)
+      return () => {
+        invalidated.delete(listener)
+      }
+    },
     read: (): TrashSnapshot | null => snapshot,
     readDetail: (entryId: string): TrashDetailLike | undefined => details.get(entryId),
     reloadSucceeded(rows: readonly TrashEntryLike[]): void {
-      const ids = new Set(rows.map((row) => row.id))
-      const previousIds = new Set(snapshot?.rows.map((row) => row.id) ?? [])
-      const next = new Map(details)
-      for (const id of next.keys()) {
-        if (previousIds.has(id) && !ids.has(id)) next.delete(id)
-      }
-      details = next
+      const current = new Map(rows.map((row) => [row.id, row]))
+      const stale = (snapshot?.rows ?? []).filter((row) => !sameTrashGroup(row, current.get(row.id)))
+      invalidate(stale.map((row) => row.id))
       const selectedId = snapshot?.selectedId ?? null
       snapshot = {
         rows: [...rows],
-        selectedId: selectedId !== null && ids.has(selectedId) ? selectedId : null,
+        selectedId: selectedId !== null && current.has(selectedId) ? selectedId : null,
         details,
       }
     },
     noteSelection(entryId: string | null): void {
       if (snapshot === null) return
       snapshot = { ...snapshot, selectedId: entryId }
+    },
+    trackChild(parentId, childId) {
+      const group = children.get(parentId)
+      if (group) group.add(childId)
+      else children.set(parentId, new Set([childId]))
     },
     writeDetail(entryId: string, detail: TrashDetailLike): void {
       const next = new Map(details)
@@ -81,69 +115,18 @@ export function createTrashSnapshotScene(): TrashSnapshotScene {
       details = next
       if (snapshot !== null) snapshot = { ...snapshot, details }
     },
-    writeSucceeded(entryIds: readonly string[]): void {
-      let next: Map<string, TrashDetailLike> | null = null
-      for (const id of entryIds) {
-        if (!details.has(id)) continue
-        next ??= new Map(details)
-        next.delete(id)
-      }
-      if (next === null) return
-      details = next
-      if (snapshot !== null) snapshot = { ...snapshot, details }
-    },
+    writeSucceeded: invalidate,
     reloadFailed(): void {
+      const ids = new Set([...(snapshot?.rows.map((row) => row.id) ?? []), ...details.keys(), ...children.keys()])
       snapshot = null
-      details = new Map()
+      invalidate(ids)
     },
     emptiedTrash(): void {
-      details = new Map()
-      if (snapshot !== null) snapshot = { ...snapshot, details }
+      invalidate([...details.keys(), ...children.keys()])
     },
     reset(): void {
       scene.reloadFailed()
     },
   }
   return scene
-}
-
-/* ── 兼容自由函数（旧调用点与测试）：委托默认场景的实例 ────────────────────────── */
-
-export function readTrashSnapshot(): TrashSnapshot | null {
-  return getDefaultClientScene().snapshot.read()
-}
-
-/** 读一条已成功读到的详情（默认场景）。名字带 `Cached`：Node 半的 `trash/detail.ts` 也有一个
- *  `readTrashDetail`（读会话日志），两个「唯一实现」不是同一个东西，grep 不该把它们混在一起。 */
-export function readCachedTrashDetail(entryId: string): TrashDetailLike | undefined {
-  return getDefaultClientScene().snapshot.readDetail(entryId)
-}
-
-/** 写回成功读数：失败支不许调（默认场景）。 */
-export function reloadSucceeded(rows: readonly TrashEntryLike[]): void {
-  getDefaultClientScene().snapshot.reloadSucceeded(rows)
-}
-
-export function noteSelection(entryId: string | null): void {
-  getDefaultClientScene().snapshot.noteSelection(entryId)
-}
-
-export function writeTrashDetail(entryId: string, detail: TrashDetailLike): void {
-  getDefaultClientScene().snapshot.writeDetail(entryId, detail)
-}
-
-export function rowGone(entryId: string): void {
-  getDefaultClientScene().snapshot.rowGone(entryId)
-}
-
-export function writeSucceeded(entryIds: readonly string[], scene?: { readonly snapshot: TrashSnapshotScene }): void {
-  ;(scene ?? getDefaultClientScene()).snapshot.writeSucceeded(entryIds)
-}
-
-export function reloadFailed(): void {
-  getDefaultClientScene().snapshot.reloadFailed()
-}
-
-export function emptiedTrash(): void {
-  getDefaultClientScene().snapshot.emptiedTrash()
 }

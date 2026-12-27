@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { TRASH_DIR_NAME, type TrashEntryWire } from '../../../shared/wire.js'
 import { decodeSessionSegment, encodeSessionSegment } from '../../../shared/session-path.js'
 import { trashEmpty } from '../../errors.js'
@@ -7,6 +8,8 @@ import { trashEmpty } from '../../errors.js'
  *  （只含 `[A-Za-z0-9._~-]`），不是原始 session id；编码之前写下的**存量条目**里还可能有空白/引号，id 照原样带着它们（往返契约压倒 HTML 合法性）。 */
 export interface TrashEntry {
   id: string
+  /** 目录名精确到秒，离站后可被复用。每次移入、从目录重建均换代，原有清册行允许缺省。 */
+  generation?: string
   sessionId: string
   projectDir: string
   /** 删除时它所属的工作区；**空串 = 删除时就没有账目**（「未分组」的会话），恢复时据此跳过 `attach`。 */
@@ -60,6 +63,12 @@ export function entryWire(row: TrashEntry): TrashEntryWire {
     sizeBytes: row.sizeBytes,
     ...(row.parentEntryId === undefined ? {} : { parentEntryId: row.parentEntryId }),
   }
+}
+
+/** 撤销只认这次实际移入的父子组；同一秒内再次移入时条目 id 可以相同。 */
+export function undoRevision(group: readonly TrashEntry[]): string {
+  const members = group.map(({ id, generation }) => JSON.stringify([id, generation])).sort()
+  return createHash('sha256').update(JSON.stringify(members)).digest('base64url')
 }
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0')

@@ -32,7 +32,7 @@ import {
   SEARCH_PAGE_SCHEMA,
   SEARCH_PREVIEW_SCHEMA,
   TRASH_DETAIL_SCHEMA,
-  TRASH_ROWS_VALUE,
+  TRASH_LIST_VALUE,
   type CapabilitiesWire,
   type FilterMoveScopeWire,
   type FilterPreviewGroupWire,
@@ -126,7 +126,7 @@ function isApplyActionValue(value: unknown): value is ApplyAction {
   return typeof value === 'string' && Object.hasOwn(APPLY_VALUE_SCHEMAS, value)
 }
 
-/** `/apply` 的一条逐条结果：按 `action` 查 `APPLY_VALUE_SCHEMAS` 校成功值。 */
+/** `apply` 的一条逐条结果：按 `action` 查 `APPLY_VALUE_SCHEMAS` 校成功值。 */
 function isApplyOutcomeValue(value: unknown): boolean {
   if (!isRecordValue(value)) return false
   if (!isStringValue(value.id) || !isBooleanValue(value.ok)) return false
@@ -144,8 +144,6 @@ export function isApplyOutcomeOf<A extends ApplyAction>(
   return isRecordValue(value) && value.action === action && isApplyOutcomeValue(value)
 }
 
-/** 写入进度的动作在册：`empty` 归 `/empty`，其余是 `/apply` 的写动作（`count` 纯读不报进度）。
- *  在册判据复用 `isApplyActionValue`，动作名单不在这里抄第二份。 */
 function isWriteProgressActionValue(value: unknown): value is WriteProgressAction {
   return value === 'empty' || (isApplyActionValue(value) && value !== 'count')
 }
@@ -159,8 +157,7 @@ function isSafeNonNegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-/** 写入进度（`WriteProgressWire`）的判形：遥测快照不走 `/apply` 值那套 schema DSL，
- *  与 `list`/`ping` 同法手写——只校判别键与渲染必读的那几格。 */
+/** 进度快照只校验判别字段和渲染必需的读数。 */
 export function isWriteProgressWire(value: unknown): value is WriteProgressWire {
   if (!isRecordValue(value)) return false
   if (value.status === 'idle') return true
@@ -229,7 +226,7 @@ export function isProjectionWarmValue(value: unknown): value is ProjectionWarmWi
 
 /** 段名表逐段的 JSON 值判形（`src/client/api/remote.ts` 的成功支只在这里问一次）。 */
 export const WIRE_VALUE_GUARDS = {
-  list: guardOf(TRASH_ROWS_VALUE),
+  list: guardOf(TRASH_LIST_VALUE),
   ping: isStringValue,
   capabilities: isCapabilitiesValue,
   integrations: guardOf(INTEGRATIONS_SCHEMA),

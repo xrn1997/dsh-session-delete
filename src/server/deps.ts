@@ -7,6 +7,14 @@ import type { SessionDeleteConfig } from './config.js'
 import type { TrashLedger } from './services/trash/ledger.js'
 import type { AttachmentScope } from '../shared/routes.js'
 
+/** 第三方绑定的只读快照。两个集合均用去掉 session- 前缀的会话 ID。 */
+export interface BindingProtection {
+  readonly stamp: string
+  readonly ids: ReadonlySet<string>
+  readonly whole: ReadonlySet<string>
+  readonly incomplete: boolean
+}
+
 /** Node 半的基础依赖面：`fs` 不含删除，`host` 不含在场与删除面——删目录走 {@link RemovalDeps}，
  *  在场能力走 {@link CoreDeps.presence}。`config` 是归一后的只读活值，读方从 deps 读。 */
 export interface CoreDeps {
@@ -16,6 +24,8 @@ export interface CoreDeps {
   home: string
   presence: PresenceCapability
   config: SessionDeleteConfig
+  /** 写前每次复核都重新取证。未提供读端时从宿主目录核对绑定文件身份。 */
+  readonly readBindingProtection?: (home: string, ids: readonly string[]) => Promise<BindingProtection>
   /** 检索扫描的 worker 池。**必填**：过去它是可选格，生产装配漏传会让 `/search` 静默退回主线程同步扫描；
    *  现在漏传编译不过，测试/旧装配要显式注入一个同步或拒绝的替身。 */
   readonly searchScan: SearchScanPort

@@ -39,8 +39,8 @@ export interface EntryWatcher {
 }
 
 // 固定大小的组快照覆盖清册成员、毫秒级移入时间与盘上后代。顺序变化也保守地要求重选。
-function fingerprint(members: Targets[number]['members']): string {
-  return createHash('sha256').update(JSON.stringify(members)).digest('hex')
+function fingerprint(target: Targets[number]): string {
+  return createHash('sha256').update(JSON.stringify(target)).digest('hex')
 }
 
 function entryIdsOf(id: string, members: Targets[number]['members']): Set<string> {
@@ -63,11 +63,12 @@ export function createPurgeSelections(now: () => number) {
   }
   function issue(call: AgentCall, targets: Targets, lifetime: AbortSignal) {
     const groups = new Map<string, WatchedGroup>()
-    for (const { id, members } of targets) {
+    for (const target of targets) {
+      const { id, members } = target
       const root = members[0]
       if (!root || root.entryId !== id || root.groupId !== id)
         throw new AgentScopeError('仅可为回收站中的现有组根生成清单码，请重新查询条目')
-      groups.set(id, { fingerprint: fingerprint(members), entryIds: entryIdsOf(id, members) })
+      groups.set(id, { fingerprint: fingerprint(target), entryIds: entryIdsOf(id, members) })
     }
     let selectionCode: string
     do {
@@ -158,13 +159,14 @@ export async function readPurgeSelection(
       return group !== undefined && group.fingerprint !== ''
     })
     .map(({ root }) => root.id)
-  const { targets } = await scopeFromRows(deps, { action: 'purge', ids, caller, signal }, rows, [], {
+  const { targets } = await scopeFromRows(deps, { action: 'purge', ids, caller, signal }, rows, {
     skipInvalidGroups: true,
   }).catch(scopeFailure)
-  const entries = targets.flatMap(({ id, members }) => {
+  const entries = targets.flatMap((target) => {
+    const { id, members } = target
     const deletedAt = members[0]?.deletedAt
     const expected = groups.get(id)?.fingerprint
-    return deletedAt !== undefined && expected !== undefined && expected !== '' && expected === fingerprint(members)
+    return deletedAt !== undefined && expected !== undefined && expected !== '' && expected === fingerprint(target)
       ? [{ id, deletedAt }]
       : []
   })
@@ -183,17 +185,15 @@ export async function guardSelection(
   const { caller, groups } = selection
   const imported = ids.filter((id) => groups.has(id))
   if (!imported.length) throw changed()
-  const rows = await deps.ledger.list()
-  const { targets, scoped } = await scopeFromRows(
-    deps,
-    { action: 'purge', ids: imported, caller, signal },
-    rows,
-    ids.filter((id) => !groups.has(id)),
-  ).catch(scopeFailure)
+  const rows = await deps.ledger.list('write')
+  const { targets, scoped } = await scopeFromRows(deps, { action: 'purge', ids: imported, caller, signal }, rows).catch(
+    scopeFailure,
+  )
   if (find(code) !== selection) throw changed()
-  for (const { id, members } of targets) {
+  for (const target of targets) {
+    const { id, members } = target
     const expected = groups.get(id)?.fingerprint
-    if (!members.length || expected === undefined || expected === '' || expected !== fingerprint(members)) {
+    if (!members.length || expected === undefined || expected === '' || expected !== fingerprint(target)) {
       throw changed()
     }
   }

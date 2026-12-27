@@ -401,8 +401,10 @@ export function createFakeFs(over: FakeFsOptions = {}): FakeFs {
     return over.readFile(p)
   })
 
+  const exists = vi.fn(async (p: string) => existsOf(p))
   const fs = {
-    exists: vi.fn(async (p: string) => existsOf(p)),
+    exists,
+    dirIdentity: vi.fn(async (p: string) => ((await exists(p)) ? p : undefined)),
     ensureDir: vi.fn(async (p: string) => {
       record('ensureDir', [p])
     }),
@@ -505,6 +507,11 @@ export type FakeDeps = Omit<DeleteDeps, 'fs' | 'host'> & {
   readonly host: FakeHost
 }
 
+/** 仅虚拟 /h 使用内存中的空绑定。真实临时目录保留生产读端和写前复核。 */
+async function readEmptyBindingProtection() {
+  return { stamp: 'empty', ids: new Set<string>(), whole: new Set<string>(), incomplete: false }
+}
+
 /**
  * 一次装配出 `{ deps, host, fs, ledger, manifest }`：**返回值就是 `DeleteDeps`，没有强转**。
  *
@@ -560,6 +567,7 @@ export function createFakeDeps(over: FakeDepsOptions = {}): {
       home,
       presence: createMemberPresence(host),
       config: over.config ?? DEFAULT_CONFIG,
+      ...(home === '/h' && { readBindingProtection: readEmptyBindingProtection }),
       attachments: over.attachments ?? unavailableAttachments,
       now: typeof now === 'function' ? now : () => now ?? 0,
       searchScan: over.searchScan ?? unavailableSearchScan,

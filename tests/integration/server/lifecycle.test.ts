@@ -64,6 +64,7 @@ describe('集成 · 移入回收站 / 恢复 / 彻底删除的完整闭环（真
 
     const deleted = entryOutcomeOf(pick(await w.apply('delete', ['session-a']), 0))
     expect(deleted.sessionId).toBe('session-a')
+    expect(deleted).not.toHaveProperty('generation')
     expect(await pathExists(dir)).toBe(false)
     const trashed = trashDirOf(deleted.id, w.home)
     expect(await pathExists(trashed)).toBe(true)
@@ -79,6 +80,7 @@ describe('集成 · 移入回收站 / 恢复 / 彻底删除的完整闭环（真
 
     const restored = entryOutcomeOf(pick(await w.apply('restore', [deleted.id]), 0))
     expect(restored.sessionId).toBe('session-a')
+    expect(restored).not.toHaveProperty('generation')
     expect(await pathExists(dir)).toBe(true)
     expect(await pathExists(trashed)).toBe(false)
     expect(await w.list()).toEqual([])
@@ -106,7 +108,7 @@ describe('集成 · 移入回收站 / 恢复 / 彻底删除的完整闭环（真
     expect(w.host.evictLive).toHaveBeenCalledWith('session-a')
   })
 
-  it('/empty 清掉多行并回聚合回执；回收站根下一个条目目录都不剩', async () => {
+  it('empty 清掉多行并回聚合回执；回收站根下一个条目目录都不剩', async () => {
     const specs = [sessionA(), sessionA({ sessionId: 'session-b' })]
     const w = await world({ host: hostOptions(specs) })
     for (const spec of specs) await seedSession(w.home, spec)
@@ -121,7 +123,7 @@ describe('集成 · 移入回收站 / 恢复 / 彻底删除的完整闭环（真
     expect(await namesIn(trashRootOfHome(w.home))).toEqual([])
   })
 
-  it('/empty 对空回收站幂等：回零回执，且没有凭空建出回收站目录', async () => {
+  it('empty 对空回收站幂等：回零回执，且没有凭空建出回收站目录', async () => {
     const w = await world()
     const cleared = await w.empty()
     expect(cleared).toMatchObject({ removed: 0, freedBytes: 0 })
@@ -196,6 +198,32 @@ describe('集成 · /list 的真相读（对账）在真盘上的行为', () => 
     await rm(trashDirOf(entry.id, w.home), { recursive: true, force: true })
     expect(await w.list()).toEqual([])
     expect(await w.manifest.list()).toEqual([])
+  })
+
+  it('回收站根缺席但清册仍有行，保留恢复线索且不能凭旧行清理正常会话及其后代', async () => {
+    const child = { sessionId: 'session-kid', projectDir: PROJECT_DIR }
+    const w = await world({ host: { members: { 'session-a': [child] }, corpus: [] } })
+    const parent = await seedSession(w.home, sessionA())
+    const entry = entryOutcomeOf(pick(await w.apply('delete', ['session-a']), 0))
+    const { revision } = await w.listing()
+    await rename(trashDirOf(entry.id, w.home), parent)
+    const previous = join(w.home, 'previous-trash')
+    await rename(trashRootOfHome(w.home), previous)
+    const dir = await seedSession(w.home, child)
+    expect(await w.listing()).toMatchObject({ rows: [{ id: entry.id, purgeRevision: null }], revision: null })
+    const result = await w.request(ROUTES.empty.path, {
+      method: 'POST',
+      body: { revision },
+    })
+    expect(result.body).toMatchObject({ ok: false, error: { code: 'sessiondelete/io' } })
+    expect(await pathExists(parent)).toBe(true)
+    expect(await pathExists(dir)).toBe(true)
+    expect(await w.manifest.list()).toMatchObject([{ id: entry.id }])
+    expect(w.host.unarchive).not.toHaveBeenCalled()
+    expect(w.host.dropProjectionCache).not.toHaveBeenCalled()
+    await rename(previous, trashRootOfHome(w.home))
+    expect(await w.list()).toEqual([])
+    expect(await pathExists(dir)).toBe(true)
   })
 
   it('对账幂等：连续两次 /list 的行与清册逐字相同', async () => {

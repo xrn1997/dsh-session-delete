@@ -1,7 +1,6 @@
 /**
- * 界面文案与宿主 locale 服务的接入。字典数据住同目录的 `copy-data.<locale>.json`（zh 是完整真源，
- * 其余语言逐键镜像，改文案不必动这个 module；加一种语言 = 加一份 JSON + 在 `DICTS` 登记一行）；locale 服务经 `ctx.get('locale')` 可选读，
- * 缺席退回内置 zh（不 inject 语言服务：缺席比挂起安全）。面板行名传 thunk，语言切换时宿主重读。
+ * 宿主 locale 服务可选，缺席时用内置 zh。加语言的完整流程见 docs/i18n.md。
+ * 面板行名传 thunk，语言切换时宿主重读。
  * 失败文案走另一族键 `failure.*`：服务端与通道诊断只过「码 + 参数」，句子由 `lib/failure.ts` 从这里取（ADR-0107）。
  */
 import zhData from './copy-data.zh.json'
@@ -18,35 +17,18 @@ import type { ClientContextLike } from './context.js'
 
 const COPY_NS = 'xrn1997-session-delete'
 
-/** zh 是真源；`en` 必须逐键齐全（宿主的对象形式注册会整体校验）。 */
-const ZH = { ...zhData }
+export type CopyKey = keyof typeof zhData
 
-export type CopyKey = keyof typeof ZH
-
-/** en 与 `ZH` 逐键镜像（`Record<CopyKey, string>` 盯住）；单位词与宿主 en 的 `relativeTime` 写法对齐
- *  （宿主 en 的桶就是 `5min` / `3h` / `2d` / `4mo` / `1y`）。 */
-const EN: Record<CopyKey, string> = { ...enData }
-
-/** ja 同 `en` 一样逐键镜像；宿主 en 的桶就是 `5min` / `3h` / `2d` / `4mo` / `1y`。 */
-const JA: Record<CopyKey, string> = { ...jaData }
-
-const ES: Record<CopyKey, string> = { ...esData }
-const FR: Record<CopyKey, string> = { ...frData }
-const DE: Record<CopyKey, string> = { ...deData }
-const PT: Record<CopyKey, string> = { ...ptData }
-const RU: Record<CopyKey, string> = { ...ruData }
-
-/** 已交出的语言 → 字典。**加一种语言只改这里加一行 + 一份 JSON**：宿主的 locale 服务按活跃语言取字典，
- *  缺某个键就沿回退链落到 en（所以少翻几个键不会炸，只是那句仍显示英文）。zh / en 是基线，不能少。 */
+/** 字典键以 zh 为准，宿主按活跃语言读取。 */
 const DICTS: Readonly<Record<string, Record<CopyKey, string>>> = {
-  zh: ZH,
-  en: EN,
-  ja: JA,
-  es: ES,
-  fr: FR,
-  de: DE,
-  pt: PT,
-  ru: RU,
+  zh: zhData,
+  en: enData,
+  ja: jaData,
+  es: esData,
+  fr: frData,
+  de: deData,
+  pt: ptData,
+  ru: ruData,
 }
 
 /** 本插件已翻译的语言 id（宿主语言 id 原样，如 `zh` / `en` / `ja`）。 */
@@ -120,10 +102,10 @@ export const zhTranslate: Translate = (key, params) => {
   const localized = localizeParams(params)
   const one = pluralKey(key, params)
   if (one !== undefined) {
-    const variant = (ZH as Readonly<Record<string, string | undefined>>)[one]
+    const variant = (zhData as Readonly<Record<string, string | undefined>>)[one]
     if (variant !== undefined) return interpolate(variant, localized)
   }
-  const template = (ZH as Readonly<Record<string, string | undefined>>)[key]
+  const template = (zhData as Readonly<Record<string, string | undefined>>)[key]
   return template === undefined ? key : interpolate(template, localized)
 }
 

@@ -6,7 +6,7 @@
  */
 import { z } from 'zod'
 import { SEGMENT_NOTES_SCHEMA, TRASH_ENTRY_SCHEMA } from './apply-values.js'
-import { FILTER_MOVE_GUARD, INTEGRATION_READ_KEY } from './routes.js'
+import { FILTER_MOVE_GUARD, INTEGRATION_READ_KEY, PURGE_REVISION } from './routes.js'
 import { FILTER_DELETE_CHUNK_SIZE } from './apply-actions.js'
 import { INTEGRATION_DISPLAY, INTEGRATION_PROVIDERS } from './integration-catalog.js'
 
@@ -58,6 +58,8 @@ export type FilterMoveScopeWire = z.infer<typeof FILTER_MOVE_SCOPE>
 /** `/list` 的一行：清册身份（`TRASH_ENTRY_SCHEMA` 那份字段表）+ 现算现给的只读数。
  *  只读数不落清册：它们随盘上状态随时变，「缺席」与「是 0」是两件事。 */
 export const TRASH_ROW_VALUE = TRASH_ENTRY_SCHEMA.extend({
+  /** null 表示本组目录暂时无法核实，不得授权永久删除。 */
+  purgeRevision: PURGE_REVISION.nullable(),
   /** 清册快照组合计（父 + 在册孩子）；**不是**盘上实测，也不是「可释放」。 */
   groupBytes: FINITE,
   subagentCount: FINITE.optional(),
@@ -65,11 +67,11 @@ export const TRASH_ROW_VALUE = TRASH_ENTRY_SCHEMA.extend({
   workspaceMissing: z.boolean().optional(),
   projectRank: FINITE.optional(),
 })
-/** `GET /list` 真正发出去的那一行：清册身份 + 现算现给的只读数（只读数不落清册，「缺席」与「是 0」是两件事）。 */
 export type TrashRowWire = z.infer<typeof TRASH_ROW_VALUE>
 
-/** `GET /list` 的回包：一组 `TRASH_ROW_VALUE`。 */
-export const TRASH_ROWS_VALUE = z.array(TRASH_ROW_VALUE)
+/** 全表版本用于清空。任一组未能核实都不能清空。 */
+export const TRASH_LIST_VALUE = z.object({ rows: z.array(TRASH_ROW_VALUE), revision: PURGE_REVISION.nullable() })
+export type TrashListWire = z.infer<typeof TRASH_LIST_VALUE>
 
 /** 只返回通过复核的组根。total 是原始组数，0 表示清单码不可用。 */
 export const PURGE_SELECTION_VALUE = z.object({
@@ -78,11 +80,10 @@ export const PURGE_SELECTION_VALUE = z.object({
 })
 export type PurgeSelectionWire = z.infer<typeof PURGE_SELECTION_VALUE>
 
-/** `/release-preview` 的一行：组根 id + 这一组**现测**的将释放字节。缺席的 id 不出现（客户端按「无法测量」落）。 */
+/** 释放量和确认版本来自同一次测量，缺席的组不返回。 */
 export const RELEASE_PREVIEW_VALUE = z.object({
-  groups: z.array(z.object({ id: z.string(), bytes: FINITE })),
+  groups: z.array(z.object({ id: z.string(), bytes: FINITE, purgeRevision: PURGE_REVISION })),
 })
-/** `POST /release-preview` 的回包：只含**测量成功**的组；缺席的 id 由客户端落「无法测量」。 */
 export type ReleasePreviewWire = z.infer<typeof RELEASE_PREVIEW_VALUE>
 
 /** 归档清单的一行；大小与时间口径和回收站行不是一个数（ADR-0060 决定第 3 条）。 */
@@ -468,13 +469,16 @@ export const ORPHAN_PROJECT_GROUP_SCHEMA = z.object({
 export type OrphanProjectGroupWire = z.infer<typeof ORPHAN_PROJECT_GROUP_SCHEMA>
 
 /** 一次孤儿扫描的报告；`missingParents` 按去前缀后的形状去重，同一个失踪父只算一个。 */
-export const ORPHAN_REPORT_SCHEMA = z.object({
-  roots: z.array(z.string()),
-  totalSessions: FINITE,
-  totalBytes: FINITE,
-  missingParents: FINITE,
-  groups: z.array(ORPHAN_PROJECT_GROUP_SCHEMA),
-})
+export const ORPHAN_REPORT_SCHEMA = z
+  .object({
+    roots: z.array(z.string()),
+    purgeRevisions: z.array(PURGE_REVISION),
+    totalSessions: FINITE,
+    totalBytes: FINITE,
+    missingParents: FINITE,
+    groups: z.array(ORPHAN_PROJECT_GROUP_SCHEMA),
+  })
+  .refine(({ roots, purgeRevisions }) => roots.length === purgeRevisions.length)
 export type OrphanReportWire = ReadonlyDeep<z.infer<typeof ORPHAN_REPORT_SCHEMA>>
 
 export const ROW_TITLE_SCHEMA = z.object({
