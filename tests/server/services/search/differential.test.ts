@@ -1,5 +1,5 @@
 /**
- * 差分测试：用最朴素但逐字按规范写的参考 oracle（全帧拼接后一次解码 + 全量 `findRanges` + `snippetOf` + `buildPreview`），
+ * 差分测试：全帧拼接后一次解码，用全量 `findRanges`、`snippetOf` 和数组切片计算预期结果，
  * 对比 P1.1 优化后的流式实现（`walkSessionLog` / `scanBody` / `readPreview` / `findFirstRange`），
  * 证明字节预过滤、`carryChunks` 跨帧拼接、`O(1)` 3 槽预览窗与 `'İ'` 短路在随机与对抗语料下完全等价。
  */
@@ -8,10 +8,11 @@ import { describe, expect, it } from 'vitest'
 import { frameRanges } from '../../../../src/server/services/log/zstd-frames.js'
 import { walkSessionLog, type SessionRecord } from '../../../../src/server/services/log/session-log.js'
 import { BODY_SNIPPET, scanBody, SEARCH_MAX_TEXT_CHARS } from '../../../../src/server/services/search/scan.js'
-import { buildPreview, readPreview, type PreviewRead } from '../../../../src/server/services/search/preview.js'
+import { readPreview, type PreviewRead } from '../../../../src/server/services/search/preview.js'
 import { contentText, findRanges, snippetOf } from '../../../../src/server/services/trash/search-text.js'
-import type { SearchBodyHitWire } from '../../../../src/shared/wire.js'
+import type { SearchBodyHitWire, SearchPreviewMessageWire } from '../../../../src/shared/wire.js'
 import type { SearchScanOutcome } from '../../../../src/server/adapters/ports/search-port.js'
+import { pick } from '../../../support/fixture.js'
 import { forAll } from '../../../support/prng.js'
 
 function compressMultiFrame(rawUtf8: Buffer, cutPoints: readonly number[], withChecksum: boolean): Buffer {
@@ -162,8 +163,37 @@ function naiveReadPreview(
   }
   const extracted = extractNaiveMessages(decoded.records)
   if (!extracted.ok) return { kind: 'preview-error', reason: 'too-large' }
-  const preview = buildPreview(rowId, groupId, extracted.messages, query, previewIndex)
-  return preview === null ? { kind: 'preview-error', reason: 'bad-index' } : { kind: 'preview', preview }
+  // 一次取全所有命中，再按消息下标裁出邻句。用码点数组直接截取，独立核对流式定位与窗口裁剪。
+  const hits = extracted.messages.filter((message) => findRanges(message.text, query).length > 0)
+  const hitIndex = hits.findIndex((message) => message.index === previewIndex)
+  if (hitIndex < 0) return { kind: 'preview-error', reason: 'bad-index' }
+  const messages = extracted.messages
+    .slice(Math.max(0, previewIndex - 1), previewIndex + 2)
+    .map(({ index, role, time, text }): SearchPreviewMessageWire => {
+      const base = { messageIndex: index, role, time }
+      if (index !== previewIndex) {
+        const prefix = Array.from(text).slice(0, 200).join('')
+        const truncated = prefix !== text
+        return { ...base, text: truncated ? prefix + '…' : prefix, truncated, isHit: false, ranges: [] }
+      }
+      const [start, end] = pick(findRanges(text, query), 0)
+      const before = Array.from(text.slice(0, start)).slice(-300).join('')
+      const after = Array.from(text.slice(end)).slice(0, 300).join('')
+      const core = before + text.slice(start, end) + after
+      return { ...base, text: core, truncated: core !== text, isHit: true, ranges: findRanges(core, query) }
+    })
+  return {
+    kind: 'preview',
+    preview: {
+      rowId,
+      groupId,
+      hitIndex,
+      hitCount: hits.length,
+      previousHitMessageIndex: hits[hitIndex - 1]?.index ?? null,
+      nextHitMessageIndex: hits[hitIndex + 1]?.index ?? null,
+      messages,
+    },
+  }
 }
 
 describe('命中预览与扫描共用取消边界', () => {
@@ -201,6 +231,24 @@ describe('命中预览与扫描共用取消边界', () => {
 })
 
 describe('P1.1 differential equivalence against naive oracle', () => {
+  it('长消息按码点截取，邻句即使命中也保留开头，翻页跳过未命中的消息', () => {
+    const texts = ['needle', '无关消息', '🚀'.repeat(301) + 'needle' + '文'.repeat(301), '🎉'.repeat(201) + 'needle']
+    const events = texts.map((text, time) => ({
+      type: 'user/message',
+      time,
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text }] },
+    }))
+    const raw = zlib.zstdCompressSync(Buffer.from(events.map((event) => JSON.stringify(event) + '\n').join('')))
+    for (const previewIndex of [0, 1, 2, 3, 4]) {
+      const expected = naiveReadPreview(raw, 'row', 'group', 'needle', previewIndex)
+      for (const input of [{ events }, { raw }]) {
+        expect(
+          readPreview({ mode: 'preview', rowId: 'row', groupId: 'group', query: 'needle', previewIndex, ...input }),
+        ).toEqual(expected)
+      }
+    }
+  })
+
   it('matches naive full-decode oracle across randomized multi-frame logs, Unicode edge cases, and limits', () => {
     const tokens = [
       'hello',

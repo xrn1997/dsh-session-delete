@@ -3,14 +3,17 @@
  * （回收站档）与宿主事件流替身（归档档）。
  *
  * 这里只钉路由到检索编排的完整闭环：字段闸 → 段名选语料 → 日志读取 / worker 回落 → 命中出线。
- * 扫描预算、游标续页与跳过计数仍归 `tests/server/services/verbs/search-*.test.ts`。
+ * 扫描预算与跳过计数仍归 `tests/server/services/verbs/search-*.test.ts`。
  */
+import { appendFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { SEARCH_PAGE_HITS } from '../../../src/server/services/verbs/search.js'
 import { ROUTES } from '../../../src/shared/routes.js'
 import type { SearchPageWire } from '../../../src/shared/wire.js'
-import { pick } from '../../support/fixture.js'
+import { must, pick } from '../../support/fixture.js'
 import { createWorld, okValue, type IntegrationWorld } from './support/api.js'
-import { PROJECT_DIR, TITLE, WORKSPACE_ID, seedSession } from './support/world.js'
+import { PROJECT_DIR, TITLE, WORKSPACE_ID, seedSession, seedTrashDir, zstdFrame } from './support/world.js'
 
 const worlds: IntegrationWorld[] = []
 afterEach(async () => {
@@ -23,8 +26,8 @@ async function world(over: Parameters<typeof createWorld>[0] = {}): Promise<Inte
   return made
 }
 
-async function search(w: IntegrationWorld, path: string, query: string): Promise<SearchPageWire> {
-  return okValue(await w.request(path, { method: 'POST', body: { query } })) as SearchPageWire
+async function search(w: IntegrationWorld, path: string, query: string, cursor?: string): Promise<SearchPageWire> {
+  return okValue(await w.request(path, { method: 'POST', body: { query, cursor } })) as SearchPageWire
 }
 
 describe('集成 · 检索从路由入口走完真盘闭环', () => {
@@ -49,6 +52,39 @@ describe('集成 · 检索从路由入口走完真盘闭环', () => {
     expect(pick(page.bodyHits, 0).groupId).toBeTruthy()
     expect(pick(page.bodyHits, 0).snippet).toContain('附件')
     expect(page.skipped).toEqual([])
+  })
+
+  it('删去尾行再插入首行，游标行和总数不变也要中止续页，重新检索才命中新行', async () => {
+    const w = await world({ host: { corpus: [] } })
+    const text = '附件'
+    const first = await seedTrashDir(w.home, { sessionId: 'session-first', text }, 3000)
+    await seedTrashDir(w.home, { sessionId: 'session-anchor' }, 2000)
+    const tail = await seedTrashDir(w.home, { sessionId: 'session-tail' }, 1000)
+    const more = Array.from({ length: SEARCH_PAGE_HITS - 1 }, (_, i) =>
+      JSON.stringify({
+        type: 'user/message',
+        seq: i + 1,
+        time: i + 3,
+        surfaceOp: 'append',
+        data: { id: `next-${i}`, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] },
+      }),
+    )
+    await appendFile(join(first.dir, 'session.v4.jsonl.zstd'), zstdFrame(more))
+    await w.list()
+    const page = await search(w, ROUTES.search.path, text)
+    expect(page.bodyHits).toHaveLength(SEARCH_PAGE_HITS)
+    expect(page.scanned).toBe(1)
+    const cursor = must(page.cursor, '检索续页游标')
+    const stable = await search(w, ROUTES.search.path, text, cursor)
+    expect(stable.incomplete).toBeUndefined()
+    expect(stable.scanned).toBe(3)
+    expect(await w.apply('purge', [tail.entryId])).toMatchObject([{ ok: true }])
+    const added = await seedTrashDir(w.home, { sessionId: 'session-new', text }, 4000)
+    expect(await w.list()).toHaveLength(page.total)
+    const stale = await search(w, ROUTES.search.path, text, cursor)
+    expect(stale).toMatchObject({ cursor: null, incomplete: true, scanned: 0, total: 3, bodyHits: [] })
+    const fresh = await search(w, ROUTES.search.path, text)
+    expect(pick(fresh.bodyHits, 0).rowId).toBe(added.entryId)
   })
 
   it('归档档：/archive-search 只扫归档集，并命中宿主事件流', async () => {

@@ -168,8 +168,15 @@ describe('游标', () => {
     total: 2,
   }
 
-  it('往返一致', () => {
+  it('新旧游标均可解码，语料摘要完整往返', () => {
     expect(decodeCursor(encodeCursor(cursor))).toEqual(cursor)
+    const current = { ...cursor, v: 2 as const, revision: 'a'.repeat(64) }
+    expect(decodeCursor(encodeCursor(current))).toEqual(current)
+  })
+
+  it.each([undefined, '', 42, 'a'.repeat(63), 'z'.repeat(64)])('新游标拒绝非法语料摘要 %s', (revision) => {
+    const raw = Buffer.from(JSON.stringify({ ...cursor, v: 2, revision })).toString('base64url')
+    expect(decodeCursor(raw)).toBeUndefined()
   })
 
   it('messageIndex = -1 合法（表示从这条会话的第一条消息开始）', () => {
@@ -180,7 +187,7 @@ describe('游标', () => {
   it('畸形、版本不符、字段缺失都回 undefined 而不抛', () => {
     expect(decodeCursor('%%%')).toBe(undefined)
     expect(decodeCursor('')).toBe(undefined)
-    expect(decodeCursor(Buffer.from(JSON.stringify({ v: 2 })).toString('base64url'))).toBe(undefined)
+    expect(decodeCursor(Buffer.from(JSON.stringify({ ...cursor, v: 3 })).toString('base64url'))).toBe(undefined)
     expect(decodeCursor(Buffer.from(JSON.stringify({ ...cursor, scope: 'other' })).toString('base64url'))).toBe(
       undefined,
     )

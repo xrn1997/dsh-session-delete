@@ -78,30 +78,6 @@ function assembleWindowPreview(
   }
 }
 
-/** 预览三格窗口 + 命中序号（供数组输入复用）；`null` = 这个下标不是本次查询的命中或越界。 */
-export function buildPreview(
-  rowId: string,
-  groupId: string,
-  messages: readonly PreviewMessage[],
-  query: string,
-  messageIndex: number,
-): SearchPreviewWire | null {
-  const hitIndices: number[] = []
-  for (const message of messages) {
-    if (findFirstRange(message.text, query) !== undefined) hitIndices.push(message.index)
-  }
-  return assembleWindowPreview(
-    rowId,
-    groupId,
-    query,
-    messageIndex,
-    hitIndices,
-    messages[messageIndex - 1],
-    messages[messageIndex],
-    messages[messageIndex + 1],
-  )
-}
-
 function createPreviewCollector(query: string, previewIndex: number) {
   const hitIndices: number[] = []
   let previous: PreviewMessage | undefined

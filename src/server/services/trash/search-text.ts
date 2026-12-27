@@ -229,18 +229,17 @@ export function snippetOf(text: string, query: string, before: number, after: nu
   return snippetOfFirst(text, query, findFirstRange(text, query), before, after)
 }
 
-/** 检索游标：记「扫到哪条会话的第几条消息」，不记语料下标（语料增删不会让整页错位）。 */
-export interface SearchCursor {
-  readonly v: 1
+/** v1 缺少有序语料摘要，只能提示重新检索。v2 同时核对成员和扫描顺序。 */
+export type SearchCursor = {
   readonly scope: SearchScopeWire
   readonly queryHash: string
   /** 实际命中的行 id（回收站条目 id / 归档 sessionId）——不是组根 id。 */
   readonly rowId: string
   /** 该行内已经扫到的消息下标；下一页从它的下一条继续。-1 = 从这条会话的第一条消息开始。 */
   readonly messageIndex: number
-  /** 出这一页时语料有几条会话：续页拿它验语料身份（规模变了就判 `incomplete`，不重建标题语料）。 */
+  /** 语料变动时仍按出页时的总数报告，避免混用两次检索的进度。 */
   readonly total: number
-}
+} & ({ readonly v: 1 } | { readonly v: 2; readonly revision: string })
 
 /** 查询串的稳定短哈希（FNV-1a 32 位）：游标只认同一次查询，防跨查询串页。 */
 export function hashQuery(query: string): string {
@@ -268,7 +267,7 @@ export function decodeCursor(raw: string): SearchCursor | undefined {
   }
   if (typeof parsed !== 'object' || parsed === null) return undefined
   const candidate = parsed as Record<string, unknown>
-  if (candidate.v !== 1) return undefined
+  if (candidate.v !== 1 && candidate.v !== 2) return undefined
   const scope = SEARCH_SCOPES.find((candidateScope) => candidateScope === candidate.scope)
   if (scope === undefined) return undefined
   if (typeof candidate.queryHash !== 'string' || candidate.queryHash === '') return undefined
@@ -277,14 +276,11 @@ export function decodeCursor(raw: string): SearchCursor | undefined {
   if (typeof messageIndex !== 'number' || !Number.isInteger(messageIndex) || messageIndex < -1) return undefined
   const total = candidate.total
   if (typeof total !== 'number' || !Number.isInteger(total) || total < 0) return undefined
-  return {
-    v: 1,
-    scope,
-    queryHash: candidate.queryHash,
-    rowId: candidate.rowId,
-    messageIndex,
-    total,
-  }
+  const fields = { scope, queryHash: candidate.queryHash, rowId: candidate.rowId, messageIndex, total }
+  if (candidate.v === 1) return { v: 1, ...fields }
+  const revision = candidate.revision
+  if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/u.test(revision)) return undefined
+  return { v: 2, ...fields, revision }
 }
 
 /* ------------------------------------------------------------------ *

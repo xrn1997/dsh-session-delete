@@ -6,6 +6,7 @@
 import zlib from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { createFakeDeps } from '../../../support/fake-deps.js'
+import { must } from '../../../support/fixture.js'
 import { failureOf, trashEntry } from '../../../support/world.js'
 import {
   runArchiveSearch,
@@ -296,17 +297,13 @@ describe('runSearch · 请求与范围', () => {
     expect(deps.fs.readFile).not.toHaveBeenCalled()
   })
 
-  it('游标点名的会话已不在快照：当作这一页扫完（cursor null、scanned 0），不从头重来', async () => {
-    const { deps, rows } = worldOf([{ id: 'r1', title: '附件' }])
-    const cursor = encodeCursor({
-      v: 1,
-      scope: 'trash',
-      queryHash: hashQuery('附件'),
-      rowId: 'gone',
-      messageIndex: 0,
-      total: 1,
-    })
-    const page = await runSearch(deps, body({ cursor }), rows)
+  it('语料摘要一致但游标指向不存在的行，提示重搜，不从头重来', async () => {
+    const lines = Array.from({ length: SEARCH_PAGE_HITS + 1 }, (_, i) => userMsg('附件', i))
+    const { deps, rows } = worldOf([{ id: 'r1', title: '附件', log: logOf(header('r1'), ...lines) }])
+    const first = await runSearch(deps, body(), rows)
+    const valid = body({ cursor: must(first.cursor, '续页游标') })
+    const cursor = { ...must(valid.cursor, '已解码游标'), rowId: 'gone' }
+    const page = await runSearch(deps, { ...valid, cursor }, rows)
     expect(page.cursor).toBe(null)
     expect(page.scanned).toBe(0)
     expect(page.bodyHits).toEqual([])
@@ -331,6 +328,24 @@ describe('runSearch · 请求与范围', () => {
     expect(second.incomplete).toBe(true)
     // 规模仍是出页时那一份：不把没扫过的尾部冒充「没有」。
     expect(second.total).toBe(SEARCH_PAGE_SESSIONS + 1)
+  })
+
+  it.each([
+    ['移入代次变化', { generation: 'next' }],
+    ['同一秒内重新移入', { deletedAt: 42 }],
+    ['清册体积变化', { sizeBytes: 12345 }],
+    ['重建标题', { title: '新标题中的附件' }],
+    ['变为组内孩子', { parentEntryId: 'root' }],
+  ] as const)('条目 ID 和顺序不变，%s也应中止会话内续页', async (_, change) => {
+    const lines = Array.from({ length: SEARCH_PAGE_HITS + 1 }, (_, i) => userMsg('附件', i))
+    const { deps, rows } = worldOf([
+      { id: 'root', title: '父' },
+      { id: 'other', title: '长会话', log: logOf(header('other'), ...lines) },
+    ])
+    const first = await runSearch(deps, body(), rows)
+    const changed = rows.map((row) => (row.id === 'other' ? { ...row, ...change } : row))
+    const next = await runSearch(deps, body({ cursor: must(first.cursor, '续页游标') }), changed)
+    expect(next).toMatchObject({ scanned: 0, total: 2, bodyHits: [], cursor: null, incomplete: true })
   })
 
   it('游标不属于这一次查询时回 400', async () => {
