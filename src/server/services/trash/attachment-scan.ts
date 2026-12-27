@@ -231,6 +231,13 @@ function isHiddenDirName(name: string): boolean {
   return name.startsWith('.')
 }
 
+/** 宿主 0.4.0-rc.1 永久删除会话时先把目录 rename 成 `<段>~deleting-<12hex>` 再递归清理（`dsh-session-persistence-jsonl/src/deletion.ts`）。
+ *  `encodeSegment` 只在四位大写十六进制前写 `~`（原始 `~` 编成 `~007E`），合法会话目录段不会包含 `~deleting-`；
+ *  跳过残留目录，避免已删会话误保旧附件或半删目录把剩余引用扫描拖成 fail closed。 */
+function isDeletionResidueDirName(name: string): boolean {
+  return name.includes('~deleting-')
+}
+
 /** 读宿主和本插件回收站的剩余引用，外部来源由 remainingRefsFailClosed 在本轮扫描前后核对。 */
 async function collectRemainingAttachmentRefs(
   deps: AttachmentReadDeps,
@@ -249,7 +256,7 @@ async function collectRemainingAttachmentRefs(
       .map((project) => `${input.sessionRoot}/${project}`)
       .filter((projectDir) => !exclude.has(projectDir))
     const projectSessions = await mapLimit(projectDirs, 16, async (projectDir) => {
-      const sessions = await deps.fs.listDirs(projectDir)
+      const sessions = (await deps.fs.listDirs(projectDir)).filter((session) => !isDeletionResidueDirName(session))
       return sessions.map((session) => `${projectDir}/${session}`)
     })
     for (const sessionDirs of projectSessions) {

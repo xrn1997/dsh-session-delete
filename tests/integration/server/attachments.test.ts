@@ -430,6 +430,18 @@ describe('集成 · 附件只随永久删除清独占副本（真盘）', () => 
     expect(await pathExists(imagePath)).toBe(false)
   })
 
+  it('宿主 0.4.0-rc.1 原生删除残留（~deleting-）不算剩余引用源：半删残留不阻断独占清理', async () => {
+    const w = await world({ host: hostOptions([sessionA()]) })
+    const imagePath = await seedImage(w.home, EXCLUSIVE)
+    await seedSession(w.home, sessionA({ images: [EXCLUSIVE] }))
+    const residueDir = join(w.home, 'sessions', PROJECT_DIR, 'session-gone~deleting-a1b2c3d4e5f6')
+    await seedFile(join(residueDir, 'partial.tmp'), 'half-deleted')
+    const entry = entryOutcomeOf(pick(await w.apply('delete', ['session-a']), 0))
+
+    expect((await purge(w, entry.id)).attachments).toMatchObject({ removed: 1 })
+    expect(await pathExists(imagePath)).toBe(false)
+  })
+
   it('/empty 的聚合回执带批尾附件合计：两条独占图都清掉', async () => {
     const specs = [sessionA({ images: [EXCLUSIVE] }), sessionA({ sessionId: 'session-b', images: [SECOND] })]
     const w = await world({ host: hostOptions(specs) })

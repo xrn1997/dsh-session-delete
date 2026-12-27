@@ -1022,6 +1022,47 @@ describe('孤儿附件扫描与清理', () => {
     expect(plan.entries.map((entry) => entry.id)).toEqual([ID3])
   })
 
+  // 宿主 0.4.0-rc.1 原生永久删除先把目录 rename 成 `<段>~deleting-<12hex>` 再递归 rm：
+  // 残留目录既不应继续保护已删会话的旧附件，也不应因半删状态把剩余引用扫描拖失败。
+  it('项目内的 ~deleting- 残留目录不是会话语料：既不阻断扫描也不保旧附件', async () => {
+    const RESIDUE_INTACT = '/h/sessions/--p--/session-gone~deleting-a1b2c3d4e5f6'
+    const RESIDUE_HALF = '/h/sessions/--p--/session-half~deleting-010203040506'
+    const made = orphanWorld({
+      dirs: (p) => {
+        if (p === '/h/sessions/--p--') {
+          return ['session-active', 'session-gone~deleting-a1b2c3d4e5f6', 'session-half~deleting-010203040506']
+        }
+        return worldDirs(p)
+      },
+      files: (p) => {
+        if (p === RESIDUE_INTACT) return [LOG]
+        if (p === RESIDUE_HALF) return ['partial.tmp']
+        return worldFiles(p)
+      },
+      logs: { ...worldLogs(), [`${RESIDUE_INTACT}/${LOG}`]: log(ID3) },
+    })
+    const plan = await scanOrphanAttachments(made.deps)
+    expect(plan.skipped).toBeUndefined()
+    expect(plan.entries.map((entry) => entry.id)).toEqual([ID3])
+    expect(plan.bytes).toBe(30)
+  })
+
+  // 反例：字面含 `~deleting-` 的合法会话 id 会被宿主 encodeSegment 编成 `~007Edeleting-`，仍按普通会话参与扫描。
+  it('编码后的 ~007Edeleting- 会话目录仍是引用源：日志里的引用照常保留对象', async () => {
+    const ENCODED_SESSION = '/h/sessions/--p--/foo~007Edeleting-bar'
+    const made = orphanWorld({
+      dirs: (p) => {
+        if (p === '/h/sessions/--p--') return ['session-active', 'foo~007Edeleting-bar']
+        return worldDirs(p)
+      },
+      files: (p) => (p === ENCODED_SESSION ? [LOG] : worldFiles(p)),
+      logs: { ...worldLogs(), [`${ENCODED_SESSION}/${LOG}`]: log(ID3) },
+    })
+    const plan = await scanOrphanAttachments(made.deps)
+    expect(plan.skipped).toBeUndefined()
+    expect(plan.entries).toEqual([])
+  })
+
   it('引用源读不出 ⇒ 整份报告跳过（entries 为空，不拿 0 冒充"没有孤儿"）', async () => {
     const made = orphanWorld({
       files: (p) => (p === ACTIVE ? ['session.v4.jsonl'] : worldFiles(p)),
