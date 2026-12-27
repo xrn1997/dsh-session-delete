@@ -4,7 +4,7 @@
  *
  * 判据只有一份：期望树从 `package.json` 的 `files` 展开（目录整棵、glob 按段），再叠上挂载面
  * （`main` / `types` / `icon` / `exports` / patch）点名的路径；与包内实际文件**双向对账**——少一件红，
- * 多一件也红。默认支额外来两件事：`lib/` 构建树必须被 `files` 覆盖；产物冒烟（语法 + Node 半模块面）。
+ * 多一件也红。默认支另查 `lib/` 构建树覆盖、产物语法、Node 半模块面与两个入口的消费端类型。
  *
  * 为什么不是一行 `npm pack --dry-run`：它只证明"能产出 tarball"，不证明包里的树与 `files` 对得上，
  * 也不证明产物能加载。漏一件的后果是用户装到断入口的包（客户端条目激活失败会拖死宿主进程）。
@@ -13,15 +13,31 @@
  * 发布渠道应当可复现到字节」——检出形态不在提交面上，只能从包门口头查。
  */
 import { execFileSync, execSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import ts from 'typescript'
 import { checkEndings } from './eol-check.ts'
 import { globToRegExp } from './lib/glob.ts'
 import { isNativeConfig } from './lib/native-config.ts'
 
 /** 本脚本读到的 `package.json` 面：`files` 与四条挂载面。 */
 interface PackageFacts {
+  name: string
+  peerDependencies: Record<string, string>
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>
   files?: string[]
   main?: string
   types?: string
@@ -116,6 +132,51 @@ function npmPackJson(): unknown {
   }
 }
 
+/** 从仓外按包名消费两个出口。只给已声明的必需 peer，避免本仓的开发依赖和 skipLibCheck 掩盖声明泄漏。 */
+function declarationProblems(pkg: PackageFacts): string[] {
+  const project = mkdtempSync(join(tmpdir(), 'dsh-session-delete-consumer-'))
+  try {
+    const installed = join(project, 'node_modules', pkg.name)
+    mkdirSync(installed, { recursive: true })
+    copyFileSync(join(ROOT, 'package.json'), join(installed, 'package.json'))
+    cpSync(join(ROOT, 'lib/types'), join(installed, 'lib/types'), { recursive: true })
+    const consumer = join(project, 'consumer.mts')
+    writeFileSync(
+      consumer,
+      [
+        `import { Config, apply } from '${pkg.name}'`,
+        `import { apply as applyClient } from '${pkg.name}/client'`,
+        'export const plugin = { Config, apply, applyClient }',
+      ].join('\n'),
+    )
+    const options: ts.CompilerOptions = {
+      noEmit: true,
+      strict: true,
+      skipLibCheck: false,
+      types: [],
+      target: ts.ScriptTarget.ES2023,
+      module: ts.ModuleKind.NodeNext,
+      moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    }
+    const paths: Record<string, string[]> = {}
+    for (const peer of Object.keys(pkg.peerDependencies)) {
+      if (pkg.peerDependenciesMeta?.[peer]?.optional === true) continue
+      const resolved = ts.resolveModuleName(peer, join(ROOT, 'consumer.mts'), options, ts.sys).resolvedModule
+      if (resolved !== undefined) paths[peer] = [resolved.resolvedFileName]
+    }
+    const program = ts.createProgram([consumer], { ...options, paths })
+    return ts.getPreEmitDiagnostics(program).map((issue) =>
+      ts.formatDiagnostic(issue, {
+        getCanonicalFileName: (path) => path,
+        getCurrentDirectory: () => project,
+        getNewLine: () => '\n',
+      }),
+    )
+  } finally {
+    rmSync(project, { recursive: true, force: true })
+  }
+}
+
 /** 产物冒烟的前半：`import lib/index.js`，加载失败即红。 */
 async function loadPluginModule(path: string): Promise<Record<string, unknown>> {
   try {
@@ -167,6 +228,8 @@ if (mode === '--tarball') {
   const result = pickPackResult(npmPackJson())
   const actual = new Set((result.files ?? []).map((file) => posix(file.path)))
   compare(expected, actual)
+  const declarations = declarationProblems(pkg)
+  if (declarations.length > 0) fail(declarations)
 
   // 换行判据只走默认支：发版工作流是 gates（含这一格）→ pack → `--tarball`，同一份检出已经查过，
   // tarball 支再解一遍包不增加判据，只多烧一次 CI。
@@ -209,5 +272,5 @@ if (mode === '--tarball') {
   const broken = moduleFace.filter(([, ok]) => !ok).map(([key]) => `lib/index.js 没有导出可用的 ${key}`)
   if (broken.length > 0) fail(broken)
 
-  console.log(`打包门通过：${actual.size} 个文件与 files 双向一致；lib/index.js 模块面可用。`)
+  console.log(`打包门通过：${actual.size} 个文件与 files 双向一致；两个入口的声明和 Node 模块面可用。`)
 }

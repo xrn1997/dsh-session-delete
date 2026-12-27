@@ -37,7 +37,7 @@ type PortCtx = Parameters<typeof createAttachmentsPort>[0]
 function ctxWith(value: ServiceLike | undefined | (() => ServiceLike | undefined)): PortCtx {
   return {
     get: (name: string) => (name === 'attachments' ? (typeof value === 'function' ? value() : value) : undefined),
-  } as unknown as PortCtx
+  }
 }
 
 function service(over: Partial<ServiceLike> = {}): ServiceLike {
@@ -66,7 +66,7 @@ describe('createAttachmentsPort', () => {
       get: () => {
         throw new Error('service not ready')
       },
-    } as unknown as PortCtx
+    }
     expect(createAttachmentsPort(throwing).available()).toBe(false)
     expect(
       createAttachmentsPort(ctxWith({ readImage: async () => STORED } as unknown as ServiceLike)).available(),

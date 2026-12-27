@@ -3,8 +3,6 @@
  * 服务是**可选**的：`ctx.get('attachments')` 每次调用现查（服务可能晚于插件激活），`available()` 为假时调用方退回旧的直接 fs 路径。
  * `readImage` / `readFileStream` 按记录里的引用校验并分块读出，校验逻辑不在本文件重写；不 import 宿主 `attachments` 服务的类型包，形状按运行期契约抄成窄镜像。
  */
-import type { Context } from '@deepseek-ai/cordis'
-
 export type ImageMediaTypeLike = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
 
 export interface ImageAttachmentRefLike {
@@ -48,7 +46,7 @@ interface AttachmentsServiceLike {
 }
 
 /** 每次调用惰性解析服务：插件与 `attachments` 的激活顺序没有承诺。 */
-export function createAttachmentsPort(ctx: Context): AttachmentsPort {
+export function createAttachmentsPort(ctx: { get(name: string): unknown }): AttachmentsPort {
   const serviceOf = (): AttachmentsServiceLike | undefined => {
     try {
       const service = ctx.get('attachments') as AttachmentsServiceLike | null | undefined

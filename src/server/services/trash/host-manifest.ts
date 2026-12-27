@@ -2,7 +2,6 @@
  * 回收站清单的**宿主 storage domain 绑定**（从 `manifest.ts` 拆出）：官方 storage domain → `ManifestPort` 的薄适配
  * 与域声明 / 记录校验；纯分块存储状态机住 `manifest.ts`，本文件只做宿主侧接线。
  */
-import type { Context } from '@deepseek-ai/cordis'
 import { REQUIRED_ENTRY_FIELDS, type TrashEntry } from './entry.js'
 import { createStorageManifest, type ManifestPort, type ManifestRecord, type StorageDomainLike } from './manifest.js'
 
@@ -87,8 +86,10 @@ function parseTrashEntry(raw: unknown): TrashEntry {
       throw new TypeError(`session trash entry record field "${field}" must be a finite number`)
     }
   }
-  if ('parentEntryId' in obj && obj.parentEntryId !== undefined && typeof obj.parentEntryId !== 'string') {
-    throw new TypeError('session trash entry record field "parentEntryId" must be a string when present')
+  for (const field of ['parentEntryId', 'generation']) {
+    if (obj[field] !== undefined && typeof obj[field] !== 'string') {
+      throw new TypeError(`session trash entry record field "${field}" must be a string when present`)
+    }
   }
   return raw as unknown as TrashEntry
 }
@@ -146,41 +147,30 @@ interface StorageDomainCtxLike {
  * **失败不缓存**：`open()` 被拒是瞬态（域被别的持有者占着、装载竞态），缓存 rejected promise 等于"这个会话永远删不掉"——
  * 下一次读重新走 `open()`，成功才落下活句柄。
  */
-export function createHostStorageManifest(ctx: Context): ManifestPort {
-  const host = ctx as unknown as StorageDomainCtxLike
-  let domain: DomainLike | undefined
+export function createHostStorageManifest(ctx: Pick<StorageDomainCtxLike, 'effect'>): ManifestPort {
+  // 引导所需的 storageDomain 由插件 inject 请求，Cordis 自身的 Context 不含此服务。
+  const host = ctx as StorageDomainCtxLike
   let opening: Promise<DomainLike> | undefined
-  let disposed = false
-  const isDisposed = (): boolean => disposed
-  ctx.effect(
-    () => async () => {
-      disposed = true
-      const pending = opening
-      opening = undefined
-      const active = domain
-      domain = undefined
-      // 开失败过就没有句柄要关：那条拒绝在这里就地咽掉，不让它从卸载路径上冒出来。
-      const handle = (pending !== undefined ? await pending.catch(() => undefined) : undefined) ?? active
-      await handle?.close()
-    },
-    'session-delete.manifest',
-  )
+  let closing: Promise<void> | undefined
+  // 只有卸载回调负责关闭，包括卸载后才打开的句柄。打开失败时无须关闭，关闭失败仍要交回宿主。
+  const close = async (): Promise<void> => {
+    const handle = await opening?.catch(() => undefined)
+    opening = undefined
+    await handle?.close()
+  }
+  ctx.effect(() => () => (closing ??= close()), 'session-delete.manifest')
+
+  const assertActive = (): void => {
+    if (closing !== undefined) throw new Error('session trash storage domain has been disposed')
+  }
   const table = async (): Promise<DomainTableLike> => {
-    if (isDisposed()) throw new Error('session trash storage domain has been disposed')
-    if (domain === undefined) {
-      const pending = (opening ??= host.storageDomain.open(trashDomainSpec))
-      let opened: DomainLike
-      try {
-        opened = await pending
-      } finally {
-        if (opening === pending) opening = undefined
-      }
-      if (isDisposed()) {
-        await opened.close().catch(() => undefined)
-        throw new Error('session trash storage domain has been disposed')
-      }
-      domain = opened
-    }
+    assertActive()
+    opening ??= host.storageDomain.open(trashDomainSpec).catch((error: unknown) => {
+      opening = undefined
+      throw error
+    })
+    const domain = await opening
+    assertActive()
     return domain.table('entries')
   }
   const adapter: StorageDomainLike = {

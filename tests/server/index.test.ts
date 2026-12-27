@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import * as plugin from '../../src/server/index.js'
 import { Config } from '../../src/server/config.js'
 import type { AgentTool } from '../../src/server/routes/agent-tools.js'
@@ -9,11 +10,11 @@ import { createHostPort } from '../../src/server/adapters/ports/host-port.js'
 import { createMemberPresence } from '../../src/server/services/verbs/member-move.js'
 import { createHostStorageManifest } from '../../src/server/services/trash/host-manifest.js'
 import { OFFICIAL_SESSION_DELETE_API_PREFIX, ROUTES } from '../../src/shared/routes.js'
-import { deleteSession } from '../../src/server/services/verbs/delete-session.js'
+import { applyDelete } from '../../src/server/services/verbs/delete-session.js'
 import type { DeleteDeps } from '../../src/server/deps.js'
 import type { TrashEntry } from '../../src/server/services/trash/entry.js'
 import { must } from '../support/fixture.js'
-import { trashEntry } from '../support/world.js'
+import { holdCalls, trashEntry } from '../support/world.js'
 
 /**
  * 两个「接线用例」的共用夹具：**默认的窄镜像 ctx**、不是宿主模拟器。
@@ -441,7 +442,9 @@ describe('宿主服务层端口的接线', () => {
       presence: createMemberPresence(host),
       now: () => 0,
     } as unknown as DeleteDeps
-    await expect(deleteSession(deps)('ghost')).rejects.toMatchObject({ code: 'sessiondelete/not-found' })
+    expect(await applyDelete(deps, ['ghost'])).toMatchObject([
+      { id: 'ghost', action: 'delete', ok: false, error: { code: 'sessiondelete/not-found' } },
+    ])
     expect(touched).toEqual([])
   })
 
@@ -662,15 +665,12 @@ describe('宿主服务层端口的接线', () => {
 function makeStorageEnv(seed: TrashEntry[] = []) {
   const rows = new Map<string, unknown>(seed.map((e) => [e.id, e] as const))
   const calls: string[] = []
-  let closed = 0
   const unit = {
     table: (name: string) => {
       calls.push(`table(${name})`)
       return table
     },
-    close: async () => {
-      closed += 1
-    },
+    close: vi.fn(async () => {}),
   }
   const table = {
     entries: () => [...rows.entries()][Symbol.iterator](),
@@ -683,31 +683,24 @@ function makeStorageEnv(seed: TrashEntry[] = []) {
     },
   }
   let spec: unknown
-  let setup: (() => unknown) | undefined
-  const ctx: {
-    storageDomain: { open: (spec: unknown) => Promise<unknown> }
-    effect: (fn: () => unknown, label?: string) => unknown
-  } = {
+  let unload: (() => Promise<void>) | undefined
+  const ctx = {
     storageDomain: {
-      open: async (s: unknown) => {
+      open: vi.fn(async (s: unknown) => {
         spec = s
-        calls.push('open()')
         return unit
-      },
+      }),
     },
-    effect: (fn: () => unknown) => {
-      calls.push('effect()')
-      setup = fn
-      return undefined
+    effect: (setup: () => () => Promise<void>) => {
+      unload = setup()
     },
   }
   return {
     ctx,
     calls,
     rows,
-    /** 真 cordis 的语义：`effect(fn)` 当场跑 `fn()` 拿到 disposer，**卸载时**才跑 disposer 并等它的落地。
-     *  这里把 disposer 的 promise **原样交回**（不 await），调用方才量得到"它到底等的是谁的落地"。 */
-    dispose: () => (setup?.() as (() => Promise<unknown>) | undefined)?.(),
+    close: unit.close,
+    dispose: () => must(unload, '存储域卸载回调')(),
     get spec() {
       return spec as {
         name: string
@@ -717,16 +710,13 @@ function makeStorageEnv(seed: TrashEntry[] = []) {
         tables: Record<string, { valueSchema: { parse: (v: unknown) => unknown } }>
       }
     },
-    get closedCount() {
-      return closed
-    },
   }
 }
 
 describe('清单的 storage domain 绑定', () => {
   it('记录校验器认合法条目、拒残缺条目（域 open 时逐条 parse）', async () => {
     const env = makeStorageEnv()
-    await createHostStorageManifest(env.ctx as never).list()
+    await createHostStorageManifest(env.ctx).list()
     const { parse } = must(env.spec.tables.entries, 'spec.tables 里的 entries 域').valueSchema
     expect(parse(trashEntry('a'))).toMatchObject({ id: 'a' })
     expect(() => parse({ id: 'a' })).toThrow(/sessionId/)
@@ -736,7 +726,7 @@ describe('清单的 storage domain 绑定', () => {
 
   it('list/add/remove 折成 domain.table("entries") 的 entries/put/delete，key = 条目 id', async () => {
     const env = makeStorageEnv([trashEntry('a', { deletedAt: 100 }), trashEntry('b', { deletedAt: 200 })])
-    const m = createHostStorageManifest(env.ctx as never)
+    const m = createHostStorageManifest(env.ctx)
     expect((await m.list()).map((e) => e.id)).toEqual(['b', 'a']) // 最近的在前
     await m.add(trashEntry('c', { deletedAt: 300 }))
     expect([...env.rows.keys()].sort()).toEqual(['a', 'b', 'c'])
@@ -750,18 +740,55 @@ describe('清单的 storage domain 绑定', () => {
 
   it('remove 通过 deleteMany 摘掉指定条目', async () => {
     const env = makeStorageEnv([trashEntry('a'), trashEntry('b')])
-    const m = createHostStorageManifest(env.ctx as never)
+    const m = createHostStorageManifest(env.ctx)
     await m.remove('a')
     expect([...env.rows.keys()]).toEqual(['b'])
     expect(env.calls).toContain('deleteMany(a)')
   })
 
-  // 打开失败**不许缓存成永久 rejected**：storage 域被别的持有者占着是瞬态（重启、卸载竞态），
-  // 缓存住第一次的拒绝就等于"这个会话永远删不掉"，而它其实下一次 `open()` 就能成。
-  // 卸载时那条拒绝**不许从 disposer 里冒出来**：句柄没开成就没有东西要关，disposer 安静落地即可
-  // （框架那边正等它的 promise，抛出去只会变成卸载期的一条 unhandled）。
-  // disposer 把 `close()` 的 promise 交回框架（官方 `ctx.effect` 会等 disposer 的落地）——
-  // `void` 走掉意味着卸载时句柄可能还没关，下一份同名域就会撞 `already-open` 闸。
+  it('打开期间卸载时只关闭一次晚到的句柄，不再交付或重开清册', async () => {
+    const env = makeStorageEnv()
+    const opening = holdCalls(env.ctx.storageDomain.open)
+    const manifest = createHostStorageManifest(env.ctx)
+    const read = manifest.list()
+    await vi.waitFor(() => expect(opening.waiting).toBe(1))
+    const released = env.dispose()
+    opening.release()
+    await expect(read).rejects.toThrow(/disposed/)
+    await released
+    await expect(manifest.list()).rejects.toThrow(/disposed/)
+    expect(env.close).toHaveBeenCalledTimes(1)
+    expect(env.ctx.storageDomain.open).toHaveBeenCalledTimes(1)
+  })
+
+  it('打开失败可重试，卸载会等到唯一一次关闭落地', async () => {
+    const env = makeStorageEnv()
+    env.ctx.storageDomain.open.mockRejectedValueOnce(new Error('already-open'))
+    const manifest = createHostStorageManifest(env.ctx)
+    await expect(manifest.list()).rejects.toThrow('already-open')
+    await expect(manifest.list()).resolves.toEqual([])
+    const closing = holdCalls(env.close)
+    const finished = vi.fn()
+    const release = Promise.all([env.dispose(), env.dispose()]).then(finished)
+    await vi.waitFor(() => expect(closing.waiting).toBe(1))
+    expect(finished).not.toHaveBeenCalled()
+    closing.release()
+    await release
+    expect(env.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('卸载期间打开失败，拒绝原读取但不把打开错误交给卸载回调', async () => {
+    const env = makeStorageEnv()
+    env.ctx.storageDomain.open.mockRejectedValue(new Error('already-open'))
+    const opening = holdCalls(env.ctx.storageDomain.open)
+    const read = createHostStorageManifest(env.ctx).list()
+    await vi.waitFor(() => expect(opening.waiting).toBe(1))
+    const released = env.dispose()
+    opening.release()
+    await expect(read).rejects.toThrow('already-open')
+    await expect(released).resolves.toBeUndefined()
+    expect(env.close).not.toHaveBeenCalled()
+  })
 })
 
 /* ------------------------------------------------------------------ *
@@ -790,14 +817,17 @@ function makeRootEnv(over: { connection?: unknown } = {}) {
   let mountTools: ((child: Scope) => void) | undefined
   let mountSettings: ((child: Scope) => void) | undefined
   const exact: RegisteredExactRoute[] = []
-  const effects: string[] = []
+  const effects: (() => unknown)[] = []
   const gets: string[] = []
   const listeners = new Map<string, (() => void)[]>()
   const fallbackConnection = {
     fetch: {
       register: (route: RegisteredExactRoute) => {
         exact.push(route)
-        return async () => {}
+        return async () => {
+          const index = exact.indexOf(route)
+          if (index >= 0) exact.splice(index, 1)
+        }
       },
     },
   }
@@ -826,16 +856,16 @@ function makeRootEnv(over: { connection?: unknown } = {}) {
       listeners.set(event, list)
     },
     // 真 cordis 的语义：`effect(fn)` 当场跑 `fn()` 拿 disposer——路由就是在那一刻注册的。
-    effect: (fn: () => unknown, label?: string) => {
-      effects.push(String(label))
-      fn()
-      return undefined
+    effect: (setup: () => () => unknown) => {
+      effects.push(setup())
     },
   }
   return {
     ctx,
     exact,
-    effects,
+    async unload() {
+      for (const cleanup of effects.splice(0).reverse()) await cleanup()
+    },
     gets,
     tools,
     attachTools() {
@@ -896,12 +926,13 @@ describe('Node 半组合根的接线', () => {
 
   const applyWith = (over: Parameters<typeof makeRootEnv>[0] = {}) => {
     const env = makeRootEnv(over)
-    plugin.apply(env.ctx as never)
+    plugin.apply(env.ctx)
     expect(env.exact).toHaveLength(Object.values(ROUTES).length)
     return env
   }
 
-  it('全部段名按 exact Fetch 注册点挂上，方法、body 模式与 effect 标签都在', () => {
+  it('接受 Cordis 上下文，按 exact Fetch 注册所有段并在卸载时撤回', async () => {
+    expectTypeOf<Context>().toExtend<Parameters<typeof plugin.apply>[0]>()
     const env = applyWith()
     expect(env.exact.map((route) => `${route.path}:${route.methods.join(',')}`).sort()).toEqual(
       Object.values(ROUTES)
@@ -909,16 +940,13 @@ describe('Node 半组合根的接线', () => {
         .sort(),
     )
     expect(env.exact.every((route) => route.requestBody === 'buffered')).toBe(true)
-    expect(env.effects).toEqual([
-      'session-delete.manifest',
-      'session-delete: search worker pool',
-      'session-delete: /api exact Fetch routes',
-    ])
+    await env.unload()
+    expect(env.exact).toHaveLength(0)
   })
 
   it('迟到的 settings 服务关闭宿主自动设置页，策略归本插件 fiber，卸载时注销', () => {
     const env = makeRootEnv()
-    plugin.apply(env.ctx as never)
+    plugin.apply(env.ctx)
     const settings = env.attachSettings()
     expect(settings.mounted).toBe(true)
     expect(settings.calls).toEqual([{ presentation: { auto: false }, owner: env.ctx.fiber }])
@@ -929,7 +957,7 @@ describe('Node 半组合根的接线', () => {
   it('常驻等待 tools，迟到的服务只挂授权项，无审批时拒绝，子作用域卸载即注销', async () => {
     expect(applyWith().attachTools()).toBe(true)
     const env = makeRootEnv()
-    plugin.apply(env.ctx as never, { agent: { enabled: true, list: 'ask' } })
+    plugin.apply(env.ctx, { agent: { enabled: true, list: 'ask' } })
     expect(env.exact).toHaveLength(Object.values(ROUTES).length)
     expect(env.tools.size).toBe(0)
     expect(env.attachTools()).toBe(true)
@@ -944,7 +972,7 @@ describe('Node 半组合根的接线', () => {
 
   it('/capabilities 的 purgeSelection 跟随 tools 注册状态：未挂载或未授权为 false，挂载后为 true，卸载回落 false', async () => {
     const env = makeRootEnv()
-    plugin.apply(env.ctx as never, { agent: { enabled: true, purge: 'manual' } })
+    plugin.apply(env.ctx, { agent: { enabled: true, purge: 'manual' } })
     const route = must(
       env.exact.find((item) => item.path.endsWith(ROUTES.capabilities.path)),
       '能力探测段',
@@ -966,7 +994,7 @@ describe('Node 半组合根的接线', () => {
   it('loader/volatile-update 事件只同步受影响的工具并撤下旧定义', async () => {
     const env = makeRootEnv()
     const raw = Config({ agent: { enabled: true, list: 'ask', preview: 'allow' } })
-    plugin.apply(env.ctx as never, raw)
+    plugin.apply(env.ctx, raw)
     env.attachTools()
     expect([...env.tools.keys()].sort()).toEqual(['dsd_list', 'dsd_preview'])
     const preview = must(env.tools.get('dsd_preview'), '预览工具')
@@ -988,6 +1016,6 @@ describe('Node 半组合根的接线', () => {
 
   it('connection 缺席 ⇒ apply 响亮失败，不静默注册零条路由', () => {
     const env = makeRootEnv({ connection: undefined })
-    expect(() => plugin.apply(env.ctx as never)).toThrow('connection 服务缺席')
+    expect(() => plugin.apply(env.ctx)).toThrow('connection 服务缺席')
   })
 })

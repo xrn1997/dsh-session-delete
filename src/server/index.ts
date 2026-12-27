@@ -1,5 +1,3 @@
-/** 只用于类型面：`@deepseek-ai/cordis` 留在 devDependencies，不是 peer、也不在运行期加载。 */
-import type { Context } from '@deepseek-ai/cordis'
 import {
   registerAgentTools,
   type ToolRegistry,
@@ -8,7 +6,7 @@ import {
 } from './routes/agent-tools.js'
 import { createDispatcher } from './routes/dispatch.js'
 import { registerConnectionRoutes, type ConnectionFetchServiceLike } from './routes/connection-route.js'
-import { Config, normalizeConfig } from './config.js'
+import { Config as nativeConfig, normalizeConfig } from './config.js'
 import type { DeleteDeps } from './deps.js'
 import { createAttachmentsPort } from './adapters/ports/attachments-port.js'
 import { createFsPort } from './adapters/ports/fs-port.js'
@@ -22,8 +20,8 @@ import { createSearchWorkerPool } from './services/search/pool.js'
 
 export const name = '@xrn1997/dsh-session-delete'
 
-/** 可调项的 Config（native Schemastery）；为什么改回宿主 schema 库见 ADR-0110，未知键策略见 ADR-0111。 */
-export { Config }
+/** 保留原生 Schemastery 实例及其推导类型。直接转发整个配置模块的声明会连带要求消费者解析内部 wire 和 zod。 */
+export const Config = nativeConfig
 
 /**
  * 插件依赖：**只写字符串数组**（写成 `{ required, optional }` 会让插件停在 pending）。
@@ -39,9 +37,19 @@ export const inject = ['workspaceRegistry', 'storageDomain', 'connection']
  * 装配
  * ------------------------------------------------------------------ */
 
+/** 只公布装配依赖的 Cordis 能力。宿主注入的具体服务在各适配器内按本地窄面读取。 */
+interface PluginScope {
+  get(name: string): unknown
+  effect(execute: () => () => unknown, label?: string): unknown
+}
+interface PluginContext extends PluginScope {
+  readonly fiber: unknown
+  inject(names: string[], callback: (child: PluginScope) => void): unknown
+}
+
 /** 装配顺序：配置归一 → 清单 → 端口 → 在场能力 → 动词依赖 → 分发器 → exact Fetch 路由。
  *  路由用 `ctx.effect` 挂、disposer 归 fiber；重复 `(path, method)` 由宿主的 register 直接抛。 */
-export function apply(ctx: Context, rawConfig?: unknown): void {
+export function apply(ctx: PluginContext, rawConfig?: unknown): void {
   // 归一放在装配第一步：坏值在碰宿主之前就响亮失败，不拿半套配置启动。
   // 未知键只剥离并告警（ADR-0111）：它多半是手改拼错或版本回滚的残留，不该让整行插件与设置页一起下线。
   const config = normalizeConfig(rawConfig, {
