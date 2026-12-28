@@ -20,7 +20,7 @@
 | 宿主端口 / 授权 / 热更新 | [`0007`](./0007-host-port-roles-and-corpus-absence.md)（语料缺席）、[`0019`](./0019-presence-capability-split.md)（在场能力）、[`0124`](./0124-agent-tool-permissions.md)（审批与执行范围）、[`0125`](./0125-live-settings.md)（撤权与重注册）、[`0127`](./0127-shared-settings-form.md)（表单冲突）、[`0129`](./0129-agent-tools-drop-workspace-scope.md)（取消工作区范围校验） |
 | 宿主 / 配置 / 可见会话 | [`0045`](./0045-patch-row-id-carries-plugin-prefix.md)（配置行身份）、[`0034`](./0034-batch-visible-rows-from-slots.md)（可见行来源）、[`0019`](./0019-presence-capability-split.md)（按 id 恢复通告）、[`0008`](./0008-trash-independent-of-archive.md)（撤销后等摘要重开）、[`0105`](./0105-capability-driven-warm-entry.md)（补暖能力） |
 | 检索扫描 / 预览 | [`0096`](./0096-search-scan-port-is-required.md)（扫描端口和回退边界）、[`0128`](./0128-search-scan-and-preview-share-worker.md)（日志与归档事件共用扫描、预览通道） |
-| 清单 / 详情 / 多选 | [`0028`](./0028-trash-list-grid-aria.md)（行内操作与键盘）、[`0084`](./0084-archive-list-progressive-rendering.md)（渐进渲染）、[`0029`](./0029-subagent-detail-entry.md)（子会话导航）、[`0057`](./0057-load-older-button-returns.md)（详情补页）、[`0092`](./0092-panel-search-assembly-line.md)（检索还原）、[`0071`](./0071-drag-drop-delete-skips-confirm.md)（拖放与范围勾选）、[`0117`](./0117-search-and-multiselect-coexist.md)（多选范围） |
+| 清单 / 详情 / 多选 | [`0028`](./0028-trash-list-grid-aria.md)（行内操作与键盘）、[`0084`](./0084-archive-list-progressive-rendering.md)（渐进渲染）、[`0029`](./0029-subagent-detail-entry.md)（子会话导航）、[`0057`](./0057-load-older-button-returns.md)（详情补页）、[`0092`](./0092-panel-search-assembly-line.md)（检索还原）、[`0071`](./0071-drag-drop-delete-skips-confirm.md)（拖放与范围勾选）、[`0117`](./0117-search-and-multiselect-coexist.md)（多选范围）、[`0132`](./0132-search-result-multiselect.md)（检索结果按组操作） |
 
 <details>
 <summary>完整编号表与局部变化</summary>
@@ -85,7 +85,7 @@
 <tr><td><a href="./0089-trash-ledger-removal-batch.md"><code>0089</code></a></td><td>生效中</td><td>多行永久删除和批量恢复按已落盘批次收尾，恢复只回滚未提交部分。离场事件见 <code>0088</code></td></tr>
 <tr><td><a href="./0090-body-gate-at-dispatch.md"><code>0090</code></a></td><td>生效中</td><td>请求体字段闸为什么在分发边界</td></tr>
 <tr><td><a href="./0091-archive-search-resume-by-corpus-identity.md"><code>0091</code></a></td><td>生效中</td><td>按归档集顺序续页，增验有序 ID 摘要以识别等量替换，保留游标行核对且不重读所有标题</td></tr>
-<tr><td><a href="./0092-panel-search-assembly-line.md"><code>0092</code></a></td><td>生效中</td><td>两档共用检索、跳转和还原点的管理。<code>0117</code> 允许多选时继续检索，结果切换为过滤后的清单</td></tr>
+<tr><td><a href="./0092-panel-search-assembly-line.md"><code>0092</code></a></td><td>生效中</td><td>两档共用检索、跳转和还原点的管理。<code>0117</code> 允许多选时继续检索，<code>0132</code> 统一结果行与多选交互</td></tr>
 <tr><td><a href="./0094-trash-list-snapshot-bytes-and-release-preview.md"><code>0094</code></a></td><td>生效中</td><td>列表显示移入时的清册合计，单条确认才实测释放量。仅取代 <code>0027</code> 的列表测量，保留删除前的活体复核</td></tr>
 <tr><td><a href="./0096-search-scan-port-is-required.md"><code>0096</code></a></td><td>生效中</td><td>扫描端口必装。<code>0128</code> 收窄决定 4，只有线程池不可用时才同步回退，已取消或单任务失败均不重跑</td></tr>
 <tr><td><a href="./0099-two-track-families-for-panel-tabs.md"><code>0099</code></a></td><td>生效中</td><td>维护与可调项收口进主面板「维护」档，取消插件设置页入口；面板分壳 + 内容轨 / 维护面两层</td></tr>
@@ -100,7 +100,7 @@
 <tr><td><a href="./0109-session-menu-actions-only.md"><code>0109</code></a></td><td>生效中</td><td>会话菜单只注册数据动作与图标</td></tr>
 <tr><td><a href="./0110-config-through-native-schemastery.md"><code>0110</code></a></td><td>生效中</td><td>宿主通过 Schemastery 投影并校验配置，表单与激活校验共用 <code>CONFIG_LIMITS</code>。未知键见 <code>0111</code>，表单读写见 <code>0127</code></td></tr>
 <tr><td><a href="./0111-config-unknown-keys-strip-and-warn.md"><code>0111</code></a></td><td>生效中</td><td>激活时剥离未知键并告警，已知值仍严格校验。决定 5 的 <code>/config</code> 写口已移除，见 <code>0125</code></td></tr>
-<tr><td><a href="./0117-search-and-multiselect-coexist.md"><code>0117</code></a></td><td>生效中</td><td>检索与多选并存，按会话归属过滤清单。工具栏全选只影响可见行，已有勾选跨筛选保留</td></tr>
+<tr><td><a href="./0117-search-and-multiselect-coexist.md"><code>0117</code></a></td><td>生效中</td><td>检索与多选并存，检索词跨多选保留，已有勾选跨筛选保留；检索时的展示和范围由 <code>0132</code> 取代</td></tr>
 <tr><td><a href="./0124-agent-tool-permissions.md"><code>0124</code></a></td><td>生效中</td><td>Agent 逐工具授权，审批与执行共用范围判据；工作区范围校验由 <code>0129</code> 移除。撤权和工具重注册见 <code>0125</code>，表单授权与继承见 <code>0127</code></td></tr>
 <tr><td><a href="./0125-live-settings.md"><code>0125</code></a></td><td>生效中</td><td>移除 <code>/config</code>，避免重复校验版本。仅配置叶子可热更新，撤权再开启不复用旧审批，已开始的文件操作不保证回滚。表单冲突见 <code>0127</code></td></tr>
 <tr><td><a href="./0127-shared-settings-form.md"><code>0127</code></a></td><td>生效中</td><td>维护页订阅宿主表单，过期数值草稿须明确覆盖，权限须重新选择。取代 <code>0125</code> 的整表冻结，保留执行前复核</td></tr>
@@ -108,6 +108,7 @@
 <tr><td><a href="./0129-agent-tools-drop-workspace-scope.md"><code>0129</code></a></td><td>生效中</td><td>Agent 工具取消工作区范围校验，仍按逐工具授权与确认并保护调用会话；取代 <code>0124</code> 的工作区范围部分</td></tr>
 <tr><td><a href="./0130-dependent-child-includes-side.md"><code>0130</code></a></td><td>生效中</td><td>依赖子会话的组员含 <code>origin:'side'</code>，与 subagent 同生命周期；普通 fork / rewind 仍不跟随</td></tr>
 <tr><td><a href="./0131-session-owned-attachment-lifecycle.md"><code>0131</code></a></td><td>生效中</td><td>剩余引用源改用会话语料，删除路径清普通文件副本与请求图片缓存，维护档只查漏。第三方存储的排除范围收窄，已核实的外部引用只用于保留对象，见 <a href="../../ARCHITECTURE.md">架构说明</a></td></tr>
+<tr><td><a href="./0132-search-result-multiselect.md"><code>0132</code></a></td><td>生效中</td><td>标题、ID 与正文合并为每组一行，按命中阅读、按组操作。多选保留结果，按可见顺序勾选。局部取代 <code>0117</code></td></tr>
 </tbody>
 </table>
 </details>

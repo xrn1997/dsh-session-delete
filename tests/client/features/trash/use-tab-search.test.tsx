@@ -60,7 +60,6 @@ function mount(over: Overrides = {}) {
     restore: () => null,
     persist: { read: () => null, write: () => {} },
     enterNarrow: () => {},
-    childOfTarget: () => null,
     childNeedsParentDetail: false,
     detailSubjectId: null,
     detailFailed: false,

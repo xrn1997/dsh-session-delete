@@ -2,13 +2,14 @@
  * 检索 → 预览 → 命中跳转 → 还原点的**用户场景层**：判据是「输入检索词后屏幕上出现什么、点命中后右栏是哪一页、
  * 点『在完整详情中打开』后正文有没有滚到那一块、清空检索后右栏回没回到进入检索前的那条」。
  *
- * 网络边界只翻 `search` / `searchPreview` / `detail` 三个读；不替身控制器，也不钉 `data-search-*` 钩子。
+ * 只在网络边界替换读写请求，结果行用 `data-search-row` 定位，断言阅读位置与实际提交的会话。
  * 滚动用 `scrollIntoView` 的替身接住（jsdom 没有实现它，真机由浏览器滚）。
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
 import type { RemoteOutcome, TrashDetailLike } from '../../../../src/client/api/remote.js'
+import type { ApplyAction } from '../../../../src/shared/routes.js'
 import type {
   SearchPageWire,
   SearchPreviewWire,
@@ -18,7 +19,7 @@ import type {
 } from '../../../../src/shared/wire.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
 import { listOk, createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
-import { trashRow } from '../../../client/support/outcomes.js'
+import { restoreOutcomes, trashRow } from '../../../client/support/outcomes.js'
 
 /** 一条回收站行（标题是用户在清单里认这条的唯一凭据）。 */
 function row(entryId: string, title: string): TrashRowWire {
@@ -138,7 +139,33 @@ function makeDeps(over: Partial<FakeRemote> = {}): FakeRemote {
   })
 }
 
-/** 输入检索词并等到命中区上屏（检索有 250ms 去抖，交给 `findBy` 等）。 */
+function holdResponse() {
+  let release = () => {}
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { pending, release }
+}
+
+/** 检索页只含第一处，第二处的消息时间须从预览取得。 */
+function adjacentHitDeps(pending?: Promise<void>) {
+  return makeDeps({
+    search: vi.fn(async () => remoteOk(hitPage({ rowId: 'a', time: 1000, snippet: '附件' }))),
+    searchPreview: vi.fn(async (input) => {
+      if (input.messageIndex === 1) await pending
+      const preview = previewOf(input)
+      return remoteOk({
+        ...preview,
+        messages: preview.messages.map((m) => ({ ...m, time: input.messageIndex === 0 ? 1000 : 5000 })),
+        hitIndex: input.messageIndex,
+        hitCount: 2,
+        nextHitMessageIndex: input.messageIndex === 0 ? 1 : null,
+      })
+    }),
+  })
+}
+
+/** 输入检索词，命中区上屏由调用方用 findBy 等待。 */
 async function searchFor(query: string): Promise<void> {
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: query } })
 }
@@ -156,7 +183,112 @@ afterEach(() => {
   else Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalScrollIntoView)
 })
 
+/** 按结果行身份取 DOM（`title:x` / `sessionId:x` / `body:x`）。 */
+async function resultRowOf(view: ReturnType<typeof renderWide>, key: string): Promise<HTMLElement> {
+  return await waitFor(() => {
+    const row = view.container.querySelector<HTMLElement>(`[data-search-row="${key}"]`)
+    if (row === null) throw new Error(`夹具脱节：没有找到结果行 ${key}`)
+    return row
+  })
+}
+
 describe('检索 → 预览 → 命中跳转 → 还原点', () => {
+  it('标题切换期间仍显示旧正文时，不提供针对新会话的右栏操作', async () => {
+    const gate = holdResponse()
+    const deps = makeDeps({
+      search: vi.fn(async () =>
+        remoteOk({
+          ...EMPTY_PAGE,
+          titleHits: ['a', 'b'].map((id) => ({
+            kind: 'title' as const,
+            rowId: id,
+            groupId: id,
+            snippet: '会话' + id,
+            ranges: [],
+            isChild: false,
+          })),
+        }),
+      ),
+      detail: vi.fn(async (entryId: string) => {
+        if (entryId === 'b') await gate.pending
+        return remoteOk(detailOf({ entryId, blocks: [promptBlock(entryId, 1, '正文' + entryId)] }))
+      }),
+    })
+    const view = renderWide(deps)
+    await screen.findByText('正文a')
+    await searchFor('会话')
+    fireEvent.click(await resultRowOf(view, 'title:b'))
+    expect(screen.getByText('正文a')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '恢复这条会话' })).toBeNull()
+    gate.release()
+    await screen.findByText('正文b')
+    fireEvent.click(screen.getByRole('button', { name: '恢复这条会话' }))
+    await waitFor(() => expect(deps.applyOutcomes).toHaveBeenCalledWith('restore', ['b']))
+  })
+
+  it('下一处尚未出现在检索页，等预览给出时间后再打开完整详情', async () => {
+    const gate = holdResponse()
+    const view = renderWide(adjacentHitDeps(gate.pending))
+    await screen.findAllByText('竞品调研')
+    await searchFor('附件')
+    fireEvent.click(await screen.findByRole('button', { name: '下一处' }))
+    const open = () => screen.getByRole('button', { name: '在完整详情中打开' })
+    expect(open()).toBeDisabled()
+    fireEvent.keyDown(screen.getByRole('grid', { name: '检索结果' }), { key: 'Enter' })
+    expect(screen.getByRole('searchbox')).toHaveValue('附件')
+    gate.release()
+    await waitFor(() => expect(open()).toBeEnabled())
+    fireEvent.click(open())
+    const target = view.container.querySelector('[data-sd-msg][data-block-time="5000"]')
+    expect(target).not.toBeNull()
+    await waitFor(() => expect(scrollIntoView.mock.instances).toContain(target))
+  })
+
+  it('窄屏从页外命中返回结果，按 Enter 仍能跳到刚才预览的消息', async () => {
+    const observer = installWidthObserver()
+    const view = render(<TrashPanel deps={adjacentHitDeps()} />)
+    act(() => observer.pump(400))
+    await screen.findByText('竞品调研')
+    await searchFor('附件')
+    fireEvent.click(await resultRowOf(view, 'body:a'))
+    fireEvent.click(await screen.findByRole('button', { name: '下一处' }))
+    await screen.findByText('命中预览 · 第 2 / 2 处')
+    fireEvent.click(screen.getByRole('button', { name: '← 返回清单' }))
+    fireEvent.keyDown(screen.getByRole('grid', { name: '检索结果' }), { key: 'Enter' })
+    expect(await screen.findByText('这里提到附件')).toBeVisible()
+    const target = view.container.querySelector('[data-sd-msg][data-block-time="5000"]')
+    expect(target).not.toBeNull()
+    await waitFor(() => expect(scrollIntoView.mock.instances).toContain(target))
+  })
+
+  it('从父会话命中手动查看其他子会话时，收起父会话的检索操作，返回后恢复', async () => {
+    const child = { ...trashRow('kid', 'session-kid'), title: '其他子会话', parentEntryId: 'a' }
+    const deps = makeDeps({
+      search: vi.fn(async () =>
+        remoteOk({
+          ...EMPTY_PAGE,
+          titleHits: [
+            { kind: 'title' as const, rowId: 'a', groupId: 'a', isChild: false, snippet: '竞品调研', ranges: [] },
+          ],
+        }),
+      ),
+      detail: vi.fn(async (entryId: string) =>
+        remoteOk(detailOf(entryId === 'a' ? { subagents: [child] } : { entryId })),
+      ),
+    })
+    renderWide(deps)
+    await screen.findAllByText('竞品调研')
+    await searchFor('调研')
+    await screen.findByRole('button', { name: '恢复这条会话' })
+    fireEvent.click(screen.getByRole('button', { name: /^子会话\s*1$/ }))
+    fireEvent.click(screen.getByRole('button', { name: /其他子会话/ }))
+    const back = await screen.findByRole('button', { name: '← 返回父会话' })
+    expect(screen.queryByRole('button', { name: '恢复这条会话' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '在完整详情中打开' })).toBeNull()
+    fireEvent.click(back)
+    expect(await screen.findByRole('button', { name: '恢复这条会话' })).toBeEnabled()
+  })
+
   it('检索命中：点摘录出预览，点「在完整详情中打开」清空检索并让正文滚到命中块', async () => {
     const deps = makeDeps()
     const view = renderWide(deps)
@@ -184,6 +316,169 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
       expect(scrollIntoView.mock.instances).toContain(target)
     })
     expect(screen.getByText('这里提到附件')).toBeInTheDocument()
+  })
+
+  it('双击正文命中行：退出检索并在完整详情滚到命中块', async () => {
+    const deps = makeDeps()
+    const view = renderWide(deps)
+    await screen.findAllByText('竞品调研')
+
+    await searchFor('附件')
+    const row = await resultRowOf(view, 'body:a')
+    fireEvent.click(row)
+    fireEvent.click(row)
+    fireEvent.doubleClick(row)
+    await waitFor(() => {
+      expect(screen.getByRole('searchbox')).toHaveValue('')
+    })
+    const target = view.container.querySelector('[data-sd-msg][data-block-time="5000"]')
+    expect(target).not.toBeNull()
+    await waitFor(() => {
+      expect(scrollIntoView.mock.instances).toContain(target)
+    })
+  })
+
+  it('双击正文命中摘录：与双击整行同一逻辑，滚到这一处命中', async () => {
+    const deps = makeDeps({
+      detail: vi.fn(async (entryId: string) =>
+        remoteOk(
+          detailOf(
+            entryId === 'a'
+              ? {
+                  blocks: [promptBlock('a-1', 5000, '这里提到附件'), promptBlock('a-2', 6000, '第二处也提到附件')],
+                }
+              : { blocks: [] },
+          ),
+        ),
+      ),
+      search: vi.fn(async () =>
+        remoteOk({
+          titleHits: [],
+          sessionIdHits: [],
+          bodyHits: [
+            {
+              rowId: 'a',
+              groupId: 'a',
+              kind: 'body' as const,
+              role: 'user' as const,
+              time: 5000,
+              messageIndex: 0,
+              snippet: '…附件第一处…',
+              ranges: [[1, 3]] as const,
+              isChild: false,
+            },
+            {
+              rowId: 'a',
+              groupId: 'a',
+              kind: 'body' as const,
+              role: 'user' as const,
+              time: 6000,
+              messageIndex: 1,
+              snippet: '…附件第二处…',
+              ranges: [[1, 3]] as const,
+              isChild: false,
+            },
+          ],
+          cursor: null,
+          scanned: 2,
+          total: 2,
+          skipped: [],
+        }),
+      ),
+    })
+    const view = renderWide(deps)
+    await screen.findAllByText('竞品调研')
+
+    await searchFor('附件')
+    const snippet = await screen.findByRole('button', { name: /附件第二处/ })
+    fireEvent.click(snippet)
+    fireEvent.click(snippet)
+    fireEvent.doubleClick(snippet)
+    await waitFor(() => {
+      expect(screen.getByRole('searchbox')).toHaveValue('')
+    })
+    const target = view.container.querySelector('[data-sd-msg][data-block-time="6000"]')
+    expect(target).not.toBeNull()
+    await waitFor(() => {
+      expect(scrollIntoView.mock.instances).toContain(target)
+    })
+  })
+
+  it('标题命中行双击与正文行同一逻辑：同会话有正文命中时一并定位到命中块', async () => {
+    const deps = makeDeps({
+      search: vi.fn(async () =>
+        remoteOk({
+          titleHits: [
+            {
+              rowId: 'a',
+              groupId: 'a',
+              kind: 'title' as const,
+              snippet: '附件调研',
+              ranges: [[0, 2]] as const,
+              isChild: false,
+            },
+          ],
+          sessionIdHits: [],
+          bodyHits: [
+            {
+              rowId: 'a',
+              groupId: 'a',
+              kind: 'body' as const,
+              role: 'user' as const,
+              time: 5000,
+              messageIndex: 0,
+              snippet: '…附件在这个会话里…',
+              ranges: [[1, 3]] as const,
+              isChild: false,
+            },
+          ],
+          cursor: null,
+          scanned: 2,
+          total: 2,
+          skipped: [],
+        }),
+      ),
+    })
+    const view = renderWide(deps)
+    await screen.findAllByText('竞品调研')
+
+    await searchFor('附件')
+    const row = await resultRowOf(view, 'title:a')
+    fireEvent.doubleClick(row)
+    await waitFor(() => {
+      expect(screen.getByRole('searchbox')).toHaveValue('')
+    })
+    const target = view.container.querySelector('[data-sd-msg][data-block-time="5000"]')
+    expect(target).not.toBeNull()
+    await waitFor(() => {
+      expect(scrollIntoView.mock.instances).toContain(target)
+    })
+  })
+
+  it('检索结果多选：结果行直接勾选命中会话并批量恢复', async () => {
+    const deps = makeDeps({
+      applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) =>
+        remoteOk(action === 'restore' ? restoreOutcomes(ids) : []),
+      ),
+    })
+    const view = renderWide(deps)
+    await screen.findAllByText('竞品调研')
+
+    await searchFor('附件')
+    await screen.findByText('正文命中')
+    fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    const resultRow = await resultRowOf(view, 'body:a')
+    const box = within(resultRow).getByRole('checkbox', { name: /竞品调研/ })
+    fireEvent.click(box)
+    expect(resultRow).toHaveAttribute('aria-selected', 'true')
+    const restore = screen.getByRole('button', { name: '恢复 1 条' })
+    expect(restore).toBeEnabled()
+    fireEvent.click(restore)
+    expect(await screen.findByText('恢复 1 个会话？')).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '恢复' }))
+    await waitFor(() => {
+      expect(deps.applyOutcomes).toHaveBeenCalledWith('restore', ['a'])
+    })
   })
 
   it('清空检索回到进入检索前的那条（还原点），不把临时选中留在右栏', async () => {
@@ -389,7 +684,7 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
     expect(detail.mock.calls.some(([entryId]) => entryId === 'kid')).toBe(true)
   })
 
-  it('会话 id 命中子会话（摘要外）：单击结果行即打开孩子', async () => {
+  it('父子 ID 同时命中时整行默认读父会话，点孩子 ID 打开摘要外的孩子', async () => {
     const rootId = 'session-aaaa0000-0000-4000-8000-000000000000'
     const childId = 'session-b8aa2680-a54b-4f54-9383-5dd847db4772'
     const childEntry = {
@@ -459,6 +754,8 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
     await searchFor('b8aa2680')
     const resultRow = await screen.findByRole('row', { name: new RegExp(childId) })
     fireEvent.click(resultRow)
+    expect(await screen.findByText('父会话正文')).toBeInTheDocument()
+    fireEvent.click(within(resultRow).getByRole('button', { name: /b8aa2680/ }))
     expect(await screen.findByText('孩子的正文')).toBeInTheDocument()
     expect(entry).toHaveBeenCalledWith('kid', expect.anything())
     expect(detail.mock.calls.some(([entryId]) => entryId === 'kid')).toBe(true)

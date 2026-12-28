@@ -48,7 +48,7 @@ export interface ListSelection<R> {
   readonly checkedIds: readonly string[]
   /** 已勾选但被折叠、窗口或检索过滤挡住的行，仍计入批量动作。 */
   readonly hiddenCheckedIds: readonly string[]
-  /** 键盘 ↑↓ 与下钻走这个顺序：**只含展开的组内当前已展开渲染窗口**（没挂进 DOM 的行，方向键与范围勾选别跨过去）。 */
+  /** 普通清单按展开组的渲染窗口排序，多选检索按当前可见的结果行排序。 */
   readonly ordered: readonly R[]
   readonly allCollapsed: boolean
   /** 仅看已选：清单列只显示已勾选的行，导入清单后自动进入；批量动作仍按完整勾选集合执行。 */
@@ -84,9 +84,8 @@ export interface ListSelection<R> {
   toggleGroupCheck: (group: { rows: readonly R[] }) => void
   /** 「全选」只作用于清单当前可见的行（展开组 + 当前渲染窗口；多选检索时是命中行）。勾满再点 = 取消这些行。 */
   toggleVisible: (rows: readonly R[]) => void
-  /** 视图交回当前可见的分组范围（多选态检索命中的过滤结果）；`null` = 按完整分组算。只影响可见序与范围勾选，
-   *  勾选集合与页脚仍读全量。 */
-  setScopeGroups: (groups: readonly ProjectGroup<R>[] | null) => void
+  /** 检索的可见组根顺序，空数组表示尚无结果，null 回到普通清单。 */
+  setSearchOrder: (rows: readonly R[] | null) => void
   groupFullyChecked: (group: { rows: readonly R[] }) => boolean
   groupPartiallyChecked: (group: { rows: readonly R[] }) => boolean
 }
@@ -121,9 +120,7 @@ export function useListSelection<R>({
   const [selectedOnlyState, setSelectedOnly] = useState(false)
   const [selectionState, setSelectionState] = useState<SelectionState>(EMPTY_SELECTION)
   const { checked, imported } = selectionState
-  /** 视图过滤后的可见分组（多选态检索命中）；不在视图里时用完整分组。 */
-  const [scopeGroups, setScopeGroups] = useState<readonly ProjectGroup<R>[] | null>(null)
-  const visibleGroups = scopeGroups ?? groups
+  const [searchOrder, setSearchOrder] = useState<readonly R[] | null>(null)
   /** `idOf` 允许调用方内联传箭头（逐渲染换新引用）：经 `useLatest` 归一成恒稳回调（判据住 `state/value-store.ts`）。 */
   const idOfLatest = useLatest(idOf)
   const keyOf = useCallback((row: R): string => idOfLatest.current(row), [idOfLatest])
@@ -222,7 +219,7 @@ export function useListSelection<R>({
    */
   const rowPosition = useMemo(() => {
     const position = new Map<string, { readonly group: ProjectGroup<R>; readonly at: number }>()
-    for (const group of visibleGroups) {
+    for (const group of groups) {
       group.rows.forEach((row, at) => {
         const id = keyOf(row)
         // 同一行重复出现在两个组时不改判据：仍认第一个组（与旧 `findIndex` 的扫描序一致）。
@@ -230,7 +227,7 @@ export function useListSelection<R>({
       })
     }
     return position
-  }, [visibleGroups, keyOf])
+  }, [groups, keyOf])
 
   const revealRow = useCallback(
     (id: string): void => {
@@ -256,10 +253,11 @@ export function useListSelection<R>({
     [rowPosition, pageSize],
   )
 
-  const ordered = useMemo(
-    () => visibleGroups.filter((group) => !collapsedOf(group)).flatMap((group) => visibleRowsOf(group)),
-    [visibleGroups, collapsedOf, visibleRowsOf],
-  )
+  const ordered = useMemo(() => {
+    if (searchOrder !== null) return searchOrder
+    const visible = groups.filter((group) => !collapsedOf(group)).flatMap((group) => visibleRowsOf(group))
+    return selectedOnly ? visible.filter((row) => hasId(checked, selectionKey(row))) : visible
+  }, [searchOrder, groups, collapsedOf, visibleRowsOf, selectedOnly, checked, selectionKey])
   const choices = useMemo(() => {
     if (!checkIdOf) return undefined
     // 长对话可能整页都是只读的历史段。用分页前、筛选后的第一条可操作行作标题锚点。
@@ -490,7 +488,7 @@ export function useListSelection<R>({
       uncheckIds,
       toggleGroupCheck,
       toggleVisible: toggleRows,
-      setScopeGroups,
+      setSearchOrder,
       groupFullyChecked,
       groupPartiallyChecked,
     }),
@@ -521,7 +519,7 @@ export function useListSelection<R>({
       uncheckIds,
       toggleGroupCheck,
       toggleRows,
-      setScopeGroups,
+      setSearchOrder,
       groupFullyChecked,
       groupPartiallyChecked,
     ],

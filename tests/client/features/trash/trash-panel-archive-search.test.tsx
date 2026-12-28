@@ -2,14 +2,14 @@
 //
 // 判据：检索词归面板壳、切档保留；两档各扫各的语料（scope 不同）；归档档的动作是解除归档 / 移入回收站；
 // 未归档会话不会被归档检索命中（语料由 Node 半按归档集给，客户端只渲染回来的命中）。
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { getDefaultClientScene } from '../../../../src/client/scene.js'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
 import type { ArchiveListWire, SearchPageWire, SearchPreviewWire, TrashRowWire } from '../../../../src/shared/wire.js'
 import { installWidthObserver, type WidthObserver } from '../../support/observe-width.js'
 import { must } from '../../../support/fixture.js'
-import { listOk, createFakeRemote, remoteOk, type FakeRemote } from '../../support/fake-remote.js'
+import { listOk, createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../support/fake-remote.js'
 
 import { trashRow as listRow } from '../../support/fixtures.js'
 
@@ -203,7 +203,7 @@ describe('两档共用检索框 · 归档档', () => {
     })
   })
 
-  it('检索态点「多选」保留检索框与检索词，结果区收成命中清单；退出后回到结果视图', async () => {
+  it('检索态点「多选」保留检索框、检索词与结果视图，结果行可直接勾选；退出后仍在结果视图', async () => {
     const deps = makeDeps()
     await renderWide(deps)
     fireEvent.click(screen.getByLabelText('归档'))
@@ -211,15 +211,15 @@ describe('两档共用检索框 · 归档档', () => {
     await typeSearch('附件')
     expect(document.querySelector('[data-dsh-session-delete="search-results"]')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
-    await waitFor(() => {
-      expect(document.querySelector('[data-dsh-session-delete="search-results"]')).toBeNull()
-    })
-    // 多选态里检索框不隐藏、检索词不清空；清单按命中行过滤（两个归档会话都有命中）。
+    await screen.findByRole('button', { name: '退出多选' })
+    // 多选态里检索框不隐藏、检索词不清空；结果行保留并出现勾选框（不再切回分组清单）。
     const box = screen.getByRole('searchbox')
     expect(box).toHaveValue('附件')
-    expect(screen.getByRole('grid', { name: '归档' })).toBeInTheDocument()
+    expect(document.querySelector('[data-dsh-session-delete="search-results"]')).not.toBeNull()
+    expect(screen.queryByRole('grid', { name: '归档' })).toBeNull()
     await waitFor(() => {
-      expect(document.querySelectorAll('[data-dsh-session-delete="archive-row"]')).toHaveLength(2)
+      expect(document.querySelectorAll('[data-dsh-session-delete="search-row"]')).toHaveLength(2)
+      expect(screen.getAllByRole('checkbox', { name: /勾选/ })).toHaveLength(2)
     })
     fireEvent.click(screen.getByRole('button', { name: '退出多选' }))
     await waitFor(() => {
@@ -253,11 +253,13 @@ describe('两档共用检索框 · 归档档', () => {
 
     const input = screen.getByRole('searchbox')
     fireEvent.change(input, { target: { value: '附件' } })
-    await waitFor(() => {
-      expect(document.querySelectorAll('[data-dsh-session-delete="archive-row"]')).toHaveLength(1)
+    const matched = await waitFor(() => {
+      const row = document.querySelector<HTMLElement>('[data-search-row="body:a2"]')
+      if (row === null) throw new Error('夹具脱节：应当有命中结果行')
+      return row
     })
     // 命中只留归档二这一行，勾选状态与页脚计数不因检索换结果而丢。
-    expect(archiveRow('归档二：基线')).toHaveAttribute('aria-selected', 'true')
+    expect(matched).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByText('归档一：附件边界')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '移入回收站所选 1 条' })).toBeInTheDocument()
 
@@ -331,13 +333,14 @@ describe('两档共用检索框 · 归档档', () => {
     const input = screen.getByRole('searchbox')
     fireEvent.change(input, { target: { value: '附件' } })
     await waitFor(() => {
-      expect(document.querySelectorAll('[data-dsh-session-delete="archive-row"]')).toHaveLength(1)
+      expect(document.querySelector('[data-search-row="body:a2"]')).not.toBeNull()
     })
     fireEvent.change(input, { target: { value: '新词' } })
     expect(screen.getByRole('checkbox', { name: '全选' })).toBeDisabled()
     await waitFor(() => expect(screen.getByRole('checkbox', { name: '全选' })).toBeEnabled())
     fireEvent.click(screen.getByRole('checkbox', { name: '全选' }))
-    expect(archiveRow('归档二：基线')).toHaveAttribute('aria-selected', 'true')
+    const matched = must(document.querySelector<HTMLElement>('[data-search-row="body:a2"]'), '命中结果行')
+    expect(matched).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByText('已选 1 / 1')).toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: '' } })
@@ -359,14 +362,15 @@ describe('两档共用检索框 · 归档档', () => {
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
     const input = screen.getByRole('searchbox')
     fireEvent.change(input, { target: { value: '另一条' } })
-    await waitFor(() => {
-      expect(document.querySelectorAll('[data-dsh-session-delete="trash-row"]')).toHaveLength(1)
+    const row = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-search-row="body:t2"]')
+      if (found === null) throw new Error('夹具脱节：应当有命中结果行')
+      return found
     })
-    // 只判清单：右侧详情可能仍画着检索前选中的那条标题。
+    // 结果视图只留命中的会话，被藏起来的会话行不在 DOM。
     expect(
-      must(document.querySelector('[data-dsh-session-delete="trash-list"]'), 'trash-list').textContent,
+      must(document.querySelector('[data-dsh-session-delete="search-results"]'), 'search-results').textContent,
     ).not.toContain('回收站里的会话')
-    const row = must(document.querySelector<HTMLElement>('[data-dsh-session-delete="trash-row"]'), '回收站行')
     fireEvent.click(row)
     expect(row).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('button', { name: '恢复 1 条' })).toBeInTheDocument()
@@ -471,23 +475,18 @@ describe('两档共用检索框 · 归档档', () => {
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '边界' } })
     await waitFor(() => {
-      expect(document.querySelectorAll('[data-dsh-session-delete="archive-row"]')).toHaveLength(2)
+      expect(document.querySelectorAll('[data-dsh-session-delete="search-row"]')).toHaveLength(2)
     })
-    const archiveRow = (title: string): HTMLElement =>
-      must(
-        [...document.querySelectorAll<HTMLElement>('[data-dsh-session-delete="archive-row"]')].find((row) =>
-          row.textContent.includes(title),
-        ),
-        `归档行「${title}」`,
-      )
-    fireEvent.click(archiveRow('归档一：边界甲'))
-    fireEvent.click(archiveRow('归档三：边界乙'), { shiftKey: true })
+    const resultRow = (key: string): HTMLElement =>
+      must(document.querySelector<HTMLElement>(`[data-search-row="${key}"]`), `结果行「${key}」`)
+    fireEvent.click(resultRow('title:a1'))
+    fireEvent.click(resultRow('title:a3'), { shiftKey: true })
     // 中间那条「归档二」被检索过滤掉了，不该被 Shift 范围顺带勾上。
     expect(screen.getByRole('button', { name: '移入回收站所选 2 条' })).toBeInTheDocument()
     expect(screen.queryByText(/已选 3/)).not.toBeInTheDocument()
   })
 
-  it('检索中进入多选只让结果视图退场（右栏留在当前详情），清空检索仍还原检索前选中', async () => {
+  it('检索中进入多选保留结果视图（右栏留在当前详情），清空检索仍还原检索前选中', async () => {
     const deps = makeDeps()
     await renderWide(deps)
     fireEvent.click(screen.getByLabelText('归档'))
@@ -507,7 +506,7 @@ describe('两档共用检索框 · 归档档', () => {
       expect(detailHead()).toHaveTextContent('归档一：附件边界')
     })
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
-    // 多选态让结果视图让位，但检索没结束：右栏不该被还原跳回检索前的「归档二」。
+    // 多选暂停命中预览，检索没结束，右栏不该跳回检索前的「归档二」。
     expect(detailHead()).toHaveTextContent('归档一：附件边界')
     fireEvent.click(screen.getByRole('button', { name: '退出多选' }))
     await waitFor(() => {
@@ -559,6 +558,24 @@ describe('两档共用检索框 · 归档档', () => {
     })
   })
 
+  it('窄屏正文预览失败后仍能返回原检索结果', async () => {
+    const observer = installWidthObserver()
+    const deps = makeDeps({
+      searchPreview: vi.fn(async () => remoteFail({ code: 'sessiondelete/io', message: '正文读取失败' })),
+    })
+    render(<TrashPanel deps={deps} />)
+    act(() => {
+      observer.pump(400)
+    })
+    await screen.findByText('回收站里的会话')
+    await typeSearch('附件')
+    fireEvent.click(screen.getByRole('row', { name: /回收站里的会话/ }))
+    await screen.findByText('正文读取失败')
+    fireEvent.click(screen.getByRole('button', { name: '← 返回清单' }))
+    expect(screen.getByRole('searchbox')).toHaveValue('附件')
+    expect(screen.getByRole('row', { name: /回收站里的会话/ })).toBeVisible()
+  })
+
   it('归档窄档清空检索：回到归档清单，不留在检索时的预览会话', async () => {
     const deps = makeDeps()
     const observer: WidthObserver = installWidthObserver()
@@ -583,5 +600,191 @@ describe('两档共用检索框 · 归档档', () => {
     await screen.findAllByText('归档一：附件边界')
     expect(document.querySelector('[data-session-id="a1"]')).not.toBeNull()
     expect(screen.queryByText('解除归档')).toBeNull()
+  })
+})
+
+describe('检索结果按会话组操作', () => {
+  const result = (key: string) => must(document.querySelector<HTMLElement>(`[data-search-row="${key}"]`), key)
+  const grid = () => screen.getByRole('grid', { name: '检索结果' })
+  const multi = () => fireEvent.click(screen.getByRole('button', { name: '多选' }))
+  const title = (groupId: string) => ({
+    kind: 'title' as const,
+    groupId,
+    rowId: groupId,
+    isChild: false,
+    snippet: '附件' + groupId,
+    ranges: [[0, 2]] as const,
+  })
+  async function showArchive(count: number, mixed = false) {
+    const rows = Array.from({ length: count }, (_, i) => ({
+      sessionId: `a${i + 1}`,
+      projectDir: '--p--',
+      title: `附件a${i + 1}`,
+      updatedAt: count - i,
+      updatedAtSource: 'prompt' as const,
+      subagent: false,
+    }))
+    await renderWide(
+      makeDeps({
+        archiveList: vi.fn(async () => remoteOk({ ...archiveListOf(), rows })),
+        search: vi.fn(async () =>
+          remoteOk(
+            page({
+              titleHits: mixed ? [title('a1'), title('a3')] : rows.map((r) => title(r.sessionId)),
+              bodyHits: mixed ? [hit('a2', 0)] : [],
+              total: count,
+            }),
+          ),
+        ),
+      }),
+    )
+    fireEvent.click(screen.getByLabelText('归档'))
+    await screen.findAllByText('附件a1')
+    await typeSearch('附件')
+    multi()
+  }
+
+  it('标题、父子 ID 和续页正文共用一行，点子会话 ID 可定位，恢复只提交组根', async () => {
+    const deps = makeDeps({
+      search: vi.fn(async (input) =>
+        remoteOk(
+          input.cursor
+            ? page({ bodyHits: [hit('t1', 0, { rowId: 'child', isChild: true })], total: 2 })
+            : page({
+                titleHits: [title('t1')],
+                sessionIdHits: ['t1', 'child'].map((rowId) => ({
+                  rowId,
+                  groupId: 't1',
+                  isChild: rowId !== 't1',
+                  snippet: 'session-' + rowId,
+                  kind: 'sessionId' as const,
+                  ranges: [],
+                })),
+                cursor: 'more',
+                total: 2,
+              }),
+        ),
+      ),
+      searchPreview: vi.fn(async (input) => remoteOk({ ...previewOf(input.rowId), groupId: 't1' })),
+    })
+    await renderWide(deps)
+    await typeSearch('附件')
+    const row = result('title:t1')
+    expect(document.querySelectorAll('[data-search-row]')).toHaveLength(1)
+    expect(await screen.findByText('恢复这条会话')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '继续检索' }))
+    await screen.findByText('1 个会话 · 4 处命中')
+    expect(document.querySelectorAll('[data-search-row]')).toHaveLength(1)
+    fireEvent.click(within(row).getByRole('button', { name: /session-child/ }))
+    await waitFor(() =>
+      expect(deps.searchPreview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ rowId: 'child', messageIndex: 0 }),
+        expect.any(AbortSignal),
+      ),
+    )
+    fireEvent.click(within(row).getByRole('button', { name: '恢复' }))
+    await waitFor(() => expect(deps.applyOutcomes).toHaveBeenCalledWith('restore', ['t1']))
+    expect(screen.getByRole('searchbox')).toHaveValue('附件')
+  })
+
+  it('归档结果行的解除归档直接操作所在行，不会先跳转或清空查询', async () => {
+    const deps = makeDeps()
+    await renderWide(deps)
+    fireEvent.click(screen.getByLabelText('归档'))
+    await screen.findAllByText('归档一：附件边界')
+    await typeSearch('附件')
+    fireEvent.click(within(result('body:a2')).getByRole('button', { name: '解除归档' }))
+    await waitFor(() => expect(deps.applyOutcomes).toHaveBeenCalledWith('unarchive', ['a2']))
+    expect(screen.getByRole('searchbox')).toHaveValue('附件')
+  })
+
+  it('先点 ID 再续页，只自动预览该会话后来补入的正文', async () => {
+    const deps = makeDeps({
+      search: vi.fn(async (input) =>
+        remoteOk(
+          input.cursor
+            ? page({ bodyHits: [hit('t1', 7)] })
+            : page({
+                sessionIdHits: [{ ...title('t1'), kind: 'sessionId', snippet: 'session-t1', ranges: [] }],
+                bodyHits: [hit('t1', 2, { rowId: 'kid', isChild: true })],
+                cursor: 'next',
+              }),
+        ),
+      ),
+    })
+    await renderWide(deps)
+    await typeSearch('session')
+    fireEvent.click(within(result('sessionId:t1')).getByRole('button', { name: /session-t1/ }))
+    expect(deps.searchPreview).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '继续检索' }))
+    await screen.findByText('已加载 2 处')
+    expect(deps.searchPreview).toHaveBeenCalledWith(
+      expect.objectContaining({ rowId: 't1', messageIndex: 7 }),
+      expect.any(AbortSignal),
+    )
+  })
+
+  it('Shift 范围跟随屏幕顺序，标题之间不夹入下方的正文结果，Shift+方向键可以续选', async () => {
+    await showArchive(3, true)
+    fireEvent.click(result('title:a1'))
+    fireEvent.click(result('title:a3'), { shiftKey: true })
+    expect(result('body:a2')).toHaveAttribute('aria-selected', 'false')
+    expect(screen.getByRole('button', { name: '移入回收站所选 2 条' })).toBeEnabled()
+    fireEvent.keyDown(grid(), { key: 'ArrowDown', shiftKey: true })
+    expect(result('body:a2')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('全选覆盖所有已加载的命中，不套用普通清单的项目分页窗口', async () => {
+    await showArchive(101)
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选' }))
+    expect(screen.getByRole('button', { name: '移入回收站所选 101 条' })).toBeEnabled()
+  })
+
+  it('Tab 聚焦另一行的勾选框后，Shift+方向键从焦点行续选', async () => {
+    await showArchive(4)
+    fireEvent.click(result('title:a1'))
+    const checkbox = within(result('title:a3')).getByRole('checkbox')
+    checkbox.focus()
+    fireEvent.keyDown(checkbox, { key: 'ArrowDown', shiftKey: true })
+    expect(grid()).toHaveAttribute('aria-activedescendant', result('title:a4').id)
+    expect(screen.getByRole('button', { name: '移入回收站所选 4 条' })).toBeEnabled()
+  })
+
+  it('结果区的 Ctrl+Enter 交给批量恢复', async () => {
+    await renderWide(makeDeps())
+    await typeSearch('附件')
+    multi()
+    fireEvent.click(result('body:t1'))
+    fireEvent.keyDown(grid(), { key: 'Enter', ctrlKey: true })
+    expect(screen.queryByRole('dialog')).not.toBeNull()
+    expect(result('body:t1')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('点摘录后空格操作同一行，退出多选时右栏跟随当前标题', async () => {
+    await showArchive(3, true)
+    fireEvent.click(must(result('body:a2').querySelector('[data-dsh-session-delete="search-snippet"]'), '命中摘录'))
+    fireEvent.keyDown(grid(), { key: ' ' })
+    expect(result('body:a2')).toHaveAttribute('aria-selected', 'false')
+    fireEvent.click(result('title:a3'))
+    fireEvent.click(screen.getByRole('button', { name: '退出多选' }))
+    await waitFor(() =>
+      expect(document.querySelector('[data-dsh-session-delete="session-detail-head"]')).toHaveTextContent('附件a3'),
+    )
+  })
+
+  it('仅看已选时首个命中被过滤，键盘仍能操作当前可见行', async () => {
+    await renderWide(
+      makeDeps({
+        list: vi.fn(async () => listOk([trashRow('t1', '回收站里的会话'), trashRow('t2', '另一条')])),
+        search: vi.fn(async () => remoteOk(page({ bodyHits: [hit('t2', 0), hit('t1', 0)], total: 2 }))),
+      }),
+    )
+    multi()
+    fireEvent.click(screen.getByRole('checkbox', { name: /回收站里的会话/ }))
+    fireEvent.click(screen.getByRole('button', { name: '仅看已选' }))
+    await typeSearch('附件')
+    expect(grid()).toHaveAttribute('aria-activedescendant', result('body:t1').id)
+    fireEvent.keyDown(grid(), { key: ' ' })
+    expect(result('body:t1')).toHaveAttribute('aria-selected', 'false')
   })
 })

@@ -2,9 +2,9 @@
  * 归档档的视图件（清单列 / 页脚）与 adapter：状态面来自 `useArchiveQuery`，工具行与检索接线由
  * `PanelTabShell`（`panel-tab.tsx`）统一，装配线住 `use-panel-tab.ts`；这里只回答归档档与回收站不同的那几格。
  */
-import { useCallback, useMemo, useState, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { useCallback, useMemo, useState, type RefObject } from 'react'
 import { absoluteText, agoText, minuteBucket, type Translate } from '../../lib/copy.js'
-import type { ArchiveRowWire, SearchPreviewWire } from '../../../shared/wire.js'
+import type { ArchiveRowWire } from '../../../shared/wire.js'
 import { displayNameOf, groupRows, type GroupKeys, type ProjectGroup } from '../../ui/trash-view.js'
 import { ListEmpty, ListLoading, ListNotice, SessionList, type ListDom, type SessionRowView } from './session-list.js'
 import type { ArchiveDetailLike } from '../../api/remote.js'
@@ -33,17 +33,13 @@ import {
   type PanelTabControllerContext,
 } from './use-panel-tab.js'
 import { Button } from '../../ui/Button.js'
-import { SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
+import { RowActions, type SessionActions } from './session-actions.js'
+import type { SearchInputRef } from '../search/index.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
-import { restorePersistOf, type TabSearch, type TabSearchSpec } from './use-tab-search.js'
+import { restorePersistOf, type TabSearchSpec } from './use-tab-search.js'
 import { Tooltip } from '../../ui/Tooltip.js'
 import { fileSizeText } from '../../lib/format.js'
-import {
-  IconDriveOutlineRegular,
-  IconFolderOpenRegular,
-  IconTrashOutlineRegular,
-  IconUnarchiveOutlineRegular,
-} from '../../ui/icons.js'
+import { IconDriveOutlineRegular, IconFolderOpenRegular } from '../../ui/icons.js'
 
 /** 这一档进 DOM 的身份：行身份是会话 id（回收站那边是条目 id）。 */
 export const ARCHIVE_LIST_DOM: ListDom = { kind: 'archive', idAttr: 'data-session-id' }
@@ -67,6 +63,25 @@ function logSettledWriteError(error: unknown): void {
   console.warn('[dsh-session-delete] 归档写收尾异常：', error)
 }
 
+function archiveActions(
+  row: ArchiveRowWire,
+  controller: Pick<ArchivePanelController, 'busy' | 'actionFailure' | 'deleteOne' | 'unarchive'>,
+  t: Translate,
+): SessionActions {
+  return {
+    scope: 'archive',
+    title: displayNameOf(row, t),
+    busy: controller.busy,
+    failure: controller.actionFailure[row.sessionId] ?? null,
+    restore: () => {
+      void controller.unarchive([row.sessionId]).catch(logSettledWriteError)
+    },
+    remove: () => {
+      void controller.deleteOne(row).catch(logSettledWriteError)
+    },
+  }
+}
+
 export interface ArchiveListProps {
   query: ArchiveQuery
   selection: ListSelection<ArchiveRowWire>
@@ -81,8 +96,6 @@ export interface ArchiveListProps {
   /** 当前活动行（选中优先，回落光标）：只在非多选态参与 `aria-selected`。 */
   activeId: string | null
   onRetry: () => void
-  /** 多选态里按检索命中的清单：检索状态卡的覆盖层（undefined = 走归档清单自己的状态卡）。 */
-  noticeOverride?: ReactNode
   t: Translate
 }
 
@@ -97,7 +110,6 @@ export function ArchiveList({
   nav,
   activeId,
   onRetry,
-  noticeOverride,
   t,
 }: ArchiveListProps) {
   const state = query.list
@@ -127,7 +139,6 @@ export function ArchiveList({
         hint={t('archive.empty.hint')}
       />
     ) : null
-  const listNotice = noticeOverride !== undefined ? noticeOverride : notice
   /** 行读数的时刻桶：行是 memo 的，分钟粒度与 `agoText` 一致（选中/勾选不重算整列）。 */
   const nowMinute = minuteBucket()
   /** 行读数：`useCallback` 按真实依赖收住，`SessionList` 才敢按行缓存。 */
@@ -137,7 +148,12 @@ export function ArchiveList({
 
   const rowOf = useCallback(
     (row: ArchiveRowWire): SessionRowView => {
-      const displayName = displayNameOf(row, t)
+      const actions = archiveActions(
+        row,
+        { busy: rowBusy, actionFailure: rowFailures, deleteOne: deleteRow, unarchive: unarchiveRows },
+        t,
+      )
+      const displayName = actions.title
       const sizeText = row.sizeBytes === undefined ? t('archive.size.absent') : fileSizeText(row.sizeBytes)
       const meta = [
         // 时间格缺席不拿 0 冒充 1970：用一句话说明「时间未知」，与大小缺席的「—」同一条口径。
@@ -162,40 +178,11 @@ export function ArchiveList({
         onPreview: () => {
           previewRow(row)
         },
-        failure: rowFailures[row.sessionId] ?? null,
+        failure: actions.failure,
         onSelect: () => {
           void selectListRow(row, { drill: true })
         },
-        actions: (
-          <>
-            <button
-              type="button"
-              className="sd-icon-btn sd-row-action sd-icon-btn-danger"
-              aria-label={t('archive.row.delete')}
-              title={t('archive.row.deleteHint')}
-              disabled={rowBusy}
-              onClick={(event) => {
-                event.stopPropagation()
-                void deleteRow(row).catch(logSettledWriteError)
-              }}
-            >
-              <IconTrashOutlineRegular size={14} />
-            </button>
-            <button
-              type="button"
-              className="sd-icon-btn sd-row-action"
-              aria-label={t('archive.row.unarchive')}
-              title={t('archive.row.unarchive')}
-              disabled={rowBusy}
-              onClick={(event) => {
-                event.stopPropagation()
-                void unarchiveRows([row.sessionId]).catch(logSettledWriteError)
-              }}
-            >
-              <IconUnarchiveOutlineRegular size={14} />
-            </button>
-          </>
-        ),
+        actions: <RowActions actions={actions} t={t} />,
       }
     },
     [t, nowMinute, rowFailures, rowBusy, selectListRow, unarchiveRows, deleteRow, previewRow],
@@ -206,7 +193,7 @@ export function ArchiveList({
       dom={ARCHIVE_LIST_DOM}
       gridLabel={t('archive.tab')}
       refreshing={query.refreshing}
-      notice={listNotice}
+      notice={notice}
       groups={groups}
       selection={selection}
       nav={nav}
@@ -424,50 +411,10 @@ export function ArchiveTabView({
       if (controller.childView !== null) controller.closeChild()
       controller.drop()
     },
-    childOfTarget: () => null,
     childNeedsParentDetail: true,
     detailSubjectId: controller.detail.kind === 'ready' ? controller.detail.subject.sessionId : null,
     selectedId: controller.selected?.sessionId ?? null,
   }
-
-  /** 命中预览节点：导航走服务端给的相邻命中下标（会话域事实），不拿「搜索页加载了几条」当边界。 */
-  const renderPreview = (
-    row: BodyResultRow,
-    value: SearchPreviewWire,
-    root: ArchiveRowWire,
-    search: TabSearch<ArchiveRowWire>,
-  ): ReactElement => (
-    <SearchPreview
-      preview={value}
-      groupTitle={titleOf(row.groupId) ?? ''}
-      fromChild={false}
-      {...search.previewActions(row, value)}
-      onOpenDetail={() => {
-        search.onOpenDetail(row)
-      }}
-      // 归档档的主动作是解除归档（幂等、无确认框），「彻底删除」在这里是移入回收站（可恢复，带撤销）。
-      failure={controller.actionFailure[root.sessionId] ?? null}
-      {...(tab.split
-        ? {}
-        : {
-            onBack: () => {
-              controller.back()
-            },
-          })}
-      onRestore={() => {
-        void controller.unarchive([root.sessionId]).catch(logSettledWriteError)
-      }}
-      onPurge={() => {
-        void controller.deleteOne(root).catch(logSettledWriteError)
-      }}
-      restoreLabel={t('search.preview.unarchive')}
-      restoreIcon={<IconUnarchiveOutlineRegular size={13} />}
-      purgeLabel={t('search.preview.moveToTrash')}
-      purgeDanger={false}
-      busy={controller.busy}
-      t={t}
-    />
-  )
 
   const [moving, setMoving] = useState(false)
   const moveChecked = (): void => {
@@ -500,12 +447,11 @@ export function ArchiveTabView({
       searchSpec={searchSpec}
       onShortcutRun={moveChecked}
       onShortcutAlt={unarchiveChecked}
-      renderList={({ groups: filteredGroups, multiSearch, searchNotice }) => (
+      renderList={(filteredGroups) => (
         <ArchiveList
           query={query}
           selection={selection}
           groups={filteredGroups}
-          noticeOverride={multiSearch ? searchNotice : undefined}
           controller={controller}
           previewRow={previewRow}
           prefetch={tab.prefetch}
@@ -535,7 +481,7 @@ export function ArchiveTabView({
           t={t}
         />
       )}
-      renderPreview={renderPreview}
+      actionsOf={(row) => archiveActions(row, controller, t)}
       footer={
         <ArchiveFooter
           selection={selection}

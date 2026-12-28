@@ -15,7 +15,7 @@
  */
 
 /* 行右留白：桌面给竖排的两颗动作留一列（24px + 4px 边距 + 8px 呼吸）；触屏横排时加宽，见文件下方的
-   `@media (hover: none)`。搜索结果是另一种行，自己覆盖自己的留白。 */
+   `@media (hover: none)`。 */
 .sd-session-row {
   padding-right: 36px;
 }
@@ -192,7 +192,7 @@
 /*
  * 触屏没有悬停那一层：动作常亮，横排在行尾（两颗 28px 目标 + 4px 间距）。
  * 竖排的浮层药丸在触屏上会一直占着整行高度、相邻两行的药丸连成一根长条；横排后去掉底板，
- * 行右留白同步加宽到 68px（搜索结果的另一种行不受影响）。
+ * 行右留白同步加宽到 68px。
  */
 @media (hover: none) {
   .sd-row-actions {
@@ -391,4 +391,24 @@
 .sd-tool-text:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.sd-result-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sd-result-failure {
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+[data-dsh-session-delete="search-row"][data-checking="true"][data-active="true"] {
+  outline: 1px solid var(--dsw-alias-border-l2);
+  outline-offset: -1px;
 }

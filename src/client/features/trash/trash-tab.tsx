@@ -2,18 +2,13 @@
  * 回收站档：adapter（两档差异的回收站那一半）+ 本档视图件（清单行读数 / 详情投影 / 页脚）；工具行与检索接线
  * 由 `PanelTabShell` 统一。装配线住 `use-panel-tab.ts`，四格版面住 `panel-tab.tsx`；判据与 DOM 身份不变。
  */
-import { useCallback, useEffect, useMemo, useRef, type ReactElement, type ReactNode, type RefObject } from 'react'
-import { TRASH_DIR_LABEL, type SearchPreviewWire, type TrashEntryWire } from '../../../shared/wire.js'
+import { useCallback, useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react'
+import { TRASH_DIR_LABEL, type TrashEntryWire } from '../../../shared/wire.js'
 import { useClientScene } from '../../scene.js'
 import type { Translate } from '../../lib/copy.js'
 import { absoluteText, minuteBucket, unitWord } from '../../lib/copy.js'
 import { fileSizeText, relativeTime } from '../../lib/format.js'
-import {
-  IconDriveOutlineRegular,
-  IconImportOutlineRegular,
-  IconRestoreOutlineRegular,
-  IconTrashOutlineRegular,
-} from '../../ui/icons.js'
+import { IconDriveOutlineRegular, IconImportOutlineRegular, IconTrashOutlineRegular } from '../../ui/icons.js'
 import { Button } from '../../ui/Button.js'
 import { Tooltip } from '../../ui/Tooltip.js'
 import { TrashDetail } from './trash-detail.js'
@@ -39,9 +34,10 @@ import {
   type PanelTabFrameLayout,
 } from './panel-tab.js'
 import { withKeyHint } from '../../ui/selection-keys.js'
-import { SearchPreview, type BodyResultRow, type SearchInputRef } from '../search/index.js'
+import { RowActions, type SessionActions } from './session-actions.js'
+import type { SearchInputRef } from '../search/index.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
-import { restorePersistOf, type TabSearch, type TabSearchSpec } from './use-tab-search.js'
+import { restorePersistOf, type TabSearchSpec } from './use-tab-search.js'
 import { PurgeSelectionDialog } from './purge-selection-dialog.js'
 import { usePendingPurgeImport } from './use-pending-purge-import.js'
 
@@ -191,10 +187,6 @@ export function TrashTabView({
     pauseSnapshot: (paused) => {
       controller.setSnapshotPaused(paused)
     },
-    childOfTarget: (row, target, query) =>
-      target !== null && target.rowId !== row.groupId
-        ? { parentId: row.groupId, childId: target.rowId, time: target.time, query, expectedQuery: '' }
-        : null,
     childNeedsParentDetail: false,
     detailSubjectId: controller.detail.kind === 'ready' ? controller.detail.subject.id : null,
     selectedId: controller.selectedId,
@@ -237,9 +229,24 @@ export function TrashTabView({
   const { busy: rowBusy, actionFailure: rowFailures } = controller
   const { select: selectEntry, restore: restoreEntry, request: requestAction } = controller
 
+  const actionsOf = useCallback(
+    (entry: TrashEntryLike): SessionActions => ({
+      scope: 'trash',
+      title: entry.title || t('common.untitled'),
+      busy: rowBusy,
+      failure: rowFailures[entry.id] ?? (entry.purgeRevision === null ? t('trash.verifyFailed') : null),
+      restore: () => {
+        void restoreEntry(entry)
+      },
+      remove: entry.purgeRevision === null ? undefined : () => requestAction({ kind: 'entry', entry }),
+    }),
+    [rowBusy, rowFailures, restoreEntry, requestAction, t],
+  )
+
   const rowOf = useCallback(
     (entry: TrashEntryLike): SessionRowView => {
-      const title = entry.title === '' ? t('common.untitled') : entry.title
+      const actions = actionsOf(entry)
+      const title = actions.title
       const kids = entry.subagentCount ?? 0
       const stranded = entry.strandedSubagents ?? 0
       return {
@@ -263,45 +270,14 @@ export function TrashTabView({
           previewRow(entry)
         },
         // 恢复/彻底删除的失败原文留在这一行：动作与原因同一行。
-        failure: rowFailures[entry.id] ?? (entry.purgeRevision === null ? t('trash.verifyFailed') : null),
+        failure: actions.failure,
         onSelect: () => {
           void selectEntry(entry, { drill: !tab.split })
         },
-        // 两颗动作常驻但默认低强调，悬停/聚焦/选中时提亮，窄档常亮（触屏没有 hover）；多选态整排退场由
-        // `SessionList` 决定。
-        actions: (
-          <>
-            <button
-              type="button"
-              className="sd-icon-btn sd-row-action sd-icon-btn-danger"
-              title={t('trash.row.purge')}
-              aria-label={t('trash.row.purgeOne', { title })}
-              disabled={rowBusy || entry.purgeRevision === null}
-              onClick={(event) => {
-                event.stopPropagation()
-                requestAction({ kind: 'entry', entry })
-              }}
-            >
-              <IconTrashOutlineRegular size={14} />
-            </button>
-            <button
-              type="button"
-              className="sd-icon-btn sd-row-action"
-              title={t('trash.row.restore')}
-              aria-label={t('trash.row.restore')}
-              disabled={rowBusy}
-              onClick={(event) => {
-                event.stopPropagation()
-                void restoreEntry(entry)
-              }}
-            >
-              <IconRestoreOutlineRegular size={14} />
-            </button>
-          </>
-        ),
+        actions: <RowActions actions={actions} t={t} />,
       }
     },
-    [t, nowMinute, rowFailures, rowBusy, selectEntry, restoreEntry, requestAction, tab.split, previewRow],
+    [t, nowMinute, actionsOf, selectEntry, tab.split, previewRow],
   )
 
   const canImportSelection = scene.capabilities.usePurgeSelection() === true
@@ -443,49 +419,6 @@ export function TrashTabView({
     </div>
   )
 
-  /** 命中预览节点：导航走服务端给的相邻命中下标（会话域事实），不拿「搜索页加载了几条」当边界。 */
-  const renderPreview = (
-    row: BodyResultRow,
-    value: SearchPreviewWire,
-    _root: TrashEntryLike,
-    search: TabSearch<TrashEntryLike>,
-  ): ReactElement => (
-    <SearchPreview
-      preview={value}
-      groupTitle={titleOf(row.groupId) ?? ''}
-      fromChild={value.rowId !== row.groupId}
-      {...search.previewActions(row, value)}
-      onOpenDetail={() => {
-        search.onOpenDetail(row)
-      }}
-      failure={controller.actionFailure[row.groupId] ?? null}
-      {...(tab.split
-        ? {}
-        : {
-            onBack: () => {
-              controller.back()
-            },
-          })}
-      onRestore={() => {
-        const root = entriesById.get(row.groupId)
-        if (root !== undefined) void controller.restore(root)
-      }}
-      onPurge={
-        !entriesById.get(row.groupId)?.purgeRevision
-          ? undefined
-          : () => {
-              const root = entriesById.get(row.groupId)
-              if (root !== undefined) controller.request({ kind: 'entry', entry: root })
-            }
-      }
-      restoreLabel={t('search.preview.restore')}
-      purgeLabel={t('search.preview.purge')}
-      purgeDanger
-      busy={controller.busy}
-      t={t}
-    />
-  )
-
   const frame = (
     <PanelTabShell
       tab={tab}
@@ -514,13 +447,13 @@ export function TrashTabView({
       }
       onShortcutRun={purgeChecked}
       onShortcutAlt={restoreChecked}
-      renderList={({ groups, multiSearch, searchNotice }) => (
+      renderList={(groups) => (
         <SessionList
           listRef={tab.listRef}
           dom={TRASH_LIST_DOM}
           gridLabel={t('detail.list.label')}
           refreshing={view.refreshing}
-          notice={multiSearch ? searchNotice : notice}
+          notice={notice}
           groups={groups}
           selection={selection}
           nav={tab.nav}
@@ -546,7 +479,7 @@ export function TrashTabView({
           t={t}
         />
       )}
-      renderPreview={renderPreview}
+      actionsOf={actionsOf}
       footer={footer}
       t={t}
     />

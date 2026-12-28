@@ -11,7 +11,7 @@
  * ③ **状态按档各一份**：两个实例互不读写（ADR-0060 决定第 4 条）；查询串仍归面板壳。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import type { SearchBodyHitWire, SearchPreviewWire, SearchScopeWire } from '../../../shared/wire.js'
+import type { SearchPreviewWire, SearchScopeWire } from '../../../shared/wire.js'
 import type { Translate } from '../../lib/copy.js'
 import type { DetailJump } from '../detail/index.js'
 import { useLatest } from '../../state/value-store.js'
@@ -19,7 +19,6 @@ import {
   resultRowsOf,
   useSearch,
   useSearchViewState,
-  type BodyResultRow,
   type OpenTarget,
   type PreviewActions,
   type ResultRow,
@@ -62,8 +61,6 @@ export interface TabSearchSpec<Row, Saved> {
   readonly enterNarrow: () => void
   /** 检索期间暂停跨挂载的选中快照（回收站有，归档没有）。 */
   readonly pauseSnapshot?: (paused: boolean) => void
-  /** 命中要打开的孩子；`null` = 这条命中不开孩子。 */
-  readonly childOfTarget: (row: ResultRow, target: OpenTarget | null, query: string) => TabSearchChild | null
   /** 归档档的孩子行只随父详情摘要过线：打开前要等父详情就绪；回收站可按 id 直接查清册。 */
   readonly childNeedsParentDetail: boolean
   /** 父详情当前主体的身份；未就绪 = null。 */
@@ -78,8 +75,9 @@ export interface TabSearchFacts<Row, Saved> extends TabSearchSpec<Row, Saved> {
   /** 受控查询串（归面板壳）。 */
   readonly query: string
   readonly onQuery: (next: string) => void
-  /** 多选态：检索结果视图暂时让位给清单；查询仍继续跑，供多选态按命中过滤清单。 */
+  /** 多选态：检索词保留，结果视图继续显示，勾选直接作用于命中会话；清空查询仍回分组清单。 */
   readonly selectMode: boolean
+  readonly selectedOnly?: ReadonlySet<string> | null
   /** 两栏成立（宽档）：结果行单击走右栏，窄档单击即下钻。 */
   readonly split: boolean
   /** 右栏在不在眼前：不在时自动选中与方向键不取预览、也不改控制器选中。 */
@@ -95,7 +93,7 @@ export interface TabSearchFacts<Row, Saved> extends TabSearchSpec<Row, Saved> {
 /** 两档视图读的那一份现场。 */
 export interface TabSearch<Row> {
   readonly controller: SearchController
-  /** 检索态是否活动（查询词非空且不在多选态）。 */
+  /** 检索态是否活动（查询词非空；多选态也显示结果视图，勾选在结果行上进行）。 */
   readonly active: boolean
   /** 收好的结果行（标题 + 会话 id + 正文，按会话聚合）：视图只透传，不再重算。 */
   readonly rows: readonly ResultRow[]
@@ -103,6 +101,11 @@ export interface TabSearch<Row> {
   readonly selectedRow: ResultRow | null
   /** 方向键只移动结果区选中（不激活）：窄档清单不因此下钻。 */
   readonly moveRow: (row: ResultRow) => void
+  readonly previewing: boolean
+  /** 普通详情正在展示当前命中的会话，允许挂载对应的组级动作。 */
+  readonly detailMatches: boolean
+  /** 相邻命中可能在已加载页之外，需要等预览返回消息时间才能跳转。 */
+  readonly waitingForTime: boolean
   readonly preview: SearchPreviewState
   /** 选中结果行对应的组根行（预览动作与右栏判据读它）。 */
   readonly rootRow: Row | null
@@ -110,10 +113,9 @@ export interface TabSearch<Row> {
   readonly onJumpDone: () => void
   /** 子会话命中打不开时的明确提示（不静默停在父详情）。 */
   readonly childNotice: string | null
-  readonly previewActions: (row: BodyResultRow, value: SearchPreviewWire) => PreviewActions
-  readonly onSelectRow: (row: ResultRow) => void
-  readonly onSelectHit: (row: BodyResultRow, hit: SearchBodyHitWire) => void
-  readonly onOpenDetail: (row: ResultRow) => void
+  readonly previewActions: (row: ResultRow, value: SearchPreviewWire) => PreviewActions
+  readonly onSelectRow: (row: ResultRow, target?: OpenTarget) => void
+  readonly onOpenDetail: (row: ResultRow, target?: OpenTarget) => void
   /** 命中预览的滚动容器（预览与详情正文共用右栏几何，各有一个容器）。 */
   readonly previewScrollRef: RefObject<HTMLDivElement | null>
 }
@@ -135,38 +137,20 @@ export function useTabSearch<Row, Saved>(facts: TabSearchFacts<Row, Saved>): Tab
   const { deps, query: searchQuery, onQuery } = facts
   const latest = useLatest(facts)
 
-  // 检索数据本身不因多选态停下：多选态要拿 `search.rows` 里的 groupId 过滤清单行。
+  // 多选态也持续检索，按返回的组根勾选。
   const current = useSearch({
     search: deps.search,
     scope: facts.scope,
     active: true,
     query: searchQuery,
   })
-  // 普通结果可保留到新请求发出，多选则必须在换词当帧撤下旧行和续页入口。
+  // 换词当帧撤下旧结果，避免在去抖期间操作上一次查询的会话。
   const search: SearchController =
-    facts.selectMode && current.state.status === 'ready' && current.state.query !== searchQuery.trim()
+    current.state.status === 'ready' && current.state.query !== searchQuery.trim()
       ? { ...current, state: { status: 'loading' }, resultQuery: null }
       : current
-  // 结果视图仍只在不选态时露面；多选态把结果收成清单上的过滤，不切走详情。
-  const searching = searchQuery.trim() !== ''
-  const active = !facts.selectMode && searching
-  /** 多选态里清单换过版（例如批量写后重读）时，退出多选后结果页必须重跑一次；否则会把已写走的行留在结果里。 */
-  const refreshSearch = search.refresh
-  const selectEntryListVersion = useRef<unknown>(null)
-  const prevSelectMode = useRef(facts.selectMode)
-  useEffect(() => {
-    const was = prevSelectMode.current
-    prevSelectMode.current = facts.selectMode
-    if (!was && facts.selectMode) {
-      selectEntryListVersion.current = facts.listVersion
-      return
-    }
-    if (was && !facts.selectMode) {
-      const changed = selectEntryListVersion.current !== facts.listVersion
-      selectEntryListVersion.current = null
-      if (changed && searchQuery.trim() !== '') refreshSearch()
-    }
-  }, [facts.selectMode, facts.listVersion, searchQuery, refreshSearch])
+  // 结果视图在检索词非空时都露面（含多选态，多选直接勾选命中的会话）；多选态不抢右栏预览。
+  const active = searchQuery.trim() !== ''
   // 进 effect 依赖的只有**本档身份**这几格；回调一律经 `latest` 现读，facts 的身份不进依赖。
   const {
     split,
@@ -233,48 +217,53 @@ export function useTabSearch<Row, Saved>(facts: TabSearchFacts<Row, Saved>): Tab
   )
 
   /** 结果行只算一次：本档标题 + 这一页命中（标题与会话 id 区首页给全、正文区按游标追加由状态机管）。 */
+  const page = search.state.status === 'ready' ? search.state.page : null
+  const allRows = useMemo(() => (page ? resultRowsOf(page, facts.titleOfGroup) : []), [page, facts.titleOfGroup])
+  const { selectedOnly } = facts
   const rows = useMemo(
-    () => (search.state.status === 'ready' ? resultRowsOf(search.state.page, facts.titleOfGroup) : []),
-    [search.state, facts.titleOfGroup],
+    () => (selectedOnly ? allRows.filter((row) => selectedOnly.has(row.groupId)) : allRows),
+    [selectedOnly, allRows],
   )
-
-  /** 会话 id 命中行若是孩子，右栏直接看这条孩子（标题命中只可能落在组根上）。 */
-  const childOfMetadataRow = (row: ResultRow): TabSearchChild | null =>
-    row.kind === 'sessionId' && row.hit.isChild
-      ? {
-          parentId: row.groupId,
-          childId: row.hit.rowId,
-          time: null,
-          query: search.resultQuery ?? searchQuery.trim(),
-          expectedQuery: searchQuery,
-        }
-      : null
 
   const viewState = useSearchViewState<Saved>({
     active,
-    searching,
     rows,
     searchPreview: deps.searchPreview,
     scope: facts.scope,
     query: search.resultQuery ?? '',
     pageVersion: search.state.status === 'ready' ? search.state.version : 0,
     listVersion: facts.listVersion,
-    previewMounted: facts.previewMounted,
+    previewMounted: facts.previewMounted && !facts.selectMode,
     refresh: search.refresh,
     restorePoint,
-    // 标题 / 会话 id 行自动喂右栏：本档的选中动作与清单行同一口径；子会话 id 命中按 id 打开孩子。
-    selectTitleRow: (row) => {
-      const target = latest.current.rowOfGroup(row.groupId)
-      if (target === null) {
+    showSubject: (row, target) => {
+      if (target.messageIndex !== null) {
         queueChild(null)
         return
       }
-      queueChild(childOfMetadataRow(row))
-      void latest.current.select(target, false)
+      const root = latest.current.rowOfGroup(row.groupId)
+      if (root === null) return
+      queueChild(
+        target.rowId === row.groupId
+          ? null
+          : {
+              parentId: row.groupId,
+              childId: target.rowId,
+              time: null,
+              query: search.resultQuery ?? '',
+              expectedQuery: searchQuery,
+            },
+      )
+      if (latest.current.split) void latest.current.select(root, false)
     },
   })
-  const { selectedKey, selectedRow, preview, selectRow, moveRow, previewActions, openTargetOf, cancelRestore } =
+  const { selectedKey, selectedRow, preview, previewing, selectRow, previewActions, openTargetOf, cancelRestore } =
     viewState
+  const selectedTarget = selectedRow && openTargetOf(selectedRow)
+  // 切换时可能仍在显示上一条的正文，手动打开孩子时选中行也仍指向父会话。
+  const detailMatches = selectedRow?.groupId === selectedId && selectedTarget?.rowId === detailSubjectId
+  // 预览读失败时仍允许打开会话详情，只有在飞的页外命中需要等待。
+  const waitingForTime = preview.status === 'loading' && selectedTarget?.time === null
 
   /**
    * 窄档从详情里开始检索：先退回清单，结果才在眼前。只认「本次检索第一次激活」——
@@ -292,84 +281,60 @@ export function useTabSearch<Row, Saved>(facts: TabSearchFacts<Row, Saved>): Tab
     // 判据只认这三格翻转；回调经 `useLatest` 现读（facts 逐渲染换身份，进依赖会让 effect 每帧重跑）。
   }, [active, split, previewMounted, latest])
 
-  /** 检索期间不写跨挂载快照：临时选中不该在面板重开后冒充「上次看的那条」；多选态让结果视图退场不算退出检索。 */
+  /** 检索期间不写跨挂载快照：临时选中不该在面板重开后冒充「上次看的那条」；多选态不算退出检索。 */
   useEffect(() => {
-    latest.current.pauseSnapshot?.(searching)
-  }, [searching, latest])
+    latest.current.pauseSnapshot?.(active)
+  }, [active, latest])
 
-  /** 检索词在另一档被清掉（本视图当时已卸载）时，补做一次还原；多选态让结果视图退场不算清掉检索。 */
+  /** 检索词在另一档被清掉（本视图当时已卸载）时，补做一次还原；多选态不算清掉检索。 */
   useEffect(() => {
-    if (searching) return
+    if (active) return
     if (savedRef.current === null) return
     restorePoint.restore()
-  }, [searching, restorePoint])
+  }, [active, restorePoint])
 
   /** 换选中 = 上一次「开不了孩子」的提示不再适用。 */
   useEffect(() => {
     setChildNotice(null)
   }, [selectedId])
 
-  /**
-   * 单击结果行：宽档标题 / 会话 id 行直接喂右栏详情；窄档没有右栏，单击即下钻（正文行走进命中预览）。
-   * 会话 id 命中的行如果是孩子，右栏直接切到孩子视图（不再停在父会话，也不受父详情摘要条数闸限制）。
-   */
-  const onSelectRow = (row: ResultRow): void => {
-    selectRow(row)
-    const target = facts.rowOfGroup(row.groupId)
-    if (target === null) {
-      queueChild(null)
-      return
-    }
-    queueChild(childOfMetadataRow(row))
+  // 窄档点击才下钻；宽档、自动选中与方向键都由光标同步详情。
+  const onSelectRow = (row: ResultRow, target?: OpenTarget): void => {
+    selectRow(row, target ?? (row.key === selectedKey ? openTargetOf(row) : undefined))
     if (!facts.split) {
-      void facts.select(target, true)
-      return
+      const root = facts.rowOfGroup(row.groupId)
+      if (root !== null) void facts.select(root, true)
     }
-    if (row.kind === 'title' || row.kind === 'sessionId') void facts.select(target, false)
   }
 
-  /** 点行内某条摘录 = 把预览目标换到那一处（组行可能混着父 / 子会话的命中，各走各的会话命中序）。 */
-  const onSelectHit = (row: BodyResultRow, hit: SearchBodyHitWire): void => {
-    queueChild(null)
-    selectRow(row, hit)
-    const target = facts.rowOfGroup(row.groupId)
-    if (target !== null && !facts.split) void facts.select(target, true)
-  }
-
-  /**
-   * 「在完整详情中打开」：**先退出检索、再选中那一条**。子会话命中打开的是那条孩子视图：
-   * 先选父行，再由下面的 effect 按 id 打开孩子；标题命中没有命中位置，不开跳转。
-   * 会话 id 命中的 `rowId` 就是子会话时也走这条孩子链路，但不带消息位置（不开命中跳转）。
-   */
-  const onOpenDetail = (row: ResultRow): void => {
+  /** 显式打开完整详情，保留具体子会话及消息位置。 */
+  const onOpenDetail = (row: ResultRow, destination?: OpenTarget): void => {
+    if (!destination && row.key === selectedKey && waitingForTime) return
     const target = facts.rowOfGroup(row.groupId)
     if (target === null) {
       queueChild(null)
       return
     }
-    const hit =
-      row.kind === 'body'
-        ? openTargetOf(row)
-        : row.kind === 'sessionId' && row.hit.isChild
-          ? { rowId: row.hit.rowId, messageIndex: null, time: null }
-          : null
+    const openTarget = destination ?? openTargetOf(row)
     const resultQuery = search.resultQuery ?? searchQuery.trim()
     // 「在完整详情中打开」是显式跳目标：不该被「清空检索还原选中」覆盖；先清旧跳转态。
     cancelRestore()
     // 显式跳目标不是「清空还原」：还原点就此作废，别在下次检索/挂载时冒出来。
     savedRef.current = null
     latest.current.persist.write(null)
-    queueChild(null)
     setJump(null)
     onQuery('')
-    const child = facts.childOfTarget(row, hit, resultQuery)
-    if (child !== null) {
-      queueChild({ ...child, expectedQuery: '' })
-      void facts.select(target, !facts.split)
-      return
-    }
-    if (hit?.time !== null && hit?.time !== undefined) {
-      setJump({ time: hit.time, query: resultQuery, subjectId: row.groupId })
+    if (openTarget.rowId !== row.groupId) {
+      queueChild({
+        parentId: row.groupId,
+        childId: openTarget.rowId,
+        time: openTarget.time,
+        query: resultQuery,
+        expectedQuery: '',
+      })
+    } else {
+      queueChild(null)
+      if (openTarget.time !== null) setJump({ time: openTarget.time, query: resultQuery, subjectId: row.groupId })
     }
     void facts.select(target, !facts.split)
   }
@@ -446,7 +411,10 @@ export function useTabSearch<Row, Saved>(facts: TabSearchFacts<Row, Saved>): Tab
     rows,
     selectedKey,
     selectedRow,
-    moveRow,
+    moveRow: selectRow,
+    previewing,
+    detailMatches,
+    waitingForTime,
     preview,
     rootRow,
     jump,
@@ -454,7 +422,6 @@ export function useTabSearch<Row, Saved>(facts: TabSearchFacts<Row, Saved>): Tab
     childNotice,
     previewActions,
     onSelectRow,
-    onSelectHit,
     onOpenDetail,
     previewScrollRef,
   }

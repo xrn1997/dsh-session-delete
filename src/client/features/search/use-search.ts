@@ -12,7 +12,7 @@
  * **依赖只收方法引用与原语**（不收外层包装对象、不收 `{ rowId, messageIndex }` 这种每次渲染新建的对象）：
  * 把它们放进 deps 会让"每次父组件渲染都换一个身份"变成 effect 无限重跑——真机上就是一次键入打完内存打满。
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SearchPageLike, SearchPreviewLike, SessionDeleteRemote } from '../../api/remote.js'
 import type { SearchScopeWire } from '../../../shared/wire.js'
 import { useLatest } from '../../state/value-store.js'
@@ -242,7 +242,8 @@ export function useSearchPreview({ searchPreview, scope, query, target }: UseSea
   const rowId = target?.rowId
   const messageIndex = target?.messageIndex
 
-  useEffect(() => {
+  // 组级动作随选中立即换目标，首帧绘制前同步撤下上一条的正文。
+  useLayoutEffect(() => {
     seqRef.current += 1
     const seq = seqRef.current
     // 空查询是"正在退出检索"的中间帧：这时候发预览请求注定被判请求不对（服务端 400），直接回 idle。

@@ -67,6 +67,8 @@ export function PanelToolbar({
           tools.filters
         ) : selection.selectMode ? (
           <span className="sd-shelf-select-label">{t('list.select.active')}</span>
+        ) : searchQuery.trim() !== '' ? (
+          <span className="sd-shelf-select-label">{t('search.results.label')}</span>
         ) : (
           <SortSwitch mode={tools.sortMode} onSelect={tools.onSelectSort} t={t} />
         )}
@@ -88,7 +90,7 @@ export function PanelToolbar({
                 selection.exitSelect()
                 return
               }
-              // 进多选不清检索：搜索框留在原位，结果区收成可按检索命中的清单视图继续勾选。
+              // 进多选不清检索：搜索框留在原位，结果区继续显示并在结果行上勾选命中的会话。
               selection.enterSelect()
             }}
             t={t}

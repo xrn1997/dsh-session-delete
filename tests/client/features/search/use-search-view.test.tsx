@@ -7,7 +7,7 @@ import {
   useSearchViewState,
   type SearchViewStateInput,
 } from '../../../../src/client/features/search/use-search-view.js'
-import type { BodyResultRow, ResultRow, TitleResultRow } from '../../../../src/client/features/search/search-results.js'
+import type { ResultRow } from '../../../../src/client/features/search/result-rows.js'
 import type { RemoteOutcome, SearchPreviewLike } from '../../../../src/client/api/remote.js'
 import type { SessionDeleteRemote } from '../../../../src/client/api/remote.js'
 import type { SearchPreviewWire } from '../../../../src/shared/wire.js'
@@ -28,13 +28,15 @@ const bodyHit = (messageIndex: number) => ({
   isChild: false,
 })
 
-const titleRow = (): TitleResultRow => ({
-  key: 'title:a',
-  kind: 'title',
-  groupId: 'a',
-  hit: {
-    rowId: 'a',
-    groupId: 'a',
+const titleRow = (): ResultRow => ({
+  key: 'title:b',
+  title: '竞品调研',
+  groupId: 'b',
+  hits: [],
+  idHits: [],
+  titleHit: {
+    rowId: 'b',
+    groupId: 'b',
     kind: 'title',
     snippet: '竞品调研',
     ranges: [],
@@ -42,13 +44,13 @@ const titleRow = (): TitleResultRow => ({
   },
 })
 
-const bodyRow = (hits = [bodyHit(0)]): BodyResultRow => ({
+const bodyRow = (hits = [bodyHit(0)]): ResultRow => ({
   key: 'body:a',
-  kind: 'body',
+  titleHit: null,
+  idHits: [],
   groupId: 'a',
   title: '会话 A',
   hits,
-  isChild: false,
 })
 
 function SearchViewRaceHarness({
@@ -72,7 +74,6 @@ function SearchViewRaceHarness({
 
   const state = useSearchViewState<null>({
     active: true,
-    searching: true,
     rows: page.rows,
     searchPreview,
     scope: 'trash',
@@ -81,7 +82,7 @@ function SearchViewRaceHarness({
     listVersion: ['v1'],
     refresh: () => undefined,
     restorePoint: { read: () => null, capture: () => undefined, restore: () => undefined },
-    selectTitleRow: () => undefined,
+    showSubject: () => undefined,
   })
 
   return (
@@ -129,7 +130,6 @@ function setup<T = null>(over: Partial<SearchViewStateInput<T>> = {}) {
   const searchPreview = vi.fn<Preview>(async (input) => ok(previewOf({ rowId: input.rowId })))
   const base: SearchViewStateInput<T> = {
     active: true,
-    searching: true,
     rows: [bodyRow()],
     searchPreview,
     scope: 'trash',
@@ -138,7 +138,7 @@ function setup<T = null>(over: Partial<SearchViewStateInput<T>> = {}) {
     listVersion: ['v1'],
     refresh: () => undefined,
     restorePoint: { read: () => null, capture: () => undefined, restore: () => undefined },
-    selectTitleRow: () => undefined,
+    showSubject: () => undefined,
     ...over,
   }
   const view = renderHook((props: SearchViewStateInput<T>) => useSearchViewState(props), { initialProps: base })
@@ -183,7 +183,7 @@ describe('useSearchViewState', () => {
     await act(async () => {
       await Promise.resolve()
     })
-    view.rerender({ ...base, active: false, searching: false })
+    view.rerender({ ...base, active: false })
     await act(async () => {
       await Promise.resolve()
     })
@@ -191,7 +191,7 @@ describe('useSearchViewState', () => {
     expect(restorePoint.restore).toHaveBeenCalledTimes(1)
   })
 
-  it('结果视图让位（多选态）不算退出检索：不还原、不重记还原点；清空检索词才还原一次', async () => {
+  it('多选暂停预览不算退出检索：不还原、不重记还原点；清空检索词才还原一次', async () => {
     const restorePoint = {
       read: vi.fn((): { readonly id: string } | null => null),
       capture: vi.fn(),
@@ -202,17 +202,17 @@ describe('useSearchViewState', () => {
       await Promise.resolve()
     })
     expect(restorePoint.capture).toHaveBeenCalledTimes(1)
-    view.rerender({ ...base, active: false })
+    view.rerender({ ...base, previewMounted: false })
     await act(async () => {
       await Promise.resolve()
     })
     expect(restorePoint.restore).not.toHaveBeenCalled()
-    view.rerender({ ...base, active: true })
+    view.rerender({ ...base, previewMounted: true })
     await act(async () => {
       await Promise.resolve()
     })
     expect(restorePoint.capture).toHaveBeenCalledTimes(1)
-    view.rerender({ ...base, active: false, searching: false })
+    view.rerender({ ...base, active: false })
     await act(async () => {
       await Promise.resolve()
     })
@@ -301,7 +301,7 @@ describe('useSearchViewState', () => {
       observer.disconnect()
       commitSnap = {
         bodyPresent: true,
-        titleSelected: container.querySelector('[data-search-row="title:a"]')?.getAttribute('aria-selected') ?? null,
+        titleSelected: container.querySelector('[data-search-row="title:b"]')?.getAttribute('aria-selected') ?? null,
       }
       fireEvent.click(bodyButton)
     })

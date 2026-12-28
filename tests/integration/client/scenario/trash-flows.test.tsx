@@ -122,13 +122,19 @@ describe('回收站 · 用户场景', () => {
     expect(screen.queryByRole('row', { name: /待恢复的会话/ })).toBeNull()
   })
 
-  it('批量恢复部分失败：成功行消失，失败原因留在失败行自己身上', async () => {
+  it.each(['普通清单', '检索结果'])('%s 批量恢复部分失败：成功行消失，失败原因留在失败行自己身上', async (source) => {
     const entries = [row('a', '第一条'), row('b', '第二条')]
     const deps = makeDeps({
       list: vi
         .fn()
         .mockResolvedValueOnce(listOk(entries))
         .mockResolvedValue(listOk([pick(entries, 1)])),
+      search: vi.fn(async () =>
+        remoteOk({
+          ...HIT_PAGE,
+          bodyHits: entries.map(({ id }) => ({ ...pick(HIT_PAGE.bodyHits, 0), rowId: id, groupId: id })),
+        }),
+      ),
       applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) =>
         remoteOk(receiptsOf(action, ids, { b: '原项目目录已不存在' })),
       ),
@@ -137,6 +143,10 @@ describe('回收站 · 用户场景', () => {
     // 宽档两栏同时在屏上，同一个标题会出现在清单行与详情头两处 ⇒ 就绪屏障只能写 findAll。
     await screen.findAllByText('第一条')
     fireEvent.click(screen.getByRole('button', { name: '多选' }))
+    if (source === '检索结果') {
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: '附件' } })
+      await screen.findByRole('grid', { name: '检索结果' })
+    }
     fireEvent.click(screen.getByRole('row', { name: /第一条/ }))
     fireEvent.click(screen.getByRole('row', { name: /第二条/ }))
     expect(await screen.findByText('已选 2 / 2')).toBeInTheDocument()
@@ -145,9 +155,11 @@ describe('回收站 · 用户场景', () => {
     await waitFor(() => {
       expect(deps.applyOutcomes).toHaveBeenCalledWith('restore', ['a', 'b'])
     })
-    const kept = await screen.findByRole('row', { name: /第二条/ })
-    expect(within(kept).getByText('原项目目录已不存在')).toBeInTheDocument()
-    expect(screen.queryByRole('row', { name: /第一条/ })).toBeNull()
+    await waitFor(() => {
+      const kept = screen.getByRole('row', { name: /第二条/ })
+      expect(within(kept).getByText('原项目目录已不存在')).toBeInTheDocument()
+      expect(screen.queryByRole('row', { name: /第一条/ })).toBeNull()
+    })
   })
 
   it('宿主批量多选同时开着时，面板内多选快捷键归面板：Delete 不误删宿主勾选集', async () => {

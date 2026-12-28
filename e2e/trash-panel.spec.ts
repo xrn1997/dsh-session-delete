@@ -718,6 +718,23 @@ test('窄屏用键盘扩选后，删除仍需确认，取消后保留勾选', as
   await expect(page.getByRole('checkbox', { name: '取消全选' })).toBeChecked()
 })
 
+test('检索行取消彻底删除后能直接恢复，保留检索词并刷新结果', async ({ page }) => {
+  const box = page.getByRole('searchbox')
+  await box.fill('会话')
+  const grid = page.getByRole('grid', { name: '检索结果' })
+  const row = grid.getByRole('row').filter({ hasText: '会话乙' })
+  await row.hover()
+  const purge = row.getByRole('button', { name: '彻底删除「会话乙」' })
+  await purge.click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(purge).toBeFocused()
+  await row.getByRole('button', { name: '恢复' }).click()
+  await expect(row).toHaveCount(0)
+  await expect(grid.getByRole('row').filter({ hasText: '会话甲' })).toBeVisible()
+  await expect(box).toHaveValue('会话')
+})
+
 test('多选态保留检索框：只留命中行，勾选跨检索保留', async ({ page }) => {
   await page.getByRole('button', { name: '多选' }).click()
   const box = page.getByRole('searchbox')

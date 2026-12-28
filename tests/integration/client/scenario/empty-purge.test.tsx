@@ -2,7 +2,7 @@
  * 彻底删除 / 清空回收站的**用户场景层**：确认框（先确认再发请求）、确认时现测的释放量、写入在飞的进度行，
  * 以及落定后清单的可见结果。
  *
- * 依赖面只翻三个读：`list`（重读后行没了）、`releasePreview`（确认框那行"将释放"）、`progress`（在飞 k/N）；
+ * 读取走网络边界：`search`（检索行）、`list`（重读后行没了）、`releasePreview`（确认框那行"将释放"）、`progress`（在飞 k/N）；
  * 写入用 `applyOutcomes` / `emptyTrash`。不钉 pending 状态机内部，也不钉行上 `data-*` 钩子。
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -322,7 +322,7 @@ describe('彻底删除与清空 · 用户场景', () => {
     expect(await screen.findByText('回收站是空的')).toBeInTheDocument()
   })
 
-  it('释放量测到另一代会话时收回旧确认，刷新列表且不发送删除', async () => {
+  it.each(['普通清单', '检索结果'])('%s 释放量测到另一代会话时收回旧确认，刷新列表且不发送删除', async (source) => {
     const original = row('a', '之前的会话')
     const current = { ...original, title: '重新移入的会话', purgeRevision: 'n'.repeat(43) }
     const deps = createFakeRemote({
@@ -330,6 +330,26 @@ describe('彻底删除与清空 · 用户场景', () => {
         .fn()
         .mockResolvedValueOnce(listOk([original]))
         .mockResolvedValue(listOk([current])),
+      search: vi.fn(async () =>
+        remoteOk({
+          titleHits: [],
+          bodyHits: [],
+          cursor: null,
+          scanned: 1,
+          total: 1,
+          skipped: [],
+          sessionIdHits: [
+            {
+              kind: 'sessionId' as const,
+              rowId: original.id,
+              groupId: original.id,
+              isChild: false,
+              snippet: original.sessionId,
+              ranges: [],
+            },
+          ],
+        }),
+      ),
       releasePreview: vi
         .fn()
         .mockResolvedValue(
@@ -337,10 +357,18 @@ describe('彻底删除与清空 · 用户场景', () => {
         ),
     })
     renderWide(deps)
+    if (source === '检索结果') {
+      fireEvent.change(await screen.findByRole('searchbox'), { target: { value: original.sessionId } })
+      await screen.findByRole('grid', { name: '检索结果' })
+    }
     const line = await screen.findByRole('row', { name: /之前的会话/ })
     fireEvent.click(within(line).getByRole('button', { name: /^彻底删除/ }))
-    await screen.findByRole('row', { name: /重新移入的会话/ })
-    expect(screen.queryByRole('dialog')).toBeNull()
+    // 刷新清单后，控制器才会按新一代的条目撤销旧确认。等两个可见结果都落定。
+    await waitFor(() => {
+      expect(screen.getByRole('row', { name: /重新移入的会话/ })).toBeVisible()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    if (source === '检索结果') expect(screen.getByRole('searchbox')).toHaveValue(original.sessionId)
     expect(deps.applyOutcomes).not.toHaveBeenCalled()
   })
 

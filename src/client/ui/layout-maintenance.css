@@ -1324,8 +1324,7 @@ label.sd-filter-item {
  * 检索框的原生清除钮、命中摘录与命中高亮。
  *
  * 摘录最多两行：clamp 只能用 CSS 表达（inline style 的 `WebkitBoxOrient` 已被 TS 标弃用），
- * 所以放在样式表里。摘录本身是一颗按钮（组行里混着父 / 子会话
- * 命中，点摘录才走得到），所以先重置按钮外观再钉 12/17 的字阶。
+ * 所以放在样式表里。普通态的摘录按钮用于定位具体命中，多选态改为文字，点击交给整行。
  */
 .sd-search-input::-webkit-search-cancel-button {
   display: none;
@@ -1336,6 +1335,16 @@ label.sd-filter-item {
 .sd-search-preview {
   padding: 20px var(--dsh-session-delete-reading-inset) 38px;
   overflow-wrap: anywhere;
+}
+
+.sd-search-detail-actions {
+  padding: 12px var(--dsh-session-delete-reading-inset) 0;
+}
+
+.sd-search-detail-actions .sd-search-actions {
+  margin-block: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .sd-search-preview > .sd-detail-title:not(:first-child) {
@@ -1398,6 +1407,7 @@ label.sd-filter-item {
   color: var(--sd-label-tertiary);
 }
 
+.sd-search-preview .sd-search-meta:first-child,
 .sd-detail-title + .sd-search-meta {
   margin-top: 6px;
 }
@@ -1412,8 +1422,8 @@ label.sd-filter-item {
 }
 
 .sd-search-actions {
-  padding-top: 16px;
-  margin-top: 10px;
+  padding-top: 12px;
+  margin-block: 10px 14px;
   border-top: 1px solid var(--dsw-alias-border-l2);
 }
 
@@ -1421,7 +1431,8 @@ label.sd-filter-item {
   margin-inline-start: auto;
 }
 
-.sd-search-preview .sd-button {
+.sd-search-preview .sd-button,
+.sd-search-actions .sd-button {
   max-width: 100%;
   min-height: 28px;
   height: auto;

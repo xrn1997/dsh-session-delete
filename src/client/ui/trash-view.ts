@@ -20,7 +20,7 @@ export const CARD: CSSProperties = {
 }
 
 /** 清单条目行：透明描边预留给选中卡片，行内动作绝对定位在右缘浮出。右留白归 `.sd-session-row`
- *  （桌面 36px、触屏横排动作加宽到 68px）；搜索结果覆盖自己的右留白。 */
+ *  （桌面 36px、触屏横排动作加宽到 68px），搜索结果行也使用此留白。 */
 export const ROW: CSSProperties = {
   position: 'relative',
   display: 'flex',
@@ -169,7 +169,7 @@ export function groupRows<R>(
   return groupByTime(rows, keys, mode === 'time-asc' ? 'asc' : 'desc')
 }
 
-/** 按「命中的根行 id」过滤分组：多的组直接消失，组内保留命中的行。多选态里检索结果收成清单时共用这一份。 */
+/** 按「命中的根行 id」过滤分组：多的组直接消失，组内保留命中的行。「仅看已选」使用此投影。 */
 export function filterGroups<R>(
   groups: readonly ProjectGroup<R>[],
   idOf: (row: R) => string,
