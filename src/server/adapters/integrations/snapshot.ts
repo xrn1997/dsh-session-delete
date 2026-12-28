@@ -1,5 +1,5 @@
 import { type BigIntStats, constants } from 'node:fs'
-import { lstat, open, opendir } from 'node:fs/promises'
+import { lstat, open, opendir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isAbsentPath } from '../ports/fs-port.js'
 
@@ -28,7 +28,7 @@ function parseIndex(bytes: Buffer): unknown {
   })
 }
 
-// 与会话目录不同，第三方索引逐层拒绝软链/联接。只枚举白名单内的一层实例目录，
+// 数据根跟随宿主配置的软链或联接，根下的第三方索引路径逐层拒绝链接。只枚举白名单内的一层实例目录，
 // 目录名来自 Dirent；不接受 HTTP 字段、第三方配置或索引里的任何路径。
 export function directoryLookup(home: string) {
   // 仅单趟探测共享父目录结果，尤其是多个渠道共同缺席的 integrations/。
@@ -38,7 +38,8 @@ export function directoryLookup(home: string) {
     let path = home
     for (const part of ['', ...parts]) {
       if (part) path = join(path, part)
-      const present = checked.get(path) ?? lstat(path).then((s) => s.isDirectory())
+      const inspect = path === home ? stat : lstat
+      const present = checked.get(path) ?? inspect(path).then((s) => s.isDirectory())
       checked.set(path, present)
       if (!(await present)) throw new Error()
     }

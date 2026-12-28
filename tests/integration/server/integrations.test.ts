@@ -10,6 +10,8 @@ import { pick } from '../../support/fixture.js'
 import { createWorld, okValue, type IntegrationWorld } from './support/api.js'
 import {
   PROJECT_DIR,
+  makeHome,
+  removeHome,
   seedFile,
   seedSession,
   seedTrashDir,
@@ -48,6 +50,34 @@ async function profile(
     JSON.stringify({ dependencies, dsh: { profile: { bundles } } }),
   )
 }
+
+it('DSH_HOME 为目录链接时，普通会话可移入并恢复，绑定后仍受保护', async ({ onTestFinished }) => {
+  const parent = await makeHome()
+  onTestFinished(() => removeHome(parent))
+  const row = { sessionId: 'ordinary', projectDir: PROJECT_DIR, subagent: false }
+  const w = await createWorld({ host: { corpus: [row], projectDirOf: PROJECT_DIR } })
+  onTestFinished(() => w.cleanup())
+  await profile(w, 'desktop')
+  const dir = await seedSession(w.home, row)
+  const target = join(parent, 'data')
+  await rename(w.home, target)
+  await symlink(target, w.home, process.platform === 'win32' ? 'junction' : 'dir')
+
+  expect(await w.apply('delete', [row.sessionId])).toMatchObject([{ ok: true }])
+  expect(await pathExists(dir)).toBe(false)
+  const entry = pick(await w.list(), 0)
+  expect(entry.sessionId).toBe(row.sessionId)
+  expect(await w.apply('restore', [entry.id])).toMatchObject([{ ok: true }])
+  expect(await pathExists(dir)).toBe(true)
+
+  await profile(w, 'desktop', { 'ds-bot': '*' })
+  await bot(w, row.sessionId)
+  expect((await inspect(w)).sources).toMatchObject([{ installation: 'installed' }])
+  expect(await w.apply('delete', [row.sessionId])).toMatchObject([
+    { ok: false, error: { details: { text: { code: 'integration-protected' } } } },
+  ])
+  expect(await pathExists(dir)).toBe(true)
+})
 
 it('共享 home · 任何 profile 的依赖即使未启用也保护整段，清单未齐不推断卸载', async ({ onTestFinished }) => {
   const corpus = ['old', 'current'].map((sessionId) => ({ sessionId, projectDir: PROJECT_DIR, subagent: false }))
