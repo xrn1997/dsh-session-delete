@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 
-/** 文档截图的可复现来源：同一台架、同一份假远端，改完界面后跑 `pnpm test:e2e` 重拍。 */
+/** 文档截图的可复现来源：同一台架、同一份假远端，改完界面后跑 `pnpm screenshots` 重拍。 */
 test.use({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 })
 
 test('生成 README 截图：主面板 / 维护工作区 / 可调项', async ({ page }) => {
@@ -38,4 +38,21 @@ test('生成详情截图：提问目录、每条消息与代码块的复制', as
   await expect(page.getByRole('button', { name: '复制代码' })).toHaveCSS('opacity', '1')
   await expect(codeChip).toHaveCSS('opacity', '1')
   await page.screenshot({ path: resolve('docs/screenshots/screenshot-06.png') })
+})
+
+test('生成检索结果与会话信息截图', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('searchbox').fill('会话')
+  const results = page.getByRole('grid', { name: '检索结果' })
+  await expect(results.getByRole('row')).toHaveCount(2)
+  await expect(page.getByRole('button', { name: '在完整详情中打开' })).toBeVisible()
+  await page.getByRole('searchbox').blur()
+  await page.screenshot({ path: resolve('docs/screenshots/screenshot-07.png'), animations: 'disabled' })
+
+  await page.getByRole('button', { name: '清除检索' }).click()
+  await page.getByRole('row').filter({ hasText: '会话甲' }).click()
+  await page.getByRole('button', { name: '会话信息' }).click()
+  const dialog = page.getByRole('dialog', { name: '会话信息' })
+  await expect(dialog.getByText('工具调用')).toBeVisible()
+  await page.screenshot({ path: resolve('docs/screenshots/screenshot-08.png'), animations: 'disabled' })
 })
