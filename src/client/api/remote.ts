@@ -449,25 +449,28 @@ export function createHttpRemote(options: HttpRemoteOptions = {}): SessionDelete
 /** 探测默认上限：5s。超时信号由 `AbortSignal.timeout` 产生，取数面把它转发给 fetch，`activate` 不会永远吊在一条半开连接上。 */
 export const PROBE_TIMEOUT_MS = 5000
 
-/** 探测的可选覆盖：**生产不传**（只用 {@link PROBE_TIMEOUT_MS}）；存在只为让「超时算探测不过」在测试里跑到。 */
+/** 激活期间的探测跟随条目卸载。超时上限只在测试中覆盖。 */
 export interface ProbeOptions {
+  readonly signal?: AbortSignal
   readonly timeoutMs?: number
+}
+
+/** 每次探测单独计时。旧浏览器不能合并信号时仍守时限，激活入口会丢弃卸载后返回的结果。 */
+function probeSignal({ signal, timeoutMs = PROBE_TIMEOUT_MS }: ProbeOptions): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs)
+  return signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeout]) : timeout
 }
 
 /**
  * 探测唯一通道：一次 `GET /ping` 回成功信封（`pong`）才注册入口；401/403 与任何失败都不装禁用态。
- * 往返有 5s 上限，超时与网络失败同样是「这一代不可用」，不自动重试（刷新才会再探）；失败在 console 留原因。
- *
- * 上限用 `AbortSignal.timeout`（平台原语，2022 年起 widely available）：这里没有「取消这一趟」的第二
- * 个入口——探测是单发、无人回撤，`clearTimeout` 那一支也就没有必要。调用方 signal 仍由
- * `requestOutcome` 转发（见那里的 relayAbort），两者互不替代。
+ * 超时与网络失败留诊断，不自动重试。条目卸载时取消是正常退出，不能给下一次激活误报故障。
  */
 export async function probeChannel(deps: SessionDeleteRemote, options: ProbeOptions = {}): Promise<boolean> {
   try {
     // 构造放 try 内：平台缺 `AbortSignal.timeout`（或 timeoutMs 非法）时是「这一代不可用」，
     // 不是把一次探测变成 reject——激活链没有第二处 catch，reject 等于条目挂不上。
-    const timeout = AbortSignal.timeout(options.timeoutMs ?? PROBE_TIMEOUT_MS)
-    const result = await deps.ping(timeout)
+    const result = await deps.ping(probeSignal(options))
+    if (options.signal?.aborted) return false
     if (!result.ok) {
       console.warn('[dsh-session-delete] 取数通道探测失败，入口不注册：', result.failure.code, result.failure.message)
       return false
@@ -478,7 +481,7 @@ export async function probeChannel(deps: SessionDeleteRemote, options: ProbeOpti
     }
     return true
   } catch (error) {
-    console.warn('[dsh-session-delete] 取数通道打不通，入口不注册：', error)
+    if (!options.signal?.aborted) console.warn('[dsh-session-delete] 取数通道打不通，入口不注册：', error)
     return false
   }
 }
@@ -487,9 +490,10 @@ export async function probeChannel(deps: SessionDeleteRemote, options: ProbeOpti
  *  不把一次可选读变成激活失败。 */
 export async function probeCapabilities(
   deps: Pick<SessionDeleteRemote, 'capabilities'>,
+  options: ProbeOptions = {},
 ): Promise<CapabilitiesWire | undefined> {
   try {
-    const result = await deps.capabilities(AbortSignal.timeout(PROBE_TIMEOUT_MS))
+    const result = await deps.capabilities(probeSignal(options))
     return result.ok ? result.value : undefined
   } catch {
     return undefined

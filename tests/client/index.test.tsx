@@ -155,8 +155,9 @@ interface FetchCall {
 }
 
 /** 假 `fetch`：只认我们自己的前缀路由，把 HTTP 一层折成"方法 + 段名 + body"。 */
-function installFetch(raw: EnvelopeRemote, channel: Channel = 'up'): { calls: FetchCall[] } {
+function installFetch(raw: EnvelopeRemote, channel: Channel = 'up') {
   const calls: FetchCall[] = []
+  const aborted: string[] = []
   const handler: Record<string, (body: Record<string, unknown>) => Promise<unknown>> = {
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.list.path]: async () => raw.list(),
     // 探测走这一问（不再每次页面加载都跑一遍全表对账）
@@ -173,11 +174,12 @@ function installFetch(raw: EnvelopeRemote, channel: Channel = 'up'): { calls: Fe
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.attachmentOrphans.path]: async () => raw.attachmentOrphans(),
     [OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.attachmentClean.path]: async () => raw.attachmentClean(),
   }
-  globalThis.fetch = (async (input: unknown, init?: { method?: string; body?: string }) => {
+  globalThis.fetch = (async (input: unknown, init?: { method?: string; body?: string; signal?: AbortSignal }) => {
     const path = String(input)
     const method = init?.method ?? 'GET'
     const body = init?.body === undefined ? {} : (JSON.parse(init.body) as Record<string, unknown>)
     calls.push({ path, method, body })
+    init?.signal?.addEventListener('abort', () => aborted.push(path), { once: true })
     if (channel === 'throwing') throw new TypeError('Failed to fetch')
     if (channel === 'not-json') {
       return {
@@ -193,7 +195,7 @@ function installFetch(raw: EnvelopeRemote, channel: Channel = 'up'): { calls: Fe
     const envelope = await run(body)
     return { status: 200, ok: true, json: async () => envelope }
   }) as never
-  return { calls }
+  return { calls, aborted }
 }
 
 /** 等探测那一拍落地（`apply` 是同步返回的，注册在 fetch 的续拍上）。 */
@@ -207,9 +209,9 @@ async function bootstrap(
   raw: EnvelopeRemote = rawRemote(),
   channel: Channel = 'up',
   uiWorkspace?: unknown,
-  services: { contextMenus?: unknown; sessions?: unknown; getThrows?: boolean } = {},
+  services: { contextMenus?: unknown; sessions?: unknown; getThrows?: boolean; fiber?: { signal: AbortSignal } } = {},
 ) {
-  const fetchCalls = installFetch(raw, channel).calls
+  const { calls: fetchCalls, aborted } = installFetch(raw, channel)
   const injected: string[] = []
   const registered: Registration[] = []
   /** `ctx.effect` 交回的清理函数（真宿主按逆序在卸载时调用）；`disposeAll` 就是卸载那一刻。 */
@@ -217,6 +219,7 @@ async function bootstrap(
   /** `ctx.inject` 的等待队列：服务迟到时测试手动触发。 */
   const lateInject: Array<{ deps: readonly string[]; callback: (child: unknown) => unknown }> = []
   const ctx = {
+    ...(services.fiber && { fiber: services.fiber }),
     slots: {
       inject(key: string, contribute: () => unknown): unknown {
         injected.push(key)
@@ -263,6 +266,7 @@ async function bootstrap(
     injected,
     registered,
     fetchCalls,
+    aborted,
     lateInject,
     provideShortcuts: (service: unknown) => {
       const pending = must(
@@ -663,7 +667,63 @@ describe('apply 的装配面', () => {
 // **探测在飞时插件可能已经被卸载**（宿主 HMR、条目销毁）。探测是一次往返（有 5s 上限，
 // 但这道守卫不拿它当卸载信号），这段窗口仍可能跨过卸载；续拍再注册就是把贡献写进已销毁的
 // 注册表。守卫钉在探测之前登记，探测回来后先看它——不是拿探测失败冒充卸载。
-describe('探测期间插件被卸载（disposed 守卫）', () => {
+describe('激活前或探测期间插件被卸载', () => {
+  it('激活时信号已中止，不发起探测', async () => {
+    const env = await bootstrap(rawRemote(), 'up', undefined, { fiber: { signal: AbortSignal.abort() } })
+    expect(env.fetchCalls).toEqual([])
+    expect(env.injected).toEqual([])
+    await env.disposeAll()
+  })
+
+  it.each(['ping', 'capabilities'] as const)(
+    '%s 返回时 fiber 已开始卸载，清理前也不再注册或更新能力',
+    async (stage) => {
+      const controller = new AbortController()
+      // 重启复用同一个 fiber，旧探测回来时，现场读取到的可能已是下一次激活的信号。
+      const fiber = { signal: controller.signal }
+      const restart = () => {
+        controller.abort()
+        fiber.signal = new AbortController().signal
+      }
+      const raw = rawRemote({
+        ping: async () => {
+          if (stage === 'ping') restart()
+          return { ok: true, value: 'pong' }
+        },
+        capabilities: async () => {
+          if (stage === 'capabilities') restart()
+          return { ok: true, value: { warm: false } }
+        },
+      })
+      const env = await bootstrap(raw, 'up', undefined, { fiber })
+      expect(controller.signal.aborted).toBe(true)
+      expect(env.fetchCalls).toHaveLength(stage === 'ping' ? 1 : 2)
+      expect(env.aborted).toEqual([OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES[stage].path])
+      expect(env.injected).toEqual([])
+      expect(getDefaultClientScene().capabilities.warm()).toBeUndefined()
+      await env.disposeAll()
+    },
+  )
+
+  it('卸载时的探测失败不再报告通道故障', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const controller = new AbortController()
+    try {
+      const raw = rawRemote({
+        ping: async () => {
+          controller.abort()
+          throw new Error('aborted')
+        },
+      })
+      const env = await bootstrap(raw, 'up', undefined, { fiber: { signal: controller.signal } })
+      expect(env.fetchCalls).toHaveLength(1)
+      expect(warn).not.toHaveBeenCalled()
+      await env.disposeAll()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('探测期间插件被卸载：后续不再注册任何槽位', async () => {
     let resolvePing!: (value: unknown) => void
     const pendingPing = new Promise((resolve) => {
@@ -673,6 +733,7 @@ describe('探测期间插件被卸载（disposed 守卫）', () => {
     // 探测还挂着：一条贡献都没有。
     expect(env.registered).toEqual([])
     await env.disposeAll()
+    expect(env.aborted).toEqual([OFFICIAL_SESSION_DELETE_API_PREFIX + ROUTES.ping.path])
     resolvePing({ ok: true, value: 'pong' })
     await settle()
     expect(env.registered).toEqual([])

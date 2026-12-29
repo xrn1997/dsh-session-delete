@@ -3,7 +3,7 @@
 [![CI](https://github.com/xrn1997/dsh-session-delete/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xrn1997/dsh-session-delete/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/@xrn1997/dsh-session-delete.svg)](https://www.npmjs.com/package/@xrn1997/dsh-session-delete)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Tested with DSH 0.2.2-rc.2 … 0.4.0-rc.1](https://img.shields.io/badge/DSH-0.2.2--rc.2%20%E2%80%A6%200.4.0--rc.1-brightgreen)](#兼容性)
+[![Tested with DSH 0.2.2-rc.2 … 0.4.1-alpha.1](https://img.shields.io/badge/DSH-0.2.2--rc.2%20%E2%80%A6%200.4.1--alpha.1-brightgreen)](#兼容性)
 
 **给 DeepSeek Harness（DSH）加一个本机回收站。** 移入的会话不过期，随时可以恢复。彻底删除须另行确认。
 
@@ -33,6 +33,8 @@ dsh plugin --profile <profile> add @xrn1997/dsh-session-delete
 ```
 
 安装后查看侧栏「回收站」。升级后请重启宿主并强制刷新页面，避免新旧版本混用。
+
+DSH 在运行时提供 `@deepseek-ai/schemastery`。若 pnpm 仅提示缺少此库，且回收站能正常打开，无需另装。
 
 - **npm**（推荐）：预构建产物，秒装。
 - **GitHub Release**：从 Release 下载 `xrn1997-dsh-session-delete-<版本>.tgz`，按「离线分发」安装；不要用 URL `add`（bundled pnpm 拉 tarball 会失败）。
@@ -140,7 +142,7 @@ _可调项支持直接编辑并保存。_
 
 - **支持范围**：窗口是 **`>=0.2.2-rc.2 <0.5.0-0`**（预发布版本参与匹配）；请先升级 DSH 再更新插件。`0.2.1-alpha.4` 之前的安装器不检查 `engines.dsh`，即使安装成功也不受支持。
 - **桌面实测**覆盖 DSH `0.2.2-rc.2` / `rc.3` / `rc.5`。
-- **隔离 home 的 Web 实测**覆盖 `0.2.2-rc.2`、`0.2.3-alpha.4`、`0.3.0-rc.1` / `rc.2` / `rc.3` / `rc.4` / `rc.5`、`0.4.0-alpha.1` / `alpha.2` / `rc.1`。`0.3.0-rc.4` 验证了 Agent 工具授权与审批，`0.4.0-alpha.1` 验证了工作区环境迁移与项目排序，`0.4.0-alpha.2` 与 `rc.1` 验证了菜单移入与撤销、详情、彻底删除、维护检查、设置读写及宿主 `~deleting-` 残留跳过。
+- **隔离 home 的 Web 实测**覆盖 `0.2.2-rc.2`、`0.2.3-alpha.4`、`0.3.0-rc.1` 至 `rc.5`、`0.4.0-alpha.1` / `alpha.2` / `rc.1` / `rc.2`、`0.4.1-alpha.1`。在 `0.4.0-rc.2` 和 `0.4.1-alpha.1` 上验证了菜单移入与撤销、恢复后续聊、详情与检索、彻底删除与附件清理、维护检查和设置读写。
 
 **窗口内的行为差异**（按宿主版本，不是按插件版本）：
 

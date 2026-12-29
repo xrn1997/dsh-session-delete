@@ -27,6 +27,8 @@ export interface SlotsLike {
 
 export interface ClientContextLike {
   slots: SlotsLike
+  /** 当前这次激活的卸载信号。旧版 Cordis 可能只提供 effect 清理。 */
+  readonly fiber?: { readonly signal?: AbortSignal }
   /** 可选服务的读面（宿主自己的写法：`ctx.get('…')?.…`）。**缺省调用**：老宿主上没有这个方法。 */
   get?(name: string): unknown
   /** 可选服务迟到时的安装面（服务就绪才回调，缺席就一直等）。**缺省调用**：老宿主上没有这个方法。 */

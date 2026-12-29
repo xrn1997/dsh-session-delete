@@ -243,35 +243,35 @@ function registerContributions(
   }
 }
 
+/** Cordis 在进入 UNLOADING 时中止本次 signal，重启会复用 fiber，须在探测前取出信号。
+ *  受限上下文可能不开放 fiber，旧宿主可能没有 signal，这时由 effect 清理中止探测。 */
+function activationSignal(client: ClientContextLike): AbortSignal {
+  const signal = 'fiber' in client ? client.fiber.signal : undefined
+  if (signal) return signal
+  const controller = new AbortController()
+  if (typeof client.effect === 'function') client.effect(() => () => controller.abort(), 'session-delete: activation')
+  return controller.signal
+}
+
 /**
  * **探测 → 注册**：探测不过（打不通 / 非信封 / 401·403 / 失败信封）⇒ **早返回**，一个槽位贡献都不注册——
  * 半吊子 UI 比没有 UI 更糟（`ARCHITECTURE.md` §3）。探测过才注册；支持面是 web UI 与桌面端（ADR-0033）。
  * 面板行与 `main` 是**一对座位**、成不了原子事务：漏一半的代价是宿主那句响亮的抛错，不是静默降级。
  */
 async function activate(client: ClientContextLike): Promise<void> {
+  const signal = activationSignal(client)
+  // 等待期间随时可能卸载，即使请求已完成也要在写入现场前重读信号。
+  const stopped = () => signal.aborted
+  if (stopped()) return
   // 跨槽位现场收在一份场景里：注册面装入进程（已装入则沿用：HMR 不丢现场；未装才现造），再由各贡献的
   // Provider 带给组件（宿主槽位之间没有共同父级，共享靠实例本身）。
   const scene = installClientScene()
-  // 探测是一次往返（有 5s 上限，但这道守卫不拿它当卸载信号）；期间宿主可能已经卸载本条目（HMR / 销毁）。
-  // 卸载标记必须抢在探测之前登记，回来先看它——续拍再注册就是把贡献写进一个已销毁的注册表。
-  let disposed = false
-  if (typeof client.effect === 'function') {
-    client.effect(
-      () => () => {
-        disposed = true
-      },
-      'session-delete: activation',
-    )
-  }
   const deps = createHttpRemote()
-  if (!(await probeChannel(deps))) return
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `disposed` 由卸载闭包写成 true，TS 看不见闭包写入；删了会让探测回来的续拍注册进已销毁的注册表。
-  if (disposed) return
+  if (!(await probeChannel(deps, { signal })) || stopped()) return
   // 可选能力探测（不阻塞注册的成败）：`warm:false` 隐藏补暖入口，`purgeSelection:true` 才显示「导入清单」。
   const probeTicket = scene.capabilities.issueProbe()
-  const caps = await probeCapabilities(deps)
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- 同上一行：`disposed` 的闭包写入 TS 看不见。
-  if (disposed) return
+  const caps = await probeCapabilities(deps, { signal })
+  if (stopped()) return
   if (probeTicket.current && caps) scene.capabilities.applyProbe(caps)
   // 通道探测通过且尚未卸载后才绑定宿主视图与面板导航服务，避免探测失败或早卸载残留订阅。
   bindMainView(client)
