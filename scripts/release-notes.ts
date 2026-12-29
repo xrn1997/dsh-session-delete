@@ -161,7 +161,7 @@ function buildNotes({ pkg, version, section, adrFiles }: BuildNotesInput): strin
   const lines = ['## 📋 版本与兼容', '', `- 插件版本：\`${pkg.name}@${version}\``, `- DSH 兼容窗口：\`${dshWindow}\``]
   if (ledger.length > 0) {
     lines.push(
-      `- 真机实测：DSH Desktop ${ledger.map((v) => `\`${v}\``).join('、')}（真机账本 \`xrn1997.dshReleases\`；窗口内未列的版本没实测过）`,
+      `- 真机实测覆盖 DSH ${ledger.map((v) => `\`${v}\``).join('、')}。桌面端和 Web 端各自的实测范围见 [README「兼容性」](${repoUrl}/blob/${tag(version)}/README.md#兼容性)。`,
     )
   }
   lines.push(
