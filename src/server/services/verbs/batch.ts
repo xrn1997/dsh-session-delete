@@ -1,11 +1,12 @@
 /** 批量动作分派与进度管理。各写路径维护自己的分组和执行策略。 */
 import { writeProgress } from './write-progress.js'
 import type { AttachmentScopeOption, CoreDeps, DeleteDeps } from '../../deps.js'
-import type { ApplyAction, FilterMoveGuard } from '../../../shared/routes.js'
+import { isIntegrationMoveGuard, type ApplyAction, type FilterMoveGuard } from '../../../shared/routes.js'
 import type { TrashEntry } from '../trash/entry.js'
 import type { ApplyOutcome } from '../../../shared/wire.js'
 import { forEachId, success, unique } from './batch-shared.js'
 import { applyDelete } from './delete-session.js'
+import { applyIntegrationMigration } from './integration-migration.js'
 import { applyRestore } from './restore-session.js'
 import { checkBindings } from './integration-admission.js'
 import { applyOrphanClean, applyPurge } from './batch-purge.js'
@@ -54,6 +55,8 @@ export async function applyActions(
   try {
     switch (action) {
       case 'delete':
+        if (options.filterGuard && isIntegrationMoveGuard(options.filterGuard))
+          return await applyIntegrationMigration(deps, wanted, options.filterGuard)
         return await applyDelete(deps, wanted, {
           ...(options.filterGuard === undefined ? {} : { filterGuard: options.filterGuard }),
           ...(options.verifiedDelete === undefined ? {} : { verifiedScope: options.verifiedDelete }),

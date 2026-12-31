@@ -4,11 +4,12 @@
 import { createProgressScope } from '../services/verbs/write-progress.js'
 import { IntegrationReader } from '../services/trash/integration-detail.js'
 import { applyActions, type ApplyOptions } from '../services/verbs/batch.js'
+import { createBindingProtectionCache } from '../services/trash/binding-protection.js'
 import { SESSION_DELETE_API_PREFIX } from '../../shared/routes.js'
 import type { ApplyOutcome, TrashRowWire } from '../../shared/wire.js'
 import { FS_CORE_METHODS, FS_REMOVAL_METHODS, fsSlice } from '../adapters/ports/fs-port.js'
 import { routeError } from '../errors.js'
-import type { AttachmentScopeOption, CoreDeps, DeleteDeps } from '../deps.js'
+import type { AttachmentScopeOption, BindingProtectionCache, CoreDeps, DeleteDeps } from '../deps.js'
 import { createPurgeSelections, type PurgeSelections } from './purge-selections.js'
 import { assembleTrashRows } from './read-models.js'
 import {
@@ -62,7 +63,7 @@ function isPure(purity: Purity, body: JsonBody): boolean {
 
 /** 全量面按行收窄：`core` 的 fs 由 `FS_CORE_METHODS` 现切，删除能力根本不在对象上。
  *  收窄是运行期事实，不是类型投影。 */
-function coreDepsOf(full: DeleteDeps): CoreDeps {
+function coreDepsOf(full: DeleteDeps, bindingCache: BindingProtectionCache): CoreDeps {
   return {
     fs: fsSlice(full.fs, FS_CORE_METHODS),
     host: full.host,
@@ -71,6 +72,7 @@ function coreDepsOf(full: DeleteDeps): CoreDeps {
     presence: full.presence,
     config: full.config,
     ...(full.readBindingProtection && { readBindingProtection: full.readBindingProtection }),
+    bindingCache,
     // 检索 worker 面是必填格：收窄时原样带过去（丢了 `/search` 会静默退回主线程同步扫描）。
     searchScan: full.searchScan,
   }
@@ -85,9 +87,11 @@ function removalOf(full: DeleteDeps, core: CoreDeps): SliceDeps['removal'] {
   }
 }
 
-/** 切片只建一次：收窄对象在 dispatcher 构造期固定，请求路径只做引用选择。 */
+/** 切片只建一次：收窄对象在 dispatcher 构造期固定，请求路径只做引用选择。
+ *  绑定保护缓存随切片归属一个分发器实例；调用方未提供时在此新建，不落到进程全局。 */
 export function slicesOf(full: DeleteDeps): SliceDeps {
-  const core = coreDepsOf(full)
+  const bindingCache = full.bindingCache ?? createBindingProtectionCache()
+  const core = coreDepsOf(full, bindingCache)
   return {
     core,
     removal: removalOf(full, core),
@@ -131,6 +135,7 @@ export function createDispatcher(
   const wired: DeleteDeps = {
     ...deps,
     ledger: purgeSelections.attach(deps.ledger),
+    bindingCache: deps.bindingCache ?? createBindingProtectionCache(),
   }
   const slices = slicesOf(wired)
   const selections = { find }

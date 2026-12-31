@@ -6,10 +6,27 @@
  * journal 决定怎么退回去、通告决定宿主列表怎么跟上）。拆成四个文件时，改一处顺序要同时翻四处。
  */
 
+import { randomUUID } from 'node:crypto'
 import { isSessionDeleteCodeError } from '../../../shared/wire.js'
 import { type HostPresencePort } from '../../adapters/ports/host-port.js'
 import { type PersistenceChange, type PresenceCapability } from '../../adapters/ports/presence-port.js'
+import type { CoreDeps } from '../../deps.js'
 import { failureText, rollbackReason, type VerbError, verbErrorText, withRollbackFailures } from '../../errors.js'
+import {
+  makeEntryId,
+  sessionDirOf,
+  sessionDirSegmentOf,
+  trashDirOf,
+  trashRootOf,
+  type TrashEntry,
+} from '../trash/entry.js'
+import { assertNoLive } from '../trash/live-admission.js'
+import type { ManifestBatch } from '../trash/manifest.js'
+import { integrationChanged } from '../trash/integration-changed.js'
+import type { MigrationTarget } from '../trash/integrations.js'
+import type { FilterMoveChecks } from './delete-groups.js'
+import { checkBindings, recheckDirectory, recheckTarget } from './integration-admission.js'
+import { writeProgress } from './write-progress.js'
 
 const RETRYABLE_RENAME_CODES: ReadonlySet<string> = new Set(['EPERM', 'EBUSY', 'EACCES'])
 
@@ -321,5 +338,246 @@ export function withPresenceTail(presence: PresenceCapability, journal: Journal,
       await announce(undo)
       return undo
     },
+  }
+}
+
+/** 单条目搬入回收站的最小现场：成员、时刻、归属、复查名单与组根预取标题。 */
+type EntryMoveInput = {
+  readonly deletedAt: number
+  /** 组根复查整组，跟随者复查自己。 */
+  readonly recheckIds: readonly string[]
+} & (
+  | {
+      readonly kind: 'ordinary'
+      readonly member: { readonly sessionId: string; readonly projectDir: string }
+      readonly parentEntryId?: string
+      readonly prefetchedTitle?: string
+      readonly confirm: Pick<FilterMoveChecks, 'recheck'> | undefined
+    }
+  | {
+      readonly kind: 'migration'
+      readonly member: MigrationTarget
+      readonly stamp: string
+      /** 外部副本没有宿主持久化记录。各段独立入站，不写父子关系。 */
+      readonly sourceDir?: string
+    }
+)
+
+/** 批级共享现场：一次批只建一次的那几件（根目录闸、清册缓冲与待通告名单）。 */
+export interface EntryMoveBatch {
+  readonly ensureTrashRoot?: () => Promise<void>
+  readonly manifestBatch?: ManifestBatch
+  readonly deferred?: { gone: Set<string>; back: Set<string> }
+  onFailure?: (cause: unknown) => void
+  restored?: string[]
+}
+
+export function ledgerFailure(error: unknown) {
+  return verbErrorText(
+    'io',
+    failureText('ledger-failed', { cause: String(error) }),
+    `登记回收站条目失败：${String(error)}`,
+    error,
+  )
+}
+
+export async function prepareTrashRoot({ fs, home, ledger }: CoreDeps) {
+  if (!(await ledger.rootPresent())) await fs.ensureDir(trashRootOf(home))
+}
+
+/**
+ * 一个成员的步骤（顺序承重）：读现场 → 摘账本 → 搬目录 → 写清册行；搬完由 `memberGone` 关掉活体（session + agent）。
+ * **移入回收站不碰归档**——回收站与归档是两套状态，归档只在用户自己归档过时保留。
+ *
+ * **已知窗口**：摘账本之后、`memberGone` 之前活体短暂无主；这是 ADR-0008 去掉归档后的已知代价。`memberGone` 不能提前到
+ * 文件/清册写成功之前，否则一次失败回滚会留下"文件在、agent 已关"的半个世界。
+ *
+ * 每一步的反向动作都是"把这件写退回原样"；清册行是最后一件写，失败时 journal 把目录搬回去、账本挂回去；
+ * 它的反向动作带闸：**回收站目录还没搬回来就不摘那一行**，留着行至少元数据还在。
+ */
+export async function moveEntryToTrash(
+  deps: CoreDeps,
+  presence: PresenceCapability,
+  input: EntryMoveInput,
+  batch: EntryMoveBatch,
+): Promise<{ entry: TrashEntry; journal: Journal }> {
+  const { member, deletedAt, recheckIds } = input
+  const parentEntryId = input.kind === 'ordinary' ? input.parentEntryId : undefined
+  const sourceDir = input.kind === 'migration' ? input.sourceDir : undefined
+  const prefetchedTitle =
+    input.kind === 'ordinary' ? input.prefetchedTitle : input.member.copy ? (input.member.title ?? '') : undefined
+  // 所有路径在测量后和每次 rename 前复核。迁移还必须匹配确认过的来源版本。
+  const verifyBindings = async () => {
+    if (input.kind === 'ordinary') await checkBindings(deps, recheckIds, 'ordinary-move')
+    else if ((await checkBindings(deps, recheckIds)) !== input.stamp) throw integrationChanged()
+  }
+  const { ensureTrashRoot, manifestBatch, deferred } = batch
+  const { sessionId, projectDir } = member
+  const workspaceId = await deps.host.workspaceOf(sessionId)
+  // 编码只做一次：目录与条目 id 用的是同一段（宿主目录名），不会一边编码一边不编码。
+  const sessionDirName = sessionDirSegmentOf(sessionId)
+  const sessionDir = sourceDir ?? sessionDirOf(projectDir, sessionDirName, deps.home)
+  const wasArchived = await deps.host.isArchived(sessionId)
+  const entryId = makeEntryId(deletedAt, sessionDirName)
+  const trashDir = trashDirOf(entryId, deps.home)
+
+  // 标题与字节要靠第一步读回来；条目对象先建好，那一步就地补上（`ledger.add` 是最后一件写）。
+  const entry: TrashEntry = {
+    id: entryId,
+    generation: randomUUID(),
+    sessionId,
+    projectDir,
+    workspaceId: workspaceId ?? '',
+    wasArchived,
+    deletedAt,
+    title: '',
+    sizeBytes: 0,
+    ...(parentEntryId === undefined ? {} : { parentEntryId }),
+  }
+  /** 目录真的搬进回收站了吗——决定那一步的反向动作有没有东西可退。 */
+  let moved = false
+  let checkReturn: (() => Promise<void>) | undefined
+  const tracksPersistence = sourceDir === undefined
+
+  const steps: JournalStep[] = [
+    {
+      key: 'read',
+      label: '读取会话现场失败',
+      run: async () => {
+        // 步骤 tick（只加观测，下同）：量现场。
+        writeProgress.step('measuring')
+        entry.title = prefetchedTitle ?? (await deps.host.titleOf(sessionId))
+        entry.sizeBytes = await deps.fs.sizeOfDir(sessionDir)
+        await verifyBindings()
+        if (input.kind === 'migration') await recheckTarget(deps, input.member, workspaceId, wasArchived)
+        else if (input.confirm) await input.confirm.recheck(sessionId, workspaceId)
+        // 先确认回收站可用，避免离线时摘掉工作区再依赖回滚。
+        await (ensureTrashRoot === undefined ? prepareTrashRoot(deps) : ensureTrashRoot())
+        await assertNoLive(deps.host, recheckIds)
+      },
+    },
+    ...(workspaceId === undefined
+      ? []
+      : [
+          {
+            key: 'workspace' as const,
+            label: '摘账本失败',
+            run: async () => {
+              // 摘账本是「元数据写」，码归 ledger。
+              writeProgress.step('ledger')
+              await deps.host.detach(sessionId, workspaceId)
+            },
+            undo: async () =>
+              moved
+                ? { restored: false, failures: [] }
+                : await stepUndo('账本挂回失败', () => deps.host.attach(sessionId, workspaceId, 'if-unassigned')),
+          },
+        ]),
+    {
+      // 目录与清册行合成一步：**行必须在目录搬进回收站之后写**（否则中间那段"行在、目录还在 sessions/"会被对账
+      // 当幽灵行摘掉，之后目录搬进来就成了点不开的孤儿目录）。反向动作两件且有先后：**先搬回目录、再摘行**——
+      // 搬不回去就留着行，元数据还在；目录一次都没搬动过时没有可退的（那时清册行也还没写）。
+      key: 'dir',
+      label: '移动会话目录失败',
+      undoOnFailure: true,
+      run: async () => {
+        writeProgress.step('moving')
+        await moveDirectoryWithRetry(
+          async (from, to) => {
+            // 摘工作区后和每次重试前都要复核绑定与活动。
+            await verifyBindings()
+            if (input.kind === 'migration') checkReturn = await recheckDirectory(deps, input.member, from, to)
+            await assertNoLive(deps.host, recheckIds)
+            await deps.fs.rename(from, to)
+          },
+          sessionDir,
+          trashDir,
+        )
+        moved = true
+        if (tracksPersistence) presence.recordPersistenceChange(sessionId, 'remove')
+        try {
+          // 同一步里两格是两个动作点：搬完目录后写清册行前回到 ledger。
+          writeProgress.step('ledger')
+          // 批内缓冲清册写入，单条直接落盘。
+          if (manifestBatch === undefined) await deps.ledger.add(entry)
+          else await manifestBatch.add(entry, batch.onFailure)
+        } catch (error) {
+          // 这一句的措辞承重（既有上屏原文），所以在这里就地给动词码，不走 journal 的默认折法
+          throw ledgerFailure(error)
+        }
+      },
+      undo: async () => {
+        if (!moved) return { restored: true, failures: [] }
+        const directory = await stepUndo('目录搬回失败', () =>
+          moveDirectoryWithRetry(
+            async (from, to) => {
+              if (checkReturn) await checkReturn()
+              await deps.fs.rename(from, to)
+            },
+            trashDir,
+            sessionDir,
+          ),
+        )
+        const failures: string[] = [...directory.failures]
+        if (directory.restored) {
+          moved = false
+          if (tracksPersistence) presence.recordPersistenceChange(sessionId, 'restore')
+          // 批尾提交失败：全部分块都已结算，把真正搬回的 id 交还批量层合并摘行。
+          if (batch.restored !== undefined) {
+            batch.restored.push(entry.id)
+            return directory
+          }
+          // 缓冲里还没落盘的行丢掉就等于没写过；落过盘的（或单条）才是一次真实摘除。
+          failures.push(
+            ...(await attempt('清册行摘除失败', () =>
+              manifestBatch === undefined ? deps.ledger.remove(entry.id) : manifestBatch.discard(entry.id),
+            )),
+          )
+        } else {
+          // 目录仍在回收站，尽力以单条行保存原归属，避免下次对账只凭日志重建。
+          // 组内提前回滚时本行可能还在缓冲。批尾去重会先删旧行，不能让它重写补记。
+          await manifestBatch?.discard(entry.id, 'pending-only')
+          failures.push(...(await attempt('清册行补记失败', () => deps.ledger.add(entry))))
+        }
+        // 键是 `dir`：目录回来就算归位；清册行是附属写，失败只进 failures（客户端仍要收到 added）。
+        return { restored: directory.restored, failures }
+      },
+    },
+  ]
+
+  const journal = createJournal(steps)
+  // 只有正常完成才发 finishing。异常时按回滚后的实际目录位置决定是否仍需摘活体。
+  const observed: Journal = {
+    async run() {
+      try {
+        await journal.run()
+      } catch (error) {
+        // 单条登记和搬回都失败时，正常在场尾不会运行，目录却已经留在回收站。
+        if (moved) await presence.memberGone(sessionId)
+        throw error
+      }
+      writeProgress.step('finishing')
+      if (input.kind === 'migration') writeProgress.advance()
+    },
+    undo: () => journal.undo(),
+  }
+  return {
+    entry,
+    journal: withPresenceTail(presence, observed, {
+      sessionId,
+      // 搬完之后才把「离开可见面」补上：摘活体与如实通告都不抛，且只在完全搬成之后有意义。
+      // 批量搬移把通告攒到批尾一次发：宿主客户端每收一条 removed 就整表重建一次。
+      onDone: deferred === undefined ? 'leave' : 'leave-deferred',
+      ...(deferred === undefined ? {} : { goneSink: deferred.gone, backSink: deferred.back }),
+      // 组根可能出现在宿主侧栏：有工作区的、未分组的、归档视图里的都算。只有随父一起搬走的
+      // 子会话在宿主侧栏里恒被隐藏，批尾可以不逐条发 removed。
+      announceVisible: parentEntryId === undefined,
+      /** 组级回滚按目录与账本的实际结果通告归位，撤销尚未发出的离场通告。 */
+      onUndone: (undo) => ({
+        kind: 'return',
+        diskBack: undo.restored('dir'),
+        workspaceBack: workspaceId === undefined ? true : undo.restored('workspace'),
+      }),
+    }),
   }
 }

@@ -7,7 +7,7 @@ import { MANIFEST_BATCH_FLUSH_SIZE } from '../../../src/server/services/trash/ma
 import { ROUTES } from '../../../src/shared/routes.js'
 import { WIRE_VALUE_GUARDS } from '../../../src/shared/wire.js'
 import { pick } from '../../support/fixture.js'
-import { createWorld, okValue, type IntegrationWorld } from './support/api.js'
+import { createWorld, failureOf, okValue, type IntegrationWorld } from './support/api.js'
 import {
   PROJECT_DIR,
   makeHome,
@@ -479,7 +479,6 @@ it('第三方 · 同一会话既是历史段也是另一来源的当前绑定，
   onTestFinished(() => w.cleanup())
   const path = await seedSession(w.home, old)
   await bot(w)
-  const before = await inspect(w)
   const im = join(w.home, 'integrations', 'dsh-qq', 'bots', 'private-instance')
   await mkdir(im, { recursive: true })
   await writeFile(
@@ -495,7 +494,11 @@ it('第三方 · 同一会话既是历史段也是另一来源的当前绑定，
     { role: 'history', reason: 'protected', movable: false, archived: true },
     { role: 'binding', reason: 'protected', movable: false, archived: true },
   ])
-  const result = await migrate(w, before.revision, [old.sessionId])
+  const group = report.sources
+    .flatMap((s) => s.groups)
+    .find((g) => g.members.some((m) => m.sessionId === old.sessionId))
+  if (!group) throw Error('expected a group covering the protected session')
+  const result = await migrate(w, report.revision, [old.sessionId], [group.id])
   expect(result).toMatchObject([{ ok: false }])
   expect(await w.apply('delete', [old.sessionId])).toMatchObject([{ ok: false, error: { code: 'sessiondelete/live' } }])
   expect(await pathExists(path)).toBe(true)
@@ -664,7 +667,23 @@ it('第三方 · 过期预览或替换为非历史段的 id 均不得移入', as
   await profile(w, 'desktop')
   const { revision, sources } = await inspect(w)
   const group = pick(pick(sources, 0).groups, 0)
-  expect(await migrate(w, revision, ['old'])).toMatchObject([{ ok: false }])
+  // 缺少一半迁移信息、或混入筛选扩展范围时，不能按普通筛选移入执行。
+  for (const guard of [
+    { integrationRevision: revision },
+    { integrationGroups: [group.id] },
+    { integrationRevision: revision, integrationGroups: [group.id], extraIds: ['other'] },
+  ]) {
+    const invalid = await w.request(ROUTES.apply.path, {
+      method: 'POST',
+      body: {
+        action: 'delete',
+        ids: ['old'],
+        filterGuard: { extraIds: [], ownedIds: ['old'], ...guard },
+      },
+    })
+    expect(failureOf(invalid)).toMatchObject({ status: 400 })
+  }
+  expect(w.host.detach).not.toHaveBeenCalled()
   expect(await migrate(w, revision, ['other'], [group.id])).toMatchObject([{ ok: false }])
   expect(await migrate(w, revision, ['old'], ['forged'])).toMatchObject([{ ok: false }])
   await bot(w, 'another')
@@ -705,7 +724,7 @@ it.each(['确认前', '写入复核期间'])(
   },
 )
 
-it('第三方 · 目录被占用后重试须核实确认过的原日志', async ({ onTestFinished }) => {
+it.for(['原日志', '绑定索引'])('第三方 · 目录占用后%s变化，不再尝试搬移', async (changed, { onTestFinished }) => {
   const row = { sessionId: 'old', projectDir: PROJECT_DIR, subagent: false }
   const w = await createWorld({ host: { corpus: [row], projectDirOf: PROJECT_DIR } })
   onTestFinished(() => w.cleanup())
@@ -714,11 +733,13 @@ it('第三方 · 目录被占用后重试须核实确认过的原日志', async 
   await bot(w)
   const { revision, sources } = await inspect(w)
   const group = pick(pick(sources, 0).groups, 0)
-  vi.spyOn(w.fs, 'rename').mockImplementationOnce(async () => {
-    await seedSession(w.home, { ...row, createdAt: 999, text: '其他内容' })
+  const rename = vi.spyOn(w.fs, 'rename').mockImplementationOnce(async () => {
+    if (changed === '绑定索引') await bot(w, 'other-session')
+    else await seedSession(w.home, { ...row, createdAt: 999, text: '其他内容' })
     throw Object.assign(new Error('busy'), { code: 'EBUSY' })
   })
   expect(await migrate(w, revision, ['old'], [group.id])).toMatchObject([{ ok: false }])
+  expect(rename).toHaveBeenCalledTimes(1)
   expect(await pathExists(dir)).toBe(true)
   expect(await w.ledger.raw()).toEqual([])
 })

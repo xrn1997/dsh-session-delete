@@ -11,7 +11,7 @@ import {
   type OwnershipNode,
 } from '../domain/closure.js'
 import { failureText, verbErrorText } from '../../errors.js'
-import type { FilterMoveGuard } from '../../../shared/routes.js'
+import type { FilterPreviewGuard } from '../../../shared/routes.js'
 
 export interface FilterMoveChecks {
   admit(id: string): void
@@ -25,7 +25,7 @@ export function filterChanged(id: string) {
 /** 维护预览是用户确认的上界。先按批初有效归属整组核对，再在测量后按当前有效归属复核；先前块带走的成员允许缺席。 */
 export function confirmedMove(
   ids: readonly string[],
-  guard: FilterMoveGuard,
+  guard: FilterPreviewGuard,
   workspaceIds: readonly string[],
   ownership: readonly OwnershipNode[] | undefined,
   host: Pick<CoreDeps['host'], 'workspaceOf' | 'hasWorkspaceSession'>,

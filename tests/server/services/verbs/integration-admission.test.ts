@@ -32,6 +32,20 @@ it('指定真实临时目录后，复核能看到新写入的第三方绑定', a
   await expect(checkBindings(deps, ['session-a'])).rejects.toMatchObject({ code: 'sessiondelete/live' })
 })
 
+it('绑定未变时复用解析结果，已受保护的归属不重复占用缓存容量', async ({ onTestFinished }) => {
+  const home = await mkdtemp(join(tmpdir(), 'dsd-admission-'))
+  onTestFinished(() => rm(home, { recursive: true, force: true }))
+  const { core, removal } = slicesOf(createFakeDeps({ home }).deps)
+  const dir = join(home, 'integrations', 'dsh-qq', 'bots', 'demo')
+  await mkdir(dir, { recursive: true })
+  const sessions = Object.fromEntries(Array.from({ length: 12_501 }, (_, i) => [`chat${i}`, `id${i}`]))
+  await writeFile(join(dir, 'state.json'), JSON.stringify({ version: 1, sessions }))
+  vi.mocked(open).mockClear()
+  await checkBindings(core, ['free'])
+  await expect(checkBindings(removal, ['session-id12500'])).rejects.toMatchObject({ code: 'sessiondelete/live' })
+  expect(open).toHaveBeenCalledTimes(1)
+})
+
 it('摘工作区后出现新绑定，搬目录前仍会拒绝并挂回原工作区', async () => {
   const { deps, host, fs, manifest } = createFakeDeps({ projectDirOf: '--p--', workspaceOf: 'ws' })
   let bound = false

@@ -108,8 +108,7 @@ describe('删除动词', () => {
   })
 
   // 清单登记是最后一件写：它失败也必须把账本 / 文件全部退回去，否则会话就成了
-  // 「文件在回收站里、面板却看不见」的孤儿（判据住 `src/server/services/verbs/delete-session.ts`：清册行是最后一件写，
-  // 它失败就把前几步全退回去）。
+  // 「文件在回收站里、面板却看不见」的孤儿。
   it('清单登记失败即整体回退：目录搬回原处、账本挂回', async () => {
     const { deps: d, calls, fs, manifest } = deps()
     const boom = new Error('storage boom')

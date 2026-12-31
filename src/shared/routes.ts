@@ -209,17 +209,24 @@ const idArray = (field: string): z.ZodArray<z.ZodString> => {
   return z.array(z.string({ error: message }).min(1, message), { error: message }).min(1, message)
 }
 
-/** 维护操作按块确认。第三方迁移另带报告版本和完整对话键，写队列重算全部可迁成员。 */
-export const FILTER_MOVE_GUARD = z.object({
-  integrationGroups: z.array(z.string().min(1).max(256)).min(1).optional(),
-  integrationRevision: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/u)
-    .optional(),
+/** 维护操作按块确认：筛选预览守卫只带已确认范围；第三方迁移另带报告版本与完整对话键。 */
+const FILTER_PREVIEW_GUARD = z.strictObject({
   extraIds: z.array(z.string().min(1)),
   ownedIds: z.array(z.string().min(1)),
 })
+const INTEGRATION_MOVE_GUARD = z.strictObject({
+  integrationGroups: z.array(z.string().min(1).max(256)).min(1),
+  integrationRevision: z.string().regex(/^[a-f0-9]{64}$/u),
+  extraIds: z.array(z.string().min(1)).max(0),
+  ownedIds: z.array(z.string().min(1)),
+})
+export const FILTER_MOVE_GUARD = z.union([INTEGRATION_MOVE_GUARD, FILTER_PREVIEW_GUARD])
 export type FilterMoveGuard = z.infer<typeof FILTER_MOVE_GUARD>
+export type IntegrationMoveGuard = z.infer<typeof INTEGRATION_MOVE_GUARD>
+export type FilterPreviewGuard = z.infer<typeof FILTER_PREVIEW_GUARD>
+export function isIntegrationMoveGuard(guard: FilterMoveGuard): guard is IntegrationMoveGuard {
+  return 'integrationRevision' in guard
+}
 
 /** 清单码只定位一批条目，不是授权。输入允许省略中间的连字符。 */
 export const SELECTION_CODE = z

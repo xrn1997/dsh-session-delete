@@ -3,7 +3,7 @@
  *  每个 dispatcher 的串行链独享记录，读写请求通过异步上下文访问同一份快照。
  *
  *  **步骤码→动作点的唯一映射**（tick 只加观测：每格都在动作点进前一行写，不动步骤顺序、回滚与失败语义）：
- *  - delete（`delete-session.ts` 的 `memberMove`）：`read` 步进前 `measuring`、`workspace` 步进前 `ledger`、
+ *  - delete（`member-move.ts` 的 `moveEntryToTrash`）：`read` 步进前 `measuring`、`workspace` 步进前 `ledger`、
  *    `dir` 步进前 `moving`、写清册行前 `ledger`、`memberGone` 前 `finishing`。
  *  - restore（`restore-session.ts` + `batch.ts` 批尾）：搬回目录前 `moving`、挂账本前 `ledger`、
  *    旧条目取消归档前 `ledger`、摘清册行前 `ledger`、批尾通告前 `finishing`（元数据三步同码：都是「元数据写」）。

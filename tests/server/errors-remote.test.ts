@@ -37,7 +37,7 @@ describe('错误映射', () => {
   })
 
   // src/server/errors.ts 的两行映射：宿主类型化错误 → 我们的码。动词把宿主错误包成 `io` 并把原始错误挂在 cause 上
-  // （`src/server/services/verbs/delete-session.ts` / `restore-session.ts` 的 `verbError('io', …, error)`），
+  // （见 `src/server/services/verbs/member-move.ts` 的 `journalFailure`），
   // 所以映射必须看得进 cause 链，否则这两行永远到不了客户端。
   it('动词包成 io 的宿主类型化错误，按 cause 映射回 live / not-found', () => {
     const active = verbError(
