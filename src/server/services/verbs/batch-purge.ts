@@ -115,10 +115,11 @@ export async function applyPurge(
   deps: ScopedRemovalDeps,
   ids: readonly string[],
   revisions: ReadonlyMap<string, string> | undefined,
+  snapshot?: readonly TrashEntry[],
 ): Promise<ApplyOutcome[]> {
   if (!revisions) throw purgeChanged()
   const wanted = unique(ids)
-  const rows = await deps.ledger.list('write')
+  const rows = snapshot ?? (await deps.ledger.list('write'))
   const view = createShrinkingView(rows)
   const results = await runPurgeBatch(deps, view, rows, wanted, revisions)
   const first = results[0]

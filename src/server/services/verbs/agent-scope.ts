@@ -53,9 +53,9 @@ export async function trashedSessionIdsOf(deps: CoreDeps, ids: readonly string[]
   return new Set(ids.filter((id) => trashed.has(bareSessionId(id))))
 }
 
-/** 查码只持有 core 读面；带清单的手动操作复核同一批成员，并把限定过的依赖交还给原写路径。 */
-export async function scopeFromRows<D extends CoreDeps>(
-  deps: D,
+/** 查码只持有 core 读面。写入时把核过的清册和成员交给同一批动作。 */
+export async function scopeFromRows(
+  deps: CoreDeps,
   call: AgentCall,
   rows: readonly TrashEntry[],
   options?: { readonly skipInvalidGroups?: boolean },
@@ -149,14 +149,8 @@ export async function scopeFromRows<D extends CoreDeps>(
     verified: {
       ...(purgeRevisions === undefined ? {} : { purgeRevisions }),
       ...(verifiedDelete === undefined ? {} : { verifiedDelete }),
+      ...(fromTrash ? { rows } : {}),
     },
-    // 写链内沿用已对账的清册。宿主语料可能在附件扫描期间改变，执行器须能读到最新关系。
-    scoped: fromTrash
-      ? ({
-          ...deps,
-          ledger: { ...deps.ledger, list: () => Promise.resolve([...rows]) },
-        } satisfies CoreDeps)
-      : deps,
   }
 }
 

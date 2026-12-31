@@ -2,6 +2,7 @@
 import { writeProgress } from './write-progress.js'
 import type { AttachmentScopeOption, CoreDeps, DeleteDeps } from '../../deps.js'
 import type { ApplyAction, FilterMoveGuard } from '../../../shared/routes.js'
+import type { TrashEntry } from '../trash/entry.js'
 import type { ApplyOutcome } from '../../../shared/wire.js'
 import { forEachId, success, unique } from './batch-shared.js'
 import { applyDelete } from './delete-session.js'
@@ -36,6 +37,8 @@ export interface ApplyOptions {
   readonly verifiedDelete?: VerifiedDeleteScope
   readonly purgeRevisions?: ReadonlyMap<string, string>
   readonly undoRevisions?: ReadonlyMap<string, string>
+  /** Agent 或清单码在写队列内复核的清册快照，恢复与彻底删除直接沿用。 */
+  readonly rows?: readonly TrashEntry[]
 }
 
 /** 仅写动作上报进度，整批结束后回到空闲状态。 */
@@ -56,9 +59,9 @@ export async function applyActions(
           ...(options.verifiedDelete === undefined ? {} : { verifiedScope: options.verifiedDelete }),
         })
       case 'restore':
-        return await applyRestore(deps, wanted, options.undoRevisions)
+        return await applyRestore(deps, wanted, options.undoRevisions, options.rows)
       case 'purge':
-        return await applyPurge(deps, wanted, options.purgeRevisions)
+        return await applyPurge(deps, wanted, options.purgeRevisions, options.rows)
       case 'orphan-clean':
         return await applyOrphanClean(deps, wanted, options.purgeRevisions)
       case 'unarchive':

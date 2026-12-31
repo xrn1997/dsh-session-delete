@@ -2,6 +2,7 @@
 import { createHash, randomInt } from 'node:crypto'
 import type { PurgeSelectionWire } from '../../shared/wire.js'
 import type { CoreDeps, DeleteDeps } from '../deps.js'
+import type { TrashLedger } from '../services/trash/ledger.js'
 import { failureText, verbErrorText } from '../errors.js'
 import type { TrashEntry } from '../services/trash/entry.js'
 import { visibleGroups } from '../services/trash/groups.js'
@@ -113,6 +114,33 @@ export function createPurgeSelections(now: () => number) {
       }
     }
   }
+  /** 把离场失效挂到清册：真实清册走 onRemoved 事件；没有事件的替身清册在端口边界兜底成功删行。 */
+  function attach(ledger: TrashLedger): TrashLedger {
+    if (ledger.onRemoved !== undefined) {
+      ledger.onRemoved(invalidate)
+      return ledger
+    }
+    return {
+      ...ledger,
+      async remove(id) {
+        await ledger.remove(id)
+        invalidate([id])
+      },
+      async removeMany(ids) {
+        await ledger.removeMany(ids)
+        invalidate(ids)
+      },
+      beginBatch(options) {
+        return ledger.beginBatch({
+          ...options,
+          onCommittedRemoves: (ids) => {
+            invalidate(ids)
+            options?.onCommittedRemoves?.(ids)
+          },
+        })
+      },
+    }
+  }
   function watch(initialIds: readonly string[]): EntryWatcher {
     const watcher: DepartureWatcher = { entryIds: new Set(initialIds), seen: new Set(), departed: false }
     watchers.add(watcher)
@@ -131,7 +159,7 @@ export function createPurgeSelections(now: () => number) {
       },
     }
   }
-  return { issue, find, invalidate, watch }
+  return { issue, find, watch, attach }
 }
 
 export type PurgeSelections = ReturnType<typeof createPurgeSelections>
@@ -186,7 +214,7 @@ export async function guardSelection(
   const imported = ids.filter((id) => groups.has(id))
   if (!imported.length) throw changed()
   const rows = await deps.ledger.list('write')
-  const { targets, scoped } = await scopeFromRows(deps, { action: 'purge', ids: imported, caller, signal }, rows).catch(
+  const { targets } = await scopeFromRows(deps, { action: 'purge', ids: imported, caller, signal }, rows).catch(
     scopeFailure,
   )
   if (find(code) !== selection) throw changed()
@@ -197,5 +225,5 @@ export async function guardSelection(
       throw changed()
     }
   }
-  return scoped
+  return rows
 }

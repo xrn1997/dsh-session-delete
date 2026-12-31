@@ -1034,6 +1034,21 @@ it('审批等待不占写队列，成员变化后旧批准不能写入', async (
   expect(await pathExists(dir)).toBe(true)
 })
 
+it('审批期间只有标题变化也拒绝旧批准，重新核对后可再次移入', async () => {
+  const w = await setup({ enabled: true, trash: 'ask' })
+  const dir = await seedSession(w.home, { sessionId: 'parent' })
+  w.host.titleOf.mockResolvedValue('审批时标题')
+  w.request.mockImplementationOnce(async () => {
+    w.host.titleOf.mockResolvedValue('更新后的标题')
+    return 'allowed-once'
+  })
+  await expect(w.run('move', { ids: ['parent'] })).rejects.toThrow('变化')
+  expect(await pathExists(dir)).toBe(true)
+  await expect(w.run('move', { ids: ['parent'] })).resolves.toMatchObject([{ ok: true }])
+  expect(pick(w.request.mock.calls, 1)[0].displayReason.zh).toContain('更新后的标题')
+  expect(await pathExists(dir)).toBe(false)
+})
+
 it('真实目录：批量移入逐条回执，清单包含全部工作区，用条目 id 恢复及按次彻底删除', async () => {
   const w = await setup(
     { enabled: true, list: 'allow', trash: 'allow', restore: 'allow', purge: 'confirm' },
@@ -1400,6 +1415,39 @@ it('仅发码在读取关联成员期间发生同毫秒恢复再移入，旧快�
   })
   await expect(w.run('purge', { ids: [id] })).rejects.toThrow('变化')
   expect(await w.list()).toMatchObject([{ id }])
+  const fresh = codeOf(await w.run('purge', { ids: [id] }))
+  expect((await w.lookup(fresh)).body).toMatchObject({ ok: true, value: { entries: [{ id }] } })
+})
+
+it('确认卡关闭前同名目录被替换，拒绝为旧范围降级发码', async () => {
+  const w = await setup({ enabled: true, purge: 'confirm' }, false, true)
+  const spec = { sessionId: 'one' }
+  const target = await seedTrashDir(w.home, spec, 1000)
+  const { id } = pick(await w.list(), 0)
+  w.question.mockImplementationOnce(async () => {
+    await w.fs.rename(target.dir, w.home + '/previous')
+    await seedTrashDir(w.home, spec, 1000)
+    throw Object.assign(new Error('closed'), { code: 'ASK_CANCELLED' })
+  })
+  await expect(w.run('purge', { ids: [id] })).rejects.toThrow('变化')
+  expect(await pathExists(target.dir)).toBe(true)
+  expect(w.host.unarchive).not.toHaveBeenCalled()
+})
+
+it('仅发码期间宿主新增盘上后代，拒绝旧范围，再次请求可以签发', async () => {
+  const w = await setup({ enabled: true, purge: 'manual' })
+  await seedSession(w.home, { sessionId: 'parent' })
+  await w.apply('delete', ['parent'])
+  const { id } = pick(await w.list(), 0)
+  w.host.subagentMembersOf.mockImplementationOnce(async () => {
+    await seedSession(w.home, { sessionId: 'child' })
+    w.host.subagentMembersOf.mockResolvedValue({
+      available: true,
+      value: { parent: [{ sessionId: 'child', projectDir: PROJECT_DIR }] },
+    })
+    return { available: true, value: { parent: [] } }
+  })
+  await expect(w.run('purge', { ids: [id] })).rejects.toThrow('变化')
   const fresh = codeOf(await w.run('purge', { ids: [id] }))
   expect((await w.lookup(fresh)).body).toMatchObject({ ok: true, value: { entries: [{ id }] } })
 })

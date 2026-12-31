@@ -101,10 +101,8 @@ function depsFor<S extends RouteSlice>(spec: { readonly slice: S }, slices: Slic
   return slices[spec.slice]
 }
 
-/** 进程内工具在写队列内复核后的交接形：对回收站动作固定清册/成员，对移入动作直接交出已核对的成员、目录与标题。 */
-export interface PreparedApply extends Pick<ApplyOptions, 'verifiedDelete' | 'purgeRevisions'> {
-  readonly deps: DeleteDeps
-}
+/** 进程内工具在写队列内复核后的交接形：对回收站动作固定清册快照/成员，对移入动作直接交出已核对的成员、目录与标题。 */
+type PreparedApply = Pick<ApplyOptions, 'verifiedDelete' | 'purgeRevisions' | 'rows'>
 
 export type AgentWriteAction = 'delete' | 'restore' | 'purge'
 
@@ -127,10 +125,15 @@ export function createDispatcher(
   deps: DeleteDeps,
   options?: { readonly purgeSelectionAvailable?: () => boolean },
 ): AgentDispatcher {
-  const slices = slicesOf(deps)
-  const { issue, find, invalidate, watch } = createPurgeSelections(() => deps.now())
-  deps.ledger.onRemoved?.(invalidate)
-  const selections = { find, invalidate }
+  const purgeSelections = createPurgeSelections(() => deps.now())
+  const { issue, find, watch } = purgeSelections
+  // 离场失效只在清册端口边界挂钩一次（真实清册 onRemoved；替身清册由 attach 兜底）。
+  const wired: DeleteDeps = {
+    ...deps,
+    ledger: purgeSelections.attach(deps.ledger),
+  }
+  const slices = slicesOf(wired)
+  const selections = { find }
   const integrations = new IntegrationReader()
   const withProgress = createProgressScope()
   /** 到达序串行链：`tail` 永不 reject（任务失败留在交回给请求的那个 promise 上），一次失败不卡死链。 */
@@ -168,7 +171,9 @@ export function createDispatcher(
         ...context,
         rows() {
           rowsPromise ??=
-            spec.read === 'list' ? deps.ledger.list(spec.slice === 'removal' ? 'write' : undefined) : deps.ledger.raw()
+            spec.read === 'list'
+              ? wired.ledger.list(spec.slice === 'removal' ? 'write' : undefined)
+              : wired.ledger.raw()
           return rowsPromise
         },
       }
@@ -190,7 +195,7 @@ export function createDispatcher(
     return await withProgress(() =>
       throughChain(async () => {
         signal.throwIfAborted()
-        return await assembleTrashRows(slices.core, await deps.ledger.list())
+        return await assembleTrashRows(slices.core, await wired.ledger.list())
       }),
     )
   }
@@ -204,12 +209,8 @@ export function createDispatcher(
     return await withProgress(() =>
       throughChain(async () => {
         signal.throwIfAborted()
-        const { deps: scoped, ...verified } = await prepare(slices.full)
-        const results = await applyActions(scoped, action, ids, verified)
-        if (deps.ledger.onRemoved === undefined && (action === 'restore' || action === 'purge')) {
-          selections.invalidate(results.filter((row) => row.ok).map((row) => row.id))
-        }
-        return results
+        const verified = await prepare(slices.full)
+        return await applyActions(slices.full, action, ids, verified)
       }),
     )
   }

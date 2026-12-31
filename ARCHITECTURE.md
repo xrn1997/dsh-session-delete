@@ -128,7 +128,7 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 
 `agent.purge` 默认 `deny`，旧值 `ask` 归入 `confirm`。`manual` 仅发码。`confirm` 通过宿主 `userQuestions` 问题卡展示整组成员、时间和大小，经用户确认才执行。此操作独立于 `ApprovalService` 的策略和审计。明确拒绝即停止，关闭、超时、无界面、子代理调用或内容超限时返回带原因的 `manual-required`。
 
-`src/server/routes/purge-selections.ts` 按 dispatcher 保存组摘要。工具已就绪且权限允许时，面板才显示导入入口。导入替换勾选、清检索并切到「仅看已选」，可切回完整清单增选。会话卡可复制清单码或直达核对，部分失效或已有勾选时须手动确认。提交须显式指定条目，导入组还须通过清单码验证。
+`src/server/routes/agent-write-session.ts` 监听条目离场，签发清单码前只读复核整组成员和目录版本。`src/server/routes/purge-selections.ts` 按分发器保存组摘要。工具已就绪且权限允许时，面板才显示导入入口。导入替换勾选、清检索并切到「仅看已选」，可切回完整清单增选。会话卡可复制清单码或直达核对，部分失效或已有勾选时须手动确认。提交须显式指定条目，导入组还须通过清单码验证。
 
 `dsd_preview` 返回未入站会话的辨识信息，含 `isSeeded`、`archived`、`live` 和独立分支 `independentBranches`。已入站和缺失分别返回 `session-in-trash` 和 `session-missing`。
 

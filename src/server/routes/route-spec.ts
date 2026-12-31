@@ -37,7 +37,7 @@ export interface BinaryResponse {
 export interface RouteContext {
   readonly signal: AbortSignal
   readonly integrations: IntegrationReader
-  readonly selections: Pick<PurgeSelections, 'find' | 'invalidate'>
+  readonly selections: Pick<PurgeSelections, 'find'>
   /** 仅装配层传入：真实 `dsd_purge` 工具注册状态（含宿主 `tools` 服务在场）。 */
   readonly purgeSelectionAvailable?: () => boolean
 }

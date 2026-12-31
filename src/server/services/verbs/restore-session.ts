@@ -305,9 +305,10 @@ export async function applyRestore(
   deps: CoreDeps,
   ids: readonly string[],
   undoRevisions?: ReadonlyMap<string, string>,
+  rows?: readonly TrashEntry[],
 ): Promise<ApplyOutcome[]> {
   const wanted = unique(ids)
-  const carried = createShrinkingView(await deps.ledger.list('write'))
+  const carried = createShrinkingView(rows ?? (await deps.ledger.list('write')))
   const table = carried.claimAll(wanted)
   const committedEntryIds = new Set<string>()
   const manifestBatch =

@@ -6,12 +6,13 @@ import {
   SESSION_DELETE_CODES,
   isAgentActionEnabled,
   type AgentAction,
-  type PurgeManualReason,
+  type ApplyOutcome,
 } from '../../shared/wire.js'
 import type { DeleteDeps } from '../deps.js'
 import type { IndependentBranch } from '../adapters/ports/host-port.js'
 import { querySessionRows } from '../services/trash/session-rows.js'
-import { AgentScopeError, agentScope, trashedSessionIdsOf, type AgentCall } from '../services/verbs/agent-scope.js'
+import { AgentScopeError, agentScope, trashedSessionIdsOf } from '../services/verbs/agent-scope.js'
+import { runAgentWriteSession, type AgentWriteCall } from './agent-write-session.js'
 import type { AgentDispatcher } from './dispatch.js'
 import {
   approvalLines,
@@ -243,22 +244,8 @@ async function liveTargetsOf(
   return out
 }
 
-type AgentWriteCall = Omit<AgentCall, 'action'> & { readonly action: 'trash' | 'restore' | 'purge' }
-
-async function write(dispatch: AgentDispatcher, call: AgentWriteCall, approved: string | undefined, check: () => void) {
-  const outcomes = await dispatch.applyVerified(
-    call.action === 'trash' ? 'delete' : call.action,
-    call.ids,
-    async (deps) => {
-      const { targets, scoped, verified } = await agentScope(deps, call, true)
-      if (approved !== undefined && JSON.stringify(targets) !== approved)
-        throw new AgentScopeError('操作范围已变化，请重新请求批准')
-      check()
-      return { deps: scoped, ...verified }
-    },
-    call.signal,
-  )
-  // 不把清册的路径、内部异常详情或诊断堆栈送给模型。
+/** 不把清册的路径、内部异常详情或诊断堆栈送给模型。 */
+function presentWriteOutcomes(outcomes: readonly ApplyOutcome[]) {
   return outcomes.map((row) => {
     const { id, action, ok } = row
     if (!row.ok) {
@@ -389,53 +376,18 @@ async function executePreviewAction(runtime: ActionRuntime, ids: readonly string
 }
 
 async function executeWriteAction(runtime: ActionRuntime, action: AgentWriteCall['action'], ids: readonly string[]) {
-  const { deps, dispatch, access, lifetime, signal, agent, questions, check, ask } = runtime
-  const writeCall: AgentWriteCall = { action, ids, caller: agent.id, signal }
-  let approved: string | undefined
-  // 仅发码也会异步读取组成员，离场监听须覆盖从读清册到签发清单码的整个窗口。
-  const watcher =
-    action === 'purge' || (action === 'restore' && access === 'ask') ? dispatch.watchEntries(ids) : undefined
-  try {
-    if (access === 'ask' || action === 'purge') {
-      const { targets } = await agentScope(deps, writeCall, false)
-      // 确认 / 批准前先把目标合法性校验完：缺失或非组根条目直接拒绝，不先弹窗再降级发码才报错。
-      if (action === 'purge') {
-        for (const target of targets) {
-          const root = target.members[0]
-          if (root === undefined) throw new AgentScopeError('回收站里没有这一条，请重新查询清单并选择现有条目')
-          if (root.entryId !== target.id || root.groupId !== target.id)
-            throw new AgentScopeError('仅支持彻底删除回收站中的组根条目，请重新查询清单并选择组根')
-        }
-      } else if (action === 'restore' && targets.some((target) => target.members.length === 0)) {
-        throw new AgentScopeError('回收站里没有这一条，请重新查询清单并选择现有条目')
-      }
-      watcher?.addTargets(targets)
-      // 仅发码或会话确认都沿用整组范围检查，不占写队列。
-      let manualReason: PurgeManualReason | undefined
-      if (access === 'manual') {
-        manualReason = 'manual-policy'
-      } else if (action === 'purge') {
-        const outcome = await confirmPurge(questions(), agent, targets, signal)
-        if (outcome.status === 'manual-required') manualReason = outcome.reason
-      } else {
-        await ask(approvalLines(targets, false), approvalLines(targets, true))
-      }
-      if (manualReason !== undefined) {
-        check()
-        if (watcher?.departed()) throw new AgentScopeError('操作范围已变化，请重新请求批准')
-        const issued = dispatch.issueSelection(writeCall, targets, lifetime)
-        return { ...issued, reason: manualReason }
-      }
-      approved = JSON.stringify(targets)
+  const { access, signal, agent, questions, ask } = runtime
+  const call: AgentWriteCall = { action, ids, caller: agent.id, signal }
+  const result = await runAgentWriteSession(runtime, call, async (targets) => {
+    if (access === 'manual') return 'manual-policy'
+    if (action === 'purge') {
+      const outcome = await confirmPurge(questions(), agent, targets, signal)
+      return outcome.status === 'manual-required' ? outcome.reason : undefined
     }
-    check()
-    return await write(dispatch, writeCall, approved, () => {
-      check()
-      if (watcher?.departed()) throw new AgentScopeError('操作范围已变化，请重新请求批准')
-    })
-  } finally {
-    watcher?.dispose()
-  }
+    await ask(approvalLines(targets, false), approvalLines(targets, true))
+    return undefined
+  })
+  return result.selection ?? presentWriteOutcomes(result.outcomes)
 }
 
 async function executeTool(

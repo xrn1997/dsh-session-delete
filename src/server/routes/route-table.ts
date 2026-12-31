@@ -212,17 +212,14 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
         : fields.undoRevisions
           ? { undoRevisions: confirmedRevisions(fields.ids, fields.undoRevisions) }
           : {}
-      const scoped = fields.selectionCode
+      const rows = fields.selectionCode
         ? await guardSelection(deps, context.selections.find, fields.selectionCode, fields.ids, context.signal)
-        : deps
-      const results = await applyActions(scoped, fields.action, fields.ids, {
+        : undefined
+      return await applyActions(deps, fields.action, fields.ids, {
         ...(fields.filterGuard === undefined ? {} : { filterGuard: fields.filterGuard }),
+        ...(rows === undefined ? {} : { rows }),
         ...confirmed,
       })
-      // 清册实现默认在摘行落盘时自动广播离场；保留兜底以兼容未提供 onRemoved 的自定义替身。
-      if (deps.ledger.onRemoved === undefined && (fields.action === 'restore' || fields.action === 'purge'))
-        context.selections.invalidate(results.filter((row) => row.ok).map((row) => row.id))
-      return results
     },
   }),
   releasePreview: defineRoute('releasePreview', {
@@ -242,10 +239,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     // `session-trash/` 的那一格清册里还没有行，只按 raw 索引清会留下点不开的目录。
     // 批的驱动序（计划 → 一次批一扫 → 执行 → 批尾）归 `verbs/batch-purge.ts` 的 `runEmptyBatch`：路由只声明怎么处理。
     run: async (deps, body, read) => {
-      const rows = await read.rows()
-      const result = await runEmptyBatch(deps, rows, body.revision)
-      if (deps.ledger.onRemoved === undefined) read.selections.invalidate(rows.map((row) => row.id))
-      return result
+      return await runEmptyBatch(deps, await read.rows(), body.revision)
     },
   }),
   // 检索的四行按**语料**分行：读面是静态声明（不是运行期按 scope 分叉），归档两行不碰回收站清册。
