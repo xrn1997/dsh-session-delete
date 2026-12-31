@@ -5,7 +5,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { SEARCH_DEBOUNCE_MS } from '../../../../src/client/features/search/use-search.js'
-import { useTabSearch, type TabSearchFacts } from '../../../../src/client/features/trash/use-tab-search.js'
+import { useTabSearch } from '../../../../src/client/features/trash/use-tab-search.js'
 import type { SearchPageLike } from '../../../../src/client/api/remote.js'
 import { zhTranslate } from '../../../../src/client/lib/copy.js'
 import { createFakeRemote, remoteOk } from '../../support/fake-remote.js'
@@ -35,42 +35,97 @@ const CHILD_PAGE: SearchPageLike = {
 interface Overrides {
   readonly query?: string
   readonly canNavigate?: boolean
+  readonly selectedId?: string
+  readonly selectMode?: boolean
+  readonly visible?: boolean
+  readonly listVersion?: unknown
 }
 
 function mount(over: Overrides = {}) {
-  const deps = createFakeRemote({
-    search: vi.fn(async () => remoteOk(CHILD_PAGE)),
-  })
+  const deps = createFakeRemote({ search: vi.fn(async () => remoteOk(CHILD_PAGE)) })
   const row = { id: 'a', title: '竞品调研' }
+  const rowsById = new Map([[row.id, row]])
   const openChild = vi.fn(async () => ({ kind: 'opened' as const }))
   const select = vi.fn()
-  const facts: TabSearchFacts<typeof row, null> = {
-    deps: { search: deps.search, searchPreview: deps.searchPreview },
-    scope: 'trash',
-    query: over.query ?? 'b8aa2680',
-    onQuery: () => {},
-    selectMode: false,
-    split: true,
-    previewMounted: true,
-    listVersion: LIST_VERSION,
-    rowOfGroup: () => row,
-    titleOfGroup: () => '竞品调研',
-    select,
-    capture: () => null,
-    restore: () => null,
-    persist: { read: () => null, write: () => {} },
-    enterNarrow: () => {},
-    childNeedsParentDetail: false,
-    detailSubjectId: null,
-    detailFailed: false,
-    canNavigate: over.canNavigate ?? false,
-    selectedId: 'a',
-    openChild,
-    t: zhTranslate,
-  }
-  const view = renderHook((props: TabSearchFacts<typeof row, null>) => useTabSearch(props), { initialProps: facts })
-  return { view, facts, openChild, select }
+  const restore = vi.fn()
+  const facts: Overrides = { listVersion: LIST_VERSION, ...over }
+  const view = renderHook(
+    (props: Overrides) =>
+      useTabSearch({
+        ctx: {
+          deps,
+          t: zhTranslate,
+          active: props.visible ?? true,
+          searchQuery: props.query ?? 'b8aa2680',
+          onSearchQuery: vi.fn(),
+        },
+        controller: {
+          nav: { select, drilled: false },
+          detail: { kind: 'idle' },
+          canNavigate: props.canNavigate ?? false,
+          openChild,
+        },
+        selection: {
+          selectMode: props.selectMode ?? false,
+          selectedOnly: false,
+          checked: new Set(),
+          setSearchOrder: vi.fn(),
+        },
+        spec: {
+          scope: 'trash',
+          selectedId: props.selectedId ?? 'a',
+          childId: null,
+          restore,
+          enterNarrow: vi.fn(),
+          childNeedsParentDetail: false,
+          detailSubjectId: null,
+        },
+        split: true,
+        detailMounted: true,
+        rowsById,
+        titleOf: (r) => r.title,
+        listVersion: props.listVersion,
+      }),
+    { initialProps: facts },
+  )
+  return { view, facts, openChild, select, deps, row, restore }
 }
+
+it('检索中多选和切档保留原还原点，只在清词时还原一次', () => {
+  const { view, facts, row, restore } = mount()
+  view.rerender({ ...facts, selectMode: true, selectedId: 'b' })
+  view.rerender({ ...facts, visible: false, selectedId: 'b' })
+  view.rerender({ ...facts, selectedId: 'b' })
+  expect(restore).not.toHaveBeenCalled()
+  view.rerender({ ...facts, query: '' })
+  expect(restore).toHaveBeenCalledExactlyOnceWith(row, false)
+})
+
+it('初读不重搜，已有清单换版或读失败后恢复才重搜，切走时不读', async () => {
+  vi.useFakeTimers()
+  try {
+    const { view, facts, deps } = mount({ listVersion: null })
+    const update = async (listVersion: unknown, visible = true) => {
+      await act(async () => view.rerender({ ...facts, listVersion, visible }))
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS)
+    })
+    expect(deps.search).toHaveBeenCalledTimes(1)
+    await update(LIST_VERSION)
+    expect(deps.search).toHaveBeenCalledTimes(1)
+    await update(['v2'])
+    expect(deps.search).toHaveBeenCalledTimes(2)
+    await update(null)
+    expect(deps.search).toHaveBeenCalledTimes(2)
+    await update(['v3'])
+    expect(deps.search).toHaveBeenCalledTimes(3)
+    await update(['v4'], false)
+    expect(deps.search).toHaveBeenCalledTimes(3)
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 describe('useTabSearch · 子会话打开', () => {
   it('查询词变化作废待开的孩子：同一拍里导航解锁也不开旧命中', async () => {

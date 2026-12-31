@@ -534,7 +534,7 @@ describe('两档共用检索框 · 归档档', () => {
     })
   })
 
-  it('归档切档往返后清空检索仍还原选中（还原点住面板壳）', async () => {
+  it('归档切档往返后清空检索仍还原选中（还原点随档常驻）', async () => {
     const deps = makeDeps()
     await renderWide(deps)
     fireEvent.click(screen.getByLabelText('归档'))

@@ -2,7 +2,7 @@
  * 归档档的视图件（清单列 / 页脚）与 adapter：状态面来自 `useArchiveQuery`，工具行与检索接线由
  * `PanelTabShell`（`panel-tab.tsx`）统一，装配线住 `use-panel-tab.ts`；这里只回答归档档与回收站不同的那几格。
  */
-import { useCallback, useMemo, useState, type RefObject } from 'react'
+import { useCallback, useState, type RefObject } from 'react'
 import { absoluteText, agoText, minuteBucket, type Translate } from '../../lib/copy.js'
 import type { ArchiveRowWire } from '../../../shared/wire.js'
 import { displayNameOf, groupRows, type GroupKeys, type ProjectGroup } from '../../ui/trash-view.js'
@@ -34,9 +34,7 @@ import {
 } from './use-panel-tab.js'
 import { Button } from '../../ui/Button.js'
 import { RowActions, type SessionActions } from './session-actions.js'
-import type { SearchInputRef } from '../search/index.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
-import { restorePersistOf, type TabSearchSpec } from './use-tab-search.js'
 import { Tooltip } from '../../ui/Tooltip.js'
 import { fileSizeText } from '../../lib/format.js'
 import { IconDriveOutlineRegular, IconFolderOpenRegular } from '../../ui/icons.js'
@@ -45,7 +43,6 @@ import { IconDriveOutlineRegular, IconFolderOpenRegular } from '../../ui/icons.j
 export const ARCHIVE_LIST_DOM: ListDom = { kind: 'archive', idAttr: 'data-session-id' }
 
 /** 这一档的语料名：检索状态机与取数都投影它，不在两处各写一个 `'archive'` 字面量。 */
-const TAB_SCOPE = 'archive' as const
 /** 行身份：模块级稳定引用（面板把导航接在这里）。 */
 export const archiveRowIdOf = (row: ArchiveRowWire): string => row.sessionId
 
@@ -325,9 +322,29 @@ export const ARCHIVE_TAB_ADAPTER: PanelTabAdapter<
   groupsOf: (rows, t, mode) => groupRows(rows, t, ARCHIVE_GROUP_KEYS, mode),
   useQuery: useArchiveTabQuery,
   useController: useArchiveTabController,
+  titleOf: displayNameOf,
+  searchSpec: (controller, split) => ({
+    scope: 'archive',
+    selectedId: controller.selected?.sessionId ?? null,
+    childId: controller.childView?.child.sessionId ?? null,
+    restore: (row) => {
+      if (row === null) controller.drop()
+      else void controller.selectRow(row, { drill: !split })
+    },
+    enterNarrow: controller.drop,
+    childNeedsParentDetail: true,
+    detailSubjectId: controller.detail.kind === 'ready' ? controller.detail.subject.sessionId : null,
+  }),
+  // 补读标题会让 `query.rows` 换身份；写后重跑只认未打补丁的清单快照。
+  searchListVersion: (query) => (query.list.status === 'ready' ? query.list.rows : null),
+  reloadOf: (query) => query.reload(),
+  deactivate: ({ controller, selection, previewOpen }) => {
+    if (previewOpen) controller.drop()
+    selection.exitSelect()
+  },
 }
 
-export type ArchivePanelTab = PanelTab<
+type ArchivePanelTab = PanelTab<
   ArchiveQuery,
   ArchiveRowWire,
   ArchiveDetailSubject,
@@ -335,87 +352,19 @@ export type ArchivePanelTab = PanelTab<
   ArchivePanelController
 >
 
-/** 进入检索前的视图态（归档没有独立 drilled 位：选中即窄档下钻，孩子视图 id 一并存）。 */
-export interface ArchiveSearchView {
-  readonly row: ArchiveRowWire | null
-  readonly childSessionId: string | null
-}
-
-export interface ArchiveTabViewProps {
+interface ArchiveTabViewProps {
   readonly tab: ArchivePanelTab
   readonly layout: PanelTabFrameLayout
   readonly deps: PanelTabDeps
-  readonly searchQuery: string
-  readonly onSearchQuery: (next: string) => void
-  readonly searchInputRef: SearchInputRef
-  /** 跨卸载的持久位置（切档往返时视图卸载，值本身住检索接线那一层）。 */
-  readonly searchRestoreRef: RefObject<ArchiveSearchView | null>
   readonly t: Translate
 }
 
 /** 归档档的四格视图：清单列 / 页脚住本文件，详情 `ArchiveDetail` 原样转交；
  *  工具行、检索接线与四格容器由 `PanelTabShell` 统一画（与回收站档同一份）。 */
-export function ArchiveTabView({
-  tab,
-  layout,
-  deps,
-  searchQuery,
-  onSearchQuery,
-  searchInputRef,
-  searchRestoreRef,
-  t,
-}: ArchiveTabViewProps) {
+function ArchiveTabView({ tab, layout, deps, t }: ArchiveTabViewProps) {
   const { query, selection, controller, previewRow } = tab
-  const listRows = query.list.status === 'ready' ? query.list.rows : null
   // 行索引吃合并过补丁的那一份（检索结果标题 / 撤销提示都要看到补读回来的名字）；但 `listVersion` 与
   // `listReady` 仍认 `listRows`——补丁每次落地都换 `query.rows` 的身份，拿它当「清单换版」会重跑检索。
-  const archiveRows = useMemo(() => tab.rows ?? [], [tab.rows])
-  /** 结果行按 `sessionId` 取标题：归档档平铺，`groupId` 就是会话 id。 */
-  const rowsById = useMemo(() => new Map(archiveRows.map((row) => [row.sessionId, row])), [archiveRows])
-  const titleOf = useMemo(
-    () =>
-      (sessionId: string): string | null => {
-        const row = rowsById.get(sessionId)
-        if (row === undefined) return null
-        return displayNameOf(row, t)
-      },
-    [rowsById, t],
-  )
-  /** 还原点跨卸载持久在面板壳；值的主人只有 `use-tab-search.ts` 一个（壳只存不解释）。 */
-  const persist = useMemo(() => restorePersistOf(searchRestoreRef), [searchRestoreRef])
-
-  /** 本档的检索特化：其余状态机、多选过滤、通知与快捷键全归 `PanelTabShell`。 */
-  const searchSpec: TabSearchSpec<ArchiveRowWire, ArchiveSearchView> = {
-    scope: TAB_SCOPE,
-    rowOfGroup: (sessionId) => rowsById.get(sessionId) ?? null,
-    titleOfGroup: titleOf,
-    select: (row, drill) => controller.selectRow(row, { drill }),
-    capture: () => ({
-      row: controller.selected,
-      childSessionId: controller.childView?.child.sessionId ?? null,
-    }),
-    restore: (saved) => {
-      if (controller.childView !== null) controller.closeChild()
-      const row = saved.row === null ? undefined : rowsById.get(saved.row.sessionId)
-      if (row === undefined) {
-        controller.drop()
-        return null
-      }
-      void controller.selectRow(row, { drill: !tab.split })
-      return saved.childSessionId === null
-        ? null
-        : { parentId: row.sessionId, childId: saved.childSessionId, time: null, query: '', expectedQuery: '' }
-    },
-    persist,
-    enterNarrow: () => {
-      if (controller.childView !== null) controller.closeChild()
-      controller.drop()
-    },
-    childNeedsParentDetail: true,
-    detailSubjectId: controller.detail.kind === 'ready' ? controller.detail.subject.sessionId : null,
-    selectedId: controller.selected?.sessionId ?? null,
-  }
-
   const [moving, setMoving] = useState(false)
   const moveChecked = (): void => {
     setMoving(true)
@@ -431,20 +380,7 @@ export function ArchiveTabView({
   return (
     <PanelTabShell
       tab={tab}
-      deps={{ search: deps.search, searchPreview: deps.searchPreview }}
       layout={layout}
-      kind={ARCHIVE_LIST_DOM.kind}
-      toolbarAttr="archive-toolbar"
-      searchQuery={searchQuery}
-      onSearchQuery={onSearchQuery}
-      searchInputRef={searchInputRef}
-      idOf={archiveRowIdOf}
-      listRows={listRows}
-      hasRows={archiveRows.length > 0}
-      onReloadList={() => {
-        void query.reload()
-      }}
-      searchSpec={searchSpec}
       onShortcutRun={moveChecked}
       onShortcutAlt={unarchiveChecked}
       renderList={(filteredGroups) => (
@@ -457,7 +393,7 @@ export function ArchiveTabView({
           prefetch={tab.prefetch}
           listRef={tab.listRef}
           nav={tab.nav}
-          activeId={tab.activeId}
+          activeId={tab.controller.nav.activeId}
           onRetry={() => {
             void query.reload()
           }}
@@ -500,7 +436,7 @@ export function ArchiveTabView({
   )
 }
 
-export function useArchiveTab(ctx: PanelTabContext): ArchivePanelTab {
+export function useArchiveTab(ctx: PanelTabContext) {
   const tab = usePanelTab(ARCHIVE_TAB_ADAPTER, ctx)
   // 窗口补读挂在档装配之后：它要用 `selection.ordered`（真正渲染出来的那批行），又要把补丁写回查询，
   // 让下一次分组拿到的就是带新标题的行对象。
@@ -511,5 +447,10 @@ export function useArchiveTab(ctx: PanelTabContext): ArchivePanelTab {
     titles: tab.query.titles,
     mergeTitles: tab.query.setTitles,
   })
-  return tab
+  return {
+    count: tab.query.count,
+    canCollapse: tab.split && !tab.selection.selectMode,
+    render: (layout: PanelTabFrameLayout) => <ArchiveTabView tab={tab} layout={layout} deps={ctx.deps} t={ctx.t} />,
+    deactivate: tab.deactivate,
+  }
 }

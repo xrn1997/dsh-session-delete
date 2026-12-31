@@ -6,11 +6,6 @@
  */
 export { SearchBox, type SearchInputRef } from './search-box.js'
 export { SearchPreview } from './search-preview.js'
-export { SearchResults } from './search-results.js'
-export { hasChildHit, resultRowsOf, type ResultRow, type OpenTarget } from './result-rows.js'
-export { useSearch, type SearchController, type SearchPreviewState } from './use-search.js'
-export {
-  useSearchViewState,
-  type PreviewActions,
-  type SearchRestorePoint,
-} from './use-search-view.js'
+export { SearchResults, type SearchResultsProps } from './search-results.js'
+export { hasChildHit, resultRowsOf, targetOf, type ResultRow, type OpenTarget } from './result-rows.js'
+export { useSearch, useSearchPreview, type SearchPreviewState } from './use-search.js'

@@ -15,17 +15,14 @@ import {
   type ReactNode,
 } from 'react'
 import { useClientScene } from '../../scene.js'
-import { createLatestWins } from '../../state/value-store.js'
 import type { SessionDeleteRemote } from '../../api/remote.js'
 import { useBusyGate } from '../write/index.js'
 import { zhTranslate, type Translate } from '../../lib/copy.js'
-import { Notice } from '../../ui/notice.js'
 import { hasTopLayer } from '../../ui/top-layer.js'
-import { ArchiveTabView, useArchiveTab, type ArchiveSearchView } from './archive-pane.js'
+import { useArchiveTab } from './archive-pane.js'
 import { IntegrationsView, type IntegrationSummary } from './integrations.js'
-import { TrashConfirm } from './trash-confirm.js'
 import { useSegmentNoteCleanup } from './segment-note-cleanup.js'
-import { TrashTabView, useTrashTab, type TrashSearchView } from './trash-tab.js'
+import { useTrashTab } from './trash-tab.js'
 import { useColumnResize } from './use-column-resize.js'
 import { usePanelWidth } from './use-panel-width.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
@@ -85,7 +82,6 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   /** 面板唯一的一枚全局闸（写动作在飞时按住一排按钮）：本体住 `busy-gate.ts`，查询侧的写动作也吃它。 */
   const gate = useBusyGate()
   const notes = useSegmentNoteCleanup(deps, gate, t)
-  const [purgeReviews] = useState(createLatestWins)
   /** 分段按钮的计数说明 id：可见计数已画在按钮里，`aria-describedby` 带进可及描述，可及名仍保持纯档名。 */
   const tabCountId = useId()
   /**
@@ -105,9 +101,6 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   }, [])
   const focusAfterExpand = useRef(false)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
-  /** 两档各自的「进入检索前」还原点：查询与它同住面板壳，切档卸载后仍活着。 */
-  const trashSearchRestoreRef = useRef<TrashSearchView | null>(null)
-  const archiveSearchRestoreRef = useRef<ArchiveSearchView | null>(null)
   useLayoutEffect(() => {
     if (!collapsed && focusAfterExpand.current) {
       focusAfterExpand.current = false
@@ -161,14 +154,20 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   useEffect(() => {
     if (requestedTab !== tab) setTab(tab)
   }, [requestedTab, tab])
-  const trashTab = useTrashTab({
-    deps,
-    gate,
-    t,
-    wide,
-    active: tab === 'trash',
-    scope: rootRef,
-  })
+  const trashTab = useTrashTab(
+    {
+      deps,
+      gate,
+      t,
+      wide,
+      active: tab === 'trash',
+      scope: rootRef,
+      searchQuery,
+      onSearchQuery,
+      searchInputRef,
+    },
+    notes.review,
+  )
   const archiveTab = useArchiveTab({
     deps,
     gate,
@@ -176,17 +175,15 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
     wide,
     active: tab === 'archive',
     scope: rootRef,
+    searchQuery,
+    onSearchQuery,
+    searchInputRef,
   })
   const maintenance = useMaintenancePanel({ deps, t })
 
-  // 回收站页签计数取本档视图的行集；归档的惰性计数在 `archiveTab.query.count`，各档视图自己读取数。
-  const entries = trashTab.view.rows
   /** 视图件要的布局事实在面板现拼（几何只有一个来源：断点与列宽都在本文件）。 */
   const activeTab = tab === 'trash' ? trashTab : tab === 'archive' ? archiveTab : null
-  const canCollapse =
-    tab === 'integrations'
-      ? wide && integrationSummary.canCollapse
-      : activeTab?.split === true && !activeTab.selection.selectMode
+  const canCollapse = tab === 'integrations' ? wide && integrationSummary.canCollapse : activeTab?.canCollapse === true
   const listHidden = canCollapse && collapsed
   const listLabel = listHidden ? t('list.expand') : t('list.collapse')
   const layout = { panelWidth: width, listHidden, listWidth: resize.listWidth, handleProps: resize.handleProps }
@@ -205,49 +202,17 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
       id: 'trash',
       label: t('trash.title'),
       icon: <IconTrashOutlineRegular size={16} />,
-      count: entries === null ? null : entries.length,
-      view: (
-        <TrashTabView
-          tab={trashTab}
-          layout={layout}
-          deps={deps}
-          searchQuery={searchQuery}
-          onSearchQuery={onSearchQuery}
-          searchInputRef={searchInputRef}
-          searchRestoreRef={trashSearchRestoreRef}
-          t={t}
-        />
-      ),
-      deactivate: () => {
-        // 多选预览是临时下钻：切档先收掉，别让它在切回来时变成普通选中详情。
-        if (trashTab.previewOpen) trashTab.controller.clearDrill()
-        trashTab.selection.exitSelect()
-      },
+      count: trashTab.count,
+      view: trashTab.render(layout),
+      deactivate: trashTab.deactivate,
     },
     {
       id: 'archive',
       label: t('archive.tab'),
       icon: <IconArchiveOutlineRegular size={16} />,
-      count: archiveTab.query.count,
-      view: (
-        <ArchiveTabView
-          tab={archiveTab}
-          layout={layout}
-          deps={deps}
-          searchQuery={searchQuery}
-          onSearchQuery={onSearchQuery}
-          searchInputRef={searchInputRef}
-          searchRestoreRef={archiveSearchRestoreRef}
-          t={t}
-        />
-      ),
-      deactivate: () => {
-        if (archiveTab.previewOpen) {
-          archiveTab.controller.closeChild()
-          archiveTab.controller.drop()
-        }
-        archiveTab.selection.exitSelect()
-      },
+      count: archiveTab.count,
+      view: archiveTab.render(layout),
+      deactivate: archiveTab.deactivate,
     },
     {
       id: 'integrations',
@@ -264,15 +229,11 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
           scope={rootRef}
           searchInputRef={searchInputRef}
           onSummary={onIntegrationSummary}
-          reloadTrash={trashTab.controller.reloadFromIntegrations}
+          reloadTrash={trashTab.reloadFromIntegrations}
           onReviewNotes={notes.review}
           onManage={(ids, first) => {
             switchTab('trash')
-            setSearchQuery('')
-            trashSearchRestoreRef.current = null
-            trashTab.controller.clearDrill()
-            trashTab.selection.replaceChecked(ids)
-            void trashTab.controller.select(first)
+            trashTab.manage(ids, first)
           }}
           onSettings={() => {
             maintenance.setActivePane('integrations')
@@ -296,7 +257,6 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
   /** 切档 = 两台选择面**双向清空**（跨档不带名单）；折叠集天然按档独立（各是各的实例）。 */
   const switchTab = (next: TrackId): void => {
     if (tab === next) return
-    purgeReviews.invalidate()
     for (const track of tracks) track.deactivate()
     setCollapsed(false)
     setTab(next)
@@ -400,28 +360,13 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
         </a>
       </div>
 
-      <Notice message={trashTab.query.writeNotice} gapBelow />
+      {trashTab.notice}
       {notes.notice}
 
       {activeTrack.view}
 
       {notes.dialog}
-      {trashTab.controller.pending === null ? null : (
-        <TrashConfirm
-          deps={deps}
-          pending={trashTab.controller.pending}
-          busy={trashTab.controller.busy}
-          t={t}
-          onCancel={trashTab.controller.cancelPending}
-          onConfirm={() => {
-            // 删除回执还要等清册重读。离开本档后，摘要改由「其他」里的最新清单提供。
-            const ticket = purgeReviews.issue()
-            void trashTab.controller.confirmPending().then((preview) => {
-              if (preview && ticket.current) notes.review(preview)
-            })
-          }}
-        />
-      )}
+      {trashTab.dialog}
     </div>
   )
 }

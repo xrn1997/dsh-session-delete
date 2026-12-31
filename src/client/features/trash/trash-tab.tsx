@@ -2,8 +2,11 @@
  * 回收站档：adapter（两档差异的回收站那一半）+ 本档视图件（清单行读数 / 详情投影 / 页脚）；工具行与检索接线
  * 由 `PanelTabShell` 统一。装配线住 `use-panel-tab.ts`，四格版面住 `panel-tab.tsx`；判据与 DOM 身份不变。
  */
-import { useCallback, useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react'
-import { TRASH_DIR_LABEL, type TrashEntryWire } from '../../../shared/wire.js'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { TRASH_DIR_LABEL, type TrashEntryWire, type SegmentNotesWire } from '../../../shared/wire.js'
+import { createLatestWins } from '../../state/value-store.js'
+import { Notice } from '../../ui/notice.js'
+import { TrashConfirm } from './trash-confirm.js'
 import { useClientScene } from '../../scene.js'
 import type { Translate } from '../../lib/copy.js'
 import { absoluteText, minuteBucket, unitWord } from '../../lib/copy.js'
@@ -35,9 +38,7 @@ import {
 } from './panel-tab.js'
 import { withKeyHint } from '../../ui/selection-keys.js'
 import { RowActions, type SessionActions } from './session-actions.js'
-import type { SearchInputRef } from '../search/index.js'
 import type { PanelTabDeps } from './use-panel-tab.js'
-import { restorePersistOf, type TabSearchSpec } from './use-tab-search.js'
 import { PurgeSelectionDialog } from './purge-selection-dialog.js'
 import { usePendingPurgeImport } from './use-pending-purge-import.js'
 
@@ -46,9 +47,6 @@ import { usePendingPurgeImport } from './use-pending-purge-import.js'
 const TRASH_DIR = TRASH_DIR_LABEL
 
 const TRASH_LIST_DOM: ListDom = { kind: 'trash', idAttr: 'data-entry-id' }
-
-/** 这一档的语料名：检索状态机与取数都投影它，不在两处各写一个 `'trash'` 字面量。 */
-const TAB_SCOPE = 'trash' as const
 
 const entryIdOf = (entry: TrashEntryWire): string => entry.id
 
@@ -97,100 +95,53 @@ export const TRASH_TAB_ADAPTER: PanelTabAdapter<
   groupsOf: (rows, t, mode) => groupRows(rows, t, TRASH_GROUP_KEYS, mode),
   useQuery: useTrashTabQuery,
   useController: useTrashTabController,
+  titleOf: (entry, t) => entry.title || t('common.untitled'),
+  searchSpec: (controller) => ({
+    scope: 'trash',
+    selectedId: controller.selectedId,
+    childId: controller.childView?.id ?? null,
+    restore: (entry, drilled) => {
+      if (entry === null) {
+        controller.clearDrill()
+        controller.drop()
+        return
+      }
+      void controller.select(entry, { drill: drilled })
+      if (!drilled) controller.clearDrill()
+    },
+    enterNarrow: controller.clearDrill,
+    pauseSnapshot: controller.setSnapshotPaused,
+    childNeedsParentDetail: false,
+    detailSubjectId: controller.detail.kind === 'ready' ? controller.detail.subject.id : null,
+  }),
+  reloadOf: (query) => query.reload(),
+  deactivate: ({ controller, selection, previewOpen }) => {
+    // 多选预览是临时下钻：切档先收掉，别让它在切回来时变成普通选中详情。
+    if (previewOpen) controller.clearDrill()
+    selection.exitSelect()
+  },
 }
 
-export type TrashPanelTab = PanelTab<TrashQuery, TrashEntryLike, TrashEntryWire, TrashDetailLike, TrashPanelController>
+type TrashPanelTab = PanelTab<TrashQuery, TrashEntryLike, TrashEntryWire, TrashDetailLike, TrashPanelController>
 
-/**
- * 进入检索前的视图态。`childId` 必须一起存：检索前在看孩子视图时，只还原父行会把那层详情丢掉。
- * 值的主人只有 `use-tab-search.ts`；面板壳的 ref 只是跨卸载的持久位置。
- */
-export interface TrashSearchView {
-  readonly entry: TrashEntryLike | null
-  readonly drilled: boolean
-  readonly childId: string | null
-}
-
-export interface TrashTabViewProps {
+interface TrashTabViewProps {
   readonly tab: TrashPanelTab
   readonly layout: PanelTabFrameLayout
-  /** 检索两段要从这里取；面板壳把同一份 deps 交下来（与装配线同源，不另造一份通道）。 */
   readonly deps: PanelTabDeps
-  /** 受控查询串与输入框 ref：两档共用一个检索框，查询归面板壳。 */
-  readonly searchQuery: string
-  readonly onSearchQuery: (next: string) => void
-  readonly searchInputRef: SearchInputRef
-  /** 跨卸载的持久位置（切档往返时视图卸载，值本身住检索接线那一层）。 */
-  readonly searchRestoreRef: RefObject<TrashSearchView | null>
   readonly t: Translate
 }
 
 /** 回收站档的四格视图：清单、详情、页脚（「不自动过期」+ 清空 / 批量两颗）住本文件；工具行（折叠 / 多选）与检索接线由 `PanelTabShell` 统一。 */
-export function TrashTabView({
-  tab,
-  layout,
-  deps,
-  searchQuery,
-  onSearchQuery,
-  searchInputRef,
-  searchRestoreRef,
-  t,
-}: TrashTabViewProps) {
+function TrashTabView({ tab, layout, deps, t }: TrashTabViewProps) {
   const { controller, selection, query, view, previewRow } = tab
   const scene = useClientScene()
   const entries = view.rows
-  const listRows = query.list.status === 'ready' ? query.list.rows : null
   const hasEntries = entries !== null && entries.length > 0
 
-  /** 结果行按组根 id 索引：结果行要通过 `groupId` 取本档的行、标题与动作。 */
-  const entriesById = useMemo(() => new Map((entries ?? []).map((entry) => [entry.id, entry])), [entries])
-  const titleOf = useMemo(
-    () =>
-      (groupId: string): string | null => {
-        const entry = entriesById.get(groupId)
-        if (entry === undefined) return null
-        return entry.title === '' ? t('common.untitled') : entry.title
-      },
-    [entriesById, t],
-  )
-  /** 还原点跨卸载持久在面板壳；值的主人只有 `use-tab-search.ts` 一个（壳只存不解释）。 */
-  const persist = useMemo(() => restorePersistOf(searchRestoreRef), [searchRestoreRef])
-
-  /** 本档的检索特化：其余状态机、多选过滤、通知与快捷键全归 `PanelTabShell`。 */
-  const searchSpec: TabSearchSpec<TrashEntryLike, TrashSearchView> = {
-    scope: TAB_SCOPE,
-    rowOfGroup: (groupId) => entriesById.get(groupId) ?? null,
-    titleOfGroup: titleOf,
-    select: (entry, drill) => controller.select(entry, { drill }),
-    capture: () => ({
-      entry: controller.selected,
-      drilled: controller.drilled,
-      childId: controller.childView?.id ?? null,
-    }),
-    restore: (saved) => {
-      const entry = saved.entry === null ? undefined : entriesById.get(saved.entry.id)
-      if (entry === undefined) {
-        controller.clearDrill()
-        controller.drop()
-        return null
-      }
-      void controller.select(entry, { drill: saved.drilled })
-      if (!saved.drilled) controller.clearDrill()
-      return saved.childId === null
-        ? null
-        : { parentId: entry.id, childId: saved.childId, time: null, query: '', expectedQuery: '' }
-    },
-    persist,
-    enterNarrow: () => {
-      controller.clearDrill()
-    },
-    pauseSnapshot: (paused) => {
-      controller.setSnapshotPaused(paused)
-    },
-    childNeedsParentDetail: false,
-    detailSubjectId: controller.detail.kind === 'ready' ? controller.detail.subject.id : null,
-    selectedId: controller.selectedId,
-  }
+  const {
+    rowsById: entriesById,
+    input: { onSearchQuery },
+  } = tab
 
   /** 行读数的时刻桶：行是 memo 的，分钟粒度与 `relativeTime` 一致，别让每帧的 `Date.now()` 换掉整列读数。 */
   const nowMinute = minuteBucket()
@@ -422,20 +373,7 @@ export function TrashTabView({
   const frame = (
     <PanelTabShell
       tab={tab}
-      deps={{ search: deps.search, searchPreview: deps.searchPreview }}
       layout={layout}
-      kind={TRASH_LIST_DOM.kind}
-      toolbarAttr="trash-toolbar"
-      searchQuery={searchQuery}
-      onSearchQuery={onSearchQuery}
-      searchInputRef={searchInputRef}
-      idOf={entryIdOf}
-      listRows={listRows}
-      hasRows={hasEntries}
-      onReloadList={() => {
-        void query.reload()
-      }}
-      searchSpec={searchSpec}
       importAction={importAction(true)}
       reviewAction={reviewAction}
       emptyToolbar={
@@ -458,7 +396,7 @@ export function TrashTabView({
           selection={selection}
           nav={tab.nav}
           prefetch={tab.prefetch}
-          activeId={tab.activeId}
+          activeId={tab.controller.nav.activeId}
           rowOf={rowOf}
           t={t}
         />
@@ -508,10 +446,47 @@ export function TrashTabView({
   )
 }
 
-export function useTrashTab(ctx: PanelTabContext): TrashPanelTab {
+export function useTrashTab(ctx: PanelTabContext, reviewNotes: (preview: SegmentNotesWire) => void) {
+  const { deps, t } = ctx
+  const [purgeReviews] = useState(createLatestWins)
   const tab = usePanelTab(TRASH_TAB_ADAPTER, ctx)
   const { snapshot } = useClientScene()
   const { uncheckIds } = tab.selection
   useEffect(() => snapshot.onInvalidated((ids) => uncheckIds([...ids])), [snapshot, uncheckIds])
-  return tab
+  const { controller, selection } = tab
+  return {
+    count: tab.view.rows?.length ?? null,
+    canCollapse: tab.split && !selection.selectMode,
+    render: (layout: PanelTabFrameLayout) => <TrashTabView tab={tab} layout={layout} deps={deps} t={t} />,
+    notice: <Notice message={tab.query.writeNotice} gapBelow />,
+    dialog:
+      controller.pending === null ? null : (
+        <TrashConfirm
+          deps={deps}
+          pending={controller.pending}
+          busy={controller.busy}
+          t={t}
+          onCancel={controller.cancelPending}
+          onConfirm={() => {
+            // 删除回执还要等清册重读。离开本档后，摘要改由「其他」里的最新清单提供。
+            const ticket = purgeReviews.issue()
+            void controller.confirmPending().then((preview) => {
+              if (preview && ticket.current) reviewNotes(preview)
+            })
+          }}
+        />
+      ),
+    deactivate: () => {
+      purgeReviews.invalidate()
+      tab.deactivate()
+    },
+    reloadFromIntegrations: controller.reloadFromIntegrations,
+    // 「其他」已经核对过清单。跳转时放弃旧检索还原点与下钻，只替换勾选并定位首行。
+    manage(ids: readonly string[], first: TrashEntryLike) {
+      tab.search.clear({ discardRestore: true })
+      controller.clearDrill()
+      selection.replaceChecked(ids)
+      void controller.select(first)
+    },
+  }
 }

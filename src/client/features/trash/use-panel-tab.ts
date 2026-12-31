@@ -19,6 +19,8 @@ import { useTrashNav, type TrashNav } from './trash-nav.js'
 import type { ListSortMode, ProjectGroup } from '../../ui/trash-view.js'
 import { useDelayedPrefetch, type DelayedPrefetch } from '../../state/use-prefetch.js'
 import { useListSelection, type ListSelection } from './use-list-selection.js'
+import type { SearchInputRef } from '../search/index.js'
+import { useTabSearch, type TabSearch, type TabSearchSpec } from './use-tab-search.js'
 
 /** 面板按功能收窄依赖，进度轮询交给写入组件。 */
 export type PanelTabDeps = Pick<
@@ -89,8 +91,6 @@ export interface PanelTabController<R, S, D extends OutlineDetailLike> {
   readonly detailNav: DetailNav
   /** 按 id 打开一个子会话（摘要快路径 / 清册寻址归各档）；孩子视图的槽位与「单级」判据差异住各自控制器。 */
   readonly openChild: (childId: string, signal?: AbortSignal) => Promise<ChildOpenOutcome>
-  /** 回到父详情（详情顶部那颗「返回父会话」）。 */
-  readonly closeChild: () => void
   readonly actionFailure: Readonly<Record<string, string>>
   readonly back: () => void
   readonly loadOlder: () => Promise<void>
@@ -110,6 +110,10 @@ export interface PanelTabContext {
   readonly active: boolean
   /** 面板根节点：Esc 只归本面板里的清单（`trash-nav.ts` 的作用域判据）。 */
   readonly scope: RefObject<HTMLElement | null>
+  /** 受控查询串（两档共用一个检索框，归面板壳）。 */
+  readonly searchQuery: string
+  readonly onSearchQuery: (next: string) => void
+  readonly searchInputRef: SearchInputRef
 }
 
 /** 控制器拿到的上下文：宿主事实 + 已经算好的选择面与分栏事实。 */
@@ -131,13 +135,25 @@ export interface PanelTabAdapter<Q, R, S, D extends OutlineDetailLike, C extends
   readonly groupsOf: (rows: readonly R[], t: Translate, mode: ListSortMode) => readonly ProjectGroup<R>[]
   readonly useQuery: (ctx: PanelTabContext) => Q
   readonly useController: (ctx: PanelTabControllerContext<Q, R>) => C
+  readonly titleOf: (row: R, t: Translate) => string
+  readonly searchSpec: (controller: C, split: boolean) => TabSearchSpec<R>
+  /** 写后重跑认的清单身份；缺省取视图行（归档要排除补读标题造成的行身份变化）。 */
+  readonly searchListVersion?: (query: Q) => unknown
+  /** 重读本档清单（两档口径在 query 里，接线只认这一格）。 */
+  readonly reloadOf: (query: Q) => unknown
+  /** 切走本档时的收口（多选退出、临时下钻收掉）：面板壳不再直接碰档内手柄。 */
+  readonly deactivate: (state: {
+    readonly controller: C
+    readonly selection: ListSelection<R>
+    readonly previewOpen: boolean
+  }) => void
 }
 
 /** 一档装配完的整份现场：视图件只读它，不自己接线。 */
 export interface PanelTab<Q, R, S, D extends OutlineDetailLike, C extends PanelTabController<R, S, D>> {
   readonly query: Q
   readonly view: PanelTabListView<R>
-  readonly rows: readonly R[] | null
+  readonly rowsById: ReadonlyMap<string, R>
   readonly groups: readonly ProjectGroup<R>[]
   readonly selection: ListSelection<R>
   readonly controller: C
@@ -154,13 +170,21 @@ export interface PanelTab<Q, R, S, D extends OutlineDetailLike, C extends PanelT
   readonly previewOpen: boolean
   /** 行内「预览」：宽档读进右栏，窄档下钻详情；不改勾选。 */
   readonly previewRow: (row: R) => void
-  /** 清单的活动行（行底色 / `aria-activedescendant` / 键盘落点读它）。 */
-  readonly activeId: string | null
   /** 清单排序方式：按文件夹分组（默认）/ 按时间倒序 / 按时间正序。两档各一份，切档不丢。 */
   readonly sortMode: ListSortMode
   readonly setSortMode: (mode: ListSortMode) => void
   /** Esc 与多选快捷键的作用域根。 */
   readonly scope: RefObject<HTMLElement | null>
+  /** 本档常驻的检索现场（挂在档装配线上，切档卸载视图仍保留）。 */
+  readonly search: TabSearch<R>
+  /** 本档进 DOM 的身份与行身份（视图壳共用同一份）。 */
+  readonly dom: ListDom
+  readonly idOf: (row: R) => string
+  readonly input: Pick<PanelTabContext, 'searchQuery' | 'onSearchQuery' | 'searchInputRef'>
+  /** 按本档当前查询重读清单。 */
+  readonly reload: () => void
+  /** 切走本档时的收口。 */
+  readonly deactivate: () => void
 }
 
 export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends PanelTabController<R, S, D>>(
@@ -217,6 +241,21 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
   }, [activeId, revealRow])
   /** 宽档常驻详情。多选时缩到窄档仍显示清单与批量条；只有显式请求的预览才在窄档多选里临时挂出详情。 */
   const detailMounted = split || (!selection.selectMode && controller.nav.detailMountedNarrow) || previewOpen
+
+  /** 本档检索现场（常驻在档装配线上）：取数、结果行、光标与预览、还原点、孩子打开与跳转都在这里。 */
+  const rowsById = useMemo(() => new Map(rows?.map((row) => [adapter.idOf(row), row])), [rows, adapter])
+  const search = useTabSearch({
+    ctx,
+    selection,
+    controller,
+    rowsById,
+    split,
+    detailMounted,
+    titleOf: adapter.titleOf,
+    spec: adapter.searchSpec(controller, split),
+    listVersion: adapter.searchListVersion ? adapter.searchListVersion(query) : rows,
+  })
+
   /** 详情帧的挂载判据：缺省与 DOM 判据同一份，归档档另加档位门。 */
   const framePaneMounted =
     controller.nav.framePaneMounted?.({
@@ -265,7 +304,7 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
   return {
     query,
     view,
-    rows,
+    rowsById,
     groups,
     selection,
     controller,
@@ -278,9 +317,18 @@ export function usePanelTab<Q, R, S, D extends OutlineDetailLike, C extends Pane
     detailMounted,
     previewOpen,
     previewRow,
-    activeId,
     sortMode,
     setSortMode,
     scope: ctx.scope,
+    search,
+    dom: adapter.dom,
+    idOf: adapter.idOf,
+    input: ctx,
+    reload: () => {
+      void adapter.reloadOf(query)
+    },
+    deactivate: () => {
+      adapter.deactivate({ controller, selection, previewOpen })
+    },
   }
 }

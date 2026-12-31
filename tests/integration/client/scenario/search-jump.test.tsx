@@ -187,6 +187,88 @@ async function resultRowOf(view: ReturnType<typeof renderWide>, key: string): Pr
 }
 
 describe('检索 → 预览 → 命中跳转 → 还原点', () => {
+  it('结果首次提交已有选中，紧接着点另一行不会被自动选中覆盖', async () => {
+    const deps = makeDeps({
+      search: vi.fn(async () =>
+        remoteOk({
+          ...hitPage({ rowId: 'a', time: 5000, snippet: '附件' }),
+          titleHits: [
+            { kind: 'title' as const, rowId: 'b', groupId: 'b', snippet: '基线', ranges: [], isChild: false },
+          ],
+        }),
+      ),
+    })
+    const view = renderWide(deps)
+    await screen.findAllByText('竞品调研')
+    let selected: string | null | undefined
+    const observer = new MutationObserver(() => {
+      const body = view.container.querySelector('[data-search-row="body:a"]')
+      if (!body) return
+      observer.disconnect()
+      selected = view.container.querySelector('[data-search-row="title:b"]')?.getAttribute('aria-selected')
+      fireEvent.click(body)
+    })
+    observer.observe(view.container, { childList: true, subtree: true })
+    try {
+      await searchFor('附件')
+      await screen.findByText(/命中预览 · 第 1 \/ 1 处/)
+      expect(selected).toBe('true')
+      expect(await resultRowOf(view, 'body:a')).toHaveAttribute('aria-selected', 'true')
+    } finally {
+      observer.disconnect()
+    }
+  })
+
+  it('按服务端下标跳到页外命中，改词当帧撤下旧页并从新词首处预览', async () => {
+    const deps = makeDeps({
+      searchPreview: vi.fn(async (input) =>
+        remoteOk({
+          ...previewOf(input),
+          hitIndex: input.messageIndex === 0 ? 0 : 1,
+          hitCount: 2,
+          nextHitMessageIndex: input.messageIndex === 0 ? 17 : null,
+        }),
+      ),
+    })
+    renderWide(deps)
+    await screen.findAllByText('竞品调研')
+    await searchFor('附件')
+    fireEvent.click(await screen.findByRole('button', { name: '下一处' }))
+    await screen.findByText(/命中预览 · 第 2 \/ 2 处/)
+    expect(deps.searchPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: '附件', messageIndex: 17 }),
+      expect.any(AbortSignal),
+    )
+    deps.searchPreview.mockClear()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '新词' } })
+    expect(screen.queryByRole('grid', { name: '检索结果' })).toBeNull()
+    await screen.findByText(/命中预览 · 第 1 \/ 2 处/)
+    expect(deps.searchPreview.mock.calls.map(([input]) => input)).toEqual([
+      expect.objectContaining({ query: '新词', messageIndex: 0 }),
+    ])
+  })
+
+  it('检索中切到维护再关闭，重开面板仍显示检索前选中的会话', async () => {
+    const deps = makeDeps({
+      search: vi.fn(async () =>
+        remoteOk({
+          ...EMPTY_PAGE,
+          titleHits: [
+            { kind: 'title' as const, rowId: 'b', groupId: 'b', snippet: '基线', ranges: [], isChild: false },
+          ],
+        }),
+      ),
+    })
+    const view = renderWide(deps)
+    await screen.findByText('这里提到附件')
+    await searchFor('基线')
+    await screen.findByText('乙会话的正文')
+    fireEvent.click(screen.getByRole('button', { name: '维护' }))
+    view.unmount()
+    renderWide(deps)
+    expect(await screen.findByText('这里提到附件')).toBeVisible()
+  })
+
   it('标题切换期间仍显示旧正文时，不提供针对新会话的右栏操作', async () => {
     const gate = holdResponse()
     const deps = makeDeps({
@@ -924,7 +1006,7 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
     expect(detail.mock.calls.some(([entryId]) => entryId === 'kid')).toBe(true)
   })
 
-  it('查询词变化：在飞的子会话打开请求作废，不把旧孩子写进右栏', async () => {
+  it.for(['查询词变化', '关闭面板'])('%s 后在飞的子会话请求作废，不再读取旧孩子详情', async (change) => {
     const childId = 'session-b8aa2680-a54b-4f54-9383-5dd847db4772'
     const childEntry: TrashEntryWire = {
       id: 'kid',
@@ -982,19 +1064,23 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
         input.query === 'b8aa2680' ? remoteOk(childPage) : remoteOk(EMPTY_PAGE),
       ),
     })
-    renderWide(deps)
+    const view = renderWide(deps)
     await screen.findAllByText('竞品调研')
 
     await searchFor('b8aa2680')
     await waitFor(() => {
       expect(entry).toHaveBeenCalled()
     })
-    await searchFor('nomatch')
-    expect(await screen.findByText(/没有找到/)).toBeInTheDocument()
+    if (change === '关闭面板') view.unmount()
+    else {
+      await searchFor('nomatch')
+      expect(await screen.findByText(/没有找到/)).toBeInTheDocument()
+    }
     act(() => {
       resolveEntry(remoteOk(childEntry))
     })
     await act(async () => {})
+    expect(detail.mock.calls.some(([id]) => id === 'kid')).toBe(false)
     expect(screen.queryByText('孩子的正文')).not.toBeInTheDocument()
   })
 })

@@ -69,6 +69,24 @@ async function openConversations({ width = 1200, withNotes = false } = {}) {
 }
 
 describe('整段对话在回收站管理', () => {
+  it('窄屏从其他对话跳回时收起旧详情，退出多选后仍选中已核对的首条', async () => {
+    getDefaultClientScene().capabilities.applyProbe({ warm: true, integrations: true })
+    const { deps, state } = createStatefulRemote({ trash: [other], integrations: report })
+    const observer = installWidthObserver()
+    render(<TrashPanel deps={deps} />)
+    act(() => observer.pump(360))
+    fireEvent.click(await screen.findByRole('row', { name: /无关条目/ }))
+    await waitFor(() => expect(deps.detail).toHaveBeenCalled())
+    state.trash = [other, recent, old]
+    fireEvent.click(button('其他'))
+    fireEvent.click(await screen.findByRole('button', { name: '在回收站管理' }))
+    expect(await screen.findByRole('checkbox', { name: /旧条目/ })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /刚迁入的条目/ })).toBeChecked()
+    fireEvent.click(button('退出多选'))
+    expect(await screen.findByRole('row', { name: /旧条目/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('row', { name: /无关条目/ })).toHaveAttribute('aria-selected', 'false')
+  })
+
   it('会话彻底删除后单独确认摘要，取消不写盘，仍可回「其他」按整组清理', async () => {
     const { deps } = await openConversations({ withNotes: true })
     fireEvent.click(button('在回收站管理'))

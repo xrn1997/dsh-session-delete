@@ -286,7 +286,6 @@ export function usePanelBrowseDetail<Row, Child, S, D extends OutlineDetailLike 
     olderFailure: reader.olderFailure,
     detailNav,
     openChild,
-    closeChild,
     back,
     loadOlder,
     retry: reader.retry,

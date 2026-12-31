@@ -6,7 +6,6 @@
  */
 import {
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   type CSSProperties,
@@ -18,7 +17,6 @@ import { RowActions, SearchDetailActions, type SessionActions } from './session-
 import type { Translate } from '../../lib/copy.js'
 import { Button } from '../../ui/Button.js'
 import { Checkbox } from '../../ui/Checkbox.js'
-import { useLatest } from '../../state/value-store.js'
 import { Tooltip } from '../../ui/Tooltip.js'
 import { isEditableTarget, keyHint, selectionKeyIntent } from '../../ui/selection-keys.js'
 import { hasTopLayer } from '../../ui/top-layer.js'
@@ -29,16 +27,9 @@ import type { ListSelection } from './use-list-selection.js'
 import { isPanelKeyTarget } from './trash-nav.js'
 import type { ColumnResizeHandleProps } from './use-column-resize.js'
 import { NO_DETAIL_OUTLINE, type DetailJump, type DetailOutline, type OutlineDetailLike } from '../detail/index.js'
-import {
-  hasChildHit,
-  SearchResults,
-  SearchPreview,
-  type SearchInputRef,
-  type SearchPreviewState,
-} from '../search/index.js'
+import { hasChildHit, SearchResults, SearchPreview, type SearchPreviewState } from '../search/index.js'
 import { PanelToolbar } from './panel-toolbar.js'
-import type { PanelTab, PanelTabController, PanelTabDeps } from './use-panel-tab.js'
-import { useTabSearch, type TabSearchSpec } from './use-tab-search.js'
+import type { PanelTab, PanelTabController } from './use-panel-tab.js'
 
 /** 页脚条的唯一版式：住清单货架底部，两档的清空/合计都落在这一条上。 */
 export const PANEL_FOOTER_STYLE: CSSProperties = {
@@ -368,27 +359,9 @@ function SearchPreviewDetail({
   )
 }
 
-export interface PanelTabShellProps<
-  Row,
-  Saved,
-  Q,
-  S,
-  D extends OutlineDetailLike,
-  C extends PanelTabController<Row, S, D>,
-> {
+export interface PanelTabShellProps<Row, Q, S, D extends OutlineDetailLike, C extends PanelTabController<Row, S, D>> {
   readonly tab: PanelTab<Q, Row, S, D, C>
-  readonly deps: Pick<PanelTabDeps, 'search' | 'searchPreview'>
   readonly layout: PanelTabFrameLayout
-  readonly kind: ListDom['kind']
-  readonly toolbarAttr: string
-  readonly searchQuery: string
-  readonly onSearchQuery: (next: string) => void
-  readonly searchInputRef: SearchInputRef
-  readonly idOf: (row: Row) => string
-  readonly listRows: readonly Row[] | null
-  readonly hasRows: boolean
-  readonly onReloadList: () => void
-  readonly searchSpec: TabSearchSpec<Row, Saved>
   readonly importAction?: ReactNode
   readonly reviewAction?: ReactNode
   /** 清单为空时工具栏退场后的替代条（如回收站空表的「导入清单」入口）。 */
@@ -411,20 +384,9 @@ export interface PanelTabShellProps<
  * 结果/清单切换与续页页脚、预览/详情切换、工具栏出场判据与多选快捷键。
  * 两档视图只交各自的行/详情/预览/页脚投影，不再各写一套 160 行编排。
  */
-export function PanelTabShell<Row, Saved, Q, S, D extends OutlineDetailLike, C extends PanelTabController<Row, S, D>>({
+export function PanelTabShell<Row, Q, S, D extends OutlineDetailLike, C extends PanelTabController<Row, S, D>>({
   tab,
-  deps,
   layout,
-  kind,
-  toolbarAttr,
-  searchQuery,
-  onSearchQuery,
-  searchInputRef,
-  idOf,
-  listRows,
-  hasRows,
-  onReloadList,
-  searchSpec,
   importAction,
   reviewAction,
   emptyToolbar,
@@ -435,43 +397,24 @@ export function PanelTabShell<Row, Saved, Q, S, D extends OutlineDetailLike, C e
   actionsOf,
   footer,
   t,
-}: PanelTabShellProps<Row, Saved, Q, S, D, C>): ReactElement {
-  const { selection, controller } = tab
-  const search = useTabSearch<Row, Saved>({
-    ...searchSpec,
-    deps,
-    query: searchQuery,
-    onQuery: onSearchQuery,
-    selectMode: selection.selectMode,
-    selectedOnly: selection.selectedOnly ? selection.checked : null,
-    split: tab.split,
-    previewMounted: tab.detailMounted,
-    listVersion: listRows,
-    detailFailed: controller.detail.kind === 'failed',
-    canNavigate: controller.canNavigate,
-    openChild: controller.openChild,
-    t,
-  })
+}: PanelTabShellProps<Row, Q, S, D, C>): ReactElement {
+  const {
+    selection,
+    controller,
+    dom,
+    idOf,
+    input: { searchQuery, onSearchQuery, searchInputRef },
+  } = tab
+  const kind = dom.kind
+  const toolbarAttr = `${kind}-toolbar`
+  const hasRows = (tab.view.rows?.length ?? 0) > 0
+  const search = tab.search
+  const { selectMode } = selection
 
   const listGroups = useMemo(
     () => (selection.selectedOnly ? filterGroups(tab.groups, idOf, selection.checked) : tab.groups),
     [selection.selectedOnly, tab.groups, idOf, selection.checked],
   )
-
-  // 结果行已按组根去重。范围、全选及隐藏计数必须用同一份可见顺序，不受清单折叠及分页影响。
-  const { setSearchOrder, selectMode } = selection
-  const { rowOfGroup } = searchSpec
-  const currentRoot = useLatest(rowOfGroup)
-  useLayoutEffect(() => {
-    if (!selectMode || !search.active) return
-    setSearchOrder(
-      search.rows.flatMap(({ groupId }) => {
-        const root = currentRoot.current(groupId)
-        return root === null ? [] : [root]
-      }),
-    )
-    return () => setSearchOrder(null)
-  }, [setSearchOrder, selectMode, search.active, search.rows, currentRoot])
 
   usePanelSelectionShortcuts({
     selection,
@@ -486,39 +429,33 @@ export function PanelTabShell<Row, Saved, Q, S, D extends OutlineDetailLike, C e
 
   const list = search.active ? (
     <SearchResults
-      controller={search.controller}
-      rows={search.rows}
-      selectedKey={search.selectedKey}
-      onSelect={search.onSelectRow}
-      onMove={search.moveRow}
-      onReloadList={onReloadList}
+      {...search.results}
+      onReloadList={tab.reload}
       actionsOf={(groupId) => {
-        const root = rowOfGroup(groupId)
-        if (root === null) return null
+        const root = tab.rowsById.get(groupId)
+        if (root === undefined) return null
         const actions = actionsOf(root)
         return { buttons: selectMode ? null : <RowActions actions={actions} t={t} />, failure: actions.failure }
       }}
-      onOpenDetail={search.onOpenDetail}
       onClearQuery={() => {
         onSearchQuery('')
       }}
       selection={selectMode ? selection : null}
-      listReady={listRows !== null}
       t={t}
     />
   ) : (
     renderList(listGroups)
   )
 
-  const current = search.active && !selectMode ? search.selectedRow : null
+  const current = search.selectedRow
   const preview = search.preview.preview
   const actions =
-    current && search.rootRow && (search.previewing || search.detailMatches) ? (
+    current && search.actionRow ? (
       <SearchDetailActions
-        actions={actionsOf(search.rootRow)}
+        actions={actionsOf(search.actionRow)}
         t={t}
         fromChild={hasChildHit(current)}
-        onOpenDetail={search.waitingForTime ? undefined : () => search.onOpenDetail(current)}
+        onOpenDetail={search.openCurrent}
       />
     ) : null
   const detail: PanelTabDetail =
@@ -563,7 +500,7 @@ export function PanelTabShell<Row, Saved, Q, S, D extends OutlineDetailLike, C e
           children: (
             <>
               {actions && <div className="sd-search-detail-actions">{actions}</div>}
-              {renderDetail({ jump: search.jump, onJumpDone: search.onJumpDone, notice: search.childNotice })}
+              {renderDetail(search.detail)}
             </>
           ),
         }
