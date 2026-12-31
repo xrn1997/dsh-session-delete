@@ -177,6 +177,10 @@ export function useSearch({ search, scope, active, query }: UseSearchOptions): S
       setState({ status: 'idle' })
       return
     }
+    // 防抖窗口即清过期 ready：输入词已变时不再露出旧词的结果页，续页也让路等新首页。
+    setState((current) =>
+      current.status === 'ready' && current.query !== query.trim() ? { status: 'loading' } : current,
+    )
     timerRef.current = setTimeout(() => {
       timerRef.current = null
       void run(undefined)
@@ -216,7 +220,18 @@ export function useSearch({ search, scope, active, query }: UseSearchOptions): S
     void run(undefined)
   }, [activeRef, queryRef, run])
 
-  return { state, query, resultQuery: state.status === 'ready' ? state.query : null, loadMore, refresh }
+  // 输入词一变，当帧就撤下旧词的 ready 页：去抖窗口里不把旧结果与新输入摆在一起。
+  const trimmedQuery = query.trim()
+  const stale = state.status === 'ready' && state.query !== trimmedQuery
+  const cleared = (!active || trimmedQuery === '') && state.status !== 'idle'
+  const visibleState: SearchState = cleared ? { status: 'idle' } : stale ? { status: 'loading' } : state
+  return {
+    state: visibleState,
+    query,
+    resultQuery: visibleState.status === 'ready' ? visibleState.query : null,
+    loadMore,
+    refresh,
+  }
 }
 
 export interface SearchPreviewState {

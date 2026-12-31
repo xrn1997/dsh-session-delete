@@ -301,7 +301,7 @@ describe('useSearch', () => {
       act(() => {
         view.setQuery('新词')
       })
-      // 去抖窗口内：输入框已变，但结果还没换 ⇒ resultQuery 仍是旧值（无结果时是 null）。
+      // 去抖窗口里不暴露旧词，直到新结果落地。
       expect(view.result.current.query).toBe('新词')
       expect(view.result.current.resultQuery).toBeNull()
       await act(async () => {
@@ -579,7 +579,9 @@ describe('useSearch', () => {
       act(() => {
         view.setQuery('新词')
       })
-      // 定时器还没落地：页仍属于旧词，续页必须让路。
+      // 去抖期间旧页和跳转词都应立即失效。
+      expect(view.result.current.state.status).toBe('loading')
+      expect(view.result.current.resultQuery).toBeNull()
       await act(async () => {
         view.result.current.loadMore()
         await Promise.resolve()
