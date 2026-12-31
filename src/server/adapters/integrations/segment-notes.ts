@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto'
 import { opendir } from 'node:fs/promises'
 import { mapLimit } from '../../services/domain/map-limit.js'
-import { directoryLookup, statIndex } from './snapshot.js'
+import { directoryLookup, statIndex } from '../ports/safe-snapshot.js'
 
 const folder = ['bot', 'segment-notes']
 

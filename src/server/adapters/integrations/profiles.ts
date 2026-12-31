@@ -11,7 +11,7 @@ import type { IntegrationSourceWire } from '../../../shared/wire.js'
 import { mapLimit } from '../../services/domain/map-limit.js'
 import { isAbsentPath } from '../ports/fs-port.js'
 import { createBoundedCache } from './model.js'
-import { directoryLookup, instances, readIndex, statIndex } from './snapshot.js'
+import { directoryLookup, instances, readIndex, statIndex } from '../ports/safe-snapshot.js'
 
 const packages: Record<IntegrationProvider, string[]> = {
   'ds-bot': ['ds-bot'],

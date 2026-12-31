@@ -5,12 +5,18 @@
 import { join } from 'node:path'
 import { INTEGRATION_CATALOG, type IntegrationProvider } from '../../../shared/integration-catalog.js'
 import { failureText, verbErrorText } from '../../errors.js'
+import { decodeSessionSegment } from '../../../shared/session-path.js'
 import { bareSessionId } from '../domain/closure.js'
 import { batchRead } from '../domain/batch-read.js'
 import { mapLimit } from '../domain/map-limit.js'
 import { addEventAttachmentRefs, emptyAttachmentRefSets, type AttachmentRefSets } from './attachment-refs.js'
 import { ExternalLog, readRecords, readSessionHeaderId, sessionLogIn, type ExternalHeader } from './external-log.js'
-import { ExternalFiles, externalRootStat, UnsupportedExternalLayout } from './external-files.js'
+import {
+  HOST_ENTRY_LIMIT,
+  SafeSnapshot,
+  statOrAbsent,
+  UnsupportedExternalLayout,
+} from '../../adapters/ports/safe-snapshot.js'
 import { addLedgerReferences } from './external-ledger.js'
 
 export interface ExternalSource {
@@ -32,7 +38,7 @@ export async function probeExternalSessions(home: string): Promise<IntegrationPr
   const detected: IntegrationProvider[] = []
   for (const source of SOURCES) {
     try {
-      if ((await externalRootStat(join(home, source.root))) !== undefined) detected.push(source.id)
+      if ((await statOrAbsent(join(home, source.root))) !== undefined) detected.push(source.id)
     } catch {
       detected.push(source.id)
     }
@@ -41,8 +47,27 @@ export async function probeExternalSessions(home: string): Promise<IntegrationPr
 }
 
 type ReportIssue = (reason: unknown) => void
+/** 宿主清册可能尚未收录刚恢复的目录或跳过损坏的日志。迁移和摘要清理都须核对实际目录。
+ *  与附件扫描同口径（#20）：`sessions/` 根下 `.` 开头的隐藏目录属于其他程序的暂存/日志，跳过。 */
+export async function hostSessionFolders(home: string, files: SafeSnapshot) {
+  const present = new Set<string>()
+  const root = await files.root(home, 'sessions')
+  if (root) {
+    for await (const project of files.children(root, HOST_ENTRY_LIMIT)) {
+      if (project.name.startsWith('.')) continue
+      if (project.isSymbolicLink()) throw new UnsupportedExternalLayout()
+      if (!project.isDirectory()) continue
+      const dir = await files.childDir(root, project.name)
+      for await (const entry of files.children(dir, HOST_ENTRY_LIMIT)) {
+        present.add(bareSessionId(entry.name).toLowerCase())
+        present.add(bareSessionId(decodeSessionSegment(entry.name)).toLowerCase())
+      }
+    }
+  }
+  return present
+}
 
-async function* subdirectories(files: ExternalFiles, path: string, issue: ReportIssue, archiveRoot = false) {
+async function* subdirectories(files: SafeSnapshot, path: string, issue: ReportIssue, archiveRoot = false) {
   for await (const entry of files.children(path)) {
     if (archiveRoot && (entry.name === '_assets' || entry.name === '_projcache')) continue
     if (entry.isFile() && !entry.name.startsWith('session.')) continue
@@ -54,7 +79,7 @@ async function* subdirectories(files: ExternalFiles, path: string, issue: Report
   }
 }
 
-async function* sessionDirs(files: ExternalFiles, root: string, layout: Source['layout'], issue: ReportIssue) {
+async function* sessionDirs(files: SafeSnapshot, root: string, layout: Source['layout'], issue: ReportIssue) {
   for await (const name of subdirectories(files, root, issue, layout === 'workspace')) {
     try {
       if (layout === 'fingerprint' && !/^[a-f0-9]{64}$/u.test(name)) throw new UnsupportedExternalLayout()
@@ -75,7 +100,7 @@ async function* sessionDirs(files: ExternalFiles, root: string, layout: Source['
 async function readSource(
   home: string,
   source: Source,
-  files: ExternalFiles,
+  files: SafeSnapshot,
   mode: 'report' | 'presence' | AttachmentRefSets,
 ): Promise<ExternalSource | undefined> {
   const { id } = source
@@ -92,7 +117,7 @@ async function readSource(
   try {
     const root = await files.root(home, source.root)
     if (root === undefined) return undefined
-    // 先列目录（受 ExternalFiles 的条目上限约束），再与宿主引用扫描一样至多同时读四本日志。
+    // 先列目录（受 SafeSnapshot 的条目上限约束），再与宿主引用扫描一样至多同时读四本日志。
     // mapLimit 等所有在读句柄收尾后才返回，后面的身份复核覆盖整批。
     const dirs = []
     for await (const dir of sessionDirs(files, root, source.layout, issue)) dirs.push(dir)
@@ -159,7 +184,7 @@ export async function readExternalSessions(home: string, signal?: AbortSignal): 
   const result: ExternalSource[] = []
   for (const source of SOURCES) {
     signal?.throwIfAborted()
-    const row = await readSource(home, source, new ExternalFiles(signal), 'report')
+    const row = await readSource(home, source, new SafeSnapshot(signal), 'report')
     signal?.throwIfAborted()
     if (row !== undefined) result.push(row)
   }
@@ -207,7 +232,7 @@ export interface ExternalPresenceMonitor {
 export async function externalPresenceMonitor(home: string, signal?: AbortSignal): Promise<ExternalPresenceMonitor> {
   const unavailable = () =>
     verbErrorText('io', failureText('integration-unavailable'), '无法核实外部会话，请检查第三方来源')
-  const files = new ExternalFiles(signal)
+  const files = new SafeSnapshot(signal)
   const ids: string[] = []
   for (const source of SOURCES) {
     signal?.throwIfAborted()
@@ -242,7 +267,7 @@ export async function externalPresenceSnapshot(home: string, signal?: AbortSigna
 /** 先扫外部，再扫宿主，最后复核外部（含起初缺席的根）。不稳定就放弃本轮附件独占证明。 */
 export async function externalAttachmentSnapshot(home: string): Promise<() => Promise<AttachmentRefSets>> {
   const refs = emptyAttachmentRefSets()
-  const files = new ExternalFiles()
+  const files = new SafeSnapshot()
   await addLedgerReferences(home, files, refs)
   for (const source of SOURCES) {
     const row = await readSource(home, source, files, refs)

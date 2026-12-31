@@ -4,7 +4,8 @@ import { TRASH_DIR_NAME, type IntegrationSourceWire, type SegmentNotesWire } fro
 import { readSegmentNotes, type SegmentNote } from '../../adapters/integrations/index.js'
 import { bareSessionId } from '../domain/closure.js'
 import { sessionIdCandidatesOfTrashDirName } from './entry.js'
-import { ExternalFiles, HOST_ENTRY_LIMIT, hostSessionFolders } from './external-files.js'
+import { HOST_ENTRY_LIMIT, SafeSnapshot } from '../../adapters/ports/safe-snapshot.js'
+import { hostSessionFolders } from './external-sessions.js'
 import type { Source } from './integration-groups.js'
 
 export interface NotePlan {
@@ -17,7 +18,7 @@ export interface NotePlan {
 // 宿主清册可能尚未收录刚恢复的目录，也可能跳过了损坏的日志。连目录都不在才允许清理摘要。
 // 外层会话目录或任意项目下有增删时，后续写入必须重新确认。
 async function localSessions(home: string, signal?: AbortSignal) {
-  const files = new ExternalFiles(signal)
+  const files = new SafeSnapshot(signal)
   const present = await hostSessionFolders(home, files)
   const trash = await files.root(home, TRASH_DIR_NAME)
   if (trash) {

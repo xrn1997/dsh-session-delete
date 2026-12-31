@@ -8,7 +8,7 @@ import {
   probeIntegrations,
   readIntegrations,
 } from '../../../../src/server/adapters/integrations/index.js'
-import { directoryLookup, readIndex, statIndex } from '../../../../src/server/adapters/integrations/snapshot.js'
+import { directoryLookup, readIndex, statIndex } from '../../../../src/server/adapters/ports/safe-snapshot.js'
 import { pick } from '../../../support/fixture.js'
 
 let home: string

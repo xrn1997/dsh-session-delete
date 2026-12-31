@@ -10,7 +10,7 @@ import { auraBot, auraReceipts, createAuraBotReader, dshIm } from './bindings.js
 import { dsBot, dsBotPrivacy } from './ds-bot.js'
 import { type IntegrationGroup, type IntegrationSource, createBoundedCache, opaqueId } from './model.js'
 import { installations, type Installations } from './profiles.js'
-import { directoryLookup, instances, MAX_INDEX_BYTES, readIndex, statIndex } from './snapshot.js'
+import { directoryLookup, instances, MAX_INDEX_BYTES, readIndex, statIndex } from '../ports/safe-snapshot.js'
 import { qingzhouArchive } from './storage-indexes.js'
 
 interface Layout {

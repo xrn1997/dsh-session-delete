@@ -5,14 +5,14 @@
  */
 import { z } from 'zod'
 import { isAttachmentId, type AttachmentRefSets } from './attachment-refs.js'
-import { type ExternalFiles, UnsupportedExternalLayout } from './external-files.js'
+import { type SafeSnapshot, UnsupportedExternalLayout } from '../../adapters/ports/safe-snapshot.js'
 
 const record = z.object({
   files: z.unknown().optional(),
 })
 const fileRef = z.object({ id: z.string().refine(isAttachmentId) })
 const decoder = new TextDecoder('utf-8', { fatal: true })
-export async function addLedgerReferences(home: string, files: ExternalFiles, refs: AttachmentRefSets): Promise<void> {
+export async function addLedgerReferences(home: string, files: SafeSnapshot, refs: AttachmentRefSets): Promise<void> {
   try {
     const bot = await files.root(home, 'bot')
     if (!bot) return

@@ -18,13 +18,13 @@ import {
   type IntegrationSource,
 } from '../../adapters/integrations/index.js'
 import type { SessionIdentity } from '../../adapters/ports/host-port.js'
+import { SafeSnapshot } from '../../adapters/ports/safe-snapshot.js'
 import type { CoreDeps } from '../../deps.js'
 import { bareSessionId, isDependentSession, sessionIdShapes } from '../domain/closure.js'
 import { mapLimit } from '../domain/map-limit.js'
 import { sessionDirForId, trashDirOf, type TrashEntry } from './entry.js'
 import { hostFileStamp, type ExternalLog } from './external-log.js'
-import { ExternalFiles, hostSessionFolders } from './external-files.js'
-import { probeExternalSessions, readExternalSessions } from './external-sessions.js'
+import { hostSessionFolders, probeExternalSessions, readExternalSessions } from './external-sessions.js'
 import {
   byIdentity,
   belongs,
@@ -136,7 +136,7 @@ export async function integrationSnapshot(
       .listSessions(options.mode === 'list' ? { titleFor: (id) => wanted.has(bareSessionId(id)) } : undefined)
       .catch(() => undefined),
     deps.host.archivedSessionIds().catch(() => undefined),
-    new ExternalFiles(signal)
+    new SafeSnapshot(signal)
       .root(deps.home, TRASH_DIR_NAME)
       .then(() => listTrashDirSessionIds(deps.fs, deps.home))
       .catch(() => undefined),
@@ -180,7 +180,7 @@ export async function integrationSnapshot(
   // 宿主可能跳过损坏的日志。只有需要按原件缺席来迁移时才枚举一次项目，末段搬完后仍独立复核。
   let folders: Promise<Set<string>> | undefined
   async function localFolders() {
-    const files = new ExternalFiles(signal)
+    const files = new SafeSnapshot(signal)
     const present = await hostSessionFolders(deps.home, files)
     await files.verify()
     return present

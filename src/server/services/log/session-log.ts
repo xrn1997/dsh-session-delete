@@ -5,6 +5,7 @@
  */
 import zlib from 'node:zlib'
 import type { FsPort } from '../../adapters/ports/fs-port.js'
+import { MAX_READ_BYTES } from '../../adapters/ports/safe-snapshot.js'
 import { iterFrameRanges } from './zstd-frames.js'
 
 /** 一行 JSONL 的最小面：`type` / `time` 之外都留在 `data`（或记录根）上，由调用方按 `type` 自己判。 */
@@ -38,9 +39,9 @@ const BACKSLASH_SLASH = Buffer.from('\\/', 'utf8')
 
 /**
  * 单条会话日志**整本读取**的显式上限（256 MiB）：`readFile` 没有宿主上限，坏文件 / 巨型工具输出能撑到任意大，
- * 超过就按**读不出**处理——不截断、不猜。取值只住这一处；对应物是 `readFileHead` 那种有界头读。
+ * 超过就按**读不出**处理——不截断、不猜。统一取值住 `safe-snapshot.ts` 的整本读取上限；对应物是 `readFileHead` 那种有界头读。
  */
-export const MAX_SESSION_LOG_BYTES = 256 * 1024 * 1024
+export const MAX_SESSION_LOG_BYTES = MAX_READ_BYTES
 
 /** 一条会话日志**整本**的读取结果。判别联合：调用方只映射落点，不必自己记得「先 stat 再 read」。 */
 export type WholeSessionLogRead =

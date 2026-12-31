@@ -12,10 +12,11 @@ import type { BindingProtection, CoreDeps } from '../../deps.js'
 import { failureText, toRemoteFailure, verbErrorText, withRollbackFailures } from '../../errors.js'
 import { bareSessionId, isDependentSession, sessionIdShapes } from '../domain/closure.js'
 import { sessionDirForId, sessionIdCandidatesOfTrashDirName, trashRootOf, type TrashEntry } from '../trash/entry.js'
-import { ExternalFiles, externalRootStat, hostSessionFolders, migrationReturnCheck } from '../trash/external-files.js'
+import { dirname } from 'node:path'
+import { SafeSnapshot, statOrAbsent, UnsupportedExternalLayout } from '../../adapters/ports/safe-snapshot.js'
 import { assertNoLive } from '../trash/live-admission.js'
 import { hostFileStamp } from '../trash/external-log.js'
-import { readExternalSessions } from '../trash/external-sessions.js'
+import { hostSessionFolders, readExternalSessions } from '../trash/external-sessions.js'
 import { belongs, protectedSessions } from '../trash/integration-groups.js'
 import { integrationSnapshot, type MigrationTarget } from '../trash/integrations.js'
 
@@ -196,7 +197,7 @@ export async function confirmMigration(deps: CoreDeps, ids: readonly string[], g
 
 /** 末段移走后检查整组，包括原来缺失和已入站的段。新出现的原件、副本或依赖不能被静默漏掉。 */
 async function verifyLocations(deps: CoreDeps, expected: ReadonlyMap<string, string | undefined>) {
-  const files = new ExternalFiles()
+  const files = new SafeSnapshot()
   if (!(await files.root(deps.home, TRASH_DIR_NAME))) throw integrationChanged()
   const [sessions, external, dirs, folders] = await Promise.all([
     deps.host.listSessions(),
@@ -232,12 +233,34 @@ async function verifyLocations(deps: CoreDeps, expected: ReadonlyMap<string, str
     }
 }
 
+// rename 会改变目录时间和父目录内容。回滚时认原目录及两端父目录的设备与文件编号，另拒绝链接和同名占位。
+async function directoryId(path: string) {
+  const stat = await statOrAbsent(path)
+  if (!stat || !stat.isDirectory()) throw new UnsupportedExternalLayout()
+  return [stat.dev, stat.ino].join('/')
+}
+
+async function migrationReturnCheck(source: string, destination: string) {
+  const parent = dirname(source)
+  const trash = dirname(destination)
+  const [original, container, bin] = await Promise.all([directoryId(source), directoryId(parent), directoryId(trash)])
+  return async () => {
+    if (
+      (await directoryId(trash)) !== bin ||
+      (await directoryId(destination)) !== original ||
+      (await directoryId(parent)) !== container ||
+      (await statOrAbsent(source))
+    )
+      throw new UnsupportedExternalLayout()
+  }
+}
+
 /** 摘工作区与目录移动之间还有异步调用，提交 rename 前同时复查两端。 */
 export async function recheckDirectory(deps: CoreDeps, target: MigrationTarget, from: string, to: string) {
   const { sessionId, projectDir, copy, fileStamp } = target
   try {
     const checkReturn = await migrationReturnCheck(from, to)
-    if (!(await new ExternalFiles().root(deps.home, TRASH_DIR_NAME)) || (await externalRootStat(to))) throw new Error()
+    if (!(await new SafeSnapshot().root(deps.home, TRASH_DIR_NAME)) || (await statOrAbsent(to))) throw new Error()
     if (
       copy
         ? (await copy.migrationDirectory(deps.home, false)) !== from

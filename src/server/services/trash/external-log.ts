@@ -8,7 +8,7 @@ import { isDependentOrigin, sessionIdShapes } from '../domain/closure.js'
 import { sessionId as externalSessionId } from '../../adapters/integrations/index.js'
 import { createRecordFeeder, walkSessionLog, type SessionRecord } from '../log/session-log.js'
 import { sessionDirSegmentOf } from './entry.js'
-import { ExternalFiles, externalRootStat, UnsupportedExternalLayout } from './external-files.js'
+import { SafeSnapshot, statOrAbsent, UnsupportedExternalLayout } from '../../adapters/ports/safe-snapshot.js'
 
 const PREFIX_BYTES = 64 * 1024
 const MAX_HEADER_BYTES = 1024 * 1024
@@ -21,7 +21,7 @@ export interface ExternalHeader {
 
 type HeaderVisitor = (record: SessionRecord, independentFrame: boolean) => void
 
-export async function sessionLogIn(files: ExternalFiles, dir: string, onExtraFile: () => void) {
+export async function sessionLogIn(files: SafeSnapshot, dir: string, onExtraFile: () => void) {
   let log: string | undefined
   for await (const entry of files.children(dir)) {
     if (!entry.isFile()) throw new UnsupportedExternalLayout()
@@ -118,7 +118,7 @@ async function firstLine(raw: Buffer) {
 }
 
 export async function readSessionHeaderId(
-  files: ExternalFiles,
+  files: SafeSnapshot,
   path: string,
   segment: string,
   mode: 'report' | 'presence',
@@ -165,7 +165,7 @@ interface SessionFileLocation {
 }
 
 /** 只在已登记的根、父目录和编码后的会话段内定位。 */
-async function resolveFile(files: ExternalFiles, home: string, location: SessionFileLocation, strict = false) {
+async function resolveFile(files: SafeSnapshot, home: string, location: SessionFileLocation, strict = false) {
   const root = await files.root(home, location.root)
   if (!root) throw new ChangedSessionFile()
   const parent = await files.observe(root, location.parent, 'directory')
@@ -180,7 +180,7 @@ async function resolveFile(files: ExternalFiles, home: string, location: Session
 
 /** 清册无法给出创建时间时只记文件身份，不读取正文。 */
 export async function hostFileStamp(home: string, projectDir: string, sessionId: string, signal?: AbortSignal) {
-  const files = new ExternalFiles(signal)
+  const files = new SafeSnapshot(signal)
   const { file } = await resolveFile(files, home, { root: 'sessions', parent: projectDir, sessionId })
   return files.stamp(file)
 }
@@ -191,7 +191,7 @@ export async function readSessionFile(
   consume: (record: SessionRecord) => void,
   signal: AbortSignal,
 ) {
-  const files = new ExternalFiles(signal)
+  const files = new SafeSnapshot(signal)
   const { file, segment } = await resolveFile(files, home, location)
   const raw = await files.read(file)
   signal.throwIfAborted()
@@ -299,7 +299,7 @@ export class ExternalLog {
     sessionId: string,
     root: string,
     parent: string,
-    files: ExternalFiles,
+    files: SafeSnapshot,
     dir: string,
     file: string,
     header: ExternalHeader | undefined,
@@ -327,14 +327,14 @@ export class ExternalLog {
   /** 唯一可移入的外部来源路径。只从已核实的白名单根重建，不消费外部清册或客户端路径。 */
   async migrationDirectory(home: string, full: boolean): Promise<string> {
     if (!this.projectDir || this.dependent) throw new UnsupportedExternalLayout()
-    const files = new ExternalFiles()
+    const files = new SafeSnapshot()
     const { file, segment, directory } = await resolveFile(files, home, this.#location, true)
     if (files.stamp(directory) !== this.#directoryStamp) throw new ChangedSessionFile()
     const root = await files.root(home, 'sessions')
     if (!root) throw new ChangedSessionFile()
     const project = await files.observe(root, this.projectDir, 'directory')
     for (const id of sessionIdShapes(this.sessionId)) {
-      if (await externalRootStat(join(project, sessionDirSegmentOf(id)))) throw new ChangedSessionFile()
+      if (await statOrAbsent(join(project, sessionDirSegmentOf(id)))) throw new ChangedSessionFile()
     }
     if (full) {
       const id = verifyMigrationLog(await files.read(file), segment)

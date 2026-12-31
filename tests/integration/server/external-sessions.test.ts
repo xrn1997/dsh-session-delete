@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFsPort } from '../../../src/server/adapters/ports/fs-port.js'
 import { MAX_SESSION_LOG_BYTES } from '../../../src/server/services/log/session-log.js'
 import { attachmentPathOf, fileAliasDirOf } from '../../../src/server/services/trash/attachments.js'
-import { ExternalFiles } from '../../../src/server/services/trash/external-files.js'
+import { SafeSnapshot } from '../../../src/server/adapters/ports/safe-snapshot.js'
 import { probeExternalSessions, readExternalSessions } from '../../../src/server/services/trash/external-sessions.js'
 import { ROUTES } from '../../../src/shared/routes.js'
 import { WIRE_VALUE_GUARDS } from '../../../src/shared/wire.js'
@@ -353,8 +353,8 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
       )
     }
     const controller = new AbortController()
-    const observed = vi.spyOn(ExternalFiles.prototype, 'observe')
-    const read = vi.spyOn(ExternalFiles.prototype, 'read').mockImplementationOnce(async () => {
+    const observed = vi.spyOn(SafeSnapshot.prototype, 'observe')
+    const read = vi.spyOn(SafeSnapshot.prototype, 'read').mockImplementationOnce(async () => {
       controller.abort()
       throw new Error('首个日志读取期间离开页面')
     })
