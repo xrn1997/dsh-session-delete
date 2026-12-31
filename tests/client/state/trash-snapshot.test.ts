@@ -4,28 +4,12 @@ import { DETAIL_LEDGER_LIMIT } from '../../../src/client/state/detail-ledger.js'
 import { createTrashSnapshotScene } from '../../../src/client/state/trash-snapshot.js'
 import type { TrashDetailLike, TrashEntryLike } from '../../../src/client/api/remote.js'
 
-import { trashRow } from '../support/fixtures.js'
+import { trashDetailOf, trashRow } from '../support/fixtures.js'
 
 const A: TrashEntryLike = trashRow()
 const B: TrashEntryLike = { ...A, id: 'b', sessionId: 'session-b', title: 'B' }
 
-function detailOf(entryId: string): TrashDetailLike {
-  return {
-    entryId,
-    cwd: '',
-    createdAt: 0,
-    lastActivity: 0,
-    logTitle: '',
-    models: [],
-    turnCount: 0,
-    userMessageCount: 0,
-    assistantMessageCount: 0,
-    toolCallCount: 0,
-    injectedCount: 0,
-    blocks: [],
-    olderCursor: null,
-  }
-}
+const detailOf = (entryId: string): TrashDetailLike => trashDetailOf(entryId)
 
 describe('首帧快照', () => {
   let ledger: ReturnType<typeof createTrashSnapshotScene>

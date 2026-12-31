@@ -12,7 +12,7 @@ import {
 } from '../../../../src/client/features/trash/use-trash-panel-controller.js'
 import type { TrashListState } from '../../../../src/client/features/trash/use-trash-query.js'
 import { createFakeRemote, remoteFail, remoteOk } from '../../support/fake-remote.js'
-import { trashRow } from '../../support/fixtures.js'
+import { trashDetailOf, trashRow } from '../../support/fixtures.js'
 
 const A: TrashEntryLike = trashRow()
 
@@ -33,23 +33,7 @@ const userBlock = (text: string, id = text): TrashDetailBlockWire => ({
   attachments: [],
 })
 
-function detailOf(id: string): TrashDetailLike {
-  return {
-    entryId: id,
-    cwd: '',
-    createdAt: 0,
-    lastActivity: 0,
-    logTitle: '',
-    models: [],
-    turnCount: 0,
-    userMessageCount: 0,
-    assistantMessageCount: 0,
-    toolCallCount: 0,
-    injectedCount: 0,
-    blocks: [],
-    olderCursor: null,
-  }
-}
+const detailOf = (id: string): TrashDetailLike => trashDetailOf(id)
 
 /** A 的孩子（清册行形状，没有只读数——它不在清单里）。 */
 const KID: TrashEntryWire = {

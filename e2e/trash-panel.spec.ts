@@ -247,7 +247,8 @@ test('维护档：左栏切项与可调项读写可用', async ({ page }) => {
   await expect(page.getByText('尚未检查')).toBeVisible()
 
   await nav.getByRole('button', { name: '投影缓存' }).click()
-  await expect(page.getByRole('button', { name: '开始补暖' })).toBeVisible()
+  await page.getByRole('button', { name: '开始补暖' }).click()
+  await expect(page.getByText('已补暖 0 条')).toBeVisible()
 
   await nav.getByRole('button', { name: '可调项' }).click()
   await expect(page.getByLabel('孤儿附件预览条数')).toBeVisible()

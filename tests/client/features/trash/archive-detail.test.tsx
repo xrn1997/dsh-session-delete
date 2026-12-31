@@ -9,6 +9,7 @@ import { ArchiveDetail, type ArchiveDetailProps } from '../../../../src/client/f
 import { zhTranslate } from '../../../../src/client/lib/copy.js'
 import { fileSizeText } from '../../../../src/client/lib/format.js'
 import type { ArchiveDetailLike } from '../../../../src/client/api/remote.js'
+import { archiveDetailOf } from '../../support/fixtures.js'
 import type { ArchiveDetailSubject } from '../../../../src/client/features/detail/use-archive-detail-reader.js'
 import type { ArchiveRowWire } from '../../../../src/shared/wire.js'
 import type { DetailState } from '../../../../src/client/features/detail/use-detail-reader.js'
@@ -34,23 +35,8 @@ const childSubject = (over: Partial<ArchiveDetailSubject> = {}): ArchiveDetailSu
   ...over,
 })
 
-const detailOf = (over: Partial<ArchiveDetailLike> = {}): ArchiveDetailLike => ({
-  sessionId: 'session-a',
-  archived: true,
-  cwd: 'C:/p',
-  createdAt: 1,
-  lastActivity: 2,
-  logTitle: '日志标题',
-  models: [],
-  turnCount: 0,
-  userMessageCount: 0,
-  assistantMessageCount: 0,
-  toolCallCount: 0,
-  injectedCount: 0,
-  blocks: [],
-  olderCursor: null,
-  ...over,
-})
+const detailOf = (over: Partial<ArchiveDetailLike> = {}): ArchiveDetailLike =>
+  archiveDetailOf('session-a', { cwd: 'C:/p', createdAt: 1, lastActivity: 2, logTitle: '日志标题', ...over })
 
 /** 投影测试不碰提问目录（目录只在栏外壳里渲染）：给一份空目录，只为满足帧的形状。 */
 const EMPTY_OUTLINE: DetailOutline = {

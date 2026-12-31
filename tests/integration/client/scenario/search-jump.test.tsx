@@ -9,7 +9,6 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
 import type { RemoteOutcome, TrashDetailLike } from '../../../../src/client/api/remote.js'
-import type { ApplyAction } from '../../../../src/shared/routes.js'
 import type {
   SearchPageWire,
   SearchPreviewWire,
@@ -19,7 +18,8 @@ import type {
 } from '../../../../src/shared/wire.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
 import { listOk, createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
-import { restoreOutcomes, trashRow } from '../../../client/support/outcomes.js'
+import { trashDetailOf } from '../../../client/support/fixtures.js'
+import { trashRow } from '../../../client/support/outcomes.js'
 
 /** 一条回收站行（标题是用户在清单里认这条的唯一凭据）。 */
 function row(entryId: string, title: string): TrashRowWire {
@@ -28,22 +28,16 @@ function row(entryId: string, title: string): TrashRowWire {
 
 /** 详情：默认一段没有命中的正文；用例按块覆盖。 */
 function detailOf(over: Partial<TrashDetailLike> = {}): TrashDetailLike {
-  return {
-    entryId: 'a',
+  return trashDetailOf('a', {
     cwd: 'C:/p',
     createdAt: 1,
     lastActivity: 2,
     logTitle: '会话',
-    models: [],
     turnCount: 1,
     userMessageCount: 1,
     assistantMessageCount: 1,
-    toolCallCount: 0,
-    injectedCount: 0,
-    blocks: [],
-    olderCursor: null,
     ...over,
-  }
+  })
 }
 
 /** 一条用户询问块（`time` 是命中跳转的对齐键）。 */
@@ -123,7 +117,7 @@ function renderWide(deps: FakeRemote) {
 /** 面板依赖面：清单两行、检索与详情按用例给。 */
 function makeDeps(over: Partial<FakeRemote> = {}): FakeRemote {
   return createFakeRemote({
-    list: vi.fn(async () => listOk([row('a', '竞品调研'), row('b', '基线')])),
+    memory: { trash: [row('a', '竞品调研'), row('b', '基线')] },
     detail: vi.fn(async (entryId: string) =>
       remoteOk(
         detailOf(
@@ -456,11 +450,7 @@ describe('检索 → 预览 → 命中跳转 → 还原点', () => {
   })
 
   it('检索结果多选：结果行直接勾选命中会话并批量恢复', async () => {
-    const deps = makeDeps({
-      applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) =>
-        remoteOk(action === 'restore' ? restoreOutcomes(ids) : []),
-      ),
-    })
+    const deps = makeDeps()
     const view = renderWide(deps)
     await screen.findAllByText('竞品调研')
 

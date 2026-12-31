@@ -7,9 +7,15 @@ import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js
 import { UndoToast } from '../../../../src/client/features/write/index.js'
 import { getDefaultClientScene } from '../../../../src/client/scene.js'
 import type { IntegrationRowWire, IntegrationsWire } from '../../../../src/shared/wire.js'
-import { listOk, createFakeRemote, remoteFail, remoteOk } from '../../../client/support/fake-remote.js'
+import {
+  createStatefulRemote,
+  createFakeRemote,
+  outcomeOf,
+  remoteFail,
+  remoteOk,
+} from '../../../client/support/fake-remote.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
-import { deleteOutcomes, restoreOutcomes, trashRow } from '../../../client/support/outcomes.js'
+import { failed, ok, trashRow } from '../../../client/support/outcomes.js'
 
 const history: IntegrationRowWire = {
   sessionId: 'history-1',
@@ -93,9 +99,8 @@ const grid = () => screen.getByRole('grid', { name: '其他会话' })
 const item = (title: string) => within(grid()).getByRole('row', { name: new RegExp(title) })
 const multi = () => fireEvent.click(button('多选'))
 
-function mountPanel() {
+function mountPanel(deps = createFakeRemote()) {
   getDefaultClientScene().capabilities.applyProbe({ warm: true, integrations: true })
-  const deps = createFakeRemote()
   deps.integrations.mockResolvedValue(remoteOk(report))
   render(
     <>
@@ -106,8 +111,8 @@ function mountPanel() {
   return deps
 }
 
-async function openList() {
-  const deps = mountPanel()
+async function openList(deps = createFakeRemote()) {
+  mountPanel(deps)
   fireEvent.click(button('其他'))
   await screen.findByText('春季预算')
   return deps
@@ -596,7 +601,6 @@ describe('其他会话', () => {
         ],
       }),
     )
-    deps.applyOutcomes.mockResolvedValueOnce(remoteOk(deleteOutcomes(['history-1', 'now'])))
     fireEvent.click(button('其他'))
     await screen.findByText('春季预算')
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '春季' } })
@@ -760,34 +764,39 @@ describe('其他会话', () => {
   })
 
   it('整批移入成功后收起多选，移除不再适用的位置筛选，保留来源并可直接核对新旧条目', async () => {
-    const deps = mountPanel()
+    const { deps, state } = createStatefulRemote()
+    mountPanel(deps)
     await screen.findByText('回收站是空的')
+    state.trash = [trashRow('entry-old', 'old')]
     fireEvent.click(button('其他'))
     await screen.findByText('春季预算')
     expect(button('回收站')).toHaveAccessibleDescription('0')
-    deps.list.mockResolvedValueOnce(listOk([trashRow('entry-history-1', 'history-1'), trashRow('entry-old', 'old')]))
-    deps.integrations.mockResolvedValueOnce(
-      remoteOk({
-        ...report,
-        sources: [
-          {
-            id: 'bot',
-            label: 'DS-Bot',
-            status: 'ok',
-            installation: 'uninstalled',
-            groups: [
-              {
-                id: 'alpha',
-                label: '对话 A',
-                blocked: 'empty',
-                trashEntryIds: ['entry-history-1', 'entry-old'],
-                members: [{ ...history, location: 'trash', entryId: 'entry-history-1', movable: false }, trashed],
-              },
-              { id: 'beta', label: '对话 B', members: [next] },
-            ],
-          },
-        ],
-      }),
+    deps.integrations.mockImplementation(async () =>
+      remoteOk<IntegrationsWire>(
+        state.trash.some((row) => row.sessionId === history.sessionId)
+          ? {
+              ...report,
+              sources: [
+                {
+                  id: 'bot',
+                  label: 'DS-Bot',
+                  status: 'ok',
+                  installation: 'uninstalled',
+                  groups: [
+                    {
+                      id: 'alpha',
+                      label: '对话 A',
+                      blocked: 'empty',
+                      trashEntryIds: ['entry-history-1', 'entry-old'],
+                      members: [{ ...history, location: 'trash', entryId: 'entry-history-1', movable: false }, trashed],
+                    },
+                    { id: 'beta', label: '对话 B', members: [next] },
+                  ],
+                },
+              ],
+            }
+          : report,
+      ),
     )
     fireEvent.click(button('筛选'))
     fireEvent.change(screen.getByRole('combobox', { name: '来源' }), { target: { value: 'bot' } })
@@ -1024,15 +1033,11 @@ describe('其他会话', () => {
   })
 
   it('写入期间只显示本次移入的进度、挡住连点，重读失败时不再展示旧名单', async () => {
-    const deps = await openList()
     let finish = () => {}
-    const wait = new Promise<void>((resolve) => {
+    const writeReady = new Promise<void>((resolve) => {
       finish = resolve
     })
-    deps.applyOutcomes.mockImplementationOnce(async () => {
-      await wait
-      return remoteOk(deleteOutcomes(['history-1']))
-    })
+    const deps = await openList(createFakeRemote({ memory: { writeReady } }))
     deps.progress.mockResolvedValue(
       remoteOk({
         status: 'running',
@@ -1062,13 +1067,18 @@ describe('其他会话', () => {
   })
 
   it('确认精确名单后带列表版本移入，重读并保留逐条失败，只撤销实际落地的条目', async () => {
-    const deps = await openList()
-    deps.list.mockResolvedValueOnce(listOk([trashRow('entry-history-1', 'history-1')]))
-    deps.applyOutcomes
-      .mockResolvedValueOnce(
-        remoteOk(deleteOutcomes(['history-1', 'history-2', 'now'], ['history-2', 'now'], '位置已变化')),
-      )
-      .mockResolvedValueOnce(remoteOk(restoreOutcomes(['entry-history-1'])))
+    const deps = await openList(
+      createFakeRemote({
+        memory: {
+          outcome: (action, id, state) => {
+            if (action !== 'delete') return outcomeOf(action, id, state)
+            return id === history.sessionId
+              ? ok('delete', id, trashRow('entry-' + id, id))
+              : failed('delete', id, '位置已变化')
+          },
+        },
+      }),
+    )
     multi()
     fireEvent.click(box('全选可见的可迁移对话'))
     const preview = () => fireEvent.click(button('预览并移入回收站…'))

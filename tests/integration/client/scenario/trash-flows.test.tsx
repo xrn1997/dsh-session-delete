@@ -6,47 +6,22 @@
  * 行上的 `data-*` 钩子都不在这里钉。逐组件的细节断言仍住 `tests/client/features/trash/`：本文件红了先看那边，
  * 别在这里补第二份同一判据。
  *
- * 假远端复用 `tests/client/support/fake-remote.ts` 那一份（不新造全局假件）。恢复 / 彻底删除 / 清空之后
- * 面板会把清单重读一遍，所以 `list` 的第二次回值就是"成功那一行真的没了"这条用户因果的现场；本文件
- * 不把"面板自己会重读"再抄一遍，只用它落出用户看得见的结果。
+ * 归档与回收站共用内存远端，写后重读由逐条回执决定。
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { BatchBar } from '../../../../src/client/features/batch/index.js'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
 import { enterSelection } from '../../../../src/client/state/batch-selection-store.js'
-import type { ApplyOutcome, SearchPageWire, SearchPreviewWire, TrashRowWire } from '../../../../src/shared/wire.js'
-import type { ApplyAction } from '../../../../src/shared/routes.js'
+import type { SearchPageWire, SearchPreviewWire, TrashRowWire } from '../../../../src/shared/wire.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
-import { listOk, createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
-import { failed, outcomes, restoreOutcomes, trashRow } from '../../../client/support/outcomes.js'
+import { outcomeOf, createFakeRemote, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
+import { failed, trashRow } from '../../../client/support/outcomes.js'
 import { pick } from '../../../support/fixture.js'
 
 /** 一条回收站行：标题是本文件唯一需要的用户可见身份，其余取 `outcomes.ts` 的缺省。 */
 function row(entryId: string, title: string): TrashRowWire {
   return { ...trashRow(entryId, `session-${entryId}`), title }
-}
-
-/** 逐条 `apply` 回执：恢复的成功支必须是一行真数据（单条的 `null` 是协议错），`fail` 点名的 id
- *  换成那一句失败原文——与 support/outcomes.ts 的两种构造器同一口径。 */
-function receiptsOf(
-  action: ApplyAction,
-  ids: readonly string[],
-  fail: Readonly<Record<string, string>> = {},
-): ApplyOutcome[] {
-  const receipts = action === 'restore' ? restoreOutcomes(ids) : outcomes(action, ids)
-  return receipts.map((receipt) => {
-    const message = fail[receipt.id]
-    return message === undefined ? receipt : failed(action, receipt.id, message)
-  })
-}
-
-/** 面板依赖面：`applyOutcomes` 按真实动作给回执，其余仍走假远端缺省。 */
-function makeDeps(over: Partial<FakeRemote> = {}): FakeRemote {
-  return createFakeRemote({
-    applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) => remoteOk(receiptsOf(action, ids))),
-    ...over,
-  })
 }
 
 /** 宽档：RO 交回 1200 ⇒ 左清单右详情 / 命中预览。jsdom 量不到宽（恒 0），这趟替身是必需的。 */
@@ -106,11 +81,8 @@ function previewOf(input: { readonly rowId: string; readonly messageIndex: numbe
 
 describe('回收站 · 用户场景', () => {
   it('单条恢复：点行内「恢复」并带上这一条，成功后那一行从清单里消失', async () => {
-    const deps = makeDeps({
-      list: vi
-        .fn()
-        .mockResolvedValueOnce(listOk([row('a', '待恢复的会话')]))
-        .mockResolvedValue(listOk([])),
+    const deps = createFakeRemote({
+      memory: { trash: [row('a', '待恢复的会话')] },
     })
     renderWide(deps)
     const line = await screen.findByRole('row', { name: /待恢复的会话/ })
@@ -124,19 +96,17 @@ describe('回收站 · 用户场景', () => {
 
   it.each(['普通清单', '检索结果'])('%s 批量恢复部分失败：成功行消失，失败原因留在失败行自己身上', async (source) => {
     const entries = [row('a', '第一条'), row('b', '第二条')]
-    const deps = makeDeps({
-      list: vi
-        .fn()
-        .mockResolvedValueOnce(listOk(entries))
-        .mockResolvedValue(listOk([pick(entries, 1)])),
+    const deps = createFakeRemote({
+      memory: {
+        trash: entries,
+        outcome: (action, id, state) =>
+          id === 'b' ? failed(action, id, '原项目目录已不存在') : outcomeOf(action, id, state),
+      },
       search: vi.fn(async () =>
         remoteOk({
           ...HIT_PAGE,
           bodyHits: entries.map(({ id }) => ({ ...pick(HIT_PAGE.bodyHits, 0), rowId: id, groupId: id })),
         }),
-      ),
-      applyOutcomes: vi.fn(async (action: ApplyAction, ids: readonly string[]) =>
-        remoteOk(receiptsOf(action, ids, { b: '原项目目录已不存在' })),
       ),
     })
     renderWide(deps)
@@ -163,8 +133,8 @@ describe('回收站 · 用户场景', () => {
   })
 
   it('宿主批量多选同时开着时，面板内多选快捷键归面板：Delete 不误删宿主勾选集', async () => {
-    const deps = makeDeps({
-      list: vi.fn(async () => listOk([row('a', '待彻底删除的会话')])),
+    const deps = createFakeRemote({
+      memory: { trash: [row('a', '待彻底删除的会话')] },
     })
     const observer = installWidthObserver()
     render(
@@ -199,8 +169,8 @@ describe('回收站 · 用户场景', () => {
   })
 
   it('检索 → 预览：输入查询命中后，选中一处命中就看到那段正文', async () => {
-    const deps = makeDeps({
-      list: vi.fn(async () => listOk([row('a', '竞品调研'), row('b', '基线')])),
+    const deps = createFakeRemote({
+      memory: { trash: [row('a', '竞品调研'), row('b', '基线')] },
       search: vi.fn(async () => remoteOk(HIT_PAGE)),
       searchPreview: vi.fn(async (input) => remoteOk(previewOf(input))),
     })

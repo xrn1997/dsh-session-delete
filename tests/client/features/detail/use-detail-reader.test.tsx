@@ -11,6 +11,7 @@ import { DETAIL_LEDGER_LIMIT, writeDetail, type DetailLedger } from '../../../..
 import { useDetailReader, type DetailReaderInput } from '../../../../src/client/features/detail/use-detail-reader.js'
 import type { RemoteOutcome } from '../../../../src/client/api/remote.js'
 import type { TrashDetailBlockWire, TrashDetailWire } from '../../../../src/shared/wire.js'
+import { trashDetailOf } from '../../support/fixtures.js'
 
 type D = TrashDetailWire
 /** 主体只承诺有 id：通用层的 `idOf` 说了算（回收站给 entry.id，归档给 sessionId）。 */
@@ -20,22 +21,7 @@ interface Row {
 
 const row = (id: string): Row => ({ id })
 
-const detailOf = (id: string, over: Partial<D> = {}): D => ({
-  entryId: id,
-  cwd: '',
-  createdAt: 0,
-  lastActivity: 0,
-  logTitle: '',
-  models: [],
-  turnCount: 0,
-  userMessageCount: 0,
-  assistantMessageCount: 0,
-  toolCallCount: 0,
-  injectedCount: 0,
-  blocks: [],
-  olderCursor: null,
-  ...over,
-})
+const detailOf = (id: string, over: Partial<D> = {}): D => trashDetailOf(id, over)
 
 const block = (id: string, text: string): TrashDetailBlockWire => ({
   kind: 'user',

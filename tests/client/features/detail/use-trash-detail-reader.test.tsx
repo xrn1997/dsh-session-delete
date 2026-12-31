@@ -18,6 +18,7 @@ import {
   type TrashDetailReaderInput,
 } from '../../../../src/client/features/detail/use-trash-detail-reader.js'
 import { createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../support/fake-remote.js'
+import { trashDetailOf } from '../../support/fixtures.js'
 
 const entry = (id: string): TrashEntryWire => ({
   id,
@@ -30,22 +31,7 @@ const entry = (id: string): TrashEntryWire => ({
   sizeBytes: 1,
 })
 
-const detailOf = (id: string, over: Partial<TrashDetailLike> = {}): TrashDetailLike => ({
-  entryId: id,
-  cwd: 'C:/p',
-  createdAt: 0,
-  lastActivity: 0,
-  logTitle: '',
-  models: [],
-  turnCount: 0,
-  userMessageCount: 0,
-  assistantMessageCount: 0,
-  toolCallCount: 0,
-  injectedCount: 0,
-  blocks: [],
-  olderCursor: null,
-  ...over,
-})
+const detailOf = (id: string, over: Partial<TrashDetailLike> = {}): TrashDetailLike => trashDetailOf(id, over)
 
 const block = (id: string, text: string): TrashDetailBlockWire => ({
   kind: 'user',

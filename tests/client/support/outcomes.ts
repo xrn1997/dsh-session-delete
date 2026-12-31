@@ -160,3 +160,17 @@ export function writeFailed<A extends SeatedAction>(
     failures: new Map(ids.map((id) => [id, message] as const)),
   }
 }
+
+/** 面板用例的逐条 `apply` 回执：恢复走单条读法（`null` 是协议错）给真行，其余按动作中性默认；
+ *  `fail` 里点名的 id 换成那一句失败原文。 */
+export function outcomesOf(
+  action: ApplyAction,
+  ids: readonly string[],
+  fail: Readonly<Record<string, string>> = {},
+): ApplyOutcome[] {
+  const receipts = action === 'restore' ? restoreOutcomes(ids) : outcomes(action, ids)
+  return receipts.map((outcome) => {
+    const message = fail[outcome.id]
+    return message === undefined ? outcome : failed(action, outcome.id, message)
+  })
+}

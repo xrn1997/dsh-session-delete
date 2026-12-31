@@ -8,12 +8,18 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TrashPanel } from '../../../../src/client/features/trash/trash-panel.js'
-import type { PurgeResultLike, RemoteOutcome } from '../../../../src/client/api/remote.js'
-import type { ApplyOutcome, WriteProgressWire } from '../../../../src/shared/wire.js'
+import type { RemoteOutcome } from '../../../../src/client/api/remote.js'
+import type { TrashRowWire, WriteProgressWire } from '../../../../src/shared/wire.js'
 import { getDefaultClientScene } from '../../../../src/client/scene.js'
 import { installWidthObserver } from '../../../client/support/observe-width.js'
-import { listOk, createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../../client/support/fake-remote.js'
-import { ok, trashRow } from '../../../client/support/outcomes.js'
+import {
+  createStatefulRemote,
+  createFakeRemote,
+  remoteFail,
+  remoteOk,
+  type FakeRemote,
+} from '../../../client/support/fake-remote.js'
+import { trashRow } from '../../../client/support/outcomes.js'
 
 /** 一条回收站行：标题是用户可见身份，其余取 `outcomes.ts` 的缺省。 */
 function row(entryId: string, title: string) {
@@ -46,6 +52,24 @@ function progressOf(
     })
 }
 
+/** 只控制落地时机，成功回执与清单变化都交给内存远端。 */
+function holdWrite(action: 'empty' | 'purge', trash: TrashRowWire[]) {
+  let release = () => {}
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const deps = createFakeRemote({
+    memory: { trash, writeReady: pending },
+    progress: vi.fn(
+      progressOf(
+        action,
+        trash.map((entry) => entry.id),
+      ),
+    ),
+  })
+  return { deps, release }
+}
+
 describe('彻底删除与清空 · 用户场景', () => {
   afterEach(() => {
     getDefaultClientScene().capabilities.reset()
@@ -54,7 +78,7 @@ describe('彻底删除与清空 · 用户场景', () => {
   it('未授权彻底删除时隐藏导入清单（空表不留工具栏）；撤权会收起已打开的导入弹窗', async () => {
     const scene = getDefaultClientScene()
     scene.capabilities.setPurgeSelection(false)
-    const deps = createFakeRemote({ list: vi.fn().mockResolvedValue(listOk([])) })
+    const deps = createFakeRemote({ memory: { trash: [] } })
     renderWide(deps)
     await screen.findByText('回收站是空的')
     expect(screen.queryByRole('button', { name: '导入清单' })).toBeNull()
@@ -79,7 +103,7 @@ describe('彻底删除与清空 · 用户场景', () => {
     const pending = new Promise<typeof selection>((resolve) => {
       resolveLookup = resolve
     })
-    const deps = createFakeRemote({ list: vi.fn().mockResolvedValue(listOk([before, target])) })
+    const deps = createFakeRemote({ memory: { trash: [before, target] } })
     deps.purgeSelection.mockReturnValueOnce(pending)
     renderWide(deps)
     fireEvent.click(await screen.findByRole('button', { name: '多选' }))
@@ -113,7 +137,7 @@ describe('彻底删除与清空 · 用户场景', () => {
     const first = row('a', '原来的会话')
     const target = row('b', '待删除的会话')
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(listOk([first, target])),
+      memory: { trash: [first, target] },
       purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: 1, entries: [target] })),
     })
     renderWide(deps)
@@ -135,12 +159,10 @@ describe('彻底删除与清空 · 用户场景', () => {
     getDefaultClientScene().capabilities.setPurgeSelection(true)
     const before = row('a', '原来的勾选')
     const target = row('b', '助手移入的会话')
-    const deps = createFakeRemote({
-      list: vi
-        .fn()
-        .mockResolvedValueOnce(listOk([before]))
-        .mockResolvedValue(listOk([before, target])),
-      purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: 2, entries: [target] })),
+    const { deps, state } = createStatefulRemote({ trash: [before] })
+    deps.purgeSelection.mockImplementation(async () => {
+      state.trash = [before, target]
+      return remoteOk({ total: 2, entries: [target] })
     })
     renderWide(deps)
     fireEvent.click(await screen.findByRole('button', { name: '多选' }))
@@ -176,7 +198,7 @@ describe('彻底删除与清空 · 用户场景', () => {
     getDefaultClientScene().capabilities.setPurgeSelection(true)
     const many = Array.from({ length: 105 }, (_, index) => row(`e${index}`, `会话 ${index}`))
     const deps = createFakeRemote({
-      list: vi.fn().mockResolvedValue(listOk(many)),
+      memory: { trash: many },
       purgeSelection: vi.fn().mockResolvedValue(remoteOk({ total: many.length, entries: many })),
     })
     renderWide(deps)
@@ -192,21 +214,8 @@ describe('彻底删除与清空 · 用户场景', () => {
 
   it('彻底删除：先确认再发请求；在飞时出进度行，落定后行消失、框收起', async () => {
     const target = row('a', '待彻底删除的会话')
-    let releasePurge!: (value: RemoteOutcome<ApplyOutcome[]>) => void
-    const applyOutcomes = vi.fn(
-      () =>
-        new Promise<RemoteOutcome<ApplyOutcome[]>>((resolve) => {
-          releasePurge = resolve
-        }),
-    )
-    const deps = createFakeRemote({
-      list: vi
-        .fn()
-        .mockResolvedValueOnce(listOk([target]))
-        .mockResolvedValue(listOk([])),
-      applyOutcomes,
-      progress: vi.fn(progressOf('purge', ['a'])),
-    })
+    const { deps, release: releasePurge } = holdWrite('purge', [target])
+    const { applyOutcomes } = deps
     renderWide(deps)
 
     const line = await screen.findByRole('row', { name: /待彻底删除的会话/ })
@@ -221,7 +230,7 @@ describe('彻底删除与清空 · 用户场景', () => {
     expect(applyOutcomes).toHaveBeenCalledWith('purge', ['a'], { purgeRevisions: [target.purgeRevision] })
 
     await act(async () => {
-      releasePurge(remoteOk([ok('purge', 'a', { removed: 1, freedBytes: 10 })]))
+      releasePurge()
     })
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
@@ -235,19 +244,17 @@ describe('彻底删除与清空 · 用户场景', () => {
       mode === '超时'
         ? { code: 'client/unknown', message: '请求超时' }
         : { code: 'sessiondelete/io', message: '子会话仍在', details: { removed: 1, freedBytes: 200 } }
-    const deps = createFakeRemote({
-      list: vi
-        .fn()
-        .mockResolvedValueOnce(listOk([target]))
-        .mockResolvedValue(listOk([])),
-      applyOutcomes: vi
-        .fn()
-        .mockResolvedValue(
-          mode === '超时'
-            ? remoteFail(failure)
-            : remoteOk([{ id: target.id, action: 'purge', ok: false, error: failure }]),
-        ),
-      emptyTrash: vi.fn().mockResolvedValue(remoteFail(failure)),
+    const { deps, state } = createStatefulRemote({ trash: [target] })
+    // 宿主已经移除了父目录，但余下目录失败，或客户端没能拿到最终结果。
+    deps.applyOutcomes.mockImplementation(async () => {
+      state.trash = []
+      return mode === '超时'
+        ? remoteFail(failure)
+        : remoteOk([{ id: target.id, action: 'purge' as const, ok: false as const, error: failure }])
+    })
+    deps.emptyTrash.mockImplementation(async () => {
+      state.trash = []
+      return remoteFail(failure)
     })
     renderWide(deps)
     fireEvent.click(await screen.findByRole('button', { name: mode === '清空' ? /^清空回收站/ : /^彻底删除/ }))
@@ -262,15 +269,11 @@ describe('彻底删除与清空 · 用户场景', () => {
   it('确认后清单发生变化，清空被拒绝后出现新行和提示，只有重新确认才会再写', async () => {
     const original = [row('a', '原来的会话')]
     const latest = [...original, row('b', '另一页刚移入的会话')]
-    const deps = createFakeRemote({
-      list: vi
-        .fn()
-        .mockResolvedValueOnce(listOk(original, 'a'.repeat(43)))
-        .mockResolvedValue(listOk(latest, 'b'.repeat(43))),
-      emptyTrash: vi
-        .fn()
-        .mockResolvedValueOnce(remoteFail({ code: 'sessiondelete/not-found', message: '范围变化，请重新核对' }))
-        .mockResolvedValue(remoteOk({ removed: 2, freedBytes: 10 })),
+    const { deps, state } = createStatefulRemote({ trash: original, listRevision: 'a'.repeat(43) })
+    deps.emptyTrash.mockImplementationOnce(async () => {
+      state.trash = latest
+      state.listRevision = 'b'.repeat(43)
+      return remoteFail({ code: 'sessiondelete/not-found', message: '范围变化，请重新核对' })
     })
     renderWide(deps)
     async function confirm() {
@@ -288,21 +291,8 @@ describe('彻底删除与清空 · 用户场景', () => {
   })
 
   it('清空回收站：确认后只发一次 emptyTrash；在飞时有自己的进度行，落定后回到空态', async () => {
-    let releaseEmpty!: (value: RemoteOutcome<PurgeResultLike>) => void
-    const emptyTrash = vi.fn(
-      () =>
-        new Promise<RemoteOutcome<PurgeResultLike>>((resolve) => {
-          releaseEmpty = resolve
-        }),
-    )
-    const deps = createFakeRemote({
-      list: vi
-        .fn()
-        .mockResolvedValueOnce(listOk([row('a', '第一条'), row('b', '第二条')]))
-        .mockResolvedValue(listOk([])),
-      emptyTrash,
-      progress: vi.fn(progressOf('empty', ['a', 'b'])),
-    })
+    const { deps, release: releaseEmpty } = holdWrite('empty', [row('a', '第一条'), row('b', '第二条')])
+    const { emptyTrash } = deps
     renderWide(deps)
 
     fireEvent.click(await screen.findByRole('button', { name: '清空回收站…' }))
@@ -314,7 +304,7 @@ describe('彻底删除与清空 · 用户场景', () => {
     expect(emptyTrash).toHaveBeenCalledTimes(1)
 
     await act(async () => {
-      releaseEmpty(remoteOk({ removed: 2, freedBytes: 20 }))
+      releaseEmpty()
     })
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
@@ -325,36 +315,30 @@ describe('彻底删除与清空 · 用户场景', () => {
   it.each(['普通清单', '检索结果'])('%s 释放量测到另一代会话时收回旧确认，刷新列表且不发送删除', async (source) => {
     const original = row('a', '之前的会话')
     const current = { ...original, title: '重新移入的会话', purgeRevision: 'n'.repeat(43) }
-    const deps = createFakeRemote({
-      list: vi
-        .fn()
-        .mockResolvedValueOnce(listOk([original]))
-        .mockResolvedValue(listOk([current])),
-      search: vi.fn(async () =>
-        remoteOk({
-          titleHits: [],
-          bodyHits: [],
-          cursor: null,
-          scanned: 1,
-          total: 1,
-          skipped: [],
-          sessionIdHits: [
-            {
-              kind: 'sessionId' as const,
-              rowId: original.id,
-              groupId: original.id,
-              isChild: false,
-              snippet: original.sessionId,
-              ranges: [],
-            },
-          ],
-        }),
-      ),
-      releasePreview: vi
-        .fn()
-        .mockResolvedValue(
-          remoteOk({ groups: [{ id: current.id, bytes: 1203, purgeRevision: current.purgeRevision }] }),
-        ),
+    const { deps, state } = createStatefulRemote({
+      trash: [original],
+      search: () => ({
+        titleHits: [],
+        bodyHits: [],
+        cursor: null,
+        scanned: 1,
+        total: 1,
+        skipped: [],
+        sessionIdHits: [
+          {
+            kind: 'sessionId',
+            rowId: original.id,
+            groupId: original.id,
+            isChild: false,
+            snippet: original.sessionId,
+            ranges: [],
+          },
+        ],
+      }),
+    })
+    deps.releasePreview.mockImplementation(async () => {
+      state.trash = [current]
+      return remoteOk({ groups: [{ id: current.id, bytes: 1203, purgeRevision: current.purgeRevision }] })
     })
     renderWide(deps)
     if (source === '检索结果') {
@@ -374,10 +358,7 @@ describe('彻底删除与清空 · 用户场景', () => {
 
   it('确认框现测「将释放」：读得到就显示那行实测字节，读不到只说无法测量', async () => {
     const measured = createFakeRemote({
-      list: vi
-        .fn()
-        .mockResolvedValueOnce(listOk([row('a', '待删除')]))
-        .mockResolvedValue(listOk([])),
+      memory: { trash: [row('a', '待删除')] },
       releasePreview: vi.fn(async () =>
         remoteOk({ groups: [{ id: 'a', bytes: 162, purgeRevision: row('a', '待删除').purgeRevision }] }),
       ),
@@ -389,11 +370,8 @@ describe('彻底删除与清空 · 用户场景', () => {
   })
 
   it('取消彻底删除：不发请求，行还在', async () => {
-    const applyOutcomes = vi.fn(async () => remoteOk<ApplyOutcome[]>([]))
-    const deps = createFakeRemote({
-      list: vi.fn(async () => listOk([row('a', '留下的会话')])),
-      applyOutcomes,
-    })
+    const deps = createFakeRemote({ memory: { trash: [row('a', '留下的会话')] } })
+    const { applyOutcomes } = deps
     renderWide(deps)
     const line = await screen.findByRole('row', { name: /留下的会话/ })
     fireEvent.click(within(line).getByRole('button', { name: /^彻底删除/ }))
@@ -405,11 +383,8 @@ describe('彻底删除与清空 · 用户场景', () => {
   })
 
   it('取消清空：emptyTrash 一次都不发', async () => {
-    const emptyTrash = vi.fn(async () => remoteOk({ removed: 0, freedBytes: 0 }))
-    const deps = createFakeRemote({
-      list: vi.fn(async () => listOk([row('a', '第一条'), row('b', '第二条')])),
-      emptyTrash,
-    })
+    const deps = createFakeRemote({ memory: { trash: [row('a', '第一条'), row('b', '第二条')] } })
+    const { emptyTrash } = deps
     renderWide(deps)
     fireEvent.click(await screen.findByRole('button', { name: '清空回收站…' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '取消' }))
@@ -418,21 +393,8 @@ describe('彻底删除与清空 · 用户场景', () => {
   })
 
   it('清空在飞时取消与关闭都被按住：框不消失、写不重发', async () => {
-    let releaseEmpty!: (value: RemoteOutcome<PurgeResultLike>) => void
-    const emptyTrash = vi.fn(
-      () =>
-        new Promise<RemoteOutcome<PurgeResultLike>>((resolve) => {
-          releaseEmpty = resolve
-        }),
-    )
-    const deps = createFakeRemote({
-      list: vi
-        .fn()
-        .mockResolvedValueOnce(listOk([row('a', '第一条')]))
-        .mockResolvedValue(listOk([])),
-      emptyTrash,
-      progress: vi.fn(progressOf('empty', ['a'])),
-    })
+    const { deps, release: releaseEmpty } = holdWrite('empty', [row('a', '第一条')])
+    const { emptyTrash } = deps
     renderWide(deps)
     fireEvent.click(await screen.findByRole('button', { name: '清空回收站…' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '彻底删除' }))
@@ -445,7 +407,7 @@ describe('彻底删除与清空 · 用户场景', () => {
     expect(emptyTrash).toHaveBeenCalledTimes(1)
 
     await act(async () => {
-      releaseEmpty(remoteOk({ removed: 1, freedBytes: 10 }))
+      releaseEmpty()
     })
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()

@@ -20,6 +20,7 @@ import type { ApplyAction } from '../../../../src/shared/routes.js'
 import type { ArchiveDetailLike, RemoteOutcome, SessionDeleteRemote } from '../../../../src/client/api/remote.js'
 import type { ArchiveRowWire } from '../../../../src/shared/wire.js'
 import { remoteOk } from '../../support/fake-remote.js'
+import { archiveDetailOf } from '../../support/fixtures.js'
 import { deleteOutcomes, failed, ok } from '../../support/outcomes.js'
 
 const row = (sessionId: string, over: Partial<ArchiveRowWire> = {}): ArchiveRowWire => ({
@@ -32,23 +33,8 @@ const row = (sessionId: string, over: Partial<ArchiveRowWire> = {}): ArchiveRowW
   ...over,
 })
 
-const detailOf = (sessionId: string, over: Partial<ArchiveDetailLike> = {}): ArchiveDetailLike => ({
-  sessionId,
-  archived: true,
-  cwd: '',
-  createdAt: 0,
-  lastActivity: 0,
-  logTitle: '',
-  models: [],
-  turnCount: 0,
-  userMessageCount: 0,
-  assistantMessageCount: 0,
-  toolCallCount: 0,
-  injectedCount: 0,
-  blocks: [],
-  olderCursor: null,
-  ...over,
-})
+const detailOf = (sessionId: string, over: Partial<ArchiveDetailLike> = {}): ArchiveDetailLike =>
+  archiveDetailOf(sessionId, over)
 
 const gate = (): BusyGate => {
   const around = vi.fn(async <T,>(task: () => Promise<T>) => ({

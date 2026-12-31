@@ -11,10 +11,10 @@ import type { ArchiveListWire } from '../../../../src/shared/wire.js'
 import type { ArchiveRowWire } from '../../../../src/shared/wire.js'
 import { installWidthObserver, type WidthObserver } from '../../support/observe-width.js'
 import { listOk, createFakeRemote, remoteFail, remoteOk, type FakeRemote } from '../../support/fake-remote.js'
-import { failed, ok, outcomes, restoreOutcomes, trashRow } from '../../support/outcomes.js'
+import { ok, outcomes, outcomesOf, trashRow } from '../../support/outcomes.js'
 import { must, pick } from '../../../support/fixture.js'
 
-import { trashRow as listRow, orphanReport } from '../../support/fixtures.js'
+import { archiveDetailOf as sharedArchiveDetailOf, trashRow as listRow, orphanReport } from '../../support/fixtures.js'
 
 const rows = [listRow({ sizeBytes: 224 * 1024, groupBytes: 224 * 1024, title: '/code-review' })]
 
@@ -35,20 +35,6 @@ const detailFixture: TrashDetailLike = {
     { kind: 'assistant', id: '1', time: 2, text: '改动分四层', truncated: false, attachments: [] },
   ],
   olderCursor: null,
-}
-
-/** 逐条 `apply` 回执：面板的恢复走单条读法（N=1 的 `null` 是协议错）⇒ 成功支要让 support 给真行，
- *  其余动作按动作的中性默认值；`fail` 里点名的 id 换成那一句失败原文。 */
-function outcomesOf(
-  action: ApplyAction,
-  ids: readonly string[],
-  fail: Readonly<Record<string, string>> = {},
-): ApplyOutcome[] {
-  const receipts = action === 'restore' ? restoreOutcomes(ids) : outcomes(action, ids)
-  return receipts.map((outcome) => {
-    const message = fail[outcome.id]
-    return message === undefined ? outcome : failed(action, outcome.id, message)
-  })
 }
 
 function makeDeps(over: Partial<FakeRemote> = {}): FakeRemote {
@@ -1006,22 +992,8 @@ describe('归档档（平级分段）', () => {
     subagent: false,
     ...over,
   })
-  const archiveDetailOf = (sessionId: string): ArchiveDetailLike => ({
-    sessionId,
-    archived: true,
-    cwd: 'C:/p',
-    createdAt: 1,
-    lastActivity: 2,
-    logTitle: '',
-    models: [],
-    turnCount: 0,
-    userMessageCount: 0,
-    assistantMessageCount: 0,
-    toolCallCount: 0,
-    injectedCount: 0,
-    blocks: [],
-    olderCursor: null,
-  })
+  const archiveDetailOf = (sessionId: string): ArchiveDetailLike =>
+    sharedArchiveDetailOf(sessionId, { cwd: 'C:/p', createdAt: 1, lastActivity: 2 })
   function makeArchiveDeps(over: Partial<FakeRemote> = {}) {
     return makeDeps({
       archiveList: vi.fn(

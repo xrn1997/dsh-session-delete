@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto'
 import type { ArchiveRowWire, OrphanReportWire } from '../../../src/shared/wire.js'
 import type { TrashEntryLike } from '../../../src/client/api/remote.js'
 
+export { archiveDetailOf, trashDetailOf } from '../../support/memory-remote.js'
+
 const revisionOf = (id: string) => createHash('sha256').update(id).digest('base64url')
 export const undoRevisionOf = (id: string) => revisionOf('undo:' + id)
 export const undoGuard = (...ids: string[]) => ({ undoRevisions: ids.map(undoRevisionOf) })
