@@ -83,8 +83,8 @@ describe('取数编排 · 最新票', () => {
         }),
     )
     const { result } = mount({ list: list })
-    let first: Promise<void> | undefined
-    let second: Promise<void> | undefined
+    let first: Promise<unknown> | undefined
+    let second: Promise<unknown> | undefined
     act(() => {
       first = result.current.reload()
       second = result.current.reload()

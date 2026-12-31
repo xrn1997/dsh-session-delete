@@ -264,7 +264,6 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
           scope={rootRef}
           searchInputRef={searchInputRef}
           onSummary={onIntegrationSummary}
-          trashList={trashTab.query}
           reloadTrash={trashTab.controller.reloadFromIntegrations}
           onReviewNotes={notes.review}
           onManage={(ids, first) => {

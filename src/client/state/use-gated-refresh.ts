@@ -75,7 +75,7 @@ export function useGatedRefresh<K extends string>(input: {
    */
   readonly onInvalidate?: () => void
   /** 实际的读；latest-wins 与失败面由它自持。 */
-  readonly refresh: () => Promise<void>
+  readonly refresh: () => unknown
   readonly policy?: GatedRefreshPolicy
 }): GatedRefreshHandle<K> {
   // 修订序列的稳定签名：对象逐渲染新身份不误触发，内容变了才算一次修订；键序不参与。
@@ -130,7 +130,7 @@ export function useGatedRefresh<K extends string>(input: {
     }
     // 失败不隐式重试；调用方同步抛错也要收尾，否则 refreshing 永远为 true、之后一条读都起不来。
     try {
-      void refresh.current().then(settle, settle)
+      void Promise.resolve(refresh.current()).then(settle, settle)
     } catch {
       settle()
     }

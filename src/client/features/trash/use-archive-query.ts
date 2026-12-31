@@ -51,7 +51,7 @@ export interface ArchiveQuery {
   /** M 的惰性读数：首次成功读取前是 `null`（不摆假 0），之后随每次成功读数更新。 */
   readonly count: number | null
   /** 唯一重读入口：挂载/切档、两台修订、自救动作、显式重试全走这一条。 */
-  reload: () => Promise<void>
+  reload: () => Promise<PanelReadOutcome<ArchiveRowWire, ArchiveListMeta> | null>
 }
 
 /** 归档清单的读：把四态信封折成共用落地面；`{available:false}` 是显式缺席，不是失败。 */
@@ -141,7 +141,7 @@ export function useArchiveQuery({
   })
 
   const { reload: readReload } = read
-  const reload = useCallback((): Promise<void> => {
+  const reload = useCallback((): Promise<PanelReadOutcome<ArchiveRowWire, ArchiveListMeta> | null> => {
     // 显式重读（如归档档移入回收站后包进写闸的 reload）把此刻两台修订一并消费（键集与上面的
     // `revisions` 入参一致；签名按名排序，声明顺序不参与），避免同拍 `invalidateTrash()` 随后触发 React 提交时经 `useGatedRefresh`
     // 再补一趟 `/archive-list`。

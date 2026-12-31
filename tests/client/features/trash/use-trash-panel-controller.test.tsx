@@ -84,7 +84,8 @@ function harness() {
   const deps = createFakeRemote({
     detail: vi.fn(async (id: string) => remoteOk(detailOf(id))),
   })
-  const reload = vi.fn(async (): Promise<void> => {})
+  const reload = vi.fn(async (): Promise<null> => null)
+  const refreshAfterWrite = vi.fn(async (): Promise<void> => {})
   const input = (over: Over = {}): TrashPanelControllerInput => ({
     deps,
     gate: openGate,
@@ -96,7 +97,7 @@ function harness() {
           : { status: 'ready' as const, rows: over.entries, revision: 'r'.repeat(43) }),
       reload,
       emptyTrash: async () => ({ kind: 'ran', value: true }),
-      refreshAfterWrite: reload,
+      refreshAfterWrite,
     },
     ordered: over.ordered ?? [],
     canAutoSelect: over.canAutoSelect ?? false,

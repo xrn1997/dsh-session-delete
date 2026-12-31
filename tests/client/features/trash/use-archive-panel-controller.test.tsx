@@ -58,7 +58,7 @@ function mountController(
     /** 点名的主体把这一趟读数挂住（不落地），用来造保持期。 */
     detailDelay?: (sessionId: string) => Promise<RemoteOutcome<ArchiveDetailLike>> | undefined
     applyFailIds?: readonly string[]
-    reload?: () => Promise<void>
+    reload?: () => Promise<null>
     /** 整段接管写闸（用来造「被挡回」那一趟）。缺省 = 直跑的闸。 */
     gate?: BusyGate
   } = {},
@@ -101,7 +101,7 @@ function mountController(
         rows,
         refreshing: false,
         count: rows.length,
-        reload: over.reload ?? (async () => {}),
+        reload: over.reload ?? (async () => null),
         titles: new Map(),
         setTitles: () => {},
       }

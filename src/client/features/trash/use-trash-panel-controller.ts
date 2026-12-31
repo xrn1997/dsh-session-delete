@@ -17,6 +17,7 @@ import { useLatest } from '../../state/value-store.js'
 import { usePanelSelection } from './use-panel-selection.js'
 import type { ChildOpenOutcome, PanelTabController } from './use-panel-tab.js'
 import { usePanelDetailCore, type PanelNavFacts } from './use-panel-detail-core.js'
+import type { PanelReadOutcome } from './use-panel-list-read.js'
 import { rowsOf, type TrashQuery } from './use-trash-query.js'
 
 /** 待确认的动作：一条、整个回收站、或多选一批（`ids` 已按清单顺序排好）；类型归状态机。 */
@@ -60,8 +61,8 @@ export interface TrashPanelController extends PanelTabController<TrashEntryLike,
   select: (entry: TrashEntryLike, options?: { drill?: boolean }) => Promise<void>
   /** 收掉窄档下钻与孩子视图（选中不动）：清空检索还原「原来在清单」时不能只靠 `select`。 */
   clearDrill: () => void
-  /** 「其他」移入后更新计数、管理前核对条目，随即切回无需再读。 */
-  reloadFromIntegrations: () => void
+  /** 「其他」移入后更新计数、管理前核对条目：返回本次重读落在哪一支，供调用方 await 核对结果。 */
+  reloadFromIntegrations: () => Promise<PanelReadOutcome<TrashEntryLike, string | null> | null>
   /** 只收选中（不动下钻位）：检索前没有选中时还原成清单。 */
   drop: () => void
   /** 只热身、不改选中：hover / focus 时把详情读进账本与首帧快照。 */
@@ -180,7 +181,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
   })
   const reloadFromIntegrations = useCallback(() => {
     markConsumed({ trash: scene.trashRevisions.read() })
-    void reload()
+    return reload()
   }, [markConsumed, scene, reload])
 
   // 选中行写进快照：面板卸载再挂载时先画这一行。`entries` 一起进依赖：清单从 unknown 恢复时快照刚

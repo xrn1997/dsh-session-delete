@@ -15,7 +15,7 @@ export type PurgeSelectionLookup =
 
 export async function lookupPurgeSelection(
   deps: Pick<SessionDeleteRemote, 'purgeSelection'>,
-  reload: () => Promise<void>,
+  reload: () => Promise<unknown>,
   selectionCode: string,
   signal: AbortSignal,
   invalidMessage: string,

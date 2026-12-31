@@ -55,7 +55,7 @@ export interface FailureSink {
  *  `null` = 跑了且无失败；调用方据此发布裸失败提示。 */
 export async function deleteSessionFromMenu(
   deps: OneShotDeps,
-  input: PickItem & { failureSink?: FailureSink; refresh?: () => void | Promise<void> },
+  input: PickItem & { failureSink?: FailureSink; refresh?: () => unknown },
   gate: Pick<BusyGate, 'around'>,
   scene?: ClientScene,
 ): Promise<GateRun<string | null>> {
@@ -89,7 +89,7 @@ export async function deleteSessionsFromBatch(
   ids: readonly string[],
   gate: Pick<BusyGate, 'around'>,
   failureSink?: FailureSink,
-  refresh?: () => void | Promise<void>,
+  refresh?: () => unknown,
   scene?: ClientScene,
   guard?: FilterMoveGuard,
 ): Promise<GateRun<ReadonlyMap<string, string>>> {
@@ -122,7 +122,7 @@ export async function deleteSessionsFromBatch(
 export async function moveSessionsFromMaintenance(
   deps: OneShotDeps,
   ids: readonly string[],
-  refresh?: (outcome: WriteOutcome<'delete'>) => void | Promise<void>,
+  refresh?: (outcome: WriteOutcome<'delete'>) => unknown,
   options?: { readonly deferInvalidate?: boolean; readonly filterGuard?: FilterMoveGuard },
   scene?: ClientScene,
 ): Promise<WriteOutcome<'delete'>> {
@@ -271,7 +271,7 @@ export function unarchiveFromArchiveTab(input: {
   ids: readonly string[]
   gate: BusyGate
   scene?: ClientScene | undefined
-  refresh: (outcome: WriteOutcome<'unarchive'>) => void | Promise<void>
+  refresh: (outcome: WriteOutcome<'unarchive'>) => unknown
   /** 逐条失败的落点（归档档自己的行失败表）：清旧原文 / 铺这一趟的失败由座位执行。 */
   failureSink?: FailureSink
 }): Promise<GateRun<WriteOutcome<'unarchive'>>> {
@@ -423,7 +423,7 @@ interface WriteInput<A extends SeatedAction> {
    *  整趟只用得到 `around` 这一格，调用方不必为了过闸伪造整枚 `BusyGate`。 */
   readonly gate?: Pick<BusyGate, 'around'>
   /** 写完全程（无论成败）后的重读策略；是否真的重读由调用方决定。 */
-  readonly refresh?: ((outcome: WriteOutcome<A>) => void | Promise<void>) | undefined
+  readonly refresh?: ((outcome: WriteOutcome<A>) => unknown) | undefined
   /** 逐条失败的落点；不给 = 这一面没有行级失败要铺（外部撤销座位把失败写回横幅）。见 {@link FailureSink}。 */
   readonly failureSink?: FailureSink | undefined
 }

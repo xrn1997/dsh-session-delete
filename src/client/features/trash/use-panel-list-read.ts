@@ -38,8 +38,9 @@ export interface PanelListRead<R, M> {
   readonly state: PanelListState<R, M>
   /** 读数已有行、重读还在飞；只给 `aria-busy`，不是第五态。 */
   readonly refreshing: boolean
-  /** 唯一重读入口：挂载、显式重试、写后、失效通告都走这一条；属性声明是因为会被摘下来交给 `useGatedRefresh`。 */
-  readonly reload: () => Promise<void>
+  /** 唯一重读入口：挂载、显式重试、写后、失效通告都走这一条；返回本次落在哪一支（被后续读盖掉 / 卸载则为 null）。
+   *  属性声明是因为会被摘下来交给 `useGatedRefresh`。 */
+  readonly reload: () => Promise<PanelReadOutcome<R, M> | null>
 }
 
 export function usePanelListRead<R, M>(spec: PanelListReadSpec<R, M>): PanelListRead<R, M> {
@@ -68,12 +69,12 @@ export function usePanelListRead<R, M>(spec: PanelListReadSpec<R, M>): PanelList
 
   const [ticket] = useState(createLatestWins)
   /** 合并窗那一张在飞的 promise（只归档档用）；null = 没有待落地的读。 */
-  const scheduled = useRef<Promise<void> | null>(null)
+  const scheduled = useRef<Promise<PanelReadOutcome<R, M> | null> | null>(null)
 
   /** 一次读：签到一张票再发请求；输给后发的读时这一次什么都不落地。 */
-  const doRead = useCallback(async (): Promise<void> => {
+  const doRead = useCallback(async (): Promise<PanelReadOutcome<R, M> | null> => {
     // 排队的微任务和写入完成回调可能晚于清单卸载，此时不再启动请求。
-    if (!alive.current) return
+    if (!alive.current) return null
     const readTicket = ticket.issue()
     setRefreshing(true)
     abortRef.current?.abort()
@@ -85,27 +86,28 @@ export function usePanelListRead<R, M>(spec: PanelListReadSpec<R, M>): PanelList
     } finally {
       if (abortRef.current === controller) abortRef.current = null
     }
-    if (controller.signal.aborted || !readTicket.current) return
+    if (controller.signal.aborted || !readTicket.current) return null
     setRefreshing(false)
     if (outcome.kind === 'failure') {
       latest.current.onFailure?.(outcome.message)
       setState({ status: 'failure', message: outcome.message })
-      return
+      return outcome
     }
     if (outcome.kind === 'absent') {
       setState({ status: 'absent' })
-      return
+      return outcome
     }
     latest.current.onSuccess?.(outcome.rows, outcome.meta)
     setState({ status: 'ready', rows: outcome.rows, meta: outcome.meta })
+    return outcome
   }, [latest, ticket])
 
   /** 唯一重读入口。合并微任务的档位（归档）同一拍只发一趟；回收站保持每次调用各自发。 */
-  const reload = useCallback((): Promise<void> => {
+  const reload = useCallback((): Promise<PanelReadOutcome<R, M> | null> => {
     if (latest.current.coalesceMicrotask !== true) return doRead()
     const inFlight = scheduled.current
     if (inFlight !== null) return inFlight
-    const run = new Promise<void>((resolve) => {
+    const run = new Promise<PanelReadOutcome<R, M> | null>((resolve) => {
       queueMicrotask(() => {
         scheduled.current = null
         void doRead().then(resolve)

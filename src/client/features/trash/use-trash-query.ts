@@ -32,7 +32,7 @@ export interface TrashQuery {
   readonly writeNotice: string | null
   refreshAfterWrite: (outcome: WriteOutcome<'purge' | 'restore'>) => Promise<void>
   /** 重读清单：挂载、显式重试、写后与失效通告都走这一条（同一件事）；面板没有第二条扫描（ADR-0099）。 */
-  reload: () => Promise<void>
+  reload: () => Promise<PanelReadOutcome<TrashEntryLike, string | null> | null>
   emptyTrash: (confirmed: readonly TrashEntryLike[], revision: string) => Promise<GateRun<boolean>>
 }
 
