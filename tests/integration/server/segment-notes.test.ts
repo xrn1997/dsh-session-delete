@@ -3,11 +3,13 @@ import { link, mkdir, readFile, readdir, rename, symlink, writeFile } from 'node
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { createFsPort } from '../../../src/server/adapters/ports/fs-port.js'
+import { remainingSegmentNotes } from '../../../src/server/services/trash/segment-notes.js'
 import { ROUTES } from '../../../src/shared/routes.js'
 import { WIRE_VALUE_GUARDS, type SegmentNotesWire } from '../../../src/shared/wire.js'
 import { pick } from '../../support/fixture.js'
+import { trashEntry } from '../../support/world.js'
 import { createWorld, okValue, type IntegrationWorld } from './support/api.js'
-import { pathExists, PROJECT_DIR, seedFile, seedSession } from './support/world.js'
+import { pathExists, PROJECT_DIR, seedFile, seedSession, seedTrashDir } from './support/world.js'
 
 function clean(w: IntegrationWorld, { groupId, revision }: SegmentNotesWire) {
   return w.request(ROUTES.cleanSegmentNotes.path, { method: 'POST', body: { groupId, revision } })
@@ -115,6 +117,89 @@ it.for([
   expect(await pathExists(old)).toBe(true)
 })
 
+it.for(['归档标记', '归档索引'])(
+  '缺席段在%s中使用另一代 ID，仍按 DS-Bot 原始段名确认清理',
+  async (source, { onTestFinished }) => {
+    const w = await createWorld({ host: { corpus: [], archivedIds: source === '归档标记' ? ['session-old'] : [] } })
+    onTestFinished(() => w.cleanup())
+    const { folder } = await seed(w)
+    if (source === '归档索引')
+      await seedFile(
+        join(w.home, 'storages/dsh-light-guard/archive-index.json'),
+        JSON.stringify({ version: 1, entries: [{ sessionId: 'session-old', workspace: 'ws' }] }),
+      )
+    await seedFile(join(folder, 'old.md'), 'note')
+    const unrelated = await seedFile(join(folder, 'session-old.md'), 'other')
+    const plan = await preview(w)
+    expect(okValue(await clean(w, plan))).toEqual({ removed: 1, freedBytes: 4 })
+    expect(await readFile(unrelated, 'utf8')).toBe('other')
+  },
+)
+
+async function bindHistory(w: IntegrationWorld) {
+  await seedFile(
+    join(w.home, 'integrations/dsh-qq/bots/demo/state.json'),
+    JSON.stringify({ version: 1, sessions: { chat: 'session-old' } }),
+  )
+}
+
+it('摘要回执按删除范围定位对话，无关或跨组删除不读取宿主语料，确认只清目标组', async ({ onTestFinished }) => {
+  const w = await createWorld({ host: { corpus: [] } })
+  onTestFinished(() => w.cleanup())
+  const { folder, state, index } = await seed(w)
+  await writeFile(
+    index,
+    JSON.stringify({
+      ...state,
+      bots: { ...state.bots, second: { sessionId: 'next', segments: [{ sessionId: 'past' }] } },
+    }),
+  )
+  const other = await seedFile(join(folder, 'old.md'), 'other')
+  const target = await seedFile(join(folder, 'past.md'), 'target')
+  const rows = ['now', 'session-next', 'unrelated'].map((sessionId) => trashEntry(sessionId, { sessionId }))
+  await expect(remainingSegmentNotes(w.deps, rows, ['unrelated'])).resolves.toBeUndefined()
+  await expect(remainingSegmentNotes(w.deps, rows, ['now', 'session-next'])).resolves.toBeUndefined()
+  expect(w.host.listSessions).not.toHaveBeenCalled()
+
+  const preview = await remainingSegmentNotes(w.deps, rows, ['session-next'])
+  if (!preview) throw Error('应为第二组返回清理预览')
+  expect(okValue(await clean(w, preview))).toEqual({ removed: 1, freedBytes: 6 })
+  expect(await pathExists(target)).toBe(false)
+  expect(await readFile(other, 'utf8')).toBe('other')
+})
+
+it.for(['installed', 'uninstalled'] as const)(
+  '摘要确认后另一来源新增绑定（%s），旧预览不能继续清理',
+  async (status, { onTestFinished }) => {
+    const w = await createWorld({ host: { corpus: [] } })
+    onTestFinished(() => w.cleanup())
+    const { folder } = await seed(w)
+    if (status === 'installed')
+      await seedFile(join(w.home, 'profiles/web/package.json'), '{"dependencies":{"dsh-im":"*"}}')
+    const file = await seedFile(join(folder, 'old.md'), 'note')
+    const plan = await preview(w)
+    await bindHistory(w)
+    const current = pick(await inspect(w), 0)
+    expect(current.blocked).toBe(status === 'installed' ? 'protected' : 'shared')
+    expect(current.segmentNotes).toBeUndefined()
+    expect((await clean(w, plan)).body.ok).toBe(false)
+    expect(await readFile(file, 'utf8')).toBe('note')
+  },
+)
+
+it('最后一段彻底删除时，另一来源仍认领历史段就不提供摘要清理回执', async ({ onTestFinished }) => {
+  const w = await createWorld({ host: { corpus: [] } })
+  onTestFinished(() => w.cleanup())
+  const { folder } = await seed(w)
+  await seedFile(join(folder, 'old.md'), 'note')
+  await bindHistory(w)
+  const { entryId } = await seedTrashDir(w.home, { sessionId: 'now' }, w.clock.value)
+  const receipt = pick(await w.apply('purge', [entryId]), 0)
+  expect(receipt).toMatchObject({ ok: true, value: { removed: 1 } })
+  expect(receipt).not.toHaveProperty('value.segmentNotes')
+  expect(pick(await inspect(w), 0).segmentNotes).toBeUndefined()
+})
+
 it('只处理普通独占文件，目录联接、硬链接或同名子目录不能连带移除其他摘要', async ({ onTestFinished }) => {
   const w = await createWorld({ host: { corpus: [] } })
   onTestFinished(() => w.cleanup())
@@ -152,7 +237,7 @@ it('共享历史段的线程取消迁移资格后，普通入口仍不能只移�
   expect(await w.list()).toEqual([])
 })
 
-it('复查活动期间下一份摘要被同名替换，只删除已确认的首份', async ({ onTestFinished }) => {
+it.for(['同名替换', '新增绑定'])('复查活动期间%s，只删除已确认的首份', async (change, { onTestFinished }) => {
   const fs = createFsPort()
   const remove = vi.spyOn(fs, 'removeFile')
   const w = await createWorld({ fs, host: { corpus: [] } })
@@ -162,21 +247,22 @@ it('复查活动期间下一份摘要被同名替换，只删除已确认的首�
   const path = await seedFile(join(folder, 'lost.md'), 'second')
   const replacement = await seedFile(join(folder, 'new.md'), 'replacement')
   const plan = await preview(w)
-  let replaced = false
+  let changed = false
   w.host.isLive.mockImplementation(async () => {
-    if (remove.mock.calls.length && !replaced) {
-      replaced = true
+    if (remove.mock.calls.length && !changed) {
+      changed = true
       await new Promise((resolve) => setTimeout(resolve, 50))
-      await rename(replacement, path)
+      if (change === '新增绑定') await bindHistory(w)
+      else await rename(replacement, path)
     }
     return false
   })
   expect(okValue(await clean(w, plan))).toEqual({ removed: 1, freedBytes: 5 })
-  expect(replaced).toBe(true)
-  expect(await readFile(path, 'utf8')).toBe('replacement')
+  expect(changed).toBe(true)
+  expect(await readFile(path, 'utf8')).toBe(change === '新增绑定' ? 'second' : 'replacement')
 })
 
-it.for(['reinstall', 'io', 'restore', 'activity', 'external'] as const)(
+it.for(['reinstall', 'io', 'restore', 'activity', 'external', 'binding'] as const)(
   '逐份复查 · 途中 %s 后如实回报，刷新只能重试尚存文件',
   async (change, { onTestFinished }) => {
     const fs = createFsPort()
@@ -197,6 +283,7 @@ it.for(['reinstall', 'io', 'restore', 'activity', 'external'] as const)(
       if (change === 'reinstall')
         await seedFile(join(w.home, 'profiles/other/package.json'), '{"dependencies":{"ds-bot":"*"}}')
       if (change === 'restore') await seedSession(w.home, { sessionId: 'now' })
+      if (change === 'binding') await bindHistory(w)
       if (change === 'activity') active = true
       if (change === 'external') {
         await mkdir(join(w.home, 'sessions-archive', PROJECT_DIR, 'lost'), { recursive: true })

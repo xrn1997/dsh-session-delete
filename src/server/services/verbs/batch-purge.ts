@@ -33,7 +33,7 @@ import {
 import { executeRemoval, removalFailure, type RemovalExecutor, type RemovalStats } from './removal-execute.js'
 import { readOrphanCandidates, orphanChanged, orphanGuard, type OrphanGroup } from './orphan-subagents.js'
 import { writeProgress } from './write-progress.js'
-import { remainingSegmentNotes } from './segment-notes.js'
+import { remainingSegmentNotes } from '../trash/segment-notes.js'
 import {
   BATCH_RUN_CONCURRENCY,
   chainsOf,

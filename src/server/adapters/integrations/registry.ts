@@ -42,6 +42,43 @@ export async function privacyStamp(home: string) {
   const index = await statIndex(directoryLookup(home), [botState.dir], botState.file)
   return typeof index === 'string' ? index : index.stamp
 }
+
+export interface DsBotIndex {
+  readonly status: 'ok' | 'missing' | 'unreadable' | 'unsupported'
+  readonly stamp: string
+  readonly label: string
+  readonly groups: readonly IntegrationGroup[]
+}
+
+/** 摘要候选直读 DS-Bot。跨来源归属另查分发器的绑定保护快照。 */
+export async function readDsBotIndex(home: string, signal?: AbortSignal): Promise<DsBotIndex> {
+  const index = await statIndex(directoryLookup(home), [botState.dir], botState.file)
+  if (index === 'missing' || index === 'unreadable')
+    return { status: index, stamp: index, label: botState.label, groups: [] }
+  if (index.size > MAX_INDEX_BYTES)
+    return { status: 'unreadable', stamp: index.stamp, label: botState.label, groups: [] }
+  signal?.throwIfAborted()
+  let data: unknown
+  try {
+    data = await readIndex(home, [botState.dir], botState.file, index)
+  } catch {
+    return { status: 'unreadable', stamp: index.stamp, label: botState.label, groups: [] }
+  }
+  signal?.throwIfAborted()
+  try {
+    const parsed = botState.parse(data)
+    if (new Set(parsed.map((group) => group.id)).size !== parsed.length) throw new Error()
+    if (parsed.reduce((sum, group) => sum + group.members.length, 0) > 25_000) throw new Error()
+    return {
+      status: 'ok',
+      stamp: index.stamp,
+      label: botState.label,
+      groups: parsed.map((group) => ({ ...group, id: `${botState.id}-${group.id}` })),
+    }
+  } catch {
+    return { status: 'unsupported', stamp: index.stamp, label: botState.label, groups: [] }
+  }
+}
 const metadata: Layout[] = [
   {
     ...product('hkkz9522-session-manager'),

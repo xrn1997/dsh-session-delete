@@ -6,7 +6,7 @@ import { PARAMS, ROUTES, type ApplyAction, type RouteName } from '../../shared/r
 import { isAgentActionEnabled } from '../../shared/wire.js'
 import { routeError } from '../errors.js'
 import { applyActions } from '../services/verbs/batch.js'
-import { cleanSegmentNotes } from '../services/verbs/segment-notes.js'
+import { cleanSegmentNotes } from '../services/trash/segment-notes.js'
 import { detectedIntegrations } from '../services/trash/integrations.js'
 import { listRevision, runEmptyBatch } from '../services/verbs/permanent-removal.js'
 import { reportOrphans, loadOrphanGroups } from '../services/verbs/orphan-subagents.js'

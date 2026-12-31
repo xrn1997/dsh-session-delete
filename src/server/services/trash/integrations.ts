@@ -35,8 +35,9 @@ import {
   type Source,
 } from './integration-groups.js'
 import { visibleGroups } from './groups.js'
+import { HostLog, type LocatedHost, type LocatedLog } from './integration-log.js'
 import { listTrashDirSessionIds } from './ledger.js'
-import { segmentNotePlans } from './segment-notes.js'
+import { projectSegmentNotes } from './segment-notes.js'
 
 export async function detectedIntegrations(home: string) {
   const signals = await Promise.allSettled([probeIntegrations(home), probeExternalSessions(home)])
@@ -56,9 +57,6 @@ export interface MigrationTarget {
   readonly title?: string
 }
 
-export interface LocatedHost extends SessionIdentity {
-  readonly fileStamp?: string
-}
 type Preview =
   | { row: IntegrationRowWire; log: ExternalLog }
   | { row: IntegrationRowWire; indexId: string; current: () => Promise<boolean>; identity: LocatedHost }
@@ -119,7 +117,7 @@ async function locate(
 export async function integrationSnapshot(
   deps: CoreDeps,
   entries: readonly TrashEntry[] | undefined,
-  options: { mode: 'list' | 'admission' | 'notes'; signal?: AbortSignal },
+  options: { mode: 'list' | 'admission'; signal?: AbortSignal },
 ) {
   const { signal } = options
   signal?.throwIfAborted()
@@ -210,7 +208,6 @@ export async function integrationSnapshot(
       if (
         !host &&
         !incomplete &&
-        options.mode !== 'notes' &&
         !protectedIds.has(key) &&
         (claims.has(key) || match.copy) &&
         (await (folders ??= localFolders())).has(key.toLowerCase())
@@ -327,7 +324,7 @@ export async function integrationSnapshot(
     for (const row of pending) row.movable = true
     return result
   }
-  const rows = all.map((source) => ({
+  const rows: IntegrationSourceWire[] = all.map((source) => ({
     id: source.id,
     label: source.label,
     provider: source.provider,
@@ -335,13 +332,27 @@ export async function integrationSnapshot(
     installation: profiles.status(source.provider),
     groups: source.groups.filter((group) => !group.hidden).map((group) => conversation(source, group)),
   }))
+  // 清单展示投影在快照内一次封口：调用方拿到即完整，不再改写行对象。
+  // readKey / readSource / 宿主标题只用于定位与展示；revision 只覆盖身份与归属，二者互不影响。
+  const locatedLogs = new Map<string, LocatedLog>()
+  for (const preview of previews) {
+    const { row } = preview
+    const log = 'log' in preview ? preview.log : new HostLog(preview.indexId, preview.current, preview.identity)
+    if (log.sessionId !== row.sessionId) continue
+    if ('identity' in preview && preview.identity.title) row.title = preview.identity.title
+    row.readKey = log.readKey
+    row.readSource = log.source
+    locatedLogs.set(log.readKey, log)
+  }
+  // 摘要标记与预览同属清单展示投影；它们不参与迁移版本（移入、撤销与恢复都不读写这些文件）。
+  if (options.mode === 'list') await projectSegmentNotes(deps.home, all, rows, after, signal)
   // 版本只检测过期，不是授权。服务端在写队列重新解析对话与完整成员集合。
   const revision = createHash('sha256')
     .update(
       JSON.stringify([
         after,
         [...targets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-        rows,
+        revisionRows(rows),
         records
           .filter((r) => wanted.has(bareSessionId(r.sessionId)))
           .map((r) => [r.sessionId, r.projectDir, r.createdAt])
@@ -349,10 +360,27 @@ export async function integrationSnapshot(
       ]),
     )
     .digest('hex')
-  // 宿主标题由 IntegrationReader 在版本计算后补充，投影迟到不使已确认的范围过期。
   const report: IntegrationsWire = { sources: rows, revision }
-  // 独立摘要的版本不参与会话迁移。移入、撤销与恢复都不读写这些文件。
-  const notePlans =
-    options.mode === 'admission' ? undefined : await segmentNotePlans(deps.home, all, rows, after, signal)
-  return { report, targets, stamp: after, previews, notePlans }
+  return { report, targets, stamp: after, locatedLogs }
+}
+
+/** revision 只认稳定身份与归属：清单展示字段（标题、定位键与摘要预览）不参与过期判定。 */
+function revisionRows(rows: readonly IntegrationSourceWire[]) {
+  return rows.map((source) => ({
+    ...source,
+    groups: source.groups.map((group) => {
+      const sealed = { ...group }
+      delete sealed.segmentNotes
+      return { ...sealed, members: sealed.members.map(sealMember) }
+    }),
+  }))
+}
+
+function sealMember(member: IntegrationSourceWire['groups'][number]['members'][number]) {
+  const sealed = { ...member }
+  delete sealed.title
+  delete sealed.readKey
+  delete sealed.readSource
+  delete sealed.hasSegmentNote
+  return sealed
 }
