@@ -50,6 +50,8 @@ export interface ListSelection<R> {
   readonly hiddenCheckedIds: readonly string[]
   /** 普通清单按展开组的渲染窗口排序，多选检索按当前可见的结果行排序。 */
   readonly ordered: readonly R[]
+  /** 统一可见目标（底栏 / 全选 / 范围 / 行内锚点都读这一份）：有独立勾选键时是展开窗口内的可勾选实体，否则同 `ordered`。 */
+  readonly visibleTargets: readonly R[]
   readonly allCollapsed: boolean
   /** 仅看已选：清单列只显示已勾选的行，导入清单后自动进入；批量动作仍按完整勾选集合执行。 */
   readonly selectedOnly: boolean
@@ -273,11 +275,12 @@ export function useListSelection<R>({
     }
     return { idOf: checkIdOf, visible: inGroup(ordered), inGroup }
   }, [ordered, checkIdOf, sectionIdOf, selectable])
+  const visibleTargets = useMemo(() => choices?.visible ?? ordered, [choices, ordered])
   const hiddenCheckedIds = useMemo(() => {
     if (checkedIds.length === 0) return checkedIds
-    const visible = new Set(checkKeys(choices?.visible ?? ordered))
+    const visible = new Set(checkKeys(visibleTargets))
     return checkedIds.filter((id) => !visible.has(id))
-  }, [checkedIds, ordered, checkKeys, choices])
+  }, [checkedIds, visibleTargets, checkKeys])
 
   const groupFullyChecked = useCallback(
     (group: { rows: readonly R[] }): boolean =>
@@ -326,7 +329,7 @@ export function useListSelection<R>({
   )
 
   // 范围与全选共用可见的勾选单位。标题可能在当前页，首个可迁成员却在下一页。
-  const orderedLatest = useLatest(choices?.visible ?? ordered)
+  const orderedLatest = useLatest(visibleTargets)
 
   /** 行组件是 memo 的：这条会被逐行传下去，身份必须恒稳（折叠组或扩页改变 ordered 时不触发全量重画）。 */
   const rangeCheck = useCallback(
@@ -469,6 +472,7 @@ export function useListSelection<R>({
       checkedIds,
       hiddenCheckedIds,
       ordered,
+      visibleTargets,
       allCollapsed,
       selectedOnly,
       isCollapsed,
@@ -500,6 +504,7 @@ export function useListSelection<R>({
       checkedIds,
       hiddenCheckedIds,
       ordered,
+      visibleTargets,
       allCollapsed,
       selectedOnly,
       isCollapsed,

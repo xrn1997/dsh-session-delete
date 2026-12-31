@@ -1,10 +1,10 @@
 /**
- * 回收站面板状态机：孩子视图、窄档下钻、失效重读，以及确认后的恢复/批量/清空；选中面走
- * `use-panel-selection.ts`，详情读路归 `use-trash-detail-reader.ts`。
+ * 回收站面板状态机：孩子视图、窄档下钻、失效重读，以及确认后的恢复/批量/清空；选中面与孩子收口走
+ * `use-panel-browse.ts`，详情读路归 `use-trash-detail-reader.ts`。
  * 关键判据：失效通告与挂载都只触发 reload()（节奏归 `use-gated-refresh.ts`）；动作成功必须在同一趟里
  * 丢详情账本；back() 先收孩子视图、再收下钻，不碰焦点；失败原文不翻译。
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useClientScene } from '../../scene.js'
 import { sameTrashGroup } from '../../state/trash-snapshot.js'
 import { purgeFromPanel, restoreFromPanel, type BusyGate, type WriteOutcome } from '../write/index.js'
@@ -14,9 +14,8 @@ import { useTrashDetailReader } from '../detail/index.js'
 import { useTrashRevision } from '../../state/trash-store.js'
 import { useGatedRefresh } from '../../state/use-gated-refresh.js'
 import { useLatest } from '../../state/value-store.js'
-import { usePanelSelection } from './use-panel-selection.js'
 import type { ChildOpenOutcome, PanelTabController } from './use-panel-tab.js'
-import { usePanelDetailCore, type PanelNavFacts } from './use-panel-detail-core.js'
+import { usePanelBrowseDetail, usePanelBrowseState, type PanelNavFacts } from './use-panel-browse.js'
 import type { PanelReadOutcome } from './use-panel-list-read.js'
 import { rowsOf, type TrashQuery } from './use-trash-query.js'
 
@@ -65,8 +64,6 @@ export interface TrashPanelController extends PanelTabController<TrashEntryLike,
   reloadFromIntegrations: () => Promise<PanelReadOutcome<TrashEntryLike, string | null> | null>
   /** 只收选中（不动下钻位）：检索前没有选中时还原成清单。 */
   drop: () => void
-  /** 只热身、不改选中：hover / focus 时把详情读进账本与首帧快照。 */
-  prefetch: (entry: TrashEntryLike) => void
   /** 检索期间暂停把选中写进跨挂载快照：检索的临时选中不该在面板重开后冒充「上次看的那条」。 */
   setSnapshotPaused: (paused: boolean) => void
   request: (action: TrashRequest) => void
@@ -84,17 +81,11 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
   const entries = rowsOf(list)
   const emptyRevision = list.status === 'ready' ? list.revision : null
   const readEntry = deps.entry
-  /** 孩子打开请求的代次与它发起时的选中行：换行 / 收孩子后晚到的结果不许回写。 */
-  const childOpenRef = useRef(0)
-  const selectedIdRef = useRef<string | null>(null)
-
   /** 首帧快照只在挂载时读一次：选中从它起步，之后由成功读数写回。 */
   const [initialSnapshot] = useState(() => scene.snapshot.read())
 
-  /**
-   * 选中面（`use-panel-selection.ts` 的回收站那一台）：选中行、清单换版清场、宽档自动选中、失败落点。
-   */
-  const selection = usePanelSelection<TrashEntryLike>({
+  /** 浏览现场（选中面 + 单级孩子视图 + 开槽守卫）：`use-panel-browse.ts` 的回收站那一台。 */
+  const browse = usePanelBrowseState<TrashEntryLike, TrashEntryWire>({
     rows: entries,
     idOf: (entry) => entry.id,
     ordered,
@@ -105,27 +96,36 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
     onPick: (entry, pickOptions) => {
       if (pickOptions.read) void ensureDetail(entry.id)
     },
-    // 那一行被清单收走：丢掉详情账本、作废在飞读数，孩子视图与下钻跟着让位（父让位就没有第二道门）。
+    // 那一行被清单收走：丢掉详情账本、作废在飞读数，下钻跟着让位（孩子视图由浏览模块收口）。
     onGone: (entryId) => {
-      childOpenRef.current += 1
       scene.snapshot.rowGone(entryId)
-      setChildView(null)
       resetReader(entryId)
       setDrilled(false)
     },
+    // 孩子的父行是清单选中那条：父行被换版收走或选中让位就收掉孩子。
+    childParentOf: (child) => child.parentEntryId,
+    onChildDrop: () => {
+      clearOlderFailure()
+    },
   })
-  const { selectedId, selected, pick, clearRowFailures, setRowFailures } = selection
-  selectedIdRef.current = selectedId
-  /** 详情主体可以离清单：孩子视图开着时画的是孩子，`selectedId` 仍指着父行（ADR-0029）。 */
-  const [childView, setChildView] = useState<TrashEntryWire | null>(null)
+  const {
+    selectedId,
+    selected,
+    pick,
+    clearRowFailures,
+    setRowFailures,
+    childView,
+    dropChild,
+    beginChildOpen,
+    showChild,
+  } = browse
   const [drilled, setDrilled] = useState(false)
   const [snapshotPaused, setSnapshotPaused] = useState(false)
   /** 只收视图态（孩子视图 + 下钻），选中交给 `select` / `drop`：清空检索的两条还原路径各用一半。 */
   const clearDrill = useCallback((): void => {
-    childOpenRef.current += 1
-    setChildView(null)
+    dropChild()
     setDrilled(false)
-  }, [])
+  }, [dropChild])
   const [pending, setPending] = useState<PendingAction | null>(null)
   /** 失效重读的载体：`reload` 经 `useLatest` 读最新那一份（判据住 `state/value-store.ts`），失效 effect 只认 `revision`。 */
   const refreshers = useLatest({ reload })
@@ -161,13 +161,9 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
     () =>
       scene.snapshot.onInvalidated((ids) => {
         invalidateReader(ids)
-        const current = selectedIdRef.current
-        if (current !== null && ids.has(current)) {
-          childOpenRef.current += 1
-          setChildView(null)
-        }
+        browse.dismissChildOf(ids)
       }),
-    [scene, invalidateReader],
+    [scene, invalidateReader, browse],
   )
 
   // 挂载读一次清单；别处动过回收站时，这一拍再重读。档位不活动只记修订、切回来补一趟。
@@ -208,8 +204,6 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
    */
   const select = useCallback(
     async (entry: TrashEntryLike, options: { drill?: boolean } = {}): Promise<void> => {
-      childOpenRef.current += 1
-      setChildView(null)
       if (options.drill === true) setDrilled(true)
       await pick(entry, { read: options.drill === true || readOnPick })
     },
@@ -221,16 +215,13 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
       // 保持期的上屏槽属于上一条：键盘/合成事件仍可能到这里，放进来的话孩子导航面会把
       // A 的分页读到 B 上，所以这一帧不接受导航（判据问 `canNavigate`）。
       if (!canNavigate || signal?.aborted) return { kind: 'blocked' }
-      const request = childOpenRef.current + 1
-      childOpenRef.current = request
-      const parentId = selectedIdRef.current
+      const { parentId, current } = beginChildOpen(signal)
       // 父详情摘要只是快路径：摘要被条数闸裁掉的孩子 / 父详情还没读完时，按 id 从清册补行。
       const kids = detail.kind === 'ready' ? detail.detail.subagents : undefined
       let child = kids?.find((candidate) => candidate.id === childId)
       if (child === undefined) {
         const outcome = await (signal === undefined ? readEntry(childId) : readEntry(childId, signal))
-        if (signal?.aborted) return { kind: 'blocked' }
-        if (childOpenRef.current !== request || selectedIdRef.current !== parentId) return { kind: 'blocked' }
+        if (!current()) return { kind: 'blocked' }
         if (!outcome.ok) {
           return outcome.failure.code === SESSION_DELETE_CODES['trash-empty']
             ? { kind: 'missing' }
@@ -238,20 +229,18 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
         }
         child = outcome.value
       }
-      if (signal?.aborted || childOpenRef.current !== request || selectedIdRef.current !== parentId) {
-        return { kind: 'blocked' }
-      }
+      if (!current()) return { kind: 'blocked' }
       // 搜索结果可能已经过期：清册行不属于当前父组时不冒充它的孩子。
       if (child.parentEntryId !== parentId) return { kind: 'missing' }
       scene.snapshot.trackChild(parentId, child.id)
-      setChildView(child)
+      showChild(child)
       await ensureDetail(child.id)
       return { kind: 'opened' }
     },
-    [canNavigate, detail, ensureDetail, readEntry, scene],
+    [canNavigate, detail, ensureDetail, readEntry, scene, beginChildOpen, showChild],
   )
 
-  // 清单换版清场与宽档自动选中住 `use-panel-selection.ts`（layout 阶段）；本地只接 `onGone`。
+  // 清单换版清场与宽档自动选中住 `use-panel-browse.ts`（layout 阶段）；本地只接 `onGone`。
 
   // 宽档没有下钻：拖宽后收掉残留的 `drilled`，缩回去时不至于停在详情页；不改选中、不清详情。
   useEffect(() => {
@@ -260,7 +249,7 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
 
   /**
    * 孩子视图的收口：状态仍在本控制器（ADR-0060 第 4 条），收尾顺序、返回两程与导航面共用
-   * `use-panel-detail-core.ts`。
+   * `use-panel-browse.ts`。
    */
   const parentTitle = useCallback((row: TrashEntryLike): string => row.title, [])
   /** 导航面：回收站的六格判据装在自己身上，装配线只读 `nav`。 */
@@ -271,23 +260,16 @@ export function useTrashPanelController(input: TrashPanelControllerInput): Trash
     detailMountedNarrow: drilled && selected !== null,
   }
   /** 共有面（详情 / 孩子收口 / 分页守卫 / 预取 / 导航）只装一份。 */
-  const core = usePanelDetailCore<TrashEntryLike, TrashEntryWire, TrashEntryWire, TrashDetailLike>({
+  const core = usePanelBrowseDetail<TrashEntryLike, TrashEntryWire, TrashEntryWire, TrashDetailLike>({
     gate,
-    selection,
-    idOf: (entry: TrashEntryLike): string => entry.id,
+    browse,
     reader,
-    childView,
-    setChildView,
     parentTitle,
     openChild,
     prefetchChild: (id) => {
       if (selectedId === null) return
       scene.snapshot.trackChild(selectedId, id)
       prefetchDetail(id)
-    },
-    onClose: () => {
-      childOpenRef.current += 1
-      clearOlderFailure()
     },
     backWithoutChild: () => {
       setDrilled(false)

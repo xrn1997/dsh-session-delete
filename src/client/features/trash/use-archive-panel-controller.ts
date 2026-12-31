@@ -1,11 +1,11 @@
 /**
  * 归档档面板控制器：详情读路、解除归档、移入座位，以及从面板搬回来的接线（键盘光标 / 下钻包装 /
- * 活动行 / 孩子分派 / 导航面）——面板只剩布局。选中面走 `use-panel-selection.ts` 的归档那一台；
+ * 活动行 / 孩子分派 / 导航面）——面板只剩布局。选中面与孩子收口走 `use-panel-browse.ts` 的归档那一台；
  * 与回收站控制器各持一份状态（ADR-0060 决定第 4 条），但读同一份实现。
  * 失效：自救动作只戳 `invalidateArchive()`（不直呼 reload）；归档的移入回收站走既有移入座位，归档查询
  * 订阅同一条修订；详情账本作废挂在选中面的 `onGone` 上。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { ArchiveRowWire, ArchiveSubagentWire } from '../../../shared/wire.js'
 import {
   deleteSessionFromMenu,
@@ -20,9 +20,8 @@ import { displayNameOf } from '../../ui/trash-view.js'
 import { useClientScene } from '../../scene.js'
 import { childSubjectOf, useArchiveDetailReader, type ArchiveDetailSubject } from '../detail/index.js'
 import type { ArchiveQuery } from './use-archive-query.js'
-import { usePanelSelection } from './use-panel-selection.js'
 import type { ChildOpenOutcome, PanelTabController } from './use-panel-tab.js'
-import { usePanelDetailCore, type PanelNavFacts } from './use-panel-detail-core.js'
+import { usePanelBrowseDetail, usePanelBrowseState, type PanelNavFacts } from './use-panel-browse.js'
 
 /** 归档档离清单的孩子视图：父仍是清单选中那条已归档行，看的却是它的一个子会话。 */
 export interface ArchiveChildView {
@@ -66,30 +65,33 @@ export function useArchivePanelController(input: {
   const canAutoSelect = active && split
   // 走 query 的那一份派生（已合并窗口补读补丁）：另算一份 `archiveRowsOf(list)` 会让选中行 / 父标题绕过补丁。
   const rows = query.rows
-  const [childView, setChildView] = useState<ArchiveChildView | null>(null)
 
   /**
-   * 选中面（`use-panel-selection.ts` 的归档那一台）：清场与宽档自动选中都走 layout 阶段，与回收站读
+   * 浏览现场（选中面 + 单级孩子视图 + 开槽守卫）：清场与宽档自动选中都走 layout 阶段，与回收站读
    * 同一份实现（「不露未选中那一帧」靠这条阶段判据）。
    */
-  const selection = usePanelSelection<ArchiveRowWire>({
+  const browse = usePanelBrowseState<ArchiveRowWire, ArchiveChildView>({
     rows,
     idOf: (row) => row.sessionId,
     ordered,
     canAutoSelect,
-    // 选清单行 = 离开孩子视图；读哪一条仍由下方的读路按同一个 id 判。
-    onPick: (row) => {
-      setChildView(null)
-      return reader.ensure(row.sessionId)
-    },
-    // 那一行被清单收走：丢详情账本 + 收分页现场 + 收孩子视图、作废在飞读数（选中 id 由选中面清）。
+    // 选清单行 = 离开孩子视图（由浏览模块收口）；读哪一条仍由下方的读路按同一个 id 判。
+    onPick: (row) => reader.ensure(row.sessionId),
+    // 那一行被清单收走：丢详情账本 + 收分页现场（孩子与选中由浏览模块收口）。
     onGone: (sessionId) => {
       reader.forget(sessionId)
       reader.reset(sessionId)
-      setChildView((current) => (current?.parentSessionId === sessionId ? null : current))
+    },
+    childParentOf: (child) => child.parentSessionId,
+    onChildDrop: (child) => {
+      resetDetail(child.child.sessionId)
+    },
+    onChildGone: (child) => {
+      forgetDetail(child.child.sessionId)
+      resetDetail(child.child.sessionId)
     },
   })
-  const { selected, pick, drop, clearRowFailures, setRowFailures } = selection
+  const { selected, pick, drop, clearRowFailures, setRowFailures, childView, showChild } = browse
   const present = useCallback(
     (sessionId: string): boolean => rows?.some((row) => row.sessionId === sessionId) ?? false,
     [rows],
@@ -132,15 +134,6 @@ export function useArchivePanelController(input: {
     [split, pick],
   )
 
-  /** 父行被清单换版收走（解除归档 / 移入回收站 / 语料消失）⇒ 孩子视图失去只读根：关掉并丢账本。 */
-  useEffect(() => {
-    if (childView === null || rows === null) return
-    if (rows.some((row) => row.sessionId === childView.parentSessionId)) return
-    forgetDetail(childView.child.sessionId)
-    resetDetail(childView.child.sessionId)
-    setChildView(null)
-  }, [rows, childView, forgetDetail, resetDetail])
-
   const openChild = useCallback(
     async (sessionId: string, signal?: AbortSignal): Promise<ChildOpenOutcome> => {
       // 保持期这一支整个不接受导航（判据问 `canNavigate`，与回收站同一条）；孩子视图里也不再开下一层。
@@ -159,15 +152,15 @@ export function useArchivePanelController(input: {
       const child = detailState.detail.subagents?.find((candidate) => candidate.sessionId === sessionId)
       if (child === undefined) return { kind: 'missing' }
       if (signal?.aborted) return { kind: 'blocked' }
-      setChildView({ parentSessionId: selected.sessionId, child })
+      showChild({ parentSessionId: selected.sessionId, child })
       await ensure(child.sessionId)
       return { kind: 'opened' }
     },
-    [canNavigate, rows, pick, selected, childView, detailState, ensure],
+    [canNavigate, rows, pick, selected, childView, detailState, ensure, showChild],
   )
 
   /** 孩子视图的收口（状态仍在本控制器，ADR-0060 第 4 条）：收尾顺序、返回两程与导航面
-   *  共用 `use-panel-detail-core.ts`（单级判据）。 */
+   *  共用 `use-panel-browse.ts` 的单级判据。 */
   const parentTitle = useCallback((row: ArchiveRowWire): string => displayNameOf(row, t), [t])
   /** 导航面：归档档的六格判据装在自己身上，装配线只读 `nav`。 */
   const nav: PanelNavFacts<ArchiveRowWire> = {
@@ -180,19 +173,13 @@ export function useArchivePanelController(input: {
     // 归档档不活动时详情帧不挂目录的滚动监听。
     framePaneMounted: (facts) => facts.active && facts.detailMounted,
   }
-  const core = usePanelDetailCore<ArchiveRowWire, ArchiveChildView, ArchiveDetailSubject, ArchiveDetailLike>({
+  const core = usePanelBrowseDetail<ArchiveRowWire, ArchiveChildView, ArchiveDetailSubject, ArchiveDetailLike>({
     gate,
-    selection,
-    idOf: (row: ArchiveRowWire): string => row.sessionId,
+    browse,
     reader,
-    childView,
-    setChildView,
     parentTitle,
     openChild,
     prefetchChild: prefetch,
-    onClose: (child: ArchiveChildView) => {
-      resetDetail(child.child.sessionId)
-    },
     backWithoutChild: drop,
     nav,
   })

@@ -41,18 +41,13 @@ export function useIntegrationList({
   const selection = useListSelection({ rows, groups, idOf: itemId, checkIdOf: moveId, sectionIdOf })
   const selected = rows.find((item) => item.id === activeId)
   const detailMounted = split || (drilled && selected !== undefined)
-  const returning = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (split) setDrilled(false)
-    if (!drilled && returning.current !== null) {
-      focusRow(returning.current)
-      returning.current = null
-    }
-  }, [drilled, focusRow, split])
-  const back = useCallback(() => {
-    returning.current = activeId
+  }, [split])
+  // 焦点回归只由 `useTrashNav` 统一处理（Esc 与返回按钮共用 `nav.back`），这里不再另设 returning ref。
+  const closeDrill = useCallback(() => {
     setDrilled(false)
-  }, [activeId])
+  }, [])
   const select = useCallback(
     (item: IntegrationItem, options?: { drill?: boolean }) => {
       if (readBlocked) return
@@ -78,10 +73,11 @@ export function useIntegrationList({
     enterSelect: (id) => {
       if (!writeBlocked) selection.enterSelect(id)
     },
-    back,
+    back: closeDrill,
     focusRow,
     scope,
   })
+  const back = nav.back
   function reset() {
     setActiveId(null)
     setDrilled(false)
@@ -114,7 +110,7 @@ export function IntegrationList({
   t,
 }: Props) {
   const { nav, activeId, select, selection, listRef, readBlocked, writeBlocked } = browser
-  const anchors = new Map(selection.choices?.visible.map(({ group, id }) => [group.id, id]))
+  const anchors = new Map(selection.visibleTargets.map(({ group, id }) => [group.id, id]))
   const rowOf = useCallback(
     (item: IntegrationItem): SessionRowView => {
       const { id, row } = item

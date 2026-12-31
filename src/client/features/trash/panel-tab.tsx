@@ -151,7 +151,7 @@ export function SelectionFooterLead<R>({
   disabled?: boolean
 }): ReactElement {
   const { checkedIds, hiddenCheckedIds } = selection
-  const ordered = selection.choices?.visible ?? selection.ordered
+  const ordered = selection.visibleTargets
   const checkedCount = checkedIds.length
   const visibleCount = ordered.length
   const hiddenCount = hiddenCheckedIds.length
@@ -232,7 +232,7 @@ export function usePanelSelectionShortcuts<R>(input: PanelSelectionShortcutsInpu
       }
       if (busy) return
       if (intent === 'all') {
-        current.toggleVisible(current.choices?.visible ?? current.ordered)
+        current.toggleVisible(current.visibleTargets)
         return
       }
       if (current.checkedIds.length === 0) return

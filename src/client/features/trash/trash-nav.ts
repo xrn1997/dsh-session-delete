@@ -40,6 +40,8 @@ export interface TrashNav {
   readonly tabStopId: string | null
   /** 清单交回事件所在行。点行勾选不会切换详情，所以焦点与选中行可能不同。 */
   onListKeyDown: (event: ReactKeyboardEvent<HTMLElement>, rowId: string | null) => void
+  /** 退出下钻并把焦点交还选中行：Esc 与「返回清单」按钮共用这一处，焦点回归只有一个主人。 */
+  readonly back: () => void
 }
 
 /**
@@ -148,6 +150,12 @@ export function useTrashNav<R>(input: TrashNavInput<R>): TrashNav {
     [drillEnabled, enterSelect, focusRow, idOf, ordered, rangeCheck, select, selectMode, selectedId, toggleCheck],
   )
 
+  /** 退出下钻并记下要交还焦点的行：Esc 与「返回清单」都走这一处。 */
+  const backWithFocus = useCallback((): void => {
+    refocusRow.current = selectedId
+    back()
+  }, [back, selectedId])
+
   // 监听挂 `document`：窄档下钻时清单不在 DOM 里，挂容器上的 Esc 收不到。宽档残留 `drilled` 也不归清单；
   // 最上层 dialog / menu 自己收 Esc；焦点在面板外的让路（见 `TrashNavInput.scope`）。
   const scope = input.scope
@@ -159,14 +167,13 @@ export function useTrashNav<R>(input: TrashNavInput<R>): TrashNav {
       if (hasTopLayer(document)) return
       // 这一层已经消费 Esc：标记已处理，宿主侧栏的 Esc 不再叠加响应。
       event.preventDefault()
-      refocusRow.current = selectedId
-      back()
+      backWithFocus()
     }
     document.addEventListener('keydown', onKey)
     return () => {
       document.removeEventListener('keydown', onKey)
     }
-  }, [drillEnabled, drilled, scope, back, selectedId])
+  }, [drillEnabled, drilled, scope, backWithFocus])
 
   // 只在下钻**刚刚退出**、且手里真的有 id 时交还一次焦点；交完就清账，后续重渲染不会重复抢焦点。
   useEffect(() => {
@@ -175,5 +182,5 @@ export function useTrashNav<R>(input: TrashNavInput<R>): TrashNav {
     refocusRow.current = null
   }, [drilled, focusRow])
 
-  return { activeDescendantId, tabStopId, onListKeyDown }
+  return { activeDescendantId, tabStopId, onListKeyDown, back: backWithFocus }
 }
