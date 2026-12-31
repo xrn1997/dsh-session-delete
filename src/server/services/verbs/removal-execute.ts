@@ -14,7 +14,7 @@ import {
   toRemoteFailure,
   withRollbackFailures,
 } from '../../errors.js'
-import { assertNoLive } from './live-admission.js'
+import { assertNoLive } from '../trash/live-admission.js'
 import { checkBindings } from './integration-admission.js'
 import { writeProgress } from './write-progress.js'
 import {

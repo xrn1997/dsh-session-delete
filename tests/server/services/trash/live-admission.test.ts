@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createFakeHost } from '../../../support/fake-deps.js'
-import { assertNoLive } from '../../../../src/server/services/verbs/live-admission.js'
+import { assertNoLive } from '../../../../src/server/services/trash/live-admission.js'
 
 describe('活体准入', () => {
   it('名单里每一个都要问过，顺序就是传入顺序', async () => {

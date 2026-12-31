@@ -7,7 +7,7 @@ import type { TrashEntry } from '../trash/entry.js'
 import { externalPresenceMonitor } from '../trash/external-sessions.js'
 import { integrationSnapshot } from '../trash/integrations.js'
 import { integrationChanged } from './integration-admission.js'
-import { assertNoLive } from './live-admission.js'
+import { assertNoLive } from '../trash/live-admission.js'
 
 /** 仅当这批已成功删除的条目同属一段对话，且其他段确实缺席时，在回执里提示一次。
  * 读不到预览不改变会话删除结果。跨对话批量和清空后的残留仍能在「其他」逐组确认。 */

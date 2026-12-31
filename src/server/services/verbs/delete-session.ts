@@ -23,7 +23,7 @@ import {
   type Journal,
   type JournalStep,
 } from './member-move.js'
-import { assertNoLive } from './live-admission.js'
+import { assertNoLive } from '../trash/live-admission.js'
 import { UnrestorableLog } from '../trash/external-log.js'
 import type { MigrationTarget } from '../trash/integrations.js'
 import {

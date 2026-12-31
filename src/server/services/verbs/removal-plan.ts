@@ -22,7 +22,7 @@ import { mapLimit } from '../domain/map-limit.js'
 import { bareSessionId, firstByBare } from '../domain/closure.js'
 import type { CoreDeps } from '../../deps.js'
 import { writeProgress } from './write-progress.js'
-import { assertNoLive } from './live-admission.js'
+import { assertNoLive } from '../trash/live-admission.js'
 
 export interface MeasuredMemberDir {
   readonly identity: string

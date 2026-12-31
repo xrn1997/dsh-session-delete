@@ -13,7 +13,7 @@ import { failureText, toRemoteFailure, verbErrorText, withRollbackFailures } fro
 import { bareSessionId, isDependentSession, sessionIdShapes } from '../domain/closure.js'
 import { sessionDirForId, sessionIdCandidatesOfTrashDirName, trashRootOf, type TrashEntry } from '../trash/entry.js'
 import { ExternalFiles, externalRootStat, hostSessionFolders, migrationReturnCheck } from '../trash/external-files.js'
-import { assertNoLive } from './live-admission.js'
+import { assertNoLive } from '../trash/live-admission.js'
 import { hostFileStamp } from '../trash/external-log.js'
 import { readExternalSessions } from '../trash/external-sessions.js'
 import { belongs, protectedSessions } from '../trash/integration-groups.js'
