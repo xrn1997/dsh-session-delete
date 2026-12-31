@@ -8,7 +8,7 @@ import { externalPresenceSnapshot, verifiedCopies } from '../trash/external-sess
 import type { OrphanReportWire } from '../../../shared/wire.js'
 import type { CoreDeps } from '../../deps.js'
 import { failureText, verbErrorText } from '../../errors.js'
-import { measureMemberGroups } from './permanent-removal.js'
+import { measureMemberGroups } from './removal-plan.js'
 
 /** 只输出给维护报告的读数。执行器重新测量，版本不依赖字节数。 */
 interface MeasuredOrphan extends SessionIdentity {

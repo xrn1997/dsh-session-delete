@@ -14,7 +14,7 @@ import {
   type AttachmentCleanupWire,
 } from '../../../shared/wire.js'
 import type { ApplyAction } from '../../../shared/routes.js'
-import type { RemovalStats } from './permanent-removal.js'
+import type { RemovalStats } from './removal-execute.js'
 import { entryWire, undoRevision, type TrashEntry } from '../trash/entry.js'
 
 function assembleOutcome<A extends ApplyAction>(

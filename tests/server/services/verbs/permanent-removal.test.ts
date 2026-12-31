@@ -33,7 +33,7 @@ import type { FakeFs } from '../../../support/fake-deps.js'
 
 const HOME = '/h'
 // 在执行器的失败补偿测试中固定孤儿归属，归属变化走完整路由。
-const unchangedOrphans = { recheck: () => Promise.resolve() }
+const unchangedOrphans = () => () => Promise.resolve()
 
 /** 条目 id 按真实形状造（`<时间戳>-<会话目录名>`，单段）：`trashDirOf` 只接单段 id。 */
 const entry = (sessionId: string, over: Partial<TrashEntry> = {}): TrashEntry =>
@@ -473,7 +473,7 @@ describe('planOrphanRemoval：orphan-clean 的删除计划', () => {
     const goneDir = sessionDirOf('--p--', 'session-gone', HOME)
     const { deps } = world({ rows: [], sizes: { [presentDir]: 300 }, missing: [goneDir] })
 
-    const plan = await planOrphanRemoval(deps, [present, gone])
+    const plan = await planOrphanRemoval(deps, [present, gone], unchangedOrphans)
 
     expect(plan).toMatchObject({
       kind: 'orphan',
@@ -499,9 +499,10 @@ describe('planOrphanRemoval：orphan-clean 的删除计划', () => {
   it('空成员 ⇒ 空计划、零字节、不抛', async () => {
     const { deps } = world({ rows: [] })
 
-    const plan = await planOrphanRemoval(deps, [])
+    const plan = await planOrphanRemoval(deps, [], unchangedOrphans)
 
-    expect(plan).toEqual({ kind: 'orphan', trash: [], members: [], unarchive: [], bytes: 0, attachmentDirs: [] })
+    expect(plan).toMatchObject({ kind: 'orphan', trash: [], members: [], unarchive: [], bytes: 0, attachmentDirs: [] })
+    expect(plan.recheck).toBeTypeOf('function')
     expect(deps.host.isLive).not.toHaveBeenCalled()
   })
 })
@@ -661,13 +662,13 @@ describe('附件连带清理：独占图片', () => {
       size: p === imagePath(IMAGE) ? 7 : 0,
     }))
 
-    const exclusive = await planOrphanRemoval(made.deps, [member('session-root')])
+    const exclusive = await planOrphanRemoval(made.deps, [member('session-root')], unchangedOrphans)
     const exclusiveBatch = await planBatchAttachmentRemoval(made.deps, [{ id: 'root', dirs: exclusive.attachmentDirs }])
     expect(exclusiveBatch.plan.entries.map((item) => item.id)).toEqual([IMAGE])
 
     // 清册行所在的目录也是剩余引用源：把它列出来，扫描就会读它并保留 IMAGE。
     made.fs.listDirs.mockImplementation(async (p: string) => (p === '/h/session-trash' ? [row.id] : []))
-    const shared = await planOrphanRemoval(made.deps, [member('session-root')])
+    const shared = await planOrphanRemoval(made.deps, [member('session-root')], unchangedOrphans)
     const sharedBatch = await planBatchAttachmentRemoval(made.deps, [{ id: 'root', dirs: shared.attachmentDirs }])
     expect(sharedBatch.plan.entries).toEqual([])
     expect(sharedBatch.plan.skipped).toBeUndefined()
@@ -953,10 +954,10 @@ describe('executeRemoval：执行器', () => {
       sizes: { [xDir]: 10, [yDir]: 20 },
       workspaceOf: () => 'ws-1',
     })
-    const plan = await planOrphanRemoval(deps, [x, y])
+    const plan = await planOrphanRemoval(deps, [x, y], unchangedOrphans)
     failRemoval(deps.fs, yDir, 'EBUSY')
 
-    const error = await failureOf(executeRemoval(deps, plan, unchangedOrphans))
+    const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error.message).toContain('删除会话目录失败')
     // 只补还没删掉的那一条；x 目录已经删掉，补回去只会在 registry 里造幽灵归属。
@@ -971,7 +972,7 @@ describe('executeRemoval：执行器', () => {
     const x = member('session-x')
     const xDir = sessionDirOf('--p--', 'session-x', HOME)
     const { deps } = execWorld({ rows: [], sizes: { [xDir]: 10 }, workspaceOf: () => 'ws-1' })
-    const plan = await planOrphanRemoval(deps, [x])
+    const plan = await planOrphanRemoval(deps, [x], unchangedOrphans)
     deps.fs.removeDir.mockImplementation(async () => {
       throw new Error('EBUSY')
     })
@@ -979,7 +980,7 @@ describe('executeRemoval：执行器', () => {
       throw new Error('registry down')
     })
 
-    const error = await failureOf(executeRemoval(deps, plan, unchangedOrphans))
+    const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error.code).toBe('sessiondelete/io')
     expect(error.message).toContain('删除会话目录失败：Error: EBUSY')
@@ -1041,10 +1042,10 @@ describe('executeRemoval：执行器', () => {
       sizes: { [rootDir]: 100, [kidDir]: 60 },
       workspaceOf: (id) => (id === 'session-kid' ? 'ws-1' : undefined),
     })
-    const plan = await planOrphanRemoval(deps, [member('session-root'), member('session-kid')])
+    const plan = await planOrphanRemoval(deps, [member('session-root'), member('session-kid')], unchangedOrphans)
     failRemoval(deps.fs, kidDir, 'boom')
 
-    const error = await failureOf(executeRemoval(deps, plan, unchangedOrphans))
+    const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error).toMatchObject({
       code: 'sessiondelete/io',
@@ -1112,25 +1113,25 @@ describe('executeRemoval：执行器', () => {
 
   it('orphan 的 unarchive 失败保留原始错误（不包装成动词码）', async () => {
     const { deps } = execWorld({ rows: [], sizes: { [sessionDirOf('--p--', 'session-root', HOME)]: 100 } })
-    const plan = await planOrphanRemoval(deps, [member('session-root')])
+    const plan = await planOrphanRemoval(deps, [member('session-root')], unchangedOrphans)
     const boom = new Error('archive boom')
     deps.host.unarchive.mockImplementation(async () => {
       throw boom
     })
 
-    await expect(executeRemoval(deps, plan, unchangedOrphans)).rejects.toBe(boom)
+    await expect(executeRemoval(deps, plan)).rejects.toBe(boom)
     expect(deps.fs.removeDir).not.toHaveBeenCalled()
   })
 
   it('orphan 的 detach 失败同样原样抛出', async () => {
     const { deps } = execWorld({ rows: [], sizes: { [sessionDirOf('--p--', 'session-root', HOME)]: 100 } })
-    const plan = await planOrphanRemoval(deps, [member('session-root')])
+    const plan = await planOrphanRemoval(deps, [member('session-root')], unchangedOrphans)
     const boom = new Error('detach boom')
     deps.host.detach.mockImplementation(async () => {
       throw boom
     })
 
-    await expect(executeRemoval(deps, plan, unchangedOrphans)).rejects.toBe(boom)
+    await expect(executeRemoval(deps, plan)).rejects.toBe(boom)
     expect(deps.fs.removeDir).not.toHaveBeenCalled()
   })
 
@@ -1148,15 +1149,6 @@ describe('executeRemoval：执行器', () => {
     expect(result).toEqual({ removed: 1, freedBytes: 5 })
     expect(deps.host.evictLive).toHaveBeenCalledWith('session-p')
     expect(deps.host.announceRemoved).not.toHaveBeenCalled()
-  })
-
-  it('孤儿计划缺少归属复核时拒绝写入', async () => {
-    const { deps } = execWorld({ rows: [] })
-    const plan = await planOrphanRemoval(deps, [member('session-x')])
-
-    await expect(executeRemoval(deps, plan)).rejects.toThrow()
-    expect(deps.fs.removeDir).not.toHaveBeenCalled()
-    expect(deps.host.unarchive).not.toHaveBeenCalled()
   })
 
   it('逐会话删缓存：只删这一趟真删掉的会话，不按计划名单批量', async () => {
@@ -1212,9 +1204,9 @@ describe('executeRemoval：执行器', () => {
 
   it('盘上目录本来就不在的成员不删缓存（它不是这一趟从回收站删掉的）', async () => {
     const { deps } = execWorld({ rows: [], sizes: {}, missing: [sessionDirOf('--p--', 'session-x', HOME)] })
-    const plan = await planOrphanRemoval(deps, [member('session-x')])
+    const plan = await planOrphanRemoval(deps, [member('session-x')], unchangedOrphans)
 
-    await executeRemoval(deps, plan, unchangedOrphans)
+    await executeRemoval(deps, plan)
 
     expect(deps.host.dropProjectionCache).not.toHaveBeenCalled()
   })

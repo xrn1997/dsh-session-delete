@@ -1,5 +1,4 @@
-/** 永久删除的统一入口。版本、计划、执行和清册作用域各自维护内部实现。 */
-export { checkPurgeRevision, purgeChanged, groupRevisions, listRevision } from './removal-revision.js'
+/** 永久删除的统一入口。版本与计划住 removal-plan，执行住 removal-execute，清空与批驱动住 batch-purge。 */
 export * from './removal-plan.js'
 export * from './removal-execute.js'
-export * from './removal-scope.js'
+export { runEmptyBatch, type EmptyBatchResult } from './batch-purge.js'

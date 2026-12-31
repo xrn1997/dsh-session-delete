@@ -6,7 +6,7 @@ import { groupOf, indexGroups, visibleRoot } from '../trash/groups.js'
 import type { TrashEntry } from '../trash/entry.js'
 import { listTrashDirSessionIds } from '../trash/ledger.js'
 import type { VerifiedDeleteScope } from './delete-groups.js'
-import { groupRevisions, manifestSessionIds, strandedMembersFrom, unsharedDescendants } from './permanent-removal.js'
+import { groupRevisions, manifestSessionIds, strandedMembersFrom, unsharedDescendants } from './removal-plan.js'
 
 /** 只承载可交给模型的拒绝原因，不拼接宿主异常。 */
 export class AgentScopeError extends Error {}

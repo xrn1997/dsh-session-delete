@@ -2,7 +2,7 @@
 import zlib from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import { confirmedRevisions } from '../../../support/purge.js'
-import { createTrashScope } from '../../../../src/server/services/verbs/permanent-removal.js'
+import { createShrinkingView } from '../../../../src/server/services/trash/groups.js'
 import {
   executeRemoval,
   planTrashRemoval,
@@ -67,21 +67,23 @@ function deps(seed: TrashEntry[]) {
    *  这条用例集钉的是 purge 的组语义与执行顺序，对账已由 `tests/server/services/trash/ledger.test.ts` 单独验穿。 */
   async function open() {
     const rows = await manifest.list()
-    const scope = createTrashScope(rows, (plan) => executeRemoval(d, plan))
-    // 这份作用域上的单条批执行：多条共用一个作用域的用例走它（carried / 收缩语义长在同一份视图上）。
+    const view = createShrinkingView(rows)
+    const run = (plan: RemovalPlan) => executeRemoval(d, plan)
+    // 这份视图上的单条批执行：多条共用一个视图的用例走它（carried / 收缩语义长在同一份视图上）。
     const purgeOn = async (id: string) =>
-      runPurgeBatch(d, scope, rows, [id], await confirmedRevisions(d, [id])).then(unwrap)
+      runPurgeBatch(d, view, rows, [id], await confirmedRevisions(d, [id]), run).then(unwrap)
     // `empty` 同构：全量一组 → 组内计划 → 一次批一扫 → 执行 → 批尾；回执 = stats + 尾读数。
-    // 这里不复用生产的 `runEmptyBatch`：这些用例钉的是**同一份作用域**上的收缩语义，而那函数自开作用域
+    // 此处额外验证同一份视图上的收缩语义。生产的 `runEmptyBatch` 只执行一次整站计划
     //（`empty` 的驱动序与进度 tick 由 `tests/integration/server/contract/routes.test.ts` 经真 `runEmptyBatch` 端到端钉住）。
     const emptyAll = async () => {
       const plan = await planTrashRemoval(d, rows, rows)
       const attachments = await beginBatchAttachmentCleanup(d, [{ id: 'empty', dirs: plan.attachmentDirs }])
-      const stats = await scope.purgeAll(plan)
+      const stats = await executeRemoval(d, plan)
+      view.takeAll()
       const settled = await attachments.settle([{ id: 'empty', verdict: 'ok' }])
       return { removed: stats.removed, freedBytes: stats.freedBytes, attachments: settled.total }
     }
-    return { scope, purgeOn, emptyAll }
+    return { view, purgeOn, emptyAll }
   }
 
   async function purge(entryId?: string) {
@@ -272,45 +274,50 @@ describe('清册作用域：批预裁决（claimAll）与组执行（runGroup）
 
   it('claimAll 语义 = 依次逐条 claim：同批两条同组 ⇒ 后者 carried；幽灵 id ⇒ absent', async () => {
     const { open } = deps([parent, kid])
-    const { scope } = await open()
-    const claims = scope.claimAll([parent.id, kid.id, 'ghost'])
+    const { view } = await open()
+    const claims = view.claimAll([parent.id, kid.id, 'ghost'])
     // fresh 带整组（父那一组含孩子）；carried / 没有组可交。
     expect(
       claims.map((claim) => (claim.verdict === 'fresh' ? claim.group.map((row) => row.id) : claim.verdict)),
     ).toEqual([[parent.id, kid.id], 'carried', 'absent'])
   })
 
-  it('runGroup 成功后视图收缩：被带走的组在下一轮 claimAll 是 carried', async () => {
+  it('批执行成功后视图收缩：被带走的组在下一轮 claimAll 是 carried', async () => {
     const { d, fs, manifest, open } = deps([parent, kid])
-    const { scope } = await open()
-    const claim = scope.claimAll([parent.id])[0]
-    const plan = await planTrashRemoval(d, await manifest.list(), claim?.verdict === 'fresh' ? claim.group : [])
-    await scope.runGroup(plan)
-    expect(scope.claimAll([kid.id]).map((c) => c.verdict)).toEqual(['carried'])
+    const { view } = await open()
+    const rows = await manifest.list()
+    const outcomes = await runPurgeBatch(d, view, rows, [parent.id], await confirmedRevisions(d, [parent.id]), (plan) =>
+      executeRemoval(d, plan),
+    )
+    expect(outcomes[0]).toMatchObject({ ok: true })
+    expect(view.claimAll([kid.id]).map((c) => c.verdict)).toEqual(['carried'])
     expect(fs.removeDir).toHaveBeenCalledTimes(2)
   })
 
   it('originalGroup / claim：执行期收缩后，挂起条仍拿得到批初整组', async () => {
     const { d, manifest, open } = deps([parent, kid])
-    const { scope } = await open()
-    const claim = scope.claimAll([parent.id])[0]
-    const plan = await planTrashRemoval(d, await manifest.list(), claim?.verdict === 'fresh' ? claim.group : [])
-    await scope.runGroup(plan)
-    expect(scope.claim(parent.id).verdict).toBe('carried')
+    const { view } = await open()
+    const rows = await manifest.list()
+    await runPurgeBatch(d, view, rows, [parent.id], await confirmedRevisions(d, [parent.id]), (plan) =>
+      executeRemoval(d, plan),
+    )
+    expect(view.claim(parent.id).verdict).toBe('carried')
     // 批初整组不随执行期收缩：第二波挂起条的附件扫描要吃原组的目录。
-    expect(scope.originalGroup(parent.id).map((row) => row.id)).toEqual([parent.id, kid.id])
+    expect(view.originalGroup(parent.id).map((row) => row.id)).toEqual([parent.id, kid.id])
   })
 
-  it('runGroup 失败视图不动：这一组的后来者仍认领得到（第二波补跑的前提）', async () => {
+  it('批执行失败视图不动：这一组的后来者仍认领得到（第二波补跑的前提）', async () => {
     const { d, fs, manifest, open } = deps([parent, kid])
-    const { scope } = await open()
+    const { view } = await open()
     fs.removeDir.mockImplementation(async () => {
       throw new Error('boom')
     })
-    const claim = scope.claimAll([parent.id])[0]
-    const plan = await planTrashRemoval(d, await manifest.list(), claim?.verdict === 'fresh' ? claim.group : [])
-    await expect(scope.runGroup(plan)).rejects.toMatchObject({ code: 'sessiondelete/io' })
-    expect(scope.claimAll([kid.id]).map((c) => c.verdict)).toEqual(['fresh'])
+    const rows = await manifest.list()
+    const outcomes = await runPurgeBatch(d, view, rows, [parent.id], await confirmedRevisions(d, [parent.id]), (plan) =>
+      executeRemoval(d, plan),
+    )
+    expect(outcomes[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/io' } })
+    expect(view.claimAll([kid.id]).map((c) => c.verdict)).toEqual(['fresh'])
     expect(fs.removeDir).toHaveBeenCalled()
   })
 })
@@ -321,7 +328,7 @@ describe('清册作用域：批预裁决（claimAll）与组执行（runGroup）
  * 假 fs 的 `removeDir` 一次都不该响（作用域自己没有删除路径）。
  */
 describe('purge 只经注入的执行器动删', () => {
-  it('作用域把计划原样递交给执行器，自己不碰 fs.removeDir', async () => {
+  it('批驱动把计划原样递交给执行器，自己不碰 fs.removeDir', async () => {
     const { fs, d, manifest } = deps([trashEntry('a')])
     const received: RemovalPlan[] = []
     const fakeExecute = vi.fn(async (plan: RemovalPlan) => {
@@ -329,17 +336,15 @@ describe('purge 只经注入的执行器动删', () => {
       return { removed: plan.trash.length, freedBytes: plan.bytes }
     })
     const rows = await manifest.list()
-    const scope = createTrashScope(rows, fakeExecute)
-    const claim = scope.claimAll(['a'])[0]
-    const plan = await planTrashRemoval(d, rows, claim?.verdict === 'fresh' ? claim.group : [])
-    const r = await scope.runGroup(plan)
-    // 回执就是执行器交回的那一份：作用域只做选组与收缩，不改写读数。
-    expect(r).toEqual({ removed: 1, freedBytes: 512 })
+    const view = createShrinkingView(rows)
+    const outcomes = await runPurgeBatch(d, view, rows, ['a'], await confirmedRevisions(d, ['a']), fakeExecute)
+    // 回执就是执行器交回的那一份：批驱动只做选组与收缩，不改写读数。
+    expect(outcomes[0]).toMatchObject({ ok: true, value: { removed: 1, freedBytes: 512 } })
     expect(fakeExecute).toHaveBeenCalledTimes(1)
     expect(received).toHaveLength(1)
     expect(received[0]?.kind).toBe('trash')
     expect(received[0]?.trash.map((row) => row.entry.id)).toEqual(['a'])
-    // 假执行器没动盘：若作用域自己还有第二条删除路径，这一格就会响。
+    // 假执行器没动盘：若批驱动自己还有第二条删除路径，这一格就会响。
     expect(fs.removeDir).not.toHaveBeenCalled()
   })
 })

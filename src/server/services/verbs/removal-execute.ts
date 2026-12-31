@@ -21,7 +21,6 @@ import {
   checkRemovalDir,
   checkRemovalDirs,
   strandedGuard,
-  remainingPlan,
   targetSession,
   type PlannedTrashRow,
   type RemovalPlan,
@@ -65,9 +64,18 @@ function fail(label: string, error: unknown): never {
   )
 }
 
-/** 作用域只持有执行计划的能力，不能直接删目录。 */
+/** 批驱动通过此回调执行已确认的计划，目录删除由 executeRemoval 负责。 */
 export type RemovalExecutor = (plan: RemovalPlan) => Promise<RemovalStats>
 type Recheck = (plan: RemovalPlan, removedId?: string) => Promise<void>
+
+export interface RemovalExecuteOptions {
+  /** 清空按回收站行报告进度。批量操作按请求 id 计数，由调用方报告。 */
+  readonly onRowDone?: () => void
+  /** 批量驱动把盘上后代的复核并进同一轮调度；不传时按单组现建。 */
+  readonly recheck?: Recheck
+  /** 每成功删掉一个盘上成员目录时通知调用方（批内共享后代据此去重）。 */
+  readonly onMemberRemoved?: (dir: string) => void
+}
 
 /** 只删除回收站目录且未触及宿主时，允许外部清单不完整，须保留宿主状态和缓存。
  *  一旦按旧清单摘了账本或归档，再发现来源变化就停下回挂。按阶段核验，避免逐目录重扫。 */
@@ -77,10 +85,8 @@ async function checkSources(
   phase: 'initial' | 'writing' | 'descendants',
   recheck?: Recheck,
 ) {
-  if (plan.kind === 'orphan') {
-    if (!recheck) throw new Error('孤儿删除计划缺少归属复核')
-    await recheck(plan, phase === 'descendants' ? plan.members[0]?.sessionId : undefined)
-  } else if (plan.members.length) await (recheck ?? strandedGuard(deps))(plan)
+  if (plan.kind === 'orphan') await plan.recheck(phase === 'descendants' ? plan.members[0]?.sessionId : undefined)
+  else if (plan.members.length) await (recheck ?? strandedGuard(deps))(plan)
   await checkBindings(deps, plan.unarchive)
   const verified = !plan.externalCopies || (await plan.externalCopies.current())
   if (!verified && (phase !== 'initial' || plan.kind === 'orphan' || plan.members.length)) {
@@ -155,11 +161,9 @@ function removalProgress(deps: RemovalDeps, plan: RemovalPlan, retained: (id: st
  */
 export async function executeRemoval(
   deps: RemovalDeps,
-  prepared: RemovalPlan,
-  /** 清空按回收站行报告进度。批量操作按请求 id 计数，由调用方报告。 */
-  options?: { onRowDone?: () => void; recheck?: Recheck; removedDirs?: Set<string> },
+  plan: RemovalPlan,
+  options?: RemovalExecuteOptions,
 ): Promise<RemovalStats> {
-  const plan = remainingPlan(prepared, options?.removedDirs)
   // 归档预读、第三方绑定与活体复查都属于首笔写前的检查。
   writeProgress.step('checking')
   const presence = deps.presence
@@ -305,7 +309,7 @@ export async function executeRemoval(
       } catch (error) {
         fail(memberLabel, error)
       }
-      options?.removedDirs?.add(member.dir)
+      options?.onMemberRemoved?.(member.dir)
       progress.record(member)
       await progress.finish([member.sessionId])
       if (plan.kind === 'orphan' && plan.members.length > 1 && member === plan.members[0]) {

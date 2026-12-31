@@ -2,16 +2,8 @@
  * 永久删除的**只读计划**：测量目录 / 字节 / 账本归属、筛盘上后代、组计划与清册计划。
  * 计划函数不动盘；活体准入在计划阶段、任何写之前完成（首笔写前再复查一次，ADR-0027）。
  */
-import {
-  DIRECTORY_CONCURRENCY,
-  directoryIdentities,
-  groupPaths,
-  listRevision,
-  versionOf,
-  purgeChanged,
-  plannedDirectories,
-} from './removal-revision.js'
-import { sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
+import { createHash } from 'node:crypto'
+import { entryWire, sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
 import { visibleGroups, type TrashGroupView } from '../trash/groups.js'
 import type { SubagentMember } from '../../adapters/ports/host-port.js'
 import { externalCopyIds, type ExternalCopies } from '../trash/external-sessions.js'
@@ -262,6 +254,83 @@ export async function checkRemovalDirs(deps: CoreDeps, plan: RemovalPlan) {
   await mapLimit([...plan.trash, ...plan.members], DIRECTORY_CONCURRENCY, (row) => checkRemovalDir(deps, plan, row))
 }
 
+export const DIRECTORY_CONCURRENCY = 8
+
+/** 浏览器只持有不透明的组版本。条目换代、成员变化和同路径换目录都要重新确认。 */
+function purgeRevision(rows: readonly TrashEntry[], dirs: ReadonlyMap<string, string | undefined>): string {
+  const entries = rows.map((row) => JSON.stringify([row.generation, entryWire(row)])).sort()
+  const identities = Array.from(dirs, (pair) => JSON.stringify(pair)).sort()
+  return createHash('sha256')
+    .update(JSON.stringify([entries, identities]))
+    .digest('base64url')
+}
+
+/** 将同一份清单的组版本按集合核对。客户端只需原样交回一个版本，不随站内条目数增长。 */
+export function listRevision(revisions: (string | null)[]): string | null {
+  if (revisions.includes(null)) return null
+  return createHash('sha256').update(JSON.stringify(revisions.sort())).digest('base64url')
+}
+
+export function purgeChanged() {
+  return verbErrorText('not-found', failureText('purge-changed'), '回收站内容或关联子会话已变化，请重新核对')
+}
+
+export function plannedDirectories(plan: RemovalPlan) {
+  return new Map([...plan.trash, ...plan.members].map((row) => [row.dir, row.identity]))
+}
+
+export function checkPurgeRevision(plan: RemovalPlan, expected: string | undefined): void {
+  if (
+    plan.trash.some((row) => row.identity === undefined) ||
+    purgeRevision(
+      plan.trash.map((row) => row.entry),
+      plannedDirectories(plan),
+    ) !== expected
+  )
+    throw purgeChanged()
+}
+
+export function groupPaths(home: string, entries: readonly TrashEntry[], members: readonly SubagentMember[]) {
+  return {
+    entries,
+    trash: entries.map((entry) => trashDirOf(entry.id, home)),
+    members: members.map((member) => sessionDirForId(member.projectDir, member.sessionId, home)),
+  }
+}
+
+type GroupPaths = ReturnType<typeof groupPaths>
+
+export async function directoryIdentities(deps: CoreDeps, groups: readonly GroupPaths[], unreadable?: Set<string>) {
+  const dirs = new Set(groups.flatMap((group) => [...group.trash, ...group.members]))
+  return new Map(
+    await mapLimit([...dirs], DIRECTORY_CONCURRENCY, async (dir) => {
+      try {
+        return [dir, await deps.fs.dirIdentity(dir)] as const
+      } catch (error) {
+        if (!unreadable) throw error
+        unreadable.add(dir)
+        return [dir, undefined] as const
+      }
+    }),
+  )
+}
+
+export function versionOf(group: GroupPaths, identities: ReadonlyMap<string, string | undefined>) {
+  const members = group.members.filter((dir) => identities.get(dir) !== undefined)
+  const dirs = new Map([...group.trash, ...members].map((dir) => [dir, identities.get(dir)]))
+  return { purgeRevision: purgeRevision(group.entries, dirs), strandedCount: members.length }
+}
+
+/** Agent 复用已经过调用者保护的同一批成员，审批前和入队后均使用与列表相同的判据。 */
+export async function groupRevisions(
+  deps: CoreDeps,
+  targets: readonly { id: string; entries: readonly TrashEntry[]; members: readonly SubagentMember[] }[],
+) {
+  const groups = targets.map(({ id, entries, members }) => ({ id, ...groupPaths(deps.home, entries, members) }))
+  const identities = await directoryIdentities(deps, groups)
+  return new Map(groups.map((group) => [group.id, versionOf(group, identities).purgeRevision]))
+}
+
 export interface GroupPlan extends TrashGroupView {
   readonly purgeRevision: string | null
   /** 清册快照合计：父 + 在册孩子的 `sizeBytes`。**不是**盘上实测，也不是「可释放」。 */
@@ -363,11 +432,10 @@ function selectGroupsByIds(groups: readonly TrashGroupView[], ids: readonly stri
   return groups.filter((group) => wanted.has(group.root.id))
 }
 
-/** 永久删除的只读计划。附件对象由批尾单独复核与结算。 */
-export interface RemovalPlan {
+/** 永久删除的只读计划基面。附件对象由批尾单独复核与结算。 */
+interface RemovalPlanBase {
   /** 仍有外部副本的会话保留投影。整批共用同一份集合。 */
   readonly externalCopies?: ExternalCopies
-  readonly kind: 'trash' | 'orphan'
   readonly trash: readonly PlannedTrashRow[]
   readonly members: readonly PlannedMemberRemoval[]
   readonly unarchive: readonly string[]
@@ -377,12 +445,36 @@ export interface RemovalPlan {
   readonly attachmentDirs: readonly string[]
 }
 
+/** 回收站条目连同盘上后代的删除计划。 */
+export interface TrashRemovalPlan extends RemovalPlanBase {
+  readonly kind: 'trash'
+}
+
+/** 无主子会话清理的复核句柄；`removedId` 是刚删掉的首个成员（用于在语料里补回它再核对）。 */
+export type RemovalRecheck = (removedId?: string) => Promise<void>
+
+/** 由计划好的成员目录生成复核句柄；孤儿计划在构造时就把复核绑进类型，执行器无需运行期再判缺。 */
+export type OrphanPlanCheck = (members: readonly PlannedMemberRemoval[]) => RemovalRecheck
+
+/** 无主子会话的删除计划：复核不变量随计划一起携带。 */
+export interface OrphanRemovalPlan extends RemovalPlanBase {
+  readonly kind: 'orphan'
+  readonly recheck: RemovalRecheck
+}
+
+/** 永久删除的只读计划。附件对象由批尾单独复核与结算。 */
+export type RemovalPlan = TrashRemovalPlan | OrphanRemovalPlan
+
 function totalBytes(items: readonly { readonly bytes: number }[]): number {
   return items.reduce((total, item) => total + item.bytes, 0)
 }
 
 /** 清空只量一次全表。用同一份计划中的实存目录核对每个可见组，任一变化都不开始写。 */
-export async function planEmpty(deps: CoreDeps, rows: readonly TrashEntry[], expected: string): Promise<RemovalPlan> {
+export async function planEmpty(
+  deps: CoreDeps,
+  rows: readonly TrashEntry[],
+  expected: string,
+): Promise<TrashRemovalPlan> {
   const groups = visibleGroups(rows)
   const known = manifestSessionIds(rows)
   const copies = await externalCopyIds(deps.home)
@@ -399,10 +491,10 @@ export async function planEmpty(deps: CoreDeps, rows: readonly TrashEntry[], exp
 }
 
 /** 共享后代的组在同一串行链上。前组真删掉的目录不再认领，失败未删的由后组接手。 */
-export function remainingPlan(plan: RemovalPlan, removed?: ReadonlySet<string>): RemovalPlan {
+export function remainingPlan<P extends RemovalPlan>(plan: P, removed?: ReadonlySet<string>): P {
   if (!removed?.size || !plan.members.some((member) => removed.has(member.dir))) return plan
   const members = plan.members.filter((member) => !removed.has(member.dir))
-  return {
+  const next: P = {
     ...plan,
     members,
     unarchive: [
@@ -411,6 +503,7 @@ export function remainingPlan(plan: RemovalPlan, removed?: ReadonlySet<string>):
     attachmentDirs: plan.attachmentDirs.filter((dir) => !removed.has(dir)),
     bytes: totalBytes(plan.trash) + totalBytes(members),
   }
+  return next
 }
 
 /**
@@ -434,7 +527,7 @@ export async function planTrashRemoval(
   /** 批级预读的盘上后代（`strandedMembersFrom` 按本组切好）；缺席 = 本组自己问宿主。 */
   candidates?: readonly SubagentMember[],
   copies?: ExternalCopies,
-): Promise<RemovalPlan> {
+): Promise<TrashRemovalPlan> {
   // 步骤 tick（只加观测）：计划期量目录进门报 measuring。**只在写路径计划函数进门处报**——
   // `measureGroups` 与 `loadOrphanGroups` 是读路径共用面，读也在别人的在飞写记录上 tick 就是假进度。
   writeProgress.step('measuring')
@@ -442,7 +535,7 @@ export async function planTrashRemoval(
   const stranded =
     candidates ??
     (await selectStrandedMembers(deps, manifestIds, [targets.map((entry) => entry.sessionId)], externalCopies)).flat()
-  // 准入住在计划里、量目录与任何写之前（判据与那句原文住 `verbs/live-admission.ts`）。
+  // 在量目录和任何写入前，先核对整组及盘上后代的活动。
   await assertNoLive(deps.host, [
     ...targets.map((entry) => entry.sessionId),
     ...stranded.map((member) => member.sessionId),
@@ -500,8 +593,9 @@ export async function plannedAttachmentDirs(
 export async function planOrphanRemoval(
   deps: CoreDeps,
   members: readonly { readonly sessionId: string; readonly projectDir: string }[],
+  check: OrphanPlanCheck,
   externalCopies?: ExternalCopies,
-): Promise<RemovalPlan> {
+): Promise<OrphanRemovalPlan> {
   // 同 `planTrashRemoval`：写路径计划函数进门报 measuring（读路径扫描面不报，理由见那里）。
   writeProgress.step('measuring')
   await assertNoLive(
@@ -517,5 +611,6 @@ export async function planOrphanRemoval(
     unarchive: [...new Set(members.map((member) => member.sessionId))],
     bytes: totalBytes(present),
     attachmentDirs: present.map((member) => member.dir),
+    recheck: check(present),
   }
 }

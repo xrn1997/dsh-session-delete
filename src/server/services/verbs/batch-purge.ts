@@ -2,7 +2,7 @@
  * 批量 `purge` / `orphan-clean`：一次批一扫的组计划、波次执行与批尾附件处理。
  * 共享件（信封、去重、波次、收口槽）在 `batch-shared.ts`，附件清理句柄在 `trash/attachment-removal.ts`。
  */
-import { failureText, trashEmpty, verbErrorText } from '../../errors.js'
+import { failureText, rollbackReason, trashEmpty, verbErrorText, withRollbackFailures } from '../../errors.js'
 import type { ScopedRemovalDeps } from '../../deps.js'
 import { bareSessionId } from '../domain/closure.js'
 import type { SubagentMember } from '../../adapters/ports/host-port.js'
@@ -12,23 +12,25 @@ import {
   beginBatchAttachmentCleanup,
   type BatchAttachmentGroup,
   type BatchAttachmentSession,
+  type BatchAttachmentSettlement,
 } from '../trash/attachments.js'
+import { createShrinkingView, type ShrinkingView } from '../trash/groups.js'
+import type { AttachmentCleanupWire } from '../../../shared/wire.js'
 import {
   checkPurgeRevision,
-  purgeChanged,
-  executeRemoval,
   manifestSessionIds,
+  planEmpty,
   planOrphanRemoval,
   planTrashRemoval,
   plannedAttachmentDirs,
-  strandedMembersFrom,
+  purgeChanged,
+  remainingPlan,
   strandedGuard,
+  strandedMembersFrom,
   unsharedDescendants,
-  createTrashScope,
   type RemovalPlan,
-  type RemovalStats,
-  type TrashScope,
-} from './permanent-removal.js'
+} from './removal-plan.js'
+import { executeRemoval, removalFailure, type RemovalExecutor, type RemovalStats } from './removal-execute.js'
 import { readOrphanCandidates, orphanChanged, orphanGuard, type OrphanGroup } from './orphan-subagents.js'
 import { writeProgress } from './write-progress.js'
 import { remainingSegmentNotes } from './segment-notes.js'
@@ -90,16 +92,18 @@ function removalRunner(deps: ScopedRemovalDeps) {
       await enter()
     }
   }
-  return async (plan: RemovalPlan, orphanCheck?: (removedId?: string) => Promise<void>) => {
+  return async (prepared: RemovalPlan) => {
     await enter()
     try {
-      const check =
+      const plan = remainingPlan(prepared, removedDirs)
+      const bound =
         plan.kind === 'orphan'
-          ? orphanCheck && ((_plan: RemovalPlan, removedId?: string) => orphanCheck(removedId))
-          : checkStranded
-      return await executeRemoval(deps, plan, {
-        removedDirs,
-        ...(check && { recheck: (current, removedId) => together(() => check(current, removedId)) }),
+          ? { ...plan, recheck: (removedId?: string) => together(() => plan.recheck(removedId)) }
+          : plan
+      const check = plan.kind === 'trash' ? checkStranded : undefined
+      return await executeRemoval(deps, bound, {
+        onMemberRemoved: (dir) => removedDirs.add(dir),
+        ...(check && { recheck: (current: RemovalPlan) => together(() => check(current)) }),
       })
     } finally {
       leave()
@@ -115,9 +119,8 @@ export async function applyPurge(
   if (!revisions) throw purgeChanged()
   const wanted = unique(ids)
   const rows = await deps.ledger.list('write')
-  // 删的能力不在作用域手里（类型面也够不着 `removeDir`），按调用点注入执行器。
-  const scope = createTrashScope(rows, removalRunner(deps))
-  const results = await runPurgeBatch(deps, scope, rows, wanted, revisions)
+  const view = createShrinkingView(rows)
+  const results = await runPurgeBatch(deps, view, rows, wanted, revisions)
   const first = results[0]
   if (first?.ok && first.action === 'purge' && results.every((result) => result.ok)) {
     const preview = await remainingSegmentNotes(deps, rows, wanted).catch(() => undefined)
@@ -181,18 +184,18 @@ async function executeStatsWaves<Item extends { readonly index: number; readonly
   return receiptsOf(action, wanted, slots, byGroup)
 }
 
-/** `applyPurge` 的批驱动核：`rows` 是整批只读一次的清册快照，`scope` 持同批收缩视图（多条共用一个作用域的
- *  用例也走它——作用域的 carried/收缩语义就是在这份视图上长出来的）。执行形态四步（ADR-0070）：
+/** `rows` 是整批只读一次的清册快照，`view` 按实际删除结果收缩。批量执行顺序见 ADR-0070。
  *  预裁决（`claimAll`，absent 裁决即落定、carried 挂起）→ 逐组计划 → 一次批一扫 → 波次 1 有界并发
  *  （组内串行不动）→ 第二波串行补跑（实况为准）→ 批尾附件尾 → 合成 per-id 回执。 */
 export async function runPurgeBatch(
   deps: ScopedRemovalDeps,
-  scope: TrashScope,
+  view: ShrinkingView,
   rows: readonly TrashEntry[],
   wanted: readonly string[],
   revisions: ReadonlyMap<string, string>,
+  run: RemovalExecutor = removalRunner(deps),
 ): Promise<StatsOutcome[]> {
-  const claims = scope.claimAll(wanted)
+  const claims = view.claimAll(wanted)
   /** 整批只算一次「清册里的会话 id 集」：计划 / 挂起扫描都吃它，不再逐组重建（批量面的 n² 就在这里）。 */
   const manifestIds = manifestSessionIds(rows)
   const copies = await externalCopyIds(deps.home)
@@ -248,7 +251,7 @@ export async function runPurgeBatch(
   const incompleteIds = new Set<string>()
   for (const claim of claims) {
     if (claim.verdict !== 'carried') continue
-    const group = scope.originalGroup(claim.id)
+    const group = view.originalGroup(claim.id)
     if (group.every((row) => plannedDirs.has(trashDirOf(row.id, deps.home)))) continue
     const key = group
       .map((row) => row.id)
@@ -274,11 +277,15 @@ export async function runPurgeBatch(
     slots,
     scan,
     prepared,
-    (item) => scope.runGroup(item.plan),
+    async (item) => {
+      const stats = await run(item.plan)
+      view.takeRows(item.plan.trash.map((row) => row.entry.id))
+      return stats
+    },
     async (attachments) => {
       for (const [index, claim] of claims.entries()) {
         if (claim.verdict !== 'carried') continue
-        const again = scope.claim(claim.id)
+        const again = view.claim(claim.id)
         if (again.verdict === 'carried') {
           closeSlot(slots, index, { kind: 'carried' })
           continue
@@ -306,7 +313,9 @@ export async function runPurgeBatch(
             ...plan.members.map((member) => member.dir),
           ]
           assertWave2Scanned(attachments, removalDirs)
-          closeSlot(slots, index, { kind: 'done', stats: await scope.runGroup(plan) })
+          const stats = await run(plan)
+          view.takeRows(plan.trash.map((row) => row.entry.id))
+          closeSlot(slots, index, { kind: 'done', stats })
         } catch (error) {
           closeSlot(slots, index, { kind: 'failed', error })
         }
@@ -328,17 +337,14 @@ export async function applyOrphanClean(
   const byRoot = new Map(all.map((group) => [bareSessionId(group.root.sessionId), group]))
   const guard = orphanGuard(deps)
   const run = removalRunner(deps)
-  const prepare = async (group: OrphanGroup, id: string) => {
-    const plan = await planOrphanRemoval(deps, group.members, externalCopies)
-    return { plan, recheck: guard(group, plan.members, revisions?.get(id)) }
-  }
+  const prepare = (group: OrphanGroup, id: string) =>
+    planOrphanRemoval(deps, group.members, (members) => guard(group, members, revisions?.get(id)), externalCopies)
   const slots = new Map<number, IdSlot>()
   const prepared: Array<{
     readonly index: number
     readonly id: string
     readonly bare: string
     readonly plan: RemovalPlan
-    readonly recheck: (removedId?: string) => Promise<void>
   }> = []
   const deferred: Array<{
     readonly index: number
@@ -367,7 +373,7 @@ export async function applyOrphanClean(
         index,
         id,
         bare,
-        ...(await prepare(group, id)),
+        plan: await prepare(group, id),
       })
     } catch (error) {
       closeSlot(slots, index, { kind: 'failed', error })
@@ -392,7 +398,7 @@ export async function applyOrphanClean(
     scan,
     prepared,
     async (item) => {
-      const stats = await run(item.plan, item.recheck)
+      const stats = await run(item.plan)
       succeededRoots.add(item.bare)
       return stats
     },
@@ -403,9 +409,9 @@ export async function applyOrphanClean(
           continue
         }
         try {
-          const { plan, recheck } = await prepare(item.group, item.id)
+          const plan = await prepare(item.group, item.id)
           assertWave2Scanned(attachments, plan.attachmentDirs)
-          const stats = await run(plan, recheck)
+          const stats = await run(plan)
           closeSlot(slots, item.index, { kind: 'done', stats })
           succeededRoots.add(item.bare)
         } catch (error) {
@@ -414,4 +420,45 @@ export async function applyOrphanClean(
       }
     },
   )
+}
+
+/** 清空返回整站读数和批尾附件合计。 */
+export interface EmptyBatchResult {
+  readonly removed: number
+  readonly freedBytes: number
+  readonly attachments: AttachmentCleanupWire
+}
+
+export async function runEmptyBatch(
+  deps: ScopedRemovalDeps,
+  rows: readonly TrashEntry[],
+  revision: string,
+): Promise<EmptyBatchResult> {
+  // 清空一趟也报进度：身份就是当时那些行的 id、总数 = 当时行数，落定必回 idle。
+  writeProgress.begin(
+    'empty',
+    rows.map((row) => row.id),
+    rows.length,
+  )
+  try {
+    const plan = await planEmpty(deps, rows, revision)
+    const attachments = await beginBatchAttachmentCleanup(deps, [{ id: 'empty', dirs: plan.attachmentDirs }], {
+      onStart: () => writeProgress.step('attachments'),
+    })
+    const outcome = await executeRemoval(deps, plan, { onRowDone: () => writeProgress.advance() }).then(
+      (stats) => ({ ok: true as const, stats }),
+      (error: unknown) => ({ ok: false as const, error }),
+    )
+    let settled: BatchAttachmentSettlement
+    try {
+      settled = await attachments.settle([{ id: 'empty', verdict: outcome.ok ? 'ok' : 'failed' }])
+    } catch (tailError) {
+      if (outcome.ok) throw removalFailure(tailError, outcome.stats)
+      throw withRollbackFailures(outcome.error, [rollbackReason('附件尾失败', tailError)])
+    }
+    if (!outcome.ok) throw outcome.error
+    return { removed: outcome.stats.removed, freedBytes: outcome.stats.freedBytes, attachments: settled.total }
+  } finally {
+    writeProgress.finish()
+  }
 }

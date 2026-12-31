@@ -2,11 +2,8 @@
 import zlib from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import { applyActions, runPurgeBatch } from '../../../../src/server/services/verbs/batch.js'
-import {
-  createTrashScope,
-  executeRemoval,
-  groupRevisions,
-} from '../../../../src/server/services/verbs/permanent-removal.js'
+import { executeRemoval, groupRevisions } from '../../../../src/server/services/verbs/permanent-removal.js'
+import { createShrinkingView } from '../../../../src/server/services/trash/groups.js'
 import { readWriteProgress } from '../../../../src/server/services/verbs/write-progress.js'
 import { ATTACHMENT_CLEANUP_SCHEMA } from '../../../../src/shared/apply-values.js'
 import { FAILURE_DETAILS_ATTACHMENTS_KEY } from '../../../../src/shared/wire.js'
@@ -954,15 +951,17 @@ describe('回归 · 同批异形同根与先子后父不误抹未删子', () => 
     const made = world([parent, kid])
     made.host.isLive = vi.fn(async (id: string) => id === kid.sessionId)
     const rows = [parent, kid]
-    const scope = createTrashScope(rows, (plan) => executeRemoval(made.deps, plan))
+    const view = createShrinkingView(rows)
     const confirmed = await groupRevisions(
       made.deps,
       rows.map((row) => ({ id: row.id, entries: [row], members: [] })),
     )
-    const first = await runPurgeBatch(made.deps, scope, rows, [kid.id, parent.id], confirmed)
+    const first = await runPurgeBatch(made.deps, view, rows, [kid.id, parent.id], confirmed, (plan) =>
+      executeRemoval(made.deps, plan),
+    )
     expect(first[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/live' } })
     expect(first[1]).toMatchObject({ ok: true, value: { removed: 1 } })
-    expect(scope.claimAll([kid.id])[0]?.verdict).toBe('fresh')
+    expect(view.claimAll([kid.id])[0]?.verdict).toBe('fresh')
   })
 
   it('restore 先子后父且子失败：父只摘自己，不把未恢复的子误标成 carried', async () => {

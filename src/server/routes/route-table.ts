@@ -240,7 +240,7 @@ export const ROUTE_TABLE: Record<RouteName, AnyRouteSpec> = createRouteTable({
     response: 'json',
     // 清空回收站：聚合回执，不按条回——这是它单独一段的理由。**先对账再清**：手工搬进
     // `session-trash/` 的那一格清册里还没有行，只按 raw 索引清会留下点不开的目录。
-    // 批的驱动序（计划 → 一次批一扫 → 执行 → 批尾）归 `verbs/removal-scope.ts` 的 `runEmptyBatch`：路由只声明怎么处理。
+    // 批的驱动序（计划 → 一次批一扫 → 执行 → 批尾）归 `verbs/batch-purge.ts` 的 `runEmptyBatch`：路由只声明怎么处理。
     run: async (deps, body, read) => {
       const rows = await read.rows()
       const result = await runEmptyBatch(deps, rows, body.revision)
