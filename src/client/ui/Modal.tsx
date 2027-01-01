@@ -69,9 +69,16 @@ function useModalLayer(dialog: RefObject<HTMLDivElement | null>, open: boolean, 
     const element = dialog.current
     if (!open || element === null) return
     const doc = element.ownerDocument
-    const previous = doc.activeElement
-    const initial = initialFocusOf(element)
-    if (!element.contains(doc.activeElement)) focusWithoutRing(initial)
+    let previous: Element | null = null
+    let active = true
+    const enter = () => {
+      if (!active) return
+      previous = doc.activeElement
+      if (!element.contains(previous)) focusWithoutRing(initialFocusOf(element))
+    }
+    // DSH 的菜单在选中后的微任务里归还焦点。先让宿主归还，避免记住正在退场的菜单项。
+    if (doc.activeElement?.closest('[role="menuitem"]')) queueMicrotask(enter)
+    else enter()
     const keydown = (event: KeyboardEvent): void => {
       if (
         event.isComposing ||
@@ -104,8 +111,15 @@ function useModalLayer(dialog: RefObject<HTMLDivElement | null>, open: boolean, 
     }
     doc.addEventListener('keydown', keydown)
     return () => {
+      active = false
       doc.removeEventListener('keydown', keydown)
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus()
+      if (
+        previous instanceof HTMLElement &&
+        previous.isConnected &&
+        !previous.closest('[aria-hidden="true"], [inert], [hidden]')
+      ) {
+        previous.focus()
+      }
     }
   }, [dialog, open])
 }

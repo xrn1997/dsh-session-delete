@@ -17,7 +17,7 @@ import { ENTRY_ID } from '../../lib/plugin.js'
 export type ConfigFieldKey = keyof typeof CONFIG_LIMITS
 type AgentKey = keyof AgentPermissions
 export type SettingsPage = 'config' | 'agent' | 'integrations'
-type Field = ConfigFieldKey | AgentKey | 'integrationDisplay'
+type Field = ConfigFieldKey | AgentKey | 'integrationDisplay' | 'takeOverDelete'
 
 export const CONFIG_FIELDS: readonly {
   readonly key: ConfigFieldKey
@@ -29,7 +29,7 @@ export const CONFIG_FIELDS: readonly {
   { key: 'maxJsonRefBytes', label: 'config.maxJsonRefBytes', unit: 'config.unit.bytes' },
 ]
 
-const numbers = CONFIG_VALUE.omit({ agent: true, integrationDisplay: true })
+const general = CONFIG_VALUE.omit({ agent: true, integrationDisplay: true })
 const permissions = CONFIG_VALUE.pick({ agent: true })
 const display = CONFIG_VALUE.pick({ integrationDisplay: true })
 const agentKeys = Object.keys(AGENT_OFF) as AgentKey[]
@@ -50,6 +50,8 @@ function displayMode(value: unknown): IntegrationDisplay | undefined {
 
 export function useConfigSettings(forms: ConfigForms, page: SettingsPage, t: Translate, onAgentSaved?: () => void) {
   const scene = useClientScene()
+  const nativeDelete = scene.capabilities.nativeDelete.use()
+  const showTakeover = nativeDelete !== undefined
   const agentMode = page === 'agent'
   const { form, mirror } = useMemo(() => ({ form: forms.get(ENTRY_ID), mirror: forms.describe() }), [forms])
   const snapshot = useSyncExternalStore(
@@ -63,7 +65,7 @@ export function useConfigSettings(forms: ConfigForms, page: SettingsPage, t: Tra
   const [draft, setDraft] = useState<Draft>({})
   const [save, setSave] = useState<Save>({ kind: 'idle' })
   const saving = useRef(false)
-  const dirty = Object.keys(draft).length > 0
+  const dirty = Object.keys(draft).some((key) => showTakeover || key !== 'takeOverDelete')
   const leaving = useLatest({ dirty, t })
   const notifyDropped = useCallback(() => {
     const latest = leaving.current
@@ -90,7 +92,7 @@ export function useConfigSettings(forms: ConfigForms, page: SettingsPage, t: Tra
   if (status === 'loading' && !error) return { kind: 'loading' } as const
 
   // 只校验当前页拥有的字段，异常数值不妨碍撤权。
-  const config = page === 'config' ? numbers.safeParse(value).data : undefined
+  const config = page === 'config' ? general.safeParse(value).data : undefined
   const access = agentMode ? permissions.safeParse(value).data : undefined
   if (status !== 'ready' || revision === undefined || (!config && !access && !effective)) {
     return {
@@ -113,14 +115,23 @@ export function useConfigSettings(forms: ConfigForms, page: SettingsPage, t: Tra
   const ops: SettingsChange[] = []
   const stalePermissions = new Set<AgentKey>()
   let conflict = false
+  const inheritedDelete = typeof base.takeOverDelete === 'boolean' ? base.takeOverDelete : true
+  const currentDelete = config?.takeOverDelete ?? true
+  const takeover = showTakeover ? draft.takeOverDelete : undefined
+  const takeOverDelete = takeover?.unset ? inheritedDelete : takeover ? takeover.value === true : currentDelete
   if (config) {
+    if (takeover) {
+      if (takeover.revision !== revision) conflict = true
+      const path = ['takeOverDelete']
+      ops.push(takeover.unset ? { op: 'unset', path } : { op: 'set', path, value: takeOverDelete })
+    }
     for (const { key } of CONFIG_FIELDS) {
       const change = draft[key]
       text[key] = String(change?.unset ? base[key] : (change?.value ?? config[key]))
       if (!change) continue
       if (change.revision !== revision) conflict = true
       const raw = text[key].trim()
-      const parsed = numbers.shape[key].safeParse(Number(raw))
+      const parsed = general.shape[key].safeParse(Number(raw))
       if (!/^\d+$/.test(raw) || !parsed.success) invalid.add(key)
       else ops.push(change.unset ? { op: 'unset', path: [key] } : { op: 'set', path: [key], value: parsed.data })
     }
@@ -245,6 +256,10 @@ export function useConfigSettings(forms: ConfigForms, page: SettingsPage, t: Tra
     alert: conflict || save.kind === 'failed',
     overwrite: conflict && !agentMode,
     editNumber,
+    showTakeover,
+    takeOverDelete,
+    editTakeover: (next = inheritedDelete, unset = false) =>
+      edit('takeOverDelete', next, unset, next === currentDelete),
     integrationDisplay,
     displayBase,
     editDisplay,

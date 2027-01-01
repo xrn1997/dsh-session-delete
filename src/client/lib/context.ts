@@ -16,11 +16,26 @@ export interface SlotRegistration {
   /** keyed 座位（`main`）的键；与 `id` 二者按座位取一。 */
   key?: string
   order?: number
+  priority?: number
+  locale?: string
   label?: string | (() => string)
   inject?: () => unknown
 }
 
+/** 浏览器条目的第二个参数。宿主把顶层 volatile 字段同步为可订阅的值。 */
+export interface DeletePreference {
+  readonly takeOverDelete?: { get(): boolean | undefined; subscribe(notify: () => void): () => void }
+}
+
 export interface SlotsLike {
+  entries?(key: string): readonly {
+    options: { id?: string; priority?: number }
+    module?: string
+    locale?: string
+    component: unknown
+    inject?: () => unknown
+  }[]
+  subscribe?(key: string, notify: () => void): () => void
   inject(key: string, contribute: () => unknown): unknown
   register(options: SlotRegistration, component: unknown): unknown
 }

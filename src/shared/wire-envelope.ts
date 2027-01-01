@@ -55,6 +55,8 @@ export function isAgentActionEnabled(agent: AgentPermissions | undefined, action
 
 /** 配置的线上形状；`SessionDeleteConfig` 是它的别名，默认值与归一在 `src/server/config.ts`。 */
 export interface SessionDeleteConfigWire {
+  /** 在支持的宿主上，用可恢复的移入确认框处理普通会话删除。 */
+  takeOverDelete?: boolean | undefined
   /** 只决定「其他」档是否可见，老配置缺席时沿用自动探测。 */
   integrationDisplay?: IntegrationDisplay | undefined
   /** 老版本回执缺席时视为关闭。 */
@@ -91,6 +93,7 @@ function configInteger(key: NumericKey) {
 }
 
 export const CONFIG_VALUE = z.object({
+  takeOverDelete: z.boolean().optional(),
   integrationDisplay: z.enum(INTEGRATION_DISPLAY).optional(),
   agent: AGENT_PERMISSIONS.optional(),
   orphanPreviewLimit: configInteger('orphanPreviewLimit'),

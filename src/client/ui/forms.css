@@ -261,6 +261,8 @@
   }
   .sd-agent .sd-config-input {
     flex-grow: 1;
+    /* 下拉框滚入窄屏视口时，给焦点描边和底部保存栏留出间距。 */
+    scroll-margin-block: 6px;
   }
   .sd-agent-purge-hint {
     padding-inline: 12px;

@@ -910,6 +910,29 @@ describe('面板维护与设置 · 用户场景', () => {
     expect(screen.getByRole('combobox', { name: '查看回收站' })).toHaveValue('ask')
   })
 
+  it('支持原生删除时才显示接管开关，关闭需保存并可恢复继承', async () => {
+    const deps = makeDeps()
+    renderWide(deps)
+    fireEvent.click(await screen.findByRole('button', { name: '维护' }))
+    clickMaintNav('可调项')
+    await screen.findByLabelText('孤儿附件预览条数')
+    const toggle = { name: '接管系统删除操作' }
+    expect(screen.queryByRole('switch', toggle)).toBeNull()
+    act(() => getDefaultClientScene().capabilities.nativeDelete.set(true))
+    const control = await screen.findByRole('switch', toggle)
+    expect(control).toBeChecked()
+    fireEvent.click(control)
+    expect(deps.mutate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText('已保存，立即生效。')
+    expect(deps.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['takeOverDelete'], value: false }], 0)
+    expect(control).not.toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: /恢复继承/ }))
+    expect(control).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(deps.mutate).toHaveBeenLastCalledWith([{ op: 'unset', path: ['takeOverDelete'] }], 1))
+  })
+
   it('同值覆盖也能恢复继承，预览、放弃和保存分开', async () => {
     const deps = makeDeps()
     deps.publish({ user: { orphanPreviewLimit: 200 } })

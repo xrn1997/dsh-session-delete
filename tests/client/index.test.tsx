@@ -22,6 +22,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apply, inject as requiredServices } from '../../src/client/index.js'
 import { SessionMenu } from './support/session-menu.js'
 import { getDefaultClientScene } from '../../src/client/scene.js'
+import { createStore } from '../../src/client/state/value-store.js'
+import type { MenuContributionLike } from '../../src/client/features/host/context-menu-actions.js'
 import type { ApplyOutcome } from '../../src/shared/wire.js'
 import type { ApplyAction } from '../../src/shared/routes.js'
 import type { TrashDetailLike, TrashEntryLike } from '../../src/client/api/remote.js'
@@ -64,6 +66,8 @@ interface Registration {
   id?: string
   key?: string
   order?: number
+  priority?: number
+  locale?: string
   label?: string | (() => string)
   inject?: () => Props
   component: ComponentType<Record<string, unknown>>
@@ -139,6 +143,426 @@ function rawRemote(overrides: Partial<EnvelopeRemote> = {}): EnvelopeRemote {
     ...overrides,
   }
 }
+
+describe('宿主删除入口', () => {
+  async function host(
+    enabled = true,
+    overlay: 'official' | 'absent' | 'occupied' | 'late' | 'lateSessions' = 'official',
+  ) {
+    const raw = rawRemote()
+    const write = vi.spyOn(raw, 'apply')
+    installFetch(raw)
+    const target = { sessionId: 'session-a', displayTitle: '示例' }
+    const pending = createStore<{ sessionId: string; title: string; sideConversation: boolean; blank: boolean } | null>(
+      null,
+    )
+    const flag = createStore(enabled)
+    const permission = createStore(true)
+    const list = createStore({ capabilities: { sessionDelete: overlay !== 'late' }, archivedSessionIds: [] })
+    const sessions = createStore<RowState>({ byId: { 'session-a': { running: false }, 'session-b': {} } })
+    const native = vi.fn()
+    const dialogId = 'workspace.session-delete'
+    const dialog = {
+      options: { id: dialogId },
+      module: '@deepseek-ai/dsh-client-ui-workspace',
+      locale: 'workspace',
+      component: () => <div>原生确认</div>,
+      inject: () => ({
+        hooks: {
+          deleteRequest: { getSnapshot: () => pending.get(), subscribe: (fn: () => void) => pending.subscribe(fn) },
+        },
+        settleSessionDelete: () => pending.set(null),
+        deleteSession: native,
+      }),
+    }
+    const entries: {
+      options: { id?: string; priority?: number }
+      module?: string
+      locale?: string
+      component: unknown
+      inject?: () => unknown
+    }[] = overlay === 'absent' ? [] : [dialog]
+    if (overlay === 'occupied') entries.unshift({ ...dialog, module: 'other-plugin' })
+    const slotListeners = new Map<string, Set<() => void>>()
+    const notifySlot = (name: string) => {
+      for (const listener of [...(slotListeners.get(name) ?? [])]) listener()
+    }
+    const menus: MenuContributionLike[] = []
+    const services: Record<string, unknown> = {
+      contextMenus: {
+        register: (menu: MenuContributionLike) => {
+          menus.push(menu)
+          return () => {
+            menus.splice(menus.indexOf(menu), 1)
+          }
+        },
+      },
+      workspaces: { list: { getSnapshot: () => list.get(), subscribe: (fn: () => void) => list.subscribe(fn) } },
+      remoteAccess: {
+        source: () => ({
+          getSnapshot: () => permission.get(),
+          subscribe: (fn: () => void) => permission.subscribe(fn),
+        }),
+      },
+      sessions: { list: { getSnapshot: () => sessions.get(), subscribe: (fn: () => void) => sessions.subscribe(fn) } },
+      uiWorkspace: { requestSessionDelete: () => {} },
+    }
+    const registered: Registration[] = []
+    const cleanups: (() => unknown)[] = []
+    const sessionService = services.sessions
+    const onSessions: (() => void)[] = []
+    if (overlay === 'lateSessions') delete services.sessions
+    const ctx = {
+      slots: {
+        entries: (name?: string) => (name === undefined || name === OVERLAY_SLOT ? entries : []),
+        subscribe: (name: string, listener: () => void) => {
+          const set = slotListeners.get(name) ?? new Set<() => void>()
+          set.add(listener)
+          slotListeners.set(name, set)
+          return () => {
+            set.delete(listener)
+          }
+        },
+        register: (spec: Registration, component: Registration['component']) => {
+          const item = { ...spec, component }
+          registered.push(item)
+          const entry =
+            spec.name === OVERLAY_SLOT
+              ? {
+                  options: {
+                    ...(spec.id === undefined ? {} : { id: spec.id }),
+                    ...(spec.priority === undefined ? {} : { priority: spec.priority }),
+                  },
+                  module: '@xrn1997/dsh-session-delete',
+                  ...(spec.locale === undefined ? {} : { locale: spec.locale }),
+                  component,
+                  ...(spec.inject === undefined ? {} : { inject: spec.inject }),
+                }
+              : undefined
+          if (entry) {
+            entries.push(entry)
+            entries.sort((a, b) => (a.options.priority ?? 0) - (b.options.priority ?? 0))
+            notifySlot(spec.name)
+          }
+          return () => {
+            const index = registered.indexOf(item)
+            if (index >= 0) registered.splice(index, 1)
+            if (entry) {
+              const entryIndex = entries.indexOf(entry)
+              if (entryIndex >= 0) entries.splice(entryIndex, 1)
+              notifySlot(spec.name)
+            }
+          }
+        },
+        inject: (_name: string, fn: () => unknown) => fn(),
+      },
+      get: (key: string) => {
+        const value = services[key]
+        if (value instanceof Error) throw value
+        return value
+      },
+      inject: (keys: string[], fn: (child: unknown) => void) => {
+        if (keys.every((key) => services[key] && !(services[key] instanceof Error))) fn(ctx)
+        else if (keys.length === 1 && keys[0] === 'sessions') onSessions.push(() => fn(ctx))
+      },
+      effect: (fn: () => () => unknown) => {
+        cleanups.push(fn())
+      },
+    }
+    apply(ctx, { takeOverDelete: flag })
+    await settle()
+    const menu = () =>
+      must(menus[0], '菜单')
+        .resolve(target)
+        .map((x) => x.id)
+    const ask = (sideConversation = false) =>
+      act(() =>
+        pending.set({ sessionId: target.sessionId, title: target.displayTitle, sideConversation, blank: false }),
+      )
+    const mount = () =>
+      render(
+        <>
+          {registered
+            .filter((x) => x.name === OVERLAY_SLOT)
+            .map(({ component: Component, id, inject }) => (
+              <Component
+                key={id}
+                {...inject?.()}
+                useSessions={(select: (s: RowState) => unknown) => select(sessions.use())}
+              />
+            ))}
+        </>,
+      )
+    return {
+      ask,
+      menu,
+      get order() {
+        return must(menus[0], '菜单').order
+      },
+      get overlayCount() {
+        return registered.filter((x) => x.name === OVERLAY_SLOT && x.id === dialogId).length
+      },
+      list,
+      mount,
+      flag,
+      native,
+      write,
+      pending,
+      permission,
+      sessions,
+      services,
+      publishSessions() {
+        services.sessions = sessionService
+        for (const notify of onSessions) notify()
+      },
+      dispose: () => {
+        for (const off of cleanups.reverse()) off()
+      },
+    }
+  }
+
+  it.each(['absent', 'occupied'] as const)('宿主确认框 %s 时沿用旧菜单，不接管', async (overlay) => {
+    const b = await host(true, overlay)
+    expect(b.menu()).toEqual(['batch-select', 'delete'])
+    expect(b.order).toBe(700)
+    b.mount()
+    b.ask()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(b.write).not.toHaveBeenCalled()
+    b.dispose()
+  })
+
+  it('宿主稍后才公布删除能力时，独立移入仍排在归档和永久删除之前', async () => {
+    const b = await host(false, 'late')
+    expect(b.order).toBe(700)
+    act(() => b.list.set({ capabilities: { sessionDelete: true }, archivedSessionIds: [] }))
+    expect(b.order).toBeLessThan(600)
+    expect(b.menu()).toEqual(['batch-select', 'delete'])
+    act(() => b.flag.set(true))
+    expect(b.order).toBeLessThan(600)
+    expect(b.menu()).toEqual(['batch-select'])
+    b.dispose()
+  })
+
+  it.each([false, true])('接管为 %s 时另一窗口移走目标立即撤销旧确认，恢复同 ID 不重放', async (enabled) => {
+    const b = await host(enabled)
+    b.mount()
+    b.ask()
+    act(() => b.sessions.set({ byId: { 'session-a': { running: false } } }))
+    expect(b.pending.get()?.sessionId).toBe('session-a')
+    act(() => b.sessions.set({ byId: {} }))
+    expect(b.pending.get()).toBeNull()
+    act(() => b.sessions.set({ byId: { 'session-a': {} } }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(b.native).not.toHaveBeenCalled()
+    expect(b.write).not.toHaveBeenCalled()
+    b.ask()
+    expect(b.pending.get()?.sessionId).toBe('session-a')
+    act(() => b.pending.set(null))
+    b.dispose()
+  })
+
+  it.each([true, false])('会话列表迟到后也能撤销跨窗口旧确认（接管 %s）', async (enabled) => {
+    const b = await host(enabled, 'lateSessions')
+    b.mount()
+    b.ask()
+    act(() => b.publishSessions())
+    act(() => b.sessions.set({ byId: {} }))
+    expect(b.pending.get()).toBeNull()
+    expect(b.native).not.toHaveBeenCalled()
+    expect(b.write).not.toHaveBeenCalled()
+    b.dispose()
+  })
+
+  it('快速取消接管确认时，焦点回到原会话，不落到退场中的菜单项', async () => {
+    const b = await host()
+    b.mount()
+    render(
+      <>
+        <button type="button">原会话</button>
+        <div role="menu">
+          <button type="button" role="menuitem">
+            删除
+          </button>
+        </div>
+      </>,
+    )
+    const row = screen.getByRole('button', { name: '原会话' })
+    const menu = screen.getByRole('menu')
+    screen.getByRole('menuitem', { name: '删除' }).focus()
+    // DSH 选完菜单项后在微任务中把尚在菜单内的焦点还给触发者。
+    queueMicrotask(() => {
+      if (menu.contains(document.activeElement)) row.focus()
+    })
+    menu.removeAttribute('role')
+    menu.setAttribute('aria-hidden', 'true')
+    b.ask()
+    await Promise.resolve()
+    const cancel = screen.getByRole('button', { name: '取消' })
+    expect(cancel).toHaveFocus()
+    fireEvent.click(cancel)
+    expect(row).toHaveFocus()
+    expect(b.write).not.toHaveBeenCalled()
+    expect(b.native).not.toHaveBeenCalled()
+    b.dispose()
+  })
+
+  it('无权使用原生入口时保留独立移入，运行中禁止确认', async () => {
+    const b = await host()
+    b.permission.set(false)
+    expect(b.menu()).toEqual(['batch-select', 'delete'])
+    b.permission.set(true)
+    expect(b.menu()).toEqual(['batch-select'])
+    b.mount()
+    b.ask()
+    act(() => b.sessions.set({ byId: { 'session-a': { running: true } } }))
+    expect(screen.getByRole('button', { name: /移入回收站/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(b.native).not.toHaveBeenCalled()
+    expect(b.write).not.toHaveBeenCalled()
+    b.dispose()
+  })
+
+  it('宿主删除权限读数抛错时保留多选和独立移入', async () => {
+    const b = await host()
+    vi.spyOn(b.permission, 'get').mockImplementationOnce(() => {
+      throw new Error('access unavailable')
+    })
+    expect(b.menu()).toEqual(['batch-select', 'delete'])
+    expect(b.menu()).toEqual(['batch-select'])
+    b.dispose()
+  })
+
+  it.each(['订阅', '退订'])('会话列表%s抛错不打断确认或卸载', async (phase) => {
+    const b = await host(false)
+    const fail = () => {
+      throw new Error('sessions unavailable')
+    }
+    b.services.sessions = {
+      list: { getSnapshot: () => b.sessions.get(), subscribe: phase === '订阅' ? fail : () => fail },
+    }
+    act(() => b.flag.set(true))
+    b.mount()
+    b.ask()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    act(() => b.flag.set(false))
+    expect(b.pending.get()).toBeNull()
+    expect(b.overlayCount).toBe(0)
+    b.dispose()
+  })
+
+  it('关闭时恢复独立移入，切换双向取消原请求，不自动执行', async () => {
+    const b = await host(false)
+    expect(b.menu()).toEqual(['batch-select', 'delete'])
+    expect(b.overlayCount).toBe(0)
+    b.ask()
+    act(() => b.flag.set(true))
+    expect(b.pending.get()).toBeNull()
+    expect(b.menu()).toEqual(['batch-select'])
+    expect(b.overlayCount).toBe(1)
+    b.mount()
+    b.ask()
+    act(() => b.flag.set(false))
+    expect(b.pending.get()).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(b.menu()).toEqual(['batch-select', 'delete'])
+    expect(b.overlayCount).toBe(0)
+    expect(b.write).not.toHaveBeenCalled()
+    expect(b.native).not.toHaveBeenCalled()
+    b.dispose()
+  })
+
+  it('可选 sessions 服务读取抛错时仅降级跳过跨窗口观察，不影响接管确认框', async () => {
+    const b = await host(false)
+    b.services.sessions = new Error('sandbox denied')
+    act(() => b.flag.set(true))
+    expect(b.menu()).toEqual(['batch-select'])
+    expect(b.overlayCount).toBe(1)
+    b.mount()
+    b.ask()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(b.pending.get()).toBeNull()
+    b.dispose()
+  })
+
+  it.each([false, true])('宿主撤下删除能力时取消待确认请求（接管 %s）', async (enabled) => {
+    const b = await host(enabled)
+    b.mount()
+    b.ask()
+    act(() => b.list.set({ capabilities: { sessionDelete: false }, archivedSessionIds: [] }))
+    expect(b.pending.get()).toBeNull()
+    expect(b.write).not.toHaveBeenCalled()
+    b.dispose()
+  })
+
+  it('确认移入后若被服务端拒绝，只报告失败，不回退到永久删除', async () => {
+    const b = await host()
+    b.write.mockResolvedValueOnce({ ok: false, error: { code: 'sessiondelete/live', message: '会话正在运行' } })
+    b.mount()
+    b.ask()
+    fireEvent.click(screen.getByRole('button', { name: '移入回收站' }))
+    expect(await screen.findByText(/会话正在运行/)).toBeInTheDocument()
+    expect(b.pending.get()).toBeNull()
+    expect(b.write).toHaveBeenCalledTimes(1)
+    expect(b.native).not.toHaveBeenCalled()
+    b.dispose()
+  })
+
+  it('默认只保留官方删除，取消不写，确认只移入原会话，侧边对话沿用原框', async () => {
+    const b = await host()
+    expect(b.menu()).toEqual(['batch-select'])
+    b.mount()
+    b.ask(true)
+    expect(screen.getByText('原生确认')).toBeInTheDocument()
+    b.ask()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(b.pending.get()).toBeNull()
+    expect(b.write).not.toHaveBeenCalled()
+    b.ask()
+    fireEvent.click(screen.getByRole('button', { name: '移入回收站' }))
+    await waitFor(() => expect(b.write).toHaveBeenCalledWith('delete', ['session-a']))
+    expect(b.native).not.toHaveBeenCalled()
+    b.dispose()
+  })
+
+  it('sessions.list.getSnapshot 返回空或抛错时仅跳过跨窗口观察，不影响确认框接管', async () => {
+    const b = await host(false)
+    b.services.sessions = {
+      list: {
+        getSnapshot: () => {
+          throw new Error('snapshot broken')
+        },
+        subscribe: () => () => {},
+      },
+    }
+    act(() => b.flag.set(true))
+    expect(b.overlayCount).toBe(1)
+    b.mount()
+    b.ask()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(b.pending.get()).toBeNull()
+    b.dispose()
+  })
+
+  it('卸载清理时宿主 settleSessionDelete 抛错不中断释放槽位', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const b = await host(true)
+      b.mount()
+      b.ask()
+      vi.spyOn(b.pending, 'set').mockImplementation(() => {
+        throw new Error('host already disposed')
+      })
+      expect(() => b.dispose()).not.toThrow()
+      expect(b.overlayCount).toBe(0)
+      expect(warn).toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
 
 /**
  * 取数通道的三种状态。

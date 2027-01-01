@@ -7,5 +7,6 @@
  */
 export { withErrorBoundary } from './guard.js'
 export { installSessionMenus } from './context-menu-actions.js'
+export { connectNativeDelete } from './native-delete.js'
 export { installArchiveHostWatch } from './host-archive-watch.js'
 export { NEVER_SESSIONS, useSessionLive, type UseSessions } from './session-live.js'

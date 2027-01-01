@@ -38,6 +38,11 @@ afterEach(() => {
 })
 
 describe('Config · 可调项（ADR-0110 / 0111）', () => {
+  it('默认接管系统删除，按 profile 允许显式关闭', () => {
+    expect(normalizeConfig({}).takeOverDelete).toBe(true)
+    expect(normalizeConfig({ takeOverDelete: false }).takeOverDelete).toBe(false)
+    expect(() => normalizeConfig({ takeOverDelete: 'false' })).toThrow()
+  })
   it('「其他」入口缺省自动检测，仅允许三种显示方式，宿主修改后热生效', () => {
     expect(normalizeConfig({}).integrationDisplay).toBe('auto')
     for (const integrationDisplay of ['auto', 'always', 'hidden']) {

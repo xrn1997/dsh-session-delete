@@ -332,6 +332,7 @@ interface NavItem {
 
 export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceViewProps): ReactElement {
   const scene = useClientScene()
+  const nativeDelete = scene.capabilities.nativeDelete.use()
   const filter = filterStatus(state.filter, t)
   const orphans = sectionStatus({
     phase: state.orphans.phase,
@@ -408,7 +409,7 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
       label: t('config.title'),
       icon: <IconToolsOutlineRegular size={16} />,
       group: 'config' as const,
-      hint: t('config.navHint'),
+      hint: t(nativeDelete === undefined ? 'config.navHint' : 'config.navWithDelete'),
       title: t('config.hint'),
       status: null,
       pane: <ConfigPane key="config" t={t} />,

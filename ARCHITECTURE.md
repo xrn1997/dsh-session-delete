@@ -72,6 +72,8 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 - **`module` 形态只经 `index.ts`**：`features/*` 外部只 import 它的 `index.ts`；`library` 目录逐文件可用。
 - **场景 hub 唯一**：`scene.ts` 是唯一跨功能 hub，聚合并暴露安装入口；安装状态、默认读取与 Provider 住 `state/scene-context.ts`，未安装即抛错。
 - **注册只在一处**：条目注册只在 `index.tsx`；唯一例外是会话菜单数据动作注册与 `contextMenu.icon`，住 `features/host/context-menu-actions.tsx`（ADR-0109）。探测不过时不注册任何入口。
+- **系统删除**　`features/host/native-delete.tsx` 核对宿主能力、原确认框归属与注入面，按实时配置用同 id 覆盖 `shell.overlay` 上的 `workspace.session-delete`。普通会话确认走原移入动作，失败不转永久删除。单独删除侧边对话沿用原框。切换时取消待确认请求，原生菜单不可用或未接管时保留独立移入。
+- **跨窗口确认**　开关两档都只在有待确认请求时观察目标行。目标从宿主会话列表消失时作废这次确认，避免官方收到 `session/not-found` 后永久隐藏同 ID 的恢复行。已发出的请求不在此保护范围内。
 - **宿主隔离**：零 `@deepseek-ai/*` import（含 type-only，I8）；React 由宿主模块表提供，其余 npm 依赖构建期内联。
 - **宿主结构契约**：槽位注册与 `contextMenu.icon` 的口径住注册入口的头注；主题 token 以宿主 `Theme.listTokens` 为准，口径住样式头注；会话行键带 `session:` 前缀，侧栏面板行是 `<button>`。宿主换代时逐条核对这些契约。会话内 `dsd_purge` 工具回执经 keyed 槽位 `tool.call.toolview` 注册；直达回收站经场景待导入状态与可选 `layout.selectPanel` 窄桥，服务缺席或抛错时保留复制清单码与手动导入。
 - **样式归属**：`src/client/ui/` 的 CSS（布局按 feature 分文件、由 `styles.ts` 按级联顺序汇总）由 `installStyles` 在激活的 `ctx.effect` 里装、摘（ADR-0106）；工厂零副作用。
@@ -151,7 +153,7 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 3. **I3 附件独占**：永久删除 / 孤儿清理只删 `.dsh` 内独占的图片与普通文件副本（含已核实的 `files` 别名）。剩余引用源读不出就跳过附件对象清理，不阻止删除会话目录。工作区源文件与共享附件保留。删掉独占图片或手动清理请求图片缓存时，该缓存整体失效。
 4. **I4 手动维护**：孤儿会话 / 孤儿附件与请求图片缓存 / 孤儿投影缓存只在维护档手动触发；永久删除逐条清理无外部副本的会话缓存；禁止定时维护与轮询。客户端激活时只接入可选设置服务，不发维护请求。
 5. **I5 契约单源**：段名 / 方法 / 请求体 schema 只住 `routes.ts`；信封 / 失败码 / 判形只住 `wire.ts`；值形状只住 zod schema；失败文案码只住 `failure-text.ts`。
-6. **I6 前缀**：对外注册名一律带插件专属前缀（路由前缀 / 工具名 / locale 命名空间 / 插件 key / DOM 标记 / 服务名）。
+6. **I6 前缀**：插件自有注册名一律带专属前缀（路由前缀 / 工具名 / locale 命名空间 / 插件 key / DOM 标记 / 服务名）。仅覆盖宿主删除确认框时复用其既有槽位 id。
 7. **I7 同卷与产物**：回收站与 `sessions/` 同卷（整目录 rename）；`lib/` 是构建产物且不入库。
 8. **I8 两半隔离**：浏览器半不 import 宿主客户端包（type-only 也不留）；两半只在 `src/shared/` 相交；跨插件一律 `import type`（唯一宿主值 import 例外：`config` 的 `@deepseek-ai/schemastery`，ADR-0110）。
 

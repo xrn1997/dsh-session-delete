@@ -10,6 +10,8 @@ import type { CapabilitiesWire } from '../../shared/wire.js'
 import { createLatestWins, createStore, type ClientStore, type LatestWinsTicket } from './value-store.js'
 
 export interface CapabilitiesScene {
+  /** undefined 表示宿主没有可接管的删除确认框。 */
+  readonly nativeDelete: ClientStore<boolean | undefined>
   readonly integrationDisplay: ClientStore<IntegrationDisplay | undefined>
   useIntegrationSources(): readonly IntegrationProvider[] | undefined
   applyProbe(value: CapabilitiesWire): void
@@ -28,6 +30,7 @@ export interface CapabilitiesScene {
 }
 
 export function createCapabilitiesScene(): CapabilitiesScene {
+  const nativeDelete = createStore<boolean | undefined>(undefined)
   const warm = createStore<boolean | undefined>(undefined)
   const purgeSelection = createStore<boolean | undefined>(undefined)
   const probe = createLatestWins()
@@ -43,6 +46,7 @@ export function createCapabilitiesScene(): CapabilitiesScene {
   // 表单生效值优先。宿主没有表单或尚未读到它时，每次成功探测都能恢复入口偏好。
   const integrationDisplay = createStore<IntegrationDisplay | undefined>(undefined)
   return {
+    nativeDelete,
     integrationDisplay,
     useIntegrationSources: () => integrations.use().sources,
     applyProbe(value) {
@@ -72,6 +76,7 @@ export function createCapabilitiesScene(): CapabilitiesScene {
     usePurgeSelection: () => purgeSelection.use(),
     issueProbe: () => probe.issue(),
     reset() {
+      nativeDelete.reset()
       probe.invalidate()
       warm.reset()
       purgeSelection.reset()

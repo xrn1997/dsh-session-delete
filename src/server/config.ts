@@ -16,6 +16,7 @@ import {
 export type SessionDeleteConfig = Readonly<SessionDeleteConfigWire>
 
 export const DEFAULT_CONFIG: SessionDeleteConfig = Object.freeze({
+  takeOverDelete: true,
   integrationDisplay: 'auto',
   agent: AGENT_OFF,
   orphanPreviewLimit: 200,
@@ -48,6 +49,7 @@ function configSchema(live: boolean) {
     return live && typeof capability.volatile === 'function' ? capability.volatile() : schema
   }
   return Schema.object({
+    takeOverDelete: field(Schema.boolean().default(true)),
     integrationDisplay: field(Schema.union([...INTEGRATION_DISPLAY]).default('auto')),
     // 只有叶子可写（ADR-0125）。标记整个 agent 会使宿主在保存其他字段时覆盖未知子键。
     agent: Schema.object({
@@ -139,7 +141,7 @@ export function normalizeConfig(value: unknown, options: NormalizeConfigOptions 
     const key = configKeyOf(first)
     // 字段错误回到 HTTP body 闸同一句中文；认不出的 issue 才落库自己的原文。
     throw new Error(
-      key === undefined || key === 'agent' || key === 'integrationDisplay'
+      key === undefined || key === 'agent' || key === 'integrationDisplay' || key === 'takeOverDelete'
         ? (first?.message ?? '配置无效')
         : configIntegerError(key),
     )

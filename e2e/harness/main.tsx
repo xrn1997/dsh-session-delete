@@ -20,6 +20,7 @@ const listeners = new Set<() => void>()
 const scene = installClientScene()
 watchExternalTrash(() => scene.trashRevisions.invalidate())
 const flags = new URLSearchParams(location.search)
+if (flags.has('nativeDelete')) scene.capabilities.nativeDelete.set(value.takeOverDelete ?? true)
 const integrations = flags.has('integrations')
 const detected = integrations ? { integrations, integrationSources: ['ds-bot' as const] } : {}
 scene.capabilities.applyProbe({ warm: true, purgeSelection: false, ...detected })

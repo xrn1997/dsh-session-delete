@@ -64,6 +64,42 @@ function ConfigCard({ forms, t, page, catalog, onAgentSaved }: ConfigCardProps):
         >
           <div className="sd-maint-scroll">
             <div className="sd-maint-body">
+              {page === 'config' && state.showTakeover && (
+                <div className="sd-settings-row">
+                  <div className="sd-config-label">
+                    <label htmlFor={idPrefix + '-takeover'} className="sd-maint-subtitle">
+                      {t('config.takeOverDelete')}
+                    </label>
+                    <div className="sd-maint-note" id={idPrefix + '-takeover-hint'}>
+                      {t('config.takeOverHint')}
+                    </div>
+                    {Object.hasOwn(state.user, 'takeOverDelete') && (
+                      <div className="sd-config-override">
+                        {t('config.overridden')}
+                        <Button
+                          size="sm"
+                          disabled={disabled}
+                          aria-label={t('config.inheritField', { field: t('config.takeOverDelete') })}
+                          onClick={() => state.editTakeover(undefined, true)}
+                        >
+                          {t('config.inherit')}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                  <input
+                    className="sd-agent-switch"
+                    id={idPrefix + '-takeover'}
+                    aria-describedby={idPrefix + '-takeover-hint'}
+                    type="checkbox"
+                    role="switch"
+                    checked={state.takeOverDelete}
+                    aria-checked={state.takeOverDelete}
+                    disabled={disabled}
+                    onChange={(event) => state.editTakeover(event.target.checked)}
+                  />
+                </div>
+              )}
               {page === 'integrations' ? (
                 <IntegrationControls state={state} t={t} />
               ) : page === 'agent' ? (

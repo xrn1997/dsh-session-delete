@@ -1,5 +1,5 @@
 /**
- * 浏览器半入口：**一张贡献表 + 一个注册循环**注册全部槽位贡献，注册前先探取数通道。
+ * 浏览器半入口：探通取数通道后，按贡献表注册常驻槽位，按宿主能力和配置装卸系统删除确认框。
  * 会话菜单由 ctx.contextMenus 提供数据动作。槽位口径以宿主 slot-catalog（`@deepseek-ai/dsh-cordis-client-runner`
  * 的 `CLIENT_SLOT_API`）为准：浮层 `shell.overlay` 原文 "a badge, a toast stack or a status pill all belong here"；
  * 面板行 `sidebar.panellist` 由宿主侧栏出按钮、清单 id 寻址同名 `main` 面板（同字 key、成对注册）；
@@ -11,13 +11,14 @@ import type { ComponentProps, ComponentType } from 'react'
 import { BatchBar, BatchPickButton, BatchPickCheckbox } from './features/batch/index.js'
 import {
   installSessionMenus,
+  connectNativeDelete,
   NEVER_SESSIONS,
   useSessionLive,
   installArchiveHostWatch,
   withErrorBoundary,
   type UseSessions,
 } from './features/host/index.js'
-import { type ClientContextLike, type SlotRegistration } from './lib/context.js'
+import { type ClientContextLike, type DeletePreference, type SlotRegistration } from './lib/context.js'
 import { createTranslate, type Translate } from './lib/copy.js'
 import { installFailureTranslator } from './lib/failure.js'
 import { DeleteActionHost, UndoToast } from './features/write/index.js'
@@ -258,7 +259,7 @@ function activationSignal(client: ClientContextLike): AbortSignal {
  * 半吊子 UI 比没有 UI 更糟（`ARCHITECTURE.md` §3）。探测过才注册；支持面是 web UI 与桌面端（ADR-0033）。
  * 面板行与 `main` 是**一对座位**、成不了原子事务：漏一半的代价是宿主那句响亮的抛错，不是静默降级。
  */
-async function activate(client: ClientContextLike): Promise<void> {
+async function activate(client: ClientContextLike, config?: DeletePreference): Promise<void> {
   const signal = activationSignal(client)
   // 等待期间随时可能卸载，即使请求已完成也要在写入现场前重读信号。
   const stopped = () => signal.aborted
@@ -296,7 +297,14 @@ async function activate(client: ClientContextLike): Promise<void> {
     installFailureTranslator(t)
   }
 
-  installSessionMenus(client, t)
+  const native = connectNativeDelete(
+    client,
+    scene,
+    t,
+    config?.takeOverDelete,
+    (spec, component) => client.slots.register(spec, component) as () => void,
+  )
+  installSessionMenus(client, t, native)
   // 归档旁路观察：可选服务 `workspaces`（窄镜像、缺席安静降级）——归档档实时反映宿主侧变化，不轮询。
   // `effect` 与 activation 守卫同一判据：老宿主没有这一格时不许把注册后面的一整串打掉。
   if (typeof client.effect === 'function') {
@@ -319,9 +327,9 @@ async function activate(client: ClientContextLike): Promise<void> {
 
 /** 入口：**同步返回、绝不抛**。注册挂在探测的续拍上：前端启动自检只看 entry 声明的 `inject` 服务齐不齐，
  *  且槽位注册是注册表的一次 mutation、渲染层按微任务批量订阅，晚一拍注册照常上屏。 */
-export function apply(ctx: unknown): void {
+export function apply(ctx: unknown, config?: DeletePreference): void {
   const client = ctx as ClientContextLike
-  void activate(client).catch((error: unknown) => {
+  void activate(client, config).catch((error: unknown) => {
     console.warn('[dsh-session-delete] 入口未注册（取数通道不可用）:', error)
   })
 }

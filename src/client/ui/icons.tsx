@@ -10,7 +10,8 @@
  * 官方每个字形自带自己的格子：多数 16×16，`unarchive-outline` 是 20×20（官方默认 `size` 也跟着格子走），
  * 所以共用外框 `IconFrame` 的 `viewBox` 可覆盖，默认仍是 16×16。
  *
- * **十枚自绘字形**：
+ * **自绘字形**：
+ * - `IconRecoverableTrash`（与永久删除并列的移入入口）：桶身右下叠回退箭头。
  * - `IconRestoreOutlineRegular`（回收站行的「恢复」）：官方 `unarchive-outline` 说的是
  *   "从归档里放出来"，对"把删掉的会话放回去"不表意、轮廓又与归档动作的"箱子"太近，`refresh-outline`
  *   （顺时针圆箭头）读起来是"刷新"。归档档的「解除归档」则正用官方 `unarchive-outline`——宿主工作区行的
@@ -57,6 +58,19 @@ function IconFrame({
     >
       {children}
     </svg>
+  )
+}
+
+export function IconRecoverableTrash({ size }: IconProps): ReactElement {
+  return (
+    <IconFrame size={size}>
+      <path
+        d="M1.25 3.75h12.5M5 3.5V2a.75.75 0 0 1 .75-.75h3.5A.75.75 0 0 1 10 2v1.5M2.5 4l.65 9a1.25 1.25 0 0 0 1.25 1.15H7M12.5 4l-.2 2.25M5.75 6.5v4.25M10.75 7.25l-2.5 2.5 2.5 2.5M8.5 9.75h3.25a3 3 0 0 1 3 3v1.5"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </IconFrame>
   )
 }
 
