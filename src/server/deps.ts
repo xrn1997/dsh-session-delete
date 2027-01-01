@@ -46,7 +46,7 @@ export interface CoreDeps {
 /** 会话删除动词的依赖面：只多读时钟；它不删目录（回滚只把搬走的搬回）。 */
 export type DeleteSessionDeps = CoreDeps & { now(): number }
 
-/** 永久删除的执行面：多 `removeDir` / `removeFile` 与投影缓存删除面；计划函数仍只收 `CoreDeps`（它们不写）。 */
+/** 永久删除的执行面：多 `removeDir` / `removeFile`、删除写锁、生命周期与投影缓存删除面；计划函数仍只收 `CoreDeps`（它们不写）。 */
 export type RemovalDeps = CoreDeps & { host: HostRemovalPort; fs: RemovalFsPort }
 
 /** HTTP 入口按页面确认范围收窄本次请求。进程内工具已审批全部独占附件，基础切片不记录请求状态。 */

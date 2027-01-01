@@ -97,6 +97,8 @@ src/client/features/    [模块] 按功能切片，外部只经 index.ts 进入�
 **移入回收站（可恢复）**
 菜单、批量或拖放 → 整组活体准入 → 组计划 → 摘工作区 → 搬到 `session-trash/` → 写清册 → 摘会话与 agent handle → 通告宿主。移入回执的 `undoRevision` 绑定实际移入的成员和代次，撤销在写队列中逐组核对。I1–I3。
 
+**宿主生命周期边界**　宿主 JSONL 后端的 `reserveDeletion` 遇到已有写句柄会拒绝，源目录缺席时只占用当前进程内的 ID。它能保护原位冷目录，不能覆盖可逆搬移、异地保管与同 ID 恢复。插件写队列只在进程内串行化。移入沿用捕获的 `AgentHandle.dispose()`，不广播 `workspace/session-stop`（会停止任务等活动）或 `workspace/session-deleted`（会清除绑定并触发其他永久清理）。
+
 **恢复（冷 resume）**
 目录原地搬回 `sessions/`，通告宿主后重开走冷 resume。归档位归宿主管理。I1、I2。
 

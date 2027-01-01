@@ -25,6 +25,8 @@ export interface HostIdentityPort {
   /** 子会话显示名的**投影 label 本体**（`subagent` 行的 `label`）：空串 = 没有，**不回落标题**——回落是 {@link HostIdentityPort.titleOf} 的口径。 */
   labelOf(sessionId: string): Promise<string>
   isLive(sessionId: string): Promise<boolean>
+  /** 会话此刻是否已加载在宿主内存 live store 中（纯只读同步探针，与活动 turn 区分）。 */
+  hasLiveCopy(id: string): boolean
   isArchived(sessionId: string): Promise<boolean>
   /** registry **全局**归档集原样（同步数组读；Promise 外壳与其余成员同形）。 */
   archivedSessionIds(): Promise<readonly string[]>
@@ -112,4 +114,13 @@ export const projectKey = escapeProjectKey
  */
 export function projectDirOfCwd(cwd: string | undefined): string {
   return cwd === undefined ? NO_CWD_PROJECT_DIR : projectKey(cwd)
+}
+
+/** 仅永久删除取得原位写锁，锁不授予删除未确认目录的能力。 */
+export interface DeletionLock {
+  release(): Promise<void>
+}
+export interface HostDeletionPort {
+  announceDeleted(sessionIds: readonly string[]): Promise<void>
+  reserveDeletion(sessionId: string, dir: string): Promise<DeletionLock | undefined>
 }

@@ -1,7 +1,9 @@
 /**
- * 宿主端口的真实绑定：把宿主服务折成 `HostPort` 的五个角色切面。
+ * 宿主端口的真实绑定：把宿主服务折成 `HostPort` 的六个角色切面。
  * 采集 / 投影助手住 `host-collect.ts`；出错原样抛，由 `toRemoteFailure` 按 name 映射。
  */
+import { realpath } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
 import { captureAgentHandles } from './agent-handles.js'
 import {
   cachedNameOf,
@@ -56,6 +58,19 @@ async function readableRestores(persistence: SessionPersistenceLike, ids: readon
   return readable
 }
 
+async function sameDir(a: string, b: string): Promise<boolean> {
+  const left = resolve(a)
+  const right = resolve(b)
+  if (left === right) return true
+  if (process.platform === 'win32' && left.toLowerCase() === right.toLowerCase()) return true
+  try {
+    const [realLeft, realRight] = await Promise.all([realpath(left), realpath(right)])
+    return process.platform === 'win32' ? realLeft.toLowerCase() === realRight.toLowerCase() : realLeft === realRight
+  } catch {
+    return false
+  }
+}
+
 export function createHostPort(ctx: unknown): HostPort {
   const host = ctx as HostCtxLike
   const registry = host.workspaceRegistry
@@ -65,6 +80,50 @@ export function createHostPort(ctx: unknown): HostPort {
     registry.list().find((workspace) => workspace.sessionIds.includes(sessionId))?.id
 
   return {
+    hasLiveCopy(id) {
+      return Boolean(liveSessionsOf(host)?.get(id))
+    },
+    async announceDeleted(ids) {
+      const persistence = host.get('sessionPersistence') as SessionPersistenceLike | undefined
+      const live = liveSessionsOf(host)
+      if (!host.parallel || !live || !persistence?.capabilities?.().delete || !persistence.reserveDeletion) return
+      // 只用宿主的永久删除完成事件，不请求停止任务。监听者自行决定是否具备清理所需的预取状态。
+      const gone: string[] = []
+      for (const id of ids) {
+        try {
+          if (!(await persistence.stat(id)) && !live.get(id)) gone.push(id)
+        } catch (error) {
+          warnPresence(`无法核实已删除会话 ${id}`, error)
+        }
+      }
+      const sessionIds = gone.filter((id) => !live.get(id))
+      if (sessionIds.length) await host.parallel('workspace/session-deleted', { sessionIds })
+    },
+    async reserveDeletion(id, dir) {
+      const persistence = host.get('sessionPersistence') as SessionPersistenceLike | undefined
+      if (!persistence?.capabilities?.().delete) return undefined
+      if (!persistence.reserveDeletion) throw new Error('宿主没有提供删除写锁')
+      // 目录缺席时 reserveDeletion 也会成功，但只占用进程内的 ID。核准锁保护的 JSONL 原位。
+      const lock = await persistence.reserveDeletion(id)
+      try {
+        const row = await persistence.stat(id)
+        if (
+          row?.header?.id !== id ||
+          row.location?.kind !== 'jsonl' ||
+          !row.location.path ||
+          !(await sameDir(dirname(row.location.path), dir))
+        )
+          throw new Error(`无法核实会话写锁对应的目录：${id}`)
+        return lock
+      } catch (error) {
+        try {
+          await lock.release()
+        } catch (releaseError) {
+          warnPresence(`释放会话写锁失败（${id}）`, releaseError)
+        }
+        throw error
+      }
+    },
     /** 工作区按实体的 sessionIds 认领会话。多个工作区可共用主目录，成员的 cwd 也可以不同。 */
     // eslint-disable-next-line @typescript-eslint/require-await -- 账本读面按 Promise 声明（与在场其余成员同形），这一问是 `registry.list()` 的同步 getter。
     async workspaceOf(sessionId) {
@@ -152,7 +211,7 @@ export function createHostPort(ctx: unknown): HostPort {
 
     /**
      * 从 `ctx.sessions` 摘掉会话，并关闭捕获到的 agent handle。会话列表 = 磁盘持久化 ∪ 内存活体，搬走文件只清掉一侧；宿主
-     * `SessionController` 会丢掉 `AgentHandle`，所以 `agent-handles.ts` 按会话 id 留住 handle，这里先 detach 再 dispose。
+     * 未提供按 ID 单独释放 `AgentHandle` 的公共方法。`agent-handles.ts` 按会话 id 留住 handle，这里先 detach 再 dispose。
      * 捕获不到 handle（插件激活前已启动，或 `ctx.agents` 形状变化）时只能摘 session，这是已知限制，不拿归档兜底（ADR-0008）。
      *
      * 三态只由 **live store** 判：读不到 store / 形状不符 / `get` 或 `detach` 抛 / detach 后 store 仍有这条 ⇒ `unknown`（不通告）；

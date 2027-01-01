@@ -2,7 +2,7 @@
  * 宿主服务的**窄镜像**：只声明本端口用到的成员（AGENTS.md：不装宿主类型包、不做 declare module）。
  * 成员注释写明宿主服务与出处——镜像的判据是宿主产物，不是包名；宿主换代先按这些出处复核。
  *
- * 这一层是 `ports/host-port.ts` 的**外部边界**：宿主换人只改这里，端口的五个角色与工厂不动。
+ * 这一层是 `ports/host-port.ts` 的**外部边界**：宿主换人只改这里，端口的六个角色与工厂不动。
  * 为什么与端口分开：镜像随宿主版本走，端口随本仓语义走，两者的变更节奏不该同一条 diff。
  */
 import type { AgentHandleStore } from './agent-handles.js'
@@ -133,7 +133,12 @@ export async function disposeAgentBestEffort(handles: AgentHandleStore, sessionI
 export interface SessionPersistenceLike {
   /** 0.4.0-alpha.2 起与 session-persistence/flush 一起提供，仅用于探测能力。 */
   drainFlushed?(): void
-  stat(id: string, options?: unknown): Promise<{ readonly header?: SessionHeaderLike } | undefined>
+  capabilities?(): { readonly delete?: boolean }
+  reserveDeletion?(id: string): Promise<{ release(): Promise<void> }>
+  stat(
+    id: string,
+    options?: unknown,
+  ): Promise<{ readonly header?: SessionHeaderLike; readonly location?: { kind: string; path?: string } } | undefined>
   list?(): Promise<readonly { readonly header?: SessionHeaderLike; readonly sizeBytes?: unknown }[]>
   /** 只读打开一本日志（补暖面用）；旧宿主或别的 composition 可能没有这一面。 */
   open?(id: string, access: 'read'): Promise<SessionHandleLike>
@@ -314,6 +319,7 @@ export interface HostCtxLike {
   effect?(execute: () => () => unknown, label?: string): unknown
   /** cordis 事件发送：首参不是对象/函数时不带 carrier，全量派发到转发器；announce* 依赖这一点。
    *  出处：asar `@deepseek-ai/cordis/lib/index.js` 的 `dispatch`（`const filter = thisArg?.[Context.filter]`）。 */
+  parallel?(name: 'workspace/session-deleted', request: { sessionIds: string[] }): Promise<unknown>
   emit(name: string, ...args: readonly unknown[]): void
 }
 

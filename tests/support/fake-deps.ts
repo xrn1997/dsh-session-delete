@@ -163,6 +163,9 @@ export function createFakeHost(over: FakeHostOptions = {}): FakeHost {
   }
 
   const host: FakeHost = {
+    hasLiveCopy: vi.fn(() => false),
+    announceDeleted: vi.fn(async () => {}),
+    reserveDeletion: vi.fn(async () => undefined),
     workspaceOf: vi.fn(async (sessionId: string) => workspaceOf(sessionId)),
     workspaceExists: vi.fn(async () => over.workspaceExists ?? true),
     projectDirOf: vi.fn(async (sessionId: string) => projectDirOf(sessionId)),

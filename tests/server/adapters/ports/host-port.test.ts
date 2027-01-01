@@ -4,6 +4,7 @@ import type {
   HostCorePort,
   HostCorpusPort,
   HostIdentityPort,
+  HostDeletionPort,
   HostPort,
   HostPresencePort,
   HostProjectionPort,
@@ -44,7 +45,7 @@ function makeCtx(
     }[]
     readonly environments?: { mainDirectory(id: string): string }
   } = {},
-): unknown {
+) {
   const services: Record<string, unknown> = {
     sessionQuery: options.sessionQuery,
     sessionProjections: options.sessionProjections,
@@ -94,6 +95,31 @@ function closingQuery(
     },
   }
 }
+
+it('旧版无预留能力时保持兼容，新版锁定后核实日志实际路径，不调用宿主删除', async () => {
+  const release = vi.fn(async () => {})
+  const remove = vi.fn()
+  const reserveDeletion = vi.fn(async () => ({ release, delete: remove }))
+  const dir = '/h/sessions/p/id'
+  const stat = vi.fn(async () => ({
+    header: { id: 'id' },
+    location: { kind: 'jsonl', path: dir + '/session.v4.jsonl.zstd' },
+  }))
+  const port = createHostPort(
+    makeCtx({ sessionPersistence: { stat, reserveDeletion, capabilities: () => ({ delete: true }) } }),
+  )
+  expect(await createHostPort(makeCtx()).reserveDeletion('id', dir)).toBeUndefined()
+  await expect(port.reserveDeletion('id', dir + '-other')).rejects.toThrow()
+  expect(release).toHaveBeenCalledTimes(1)
+  release.mockRejectedValueOnce(new Error('release-boom'))
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  await expect(port.reserveDeletion('id', dir + '-other')).rejects.toThrow('无法核实会话写锁对应的目录')
+  warn.mockRestore()
+  const lock = await port.reserveDeletion('id', dir)
+  await lock?.release()
+  expect(release).toHaveBeenCalledTimes(3)
+  expect(remove).not.toHaveBeenCalled()
+})
 
 describe('持久化变更通知', () => {
   it('新版按整批 id 通知索引复查，不排空宿主自己的写入队列；旧版不发事件', async () => {
@@ -149,8 +175,9 @@ describe('持久化变更通知', () => {
 })
 
 describe('宿主端口的角色接口', () => {
-  it('createHostPort 的返回对象可赋给每个角色与复合别名，且五个角色拼回来仍是一个 HostPort', () => {
+  it('createHostPort 的返回对象可赋给每个角色与复合别名，且六个角色拼回来仍是一个 HostPort', () => {
     const port = createHostPort(makeCtx())
+    const deletion: HostDeletionPort = port
     const identity: HostIdentityPort = port
     const presence: HostPresencePort = port
     const corpus: HostCorpusPort = port
@@ -161,8 +188,8 @@ describe('宿主端口的角色接口', () => {
     const removal: HostRemovalPort = port
     const coldFill: HostColdFillPort = port
     const composite: HostPort = port
-    // 反向：五个角色的并集能拼回 HostPort（复合别名若多出一个成员，这行编译不过）。
-    const rebuilt: HostPort = { ...identity, ...presence, ...corpus, ...projection, ...coldFill }
+    // 反向：六个角色的并集能拼回 HostPort（复合别名若多出一个成员，这行编译不过）。
+    const rebuilt: HostPort = { ...deletion, ...identity, ...presence, ...corpus, ...projection, ...coldFill }
 
     for (const view of [
       identity,
@@ -973,4 +1000,18 @@ it('列举关联会话时只为请求的 ID 取缓存标题，不读其他标题
   })
   expect(cachedSnapshot).toHaveBeenCalledTimes(1)
   expect(readTitleSnapshots).not.toHaveBeenCalled()
+})
+
+it('只向支持删除事件的宿主通告最终缺席的会话，不发停止任务事件', async () => {
+  const parallel = vi.fn(async () => {})
+  const sessionStore = { get: (id: string) => (id === 'busy' ? {} : undefined), liveEntryFor: () => undefined }
+  const sessionPersistence = {
+    capabilities: () => ({ delete: true }),
+    stat: async (id: string) => (id === 'back' ? { header: { id } } : undefined),
+    reserveDeletion: vi.fn(),
+  }
+  const host = createHostPort({ ...makeCtx({ sessionPersistence, sessionStore }), parallel })
+  await createHostPort({ ...makeCtx({ sessionPersistence: {}, sessionStore }), parallel }).announceDeleted(['old'])
+  await host.announceDeleted(['gone', 'busy', 'back'])
+  expect(parallel.mock.calls).toEqual([['workspace/session-deleted', { sessionIds: ['gone'] }]])
 })

@@ -1,7 +1,7 @@
 /**
  * `ctx.agents`（宿主 Agent 服务）的窄面：创建和恢复返回的 **AgentHandle** 带一具 dispose，正是会关写句柄、摘 agent/session 的
- * 外层 teardown。`SessionController` 只取 `.agent`、把 handle 丢掉；本模块在服务实例上包一层，把 handle 按会话 id 记下来供 `evictLive`
- * 在移入回收站时**真正把 agent 也关掉**。不是公开契约（见 `evictLive` 的注释）。
+ * 外层 teardown。旧版控制器只取 `.agent`，新版在内部保留 handle，但公开的 `agents.get` 仍只返回 Agent。
+ * 本模块捕获同一个 handle，供 `evictLive` 单独释放，避免为了取回它而广播会中止其他任务的工作区事件。
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 
