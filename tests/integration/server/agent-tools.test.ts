@@ -1,3 +1,4 @@
+import { rm } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
   registerAgentTools,
@@ -1485,7 +1486,7 @@ it('对账摘行后同毫秒重建条目，清单码失效', async () => {
   const code = codeOf(await w.run('purge', { ids: [id] }))
 
   // 模拟外部删掉回收站目录并触发对账摘行，随后同毫秒再移入
-  await w.deps.fs.removeDir(`${w.home}/session-trash/${id}`)
+  await rm(`${w.home}/session-trash/${id}`, { recursive: true })
   expect(await w.list()).toEqual([])
   await seedSession(w.home, { sessionId: 'one' })
   await w.apply('delete', ['one'])

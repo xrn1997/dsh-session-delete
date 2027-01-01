@@ -1,3 +1,5 @@
+import { NotDirectoryError, removalStorage, type RemovalScope } from './removal-residue.js'
+export { NotDirectoryError }
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
@@ -26,7 +28,8 @@ export interface FsPort {
   /** 搬目录：**目标已存在一律失败**，跨卷（EXDEV）也失败并说清楚——不替换、也不偷偷改成复制
    *  （Linux 会静默替代空目录而 Windows 不会，这个差别不能交给操作系统决定）。 */
   rename: (from: string, to: string) => Promise<void>
-  removeDir: (p: string) => Promise<void>
+  removeDir: (p: string, scope: RemovalScope) => Promise<void>
+  sweepRemovals?: (home: string, names: readonly string[]) => Promise<void>
   sizeOfDir: (p: string) => Promise<number>
   /** 目录下的条目名（**不递归**）。回收站详情要用它在那条目录里挑 `*.jsonl.zstd`。 */
   listFiles: (p: string) => Promise<string[]>
@@ -75,7 +78,10 @@ export type FsAttachmentPort = Pick<FsPort, 'statFile' | 'readFile' | 'readFileH
 /** 详情读取：目录在不在、挑日志文件、读日志（整本读取经 `readWholeSessionLog`，stat / 上限的顺序不在这里判）。 */
 export type FsDetailPort = Pick<FsPort, 'exists' | 'listFiles' | 'readFile' | 'statFile'>
 /** 对账：目录存在性、枚举、有界头读、量尺寸。**不读整本日志**——只要 header，`readFileHead` 就是为它长出来的口径。 */
-export type FsReconcilePort = Pick<FsPort, 'exists' | 'listDirs' | 'listFiles' | 'readFileHead' | 'sizeOfDir'>
+export type FsReconcilePort = Pick<
+  FsPort,
+  'sweepRemovals' | 'dirIdentity' | 'exists' | 'listDirs' | 'listFiles' | 'readFileHead' | 'sizeOfDir'
+>
 export type FsReferenceScanPort = Pick<
   FsPort,
   'exists' | 'listFiles' | 'listDirs' | 'readFile' | 'readFileHead' | 'statFile' | 'realpath' | 'verifyFileAlias'
@@ -130,19 +136,22 @@ async function destinationPresent(p: string): Promise<boolean> {
   }
 }
 
-export function createFsPort(): FsPort {
+async function dirIdentity(p: string) {
+  try {
+    const info = await lstat(p, { bigint: true })
+    if (!info.isDirectory()) throw new NotDirectoryError(p)
+    return [info.dev, info.ino, info.birthtimeNs].join('/')
+  } catch (error) {
+    if (isAbsentPath(error)) return undefined
+    throw error
+  }
+}
+
+export function createFsPort(erase?: (path: string) => Promise<void>): FsPort {
   return {
     exists: pathPresent,
-    async dirIdentity(p) {
-      try {
-        const info = await lstat(p, { bigint: true })
-        if (!info.isDirectory()) throw new Error(`会话目录不是普通目录：${p}`)
-        return [info.dev, info.ino, info.birthtimeNs].join('/')
-      } catch (error) {
-        if (isAbsentPath(error)) return undefined
-        throw error
-      }
-    },
+    dirIdentity,
+    ...removalStorage(dirIdentity, erase),
     async ensureDir(p) {
       await mkdir(p, { recursive: true })
     },
@@ -166,9 +175,6 @@ export function createFsPort(): FsPort {
         }
         throw error
       }
-    },
-    async removeDir(p) {
-      await rm(p, { recursive: true, force: true })
     },
     sizeOfDir: (p) => sizeOfDir(p),
     // readdir 返回的既可能是字符串也可能是 Dirent（取决于 encoding），这里不传 withFileTypes ⇒ 名字串

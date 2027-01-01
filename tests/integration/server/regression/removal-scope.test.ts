@@ -13,6 +13,31 @@ import { PROJECT_DIR, pathExists, seedSession, seedTrashDir } from '../support/w
 const parent = { sessionId: 'session-parent', projectDir: PROJECT_DIR }
 const child = { sessionId: 'session-kid', projectDir: PROJECT_DIR }
 
+it('盘上孩子被占用时保留整组入口，独立组成功，解除占用后能按新清单重试', async ({ onTestFinished }) => {
+  const fs = createFsPort()
+  let blocked = ''
+  const w = await createWorld({
+    host: { members: { [parent.sessionId]: [child] }, corpus: [], workspaceOf: () => undefined },
+    fs: {
+      ...fs,
+      async removeDir(dir, scope) {
+        if (dir === blocked) throw new Error('EBUSY')
+        return fs.removeDir(dir, scope)
+      },
+    },
+  })
+  onTestFinished(() => w.cleanup())
+  const root = await seedTrashDir(w.home, parent, 2000)
+  const other = await seedTrashDir(w.home, { ...parent, sessionId: 'session-other' }, 1000)
+  blocked = await seedSession(w.home, child)
+  expect(await w.apply('purge', [root.entryId, other.entryId])).toMatchObject([{ ok: false }, { ok: true }])
+  expect(await w.list()).toMatchObject([{ id: root.entryId }])
+  expect(await pathExists(blocked)).toBe(true)
+  blocked = ''
+  expect(await w.apply('purge', [root.entryId])).toMatchObject([{ ok: true, value: { removed: 2 } }])
+  expect(await w.list()).toEqual([])
+})
+
 it('同一毫秒撤销再移入，旧撤销和旧删除确认均不能作用于同名、同大小的新条目', async ({ onTestFinished }) => {
   const w = await createWorld({ host: { projectDirOf: PROJECT_DIR, corpus: [] } })
   onTestFinished(() => w.cleanup())
@@ -250,8 +275,8 @@ it('清空已删除一项时，后续同名重建的目录不受旧确认或归�
     host: { corpus: [] },
     fs: {
       ...fs,
-      async removeDir(dir) {
-        await fs.removeDir(dir)
+      async removeDir(dir, scope) {
+        await fs.removeDir(dir, scope)
         if (kept) return
         const next = entries.find((entry) => entry.dir !== dir)
         if (!next) throw new Error('缺少后续条目')
@@ -300,7 +325,7 @@ it('确认条件缺失、不齐、冲突或与动作不符时在写前拒绝', a
 })
 
 it.for([false, true])(
-  '同一会话两份条目共用一个后代，只删和计量一次，首组失败时可由次组接手（失败 %s）',
+  '同一会话两份条目共用一个后代，只删和计量一次，首组在后代成功后失败仍保留部分读数（失败 %s）',
   async (failFirst, { onTestFinished }) => {
     const fs = createFsPort()
     let blocked: string | undefined
@@ -308,9 +333,9 @@ it.for([false, true])(
       host: { members: { [parent.sessionId]: [child] }, corpus: [], workspaceOf: () => undefined },
       fs: {
         ...fs,
-        async removeDir(dir) {
+        async removeDir(dir, scope) {
           if (dir === blocked) throw new Error('busy')
-          return fs.removeDir(dir)
+          return fs.removeDir(dir, scope)
         },
       },
     })
@@ -325,7 +350,12 @@ it.for([false, true])(
     if (failFirst) blocked = first.dir
     const rows = await w.apply('purge', ids)
     expect(rows).toMatchObject([{ ok: !failFirst }, { ok: true }])
-    const stats = rows.filter((row) => row.ok).map(purgeOutcomeOf)
+    const stats = rows.map((row) => {
+      if (row.ok) return purgeOutcomeOf(row)
+      const { removed, freedBytes } = row.error.details ?? {}
+      if (typeof removed !== 'number' || typeof freedBytes !== 'number') throw new Error('缺少部分读数')
+      return { removed, freedBytes }
+    })
     expect(stats.reduce((n, row) => n + row.removed, 0)).toBe(failFirst ? 2 : 3)
     const keptBytes = failFirst ? await fs.sizeOfDir(first.dir) : 0
     expect(stats.reduce((n, row) => n + row.freedBytes, keptBytes)).toBe(
@@ -401,7 +431,7 @@ it.for(['父会话回归', '恢复活动', '同名目录被替换'])(
   },
 )
 
-it.for(['孩子改挂', '原目录重建'])('孤儿根已删除，%s时保留孩子并只结算已删目录', async (change, { onTestFinished }) => {
+it.for(['根改挂', '原目录重建'])('孤儿孩子已删除，%s时保留根并只结算已删目录', async (change, { onTestFinished }) => {
   const root = { ...child, subagent: true, parentSessionId: 'session-missing' }
   const nested = { ...root, sessionId: 'session-nested', parentSessionId: root.sessionId }
   const corpus: SessionIdentity[] = [root, nested, { ...parent, subagent: false }]
@@ -410,11 +440,11 @@ it.for(['孩子改挂', '原目录重建'])('孤儿根已删除，%s时保留孩
     host: { corpus },
     fs: {
       ...fs,
-      async removeDir(dir) {
-        await fs.removeDir(dir)
-        if (!dir.endsWith(root.sessionId)) return
-        if (change === '孩子改挂') corpus.splice(0, 2, { ...nested, parentSessionId: parent.sessionId })
-        else await seedSession(w.home, root)
+      async removeDir(dir, scope) {
+        await fs.removeDir(dir, scope)
+        if (!dir.endsWith(nested.sessionId)) return
+        if (change === '根改挂') corpus.splice(0, 2, { ...root, parentSessionId: parent.sessionId })
+        else await seedSession(w.home, nested)
       },
     },
   })
@@ -425,8 +455,8 @@ it.for(['孩子改挂', '原目录重建'])('孤儿根已删除，%s时保留孩
   expect(await w.cleanOrphans(await w.orphans())).toMatchObject([
     { ok: false, error: { code: 'sessiondelete/not-found', details: { removed: 1 } } },
   ])
-  expect(await pathExists(original)).toBe(change === '原目录重建')
-  expect(await pathExists(kept)).toBe(true)
+  expect(await pathExists(original)).toBe(true)
+  expect(await pathExists(kept)).toBe(change === '原目录重建')
 })
 
 it('等待清理时父会话已回归，后续组不复用先行组的孤儿判定', async ({ onTestFinished }) => {
@@ -444,8 +474,8 @@ it('等待清理时父会话已回归，后续组不复用先行组的孤儿判�
     host: { corpus, workspaceOf: () => undefined },
     fs: {
       ...fs,
-      async removeDir(dir) {
-        await fs.removeDir(dir)
+      async removeDir(dir, scope) {
+        await fs.removeDir(dir, scope)
         if (dir.includes(other.sessionId)) {
           corpus.push({ ...parent, subagent: false })
           release()

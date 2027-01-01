@@ -2,6 +2,8 @@
  * 批量 `purge` / `orphan-clean`：一次批一扫的组计划、波次执行与批尾附件处理。
  * 共享件（信封、去重、波次、收口槽）在 `batch-shared.ts`，附件清理句柄在 `trash/attachment-removal.ts`。
  */
+import { batchRead } from '../domain/batch-read.js'
+import { removalCopies } from './removal-copies.js'
 import { failureText, rollbackReason, trashEmpty, verbErrorText, withRollbackFailures } from '../../errors.js'
 import type { ScopedRemovalDeps } from '../../deps.js'
 import { bareSessionId } from '../domain/closure.js'
@@ -52,8 +54,9 @@ const CHECK_IDLE_MS = 50
 
 /** 等待全库复核的组交还 I/O 名额，让后续组也能到达检查点。只放行已经到达的组，
  * 慢端口阻塞时单独开下一轮。链内的下一个计划仍须等前一个彻底完成。 */
-function removalRunner(deps: ScopedRemovalDeps) {
+function removalRunner(deps: ScopedRemovalDeps, view?: ShrinkingView) {
   const removedDirs = new Set<string>()
+  const readCopies = batchRead(() => removalCopies(deps))
   const checkStranded = strandedGuard(deps)
   const waiting: (() => void)[] = []
   let active = 0
@@ -68,7 +71,7 @@ function removalRunner(deps: ScopedRemovalDeps) {
     if (next) next()
     else if (--active === 0) round?.start()
   }
-  const together = async (check: () => Promise<void>) => {
+  const together = async <T>(check: () => Promise<T>) => {
     if (!round) {
       let release: () => void
       const ready = new Promise<void>((resolve) => {
@@ -87,7 +90,7 @@ function removalRunner(deps: ScopedRemovalDeps) {
     leave()
     try {
       await ready
-      await check()
+      return await check()
     } finally {
       await enter()
     }
@@ -98,10 +101,12 @@ function removalRunner(deps: ScopedRemovalDeps) {
       const plan = remainingPlan(prepared, removedDirs)
       const bound =
         plan.kind === 'orphan'
-          ? { ...plan, recheck: (removedId?: string) => together(() => plan.recheck(removedId)) }
+          ? { ...plan, recheck: (removed?: readonly string[]) => together(() => plan.recheck(removed)) }
           : plan
       const check = plan.kind === 'trash' ? checkStranded : undefined
       return await executeRemoval(deps, bound, {
+        copies: () => together(() => readCopies()),
+        onTrashRemoved: (id) => view?.takeRows([id]),
         onMemberRemoved: (dir) => removedDirs.add(dir),
         ...(check && { recheck: (current: RemovalPlan) => together(() => check(current)) }),
       })
@@ -194,7 +199,7 @@ export async function runPurgeBatch(
   rows: readonly TrashEntry[],
   wanted: readonly string[],
   revisions: ReadonlyMap<string, string>,
-  run: RemovalExecutor = removalRunner(deps),
+  run: RemovalExecutor = removalRunner(deps, view),
 ): Promise<StatsOutcome[]> {
   const claims = view.claimAll(wanted)
   /** 整批只算一次「清册里的会话 id 集」：计划 / 挂起扫描都吃它，不再逐组重建（批量面的 n² 就在这里）。 */
@@ -217,7 +222,7 @@ export async function runPurgeBatch(
   if (freshParents.length > 0) {
     try {
       const read = await deps.host.subagentMembersOf(freshParents)
-      if (read.available) batchMembers = await unsharedDescendants(deps, read.value, copies)
+      if (read.available) batchMembers = await unsharedDescendants(deps, read.value, manifestIds, copies)
       else corpusMissing = true
     } catch {
       // 与逐组读同口径：这一趟读不出不整批炸，各组的计划会自己再问一次。

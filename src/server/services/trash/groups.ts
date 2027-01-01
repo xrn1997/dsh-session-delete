@@ -113,7 +113,7 @@ export interface ShrinkingView {
   /** 这条 id 现在的三态。只读、可重复——判据读 `claimOf`，同一视图状态连问两次同一个答案。 */
   claim(id: string): GroupClaim
   /** 输入序预裁决（只裁决不动手）：裁决视图按 claim 序**本地**演化——同批后到的同组条目先被裁成 carried；
-   *  **执行视图不动**：`take` / `takeRows` 只在动作成功后调，失败/挂起的组下一轮（第二波）重新认领得到。
+   *  **执行视图不动**：实际移出的行由执行器收缩，失败后剩余的行仍可在第二波重新认领。
    *  每条连自己的 id 交回（`IdGroupClaim`），调用方不靠名单下标配对。 */
   claimAll(ids: readonly string[]): readonly IdGroupClaim[]
   /** 整批开始时的这一组（不看执行期的收缩）：挂起条目的附件扫描要吃“未来会删的整组”，不是预测或执行后剩下的行。 */
@@ -130,7 +130,7 @@ export interface ShrinkingView {
 
 /**
  * 开工时把整批的原始快照捕下来（三态判据的「整批开始前的样子」），当前视图从它出发、按组收缩。
- * 调用纪律：`take` / `takeAll` 都在动作**成功之后**才调——清完才收缩，失败时视图不动、下一次重试还能看见这一组。
+ * 整组成功后可用 `take` / `takeAll`。永久删除逐行用 `takeRows`，部分失败时不再认领已移出的行。
  * 什么时候收缩、把实例放在哪里仍归调用方：本函数只记录哪些行仍在，不改清册。
  */
 export function createShrinkingView(rows: readonly TrashEntry[]): ShrinkingView {

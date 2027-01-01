@@ -91,9 +91,9 @@ function execWorld(over: Parameters<typeof world>[0]) {
 /** 只让指定目录失败，其余目录仍从模拟磁盘消失。 */
 function failRemoval(fs: FakeFs, blocked: string, reason: string) {
   const remove = must(fs.removeDir.getMockImplementation(), '目录删除实现')
-  fs.removeDir.mockImplementation(async (path) => {
+  fs.removeDir.mockImplementation(async (path, scope) => {
     if (path === blocked) throw new Error(reason)
-    await remove(path)
+    await remove(path, scope)
   })
 }
 
@@ -621,7 +621,7 @@ describe('附件连带清理：独占图片', () => {
     expect(settled.total.skipped).toBe(attachments.plan.skipped)
     // 合计句之外还带码：客户端只按「raw 拼回去等于 skipped」对齐后按语言重拼（ADR-0107）。
     expect(settled.total.skipReasons).toEqual([{ raw: attachments.plan.skipped, text: { code: 'cleanup-proof' } }])
-    expect(made.fs.removeDir).toHaveBeenCalledWith(dir)
+    expect(made.fs.removeDir).toHaveBeenCalledWith(dir, expect.anything())
     expect(await made.manifest.list()).toEqual([])
   })
 
@@ -792,10 +792,10 @@ describe('executeRemoval：执行器', () => {
     failRemoval(partial.fs, sessionDirForId(partialKid.projectDir, partialKid.sessionId, HOME), 'EPERM')
     const partialPlan = await planTrashRemoval(partial.deps, [partialRoot], [partialRoot])
     await expect(executeRemoval(partial.deps, partialPlan)).rejects.toThrow('EPERM')
-    expect(partial.host.unpin.mock.calls).toEqual([['session-r']])
+    expect(partial.host.unpin).not.toHaveBeenCalled()
   })
 
-  it('按计划顺序执行：unarchive 全部 → detach 有账本的成员 → 回收站行 → 盘上成员', async () => {
+  it('按计划顺序执行：unarchive 全部 → detach 有账本的成员 → 盘上成员 → 在站孩子 → 组根', async () => {
     const root = entry('session-p')
     const kid = entry('session-k', { parentEntryId: root.id })
     const x = member('session-x')
@@ -825,15 +825,14 @@ describe('executeRemoval：执行器', () => {
       'unarchive(session-x)',
       'unarchive(session-y)',
       'detach(session-x,ws-1)',
-      // 两行同属一份计划 ⇒ 清册一次落盘，离场通告在落盘之后逐行补（「摘行先于通告」不变）。
-      `removeDir(${shortPath(trashDirOf(root.id, HOME))})`,
-      `removeDir(${shortPath(trashDirOf(kid.id, HOME))})`,
-      'evictLive(session-p)',
-      'evictLive(session-k)',
-      `removeDir(${shortPath(sessionDirOf('--p--', 'session-x', HOME))})`,
-      'evictLive(session-x)',
       `removeDir(${shortPath(sessionDirOf('--p--', 'session-y', HOME))})`,
+      `removeDir(${shortPath(sessionDirOf('--p--', 'session-x', HOME))})`,
+      `removeDir(${shortPath(trashDirOf(kid.id, HOME))})`,
+      `removeDir(${shortPath(trashDirOf(root.id, HOME))})`,
       'evictLive(session-y)',
+      'evictLive(session-x)',
+      'evictLive(session-k)',
+      'evictLive(session-p)',
     ])
     expect(await manifest.list()).toEqual([])
     expect(deps.fs.sizeOfDir).not.toHaveBeenCalled()
@@ -877,9 +876,8 @@ describe('executeRemoval：执行器', () => {
     expect(readWriteProgress().status).toBe('idle')
   })
 
-  // `empty` 的 k/N 按行（口径裁定）：每条**回收站行**的目录删除 + 清册摘除 + 通告完成后回调一次；
-  // `plan.members` 的盘上成员循环不调（`empty` 的 total 只数行）。
-  it('onRowDone 每条回收站行一次；永久删除不发离场通告，盘上成员不调', async () => {
+  // 清空进度只计回收站行，清册批提交与整组离场核实在行进度之后。
+  it('onRowDone 每条回收站行一次，盘上成员不调', async () => {
     const root = entry('session-p')
     const kid = entry('session-k', { parentEntryId: root.id })
     const x = member('session-x')
@@ -907,15 +905,14 @@ describe('executeRemoval：执行器', () => {
       'unarchive(session-p)',
       'unarchive(session-k)',
       'unarchive(session-x)',
-      // 批：每行删完目录 tick 一次；清册落盘之后才逐行离场通告。
-      `removeDir(${shortPath(trashDirOf(root.id, HOME))})`,
-      'rowDone',
+      `removeDir(${shortPath(sessionDirOf('--p--', 'session-x', HOME))})`,
       `removeDir(${shortPath(trashDirOf(kid.id, HOME))})`,
       'rowDone',
-      'evictLive(session-p)',
-      'evictLive(session-k)',
-      `removeDir(${shortPath(sessionDirOf('--p--', 'session-x', HOME))})`,
+      `removeDir(${shortPath(trashDirOf(root.id, HOME))})`,
+      'rowDone',
       'evictLive(session-x)',
+      'evictLive(session-k)',
+      'evictLive(session-p)',
     ])
   })
 
@@ -929,17 +926,17 @@ describe('executeRemoval：执行器', () => {
     const { deps, manifest } = execWorld({ rows: [root, kid], sizes: { [rootDir]: 100, [kidDir]: 40 } })
     deps.host.isArchived.mockResolvedValue(true)
     const plan = await planTrashRemoval(deps, [root, kid], [root, kid])
-    failRemoval(deps.fs, kidDir, 'EBUSY')
+    failRemoval(deps.fs, rootDir, 'EBUSY')
 
     const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error).toMatchObject({ code: 'sessiondelete/io', message: '删除回收站目录失败：Error: EBUSY' })
-    expect(error.details).toMatchObject({ removed: 1, freedBytes: 100, failedSessionId: kid.sessionId })
-    expect(await manifest.list()).toEqual([kid])
-    expect(deps.host.evictLive).toHaveBeenCalledWith(root.sessionId)
-    expect(deps.host.evictLive).not.toHaveBeenCalledWith(kid.sessionId)
+    expect(error.details).toMatchObject({ removed: 1, freedBytes: 40, failedSessionId: root.sessionId })
+    expect(await manifest.list()).toEqual([root])
+    expect(deps.host.evictLive).toHaveBeenCalledWith(kid.sessionId)
+    expect(deps.host.evictLive).not.toHaveBeenCalledWith(root.sessionId)
     expect(deps.host.archive).toHaveBeenCalledTimes(1)
-    expect(deps.host.archive).toHaveBeenCalledWith('session-k')
+    expect(deps.host.archive).toHaveBeenCalledWith('session-p')
   })
 
   // 盘上成员没有回收站条目可走恢复路径：detach 成功后目录还在，失败回滚必须把原工作区补回去，
@@ -955,14 +952,14 @@ describe('executeRemoval：执行器', () => {
       workspaceOf: () => 'ws-1',
     })
     const plan = await planOrphanRemoval(deps, [x, y], unchangedOrphans)
-    failRemoval(deps.fs, yDir, 'EBUSY')
+    failRemoval(deps.fs, xDir, 'EBUSY')
 
     const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error.message).toContain('删除会话目录失败')
-    // 只补还没删掉的那一条；x 目录已经删掉，补回去只会在 registry 里造幽灵归属。
+    // 只补还没删掉的那一条；y 目录已经删掉，补回去只会在 registry 里造幽灵归属。
     expect(deps.host.attach).toHaveBeenCalledTimes(1)
-    expect(deps.host.attach).toHaveBeenCalledWith('session-y', 'ws-1', 'if-unassigned')
+    expect(deps.host.attach).toHaveBeenCalledWith('session-x', 'ws-1', 'if-unassigned')
   })
 
   // detach 记录按执行序；回滚必须反向补回（与归档回滚同一条纪律）。
@@ -1014,7 +1011,7 @@ describe('executeRemoval：执行器', () => {
     expect(deps.fs.removeDir).not.toHaveBeenCalled()
   })
 
-  it('父条目已删除、盘上后代删除失败时回报实际已删的部分', async () => {
+  it('首个盘上后代删除失败时不摘父条目，不多报读数', async () => {
     const root = entry('session-p')
     const rootDir = trashDirOf(root.id, HOME)
     const memberDir = sessionDirOf('--p--', 'session-x', HOME)
@@ -1029,8 +1026,8 @@ describe('executeRemoval：执行器', () => {
     const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error).toMatchObject({ code: 'sessiondelete/io', message: '删除盘上后代目录失败：Error: boom' })
-    expect(error.details).toMatchObject({ removed: 1, freedBytes: 100, failedSessionId: 'session-x' })
-    expect(await manifest.list()).toEqual([]) // 回收站行已在成员之前删干净，不回滚
+    expect(error.details).not.toHaveProperty('removed')
+    expect(await manifest.list()).toEqual([root])
     expect(deps.host.evictLive).not.toHaveBeenCalledWith('session-x')
   })
 
@@ -1043,17 +1040,17 @@ describe('executeRemoval：执行器', () => {
       workspaceOf: (id) => (id === 'session-kid' ? 'ws-1' : undefined),
     })
     const plan = await planOrphanRemoval(deps, [member('session-root'), member('session-kid')], unchangedOrphans)
-    failRemoval(deps.fs, kidDir, 'boom')
+    failRemoval(deps.fs, rootDir, 'boom')
 
     const error = await failureOf(executeRemoval(deps, plan))
 
     expect(error).toMatchObject({
       code: 'sessiondelete/io',
       message: '删除会话目录失败：Error: boom',
-      details: { removed: 1, freedBytes: 100, failedSessionId: 'session-kid' },
+      details: { removed: 1, freedBytes: 60, failedSessionId: 'session-root' },
     })
-    expect(deps.host.evictLive).toHaveBeenCalledWith('session-root')
-    expect(deps.host.evictLive).not.toHaveBeenCalledWith('session-kid')
+    expect(deps.host.evictLive).toHaveBeenCalledWith('session-kid')
+    expect(deps.host.evictLive).not.toHaveBeenCalledWith('session-root')
   })
 
   it('端口抛的已是本仓动词码：原样抛出，不折成 io、不改码', async () => {
@@ -1167,15 +1164,13 @@ describe('executeRemoval：执行器', () => {
 
     await executeRemoval(deps, plan)
 
-    // 清册批已提交的同批成员合并一次删缓存，盘上后代逐个删成后逐条删；两代写法去重一起带过去。
+    // 整组完成后统一复核，一次清理确实消失的成员和两代别名。
     expect(deps.host.dropProjectionCache.mock.calls.map(([ids]) => ids)).toEqual([
-      ['session-p', 'p', 'session-k', 'k'],
-      ['session-x', 'x'],
-      ['session-y', 'y'],
+      ['session-y', 'y', 'session-x', 'x', 'session-k', 'k', 'session-p', 'p'],
     ])
   })
 
-  it('目录已不在的幽灵行：清册行摘掉后同样删它的缓存', async () => {
+  it('目录已不在的幽灵行：清册行摘掉但不冒充实际删除', async () => {
     const root = entry('session-p')
     const gone = entry('session-g', { parentEntryId: root.id })
     const rootDir = trashDirOf(root.id, HOME)
@@ -1185,7 +1180,7 @@ describe('executeRemoval：执行器', () => {
 
     await executeRemoval(deps, plan)
 
-    expect(deps.host.dropProjectionCache.mock.calls.map(([ids]) => ids)).toEqual([['session-p', 'p', 'session-g', 'g']])
+    expect(deps.host.dropProjectionCache.mock.calls.map(([ids]) => ids)).toEqual([['session-p', 'p']])
   })
 
   it('删到一半失败：只删已经删成的那些会话的缓存', async () => {
@@ -1195,11 +1190,11 @@ describe('executeRemoval：执行器', () => {
     const kidDir = trashDirOf(kid.id, HOME)
     const { deps } = execWorld({ rows: [root, kid], sizes: { [rootDir]: 100, [kidDir]: 40 } })
     const plan = await planTrashRemoval(deps, [root, kid], [root, kid])
-    failRemoval(deps.fs, kidDir, 'boom')
+    failRemoval(deps.fs, rootDir, 'boom')
 
     await failureOf(executeRemoval(deps, plan))
 
-    expect(deps.host.dropProjectionCache.mock.calls.map(([ids]) => ids)).toEqual([['session-p', 'p']])
+    expect(deps.host.dropProjectionCache.mock.calls.map(([ids]) => ids)).toEqual([['session-k', 'k']])
   })
 
   it('盘上目录本来就不在的成员不删缓存（它不是这一趟从回收站删掉的）', async () => {

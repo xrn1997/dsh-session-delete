@@ -146,8 +146,8 @@ describe('彻底删除', () => {
     expect(r).toEqual({ removed: 2, freedBytes: 1024, attachments: NOTHING_CLEANED })
     expect(host.unarchive).toHaveBeenCalledWith('p')
     expect(host.unarchive).toHaveBeenCalledWith('session-kid')
-    expect(fs.removeDir).toHaveBeenCalledWith(sessionDirOf('--p--', 'session-kid', HOME))
-    expect(calls).toEqual(['evictLive(p)', 'evictLive(session-kid)'])
+    expect(fs.removeDir).toHaveBeenCalledWith(sessionDirOf('--p--', 'session-kid', HOME), expect.anything())
+    expect(calls).toEqual(['evictLive(session-kid)', 'evictLive(p)'])
   })
 
   // 独占图片在会话目录删完之后才清；附件字节单独走 `attachments`，不改 `freedBytes`。

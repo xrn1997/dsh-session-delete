@@ -86,7 +86,7 @@ function parseTrashEntry(raw: unknown): TrashEntry {
       throw new TypeError(`session trash entry record field "${field}" must be a finite number`)
     }
   }
-  for (const field of ['parentEntryId', 'generation']) {
+  for (const field of ['parentEntryId', 'generation', 'directoryIdentity']) {
     if (obj[field] !== undefined && typeof obj[field] !== 'string') {
       throw new TypeError(`session trash entry record field "${field}" must be a string when present`)
     }

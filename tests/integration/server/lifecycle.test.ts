@@ -351,8 +351,8 @@ describe('集成 · 路由边界的失败面（真盘零副作用）', () => {
     const root = entryOutcomeOf(pick(await w.apply('delete', ['session-a']), 0))
     const dir = await seedSession(w.home, child)
     const remove = w.fs.removeDir
-    vi.spyOn(w.fs, 'removeDir').mockImplementation(async (path) => {
-      if (path !== dir) return remove(path)
+    vi.spyOn(w.fs, 'removeDir').mockImplementation(async (path, scope) => {
+      if (path !== dir) return remove(path, scope)
       await rm(join(dir, 'session.v4.jsonl.zstd'))
       throw new Error('EBUSY')
     })

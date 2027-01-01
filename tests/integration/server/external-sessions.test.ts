@@ -162,12 +162,15 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     expect(w.host.dropProjectionCache).not.toHaveBeenCalled()
   })
 
-  it.each(['读取归档', '摘工作区', '已删除父目录'])('%s时出现同名外部父，保留宿主孩子', async (timing) => {
+  it.each(['读取归档', '摘工作区', '已删除子目录'])('%s时出现同名外部父，停止后续删除', async (timing) => {
     const child = { sessionId: 'child', projectDir: PROJECT_DIR, subagent: true, parentSessionId: 'parent' }
-    const w = await createWorld({ host: { corpus: [child], members: { parent: [child] } } })
+    const sibling = { ...child, sessionId: 'sibling' }
+    const children = [sibling, child]
+    const w = await createWorld({ host: { corpus: children, members: { parent: children } } })
     worlds.push(w)
     const { entryId, dir } = await seedTrashDir(w.home, { sessionId: 'parent' }, w.clock.value)
     const childDir = await seedSession(w.home, child)
+    const siblingDir = await seedSession(w.home, sibling)
     await w.list()
     const restoreParent = async () => {
       await seedFile(
@@ -183,16 +186,16 @@ describe('集成 · 外部会话为宿主会话、缓存与附件提供保留依
     else if (timing === '摘工作区') w.host.detach.mockImplementationOnce(restoreParent)
     else {
       const removeDir = w.fs.removeDir
-      vi.spyOn(w.fs, 'removeDir').mockImplementationOnce(async (target) => {
-        await removeDir(target)
+      vi.spyOn(w.fs, 'removeDir').mockImplementationOnce(async (target, scope) => {
+        await removeDir(target, scope)
         await restoreParent()
       })
     }
     expect(await w.apply('purge', [entryId])).toMatchObject([{ ok: false }])
-    expect(await pathExists(childDir)).toBe(true)
-    expect(await pathExists(dir)).toBe(timing !== '已删除父目录')
-    if (timing !== '已删除父目录') expect(w.host.dropProjectionCache).not.toHaveBeenCalled()
-    else expect(w.host.dropProjectionCache.mock.calls.flat(2)).not.toContain(child.sessionId)
+    expect(await pathExists(childDir)).toBe(timing !== '已删除子目录')
+    expect(await pathExists(siblingDir)).toBe(true)
+    expect(await pathExists(dir)).toBe(true)
+    expect(w.host.dropProjectionCache.mock.calls.flat(2)).not.toContain('parent')
   })
 
   it('孤儿计划量完后外部父重新出现，写前停止清理并保留孩子和投影', async () => {

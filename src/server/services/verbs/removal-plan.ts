@@ -3,16 +3,18 @@
  * 计划函数不动盘；活体准入在计划阶段、任何写之前完成（首笔写前再复查一次，ADR-0027）。
  */
 import { createHash } from 'node:crypto'
+import { decodeSessionSegment } from '../../../shared/session-path.js'
 import { entryWire, sessionDirForId, trashDirOf, type TrashEntry } from '../trash/entry.js'
 import { visibleGroups, type TrashGroupView } from '../trash/groups.js'
+import { isAbsentPath } from '../../adapters/ports/fs-port.js'
 import type { SubagentMember } from '../../adapters/ports/host-port.js'
 import { externalCopyIds, type ExternalCopies } from '../trash/external-sessions.js'
 import { isMissing } from '../trash/attachments.js'
 import { failureText, verbErrorText } from '../../errors.js'
 import { batchRead } from '../domain/batch-read.js'
 import { mapLimit } from '../domain/map-limit.js'
-import { bareSessionId, firstByBare } from '../domain/closure.js'
-import type { CoreDeps } from '../../deps.js'
+import { bareSessionId, firstByBare, sessionIdShapes } from '../domain/closure.js'
+import type { CoreDeps, RemovalDeps } from '../../deps.js'
 import { writeProgress } from './write-progress.js'
 import { assertNoLive } from '../trash/live-admission.js'
 
@@ -152,16 +154,70 @@ export function strandedMembersFrom(
   )
 }
 
-/** 外部仍有同名父时，宿主里的孩子不能随本插件副本清理。无后代的清单不必读取外部目录。 */
+/** 仅扫描 sessions/<project>/<session> 两层目录名；跳过点目录与宿主原位删除残留（ARCHITECTURE.md §7）。 */
+export async function listSessionDirs(
+  deps: Pick<CoreDeps, 'fs' | 'home'>,
+  signal?: AbortSignal,
+): Promise<Map<string, Set<string>>> {
+  signal?.throwIfAborted()
+  const sessions = new Map<string, Set<string>>()
+  const dir = `${deps.home}/sessions`
+  if (!(await deps.fs.exists(dir))) return sessions
+  const projects = (await deps.fs.listDirs(dir)).filter((project) => !project.startsWith('.'))
+  await mapLimit(
+    projects,
+    8,
+    async (project) => {
+      const path = `${dir}/${project}`
+      let names: string[]
+      try {
+        names = await deps.fs.listDirs(path)
+      } catch (error) {
+        if (isAbsentPath(error)) return
+        throw error
+      }
+      for (const name of names) {
+        if (name.includes('~deleting-')) continue
+        for (const key of new Set([bareSessionId(name), bareSessionId(decodeSessionSegment(name))])) {
+          if (!key) continue
+          const paths = sessions.get(key) ?? new Set<string>()
+          paths.add(`${path}/${name}`)
+          sessions.set(key, paths)
+        }
+      }
+    },
+    { ...(signal === undefined ? {} : { signal }) },
+  )
+  return sessions
+}
+
+/** 外部或宿主原位/活体仍有同名父时，宿主里的孩子不能随本插件副本清理。无后代的清单不必读取目录。 */
 export async function unsharedDescendants(
   deps: CoreDeps,
   children: Record<string, readonly SubagentMember[]>,
+  manifestIds: ReadonlySet<string>,
   copies?: ExternalCopies,
   signal?: AbortSignal,
+  unavailable?: Set<string>,
 ): Promise<Record<string, readonly SubagentMember[]>> {
   if (!Object.values(children).some((members) => members.length)) return children
-  const { ids: retained, complete } = copies ?? (await externalCopyIds(deps.home, signal))
+  const { ids: externalIds, complete } = copies ?? (await externalCopyIds(deps.home, signal))
   if (!complete) return Object.fromEntries(Object.keys(children).map((id) => [id, []]))
+  let activeSessions: Map<string, Set<string>>
+  try {
+    activeSessions = await listSessionDirs(deps, signal)
+  } catch (error) {
+    // 只有列表允许降级。读不清副本的组仍能恢复，但不能签发删除版本。
+    if (!unavailable) throw error
+    for (const [id, members] of Object.entries(children)) if (members.length) unavailable.add(id)
+    return {}
+  }
+  const hasLive = (bare: string) => sessionIdShapes(bare).some((shape) => deps.host.hasLiveCopy(shape))
+  const retained = new Set<string>(externalIds)
+  // 单组预览或审批也可能经过另一组的同名宿主副本。保护范围与本次请求的组数无关。
+  for (const bare of manifestIds) {
+    if (activeSessions.has(bare) || hasLive(bare)) retained.add(bare)
+  }
   if (!retained.size) return children
   // 宿主只交扁平闭包。中间节点也可能有外部副本，单独查这些节点的后代，避免误删该分支。
   const shared = new Set<string>()
@@ -197,24 +253,26 @@ async function selectStrandedMembers(
   groups: readonly (readonly string[])[],
   copies?: ExternalCopies,
   signal?: AbortSignal,
+  unavailable?: Set<string>,
 ): Promise<SubagentMember[][]> {
   const read = await deps.host.subagentMembersOf([...new Set(groups.flat())])
   if (!read.available) return groups.map(() => [])
-  const children = await unsharedDescendants(deps, read.value, copies, signal)
+  const children = await unsharedDescendants(deps, read.value, manifestIds, copies, signal, unavailable)
   return groups.map((parents) => strandedMembersFrom(children, manifestIds, parents))
 }
 
 /** 同一批已到达复核点的组共读一次，逐组只核对计划内后代，不能扩张删除范围。 */
-export function strandedGuard(deps: CoreDeps) {
+export function strandedGuard(deps: RemovalDeps) {
   const read = batchRead(async (plans: readonly RemovalPlan[]) => {
     const parents = [...new Set(plans.flatMap((plan) => plan.trash.map(({ entry }) => entry.sessionId)))]
     const copies = plans[0]?.externalCopies
     if (plans.some((plan) => plan.externalCopies !== copies)) throw purgeChanged()
+    const manifestIds = manifestSessionIds(await deps.ledger.raw())
     const snapshot = await deps.host.batchSessionSnapshot(parents)
-    if (snapshot.status === 'ready') return unsharedDescendants(deps, snapshot.snapshot.members, copies)
+    if (snapshot.status === 'ready') return unsharedDescendants(deps, snapshot.snapshot.members, manifestIds, copies)
     const result = await deps.host.subagentMembersOf(parents)
     if (!result.available) throw purgeChanged()
-    return unsharedDescendants(deps, result.value, copies)
+    return unsharedDescendants(deps, result.value, manifestIds, copies)
   })
   return async (plan: RemovalPlan) => {
     const children = await read(plan)
@@ -346,7 +404,15 @@ export async function planGroups(
   groups: readonly TrashGroupView[],
 ): Promise<GroupPlan[]> {
   const manifestIds = manifestSessionIds(rows)
-  const candidates = await selectStrandedMembers(deps, manifestIds, groups.map(groupParentIds))
+  const uncertain = new Set<string>()
+  const candidates = await selectStrandedMembers(
+    deps,
+    manifestIds,
+    groups.map(groupParentIds),
+    undefined,
+    undefined,
+    uncertain,
+  )
   const paths = groups.map(({ root, kids }, index) => ({
     root,
     kids,
@@ -357,7 +423,9 @@ export async function planGroups(
   return paths.map((group) => {
     const { root, kids } = group
     const unavailable =
-      group.trash.some((dir) => identities.get(dir) === undefined) || group.members.some((dir) => unreadable.has(dir))
+      group.entries.some((entry) => uncertain.has(entry.sessionId)) ||
+      group.trash.some((dir) => identities.get(dir) === undefined) ||
+      group.members.some((dir) => unreadable.has(dir))
     return {
       root,
       kids,
@@ -439,7 +507,7 @@ interface RemovalPlanBase {
   readonly trash: readonly PlannedTrashRow[]
   readonly members: readonly PlannedMemberRemoval[]
   readonly unarchive: readonly string[]
-  /** 计划量到的合计；成功回执的 freedBytes 只念它。 */
+  /** 计划合计。回执按实际移出和物理清理结果分别结算。 */
   readonly bytes: number
   /** 供批级附件扫描汇总的候选目录。 */
   readonly attachmentDirs: readonly string[]
@@ -450,8 +518,8 @@ export interface TrashRemovalPlan extends RemovalPlanBase {
   readonly kind: 'trash'
 }
 
-/** 无主子会话清理的复核句柄；`removedId` 是刚删掉的首个成员（用于在语料里补回它再核对）。 */
-export type RemovalRecheck = (removedId?: string) => Promise<void>
+/** 无主子会话清理的复核句柄；复查时在语料中补回本轮已删的后代。 */
+export type RemovalRecheck = (removed?: readonly string[]) => Promise<void>
 
 /** 由计划好的成员目录生成复核句柄；孤儿计划在构造时就把复核绑进类型，执行器无需运行期再判缺。 */
 export type OrphanPlanCheck = (members: readonly PlannedMemberRemoval[]) => RemovalRecheck

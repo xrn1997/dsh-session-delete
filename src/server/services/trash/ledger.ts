@@ -18,7 +18,7 @@
  * 与三个写动词的**串行化不在这里**（传输层的事，见 `src/server/routes/dispatch.ts` 的到达序链）：交错跑会互相踩。
  */
 import { randomUUID } from 'node:crypto'
-import type { FsPort, FsReconcilePort } from '../../adapters/ports/fs-port.js'
+import { NotDirectoryError, type FsPort, type FsReconcilePort } from '../../adapters/ports/fs-port.js'
 import { projectDirOfCwd } from '../../adapters/ports/host-port.js'
 import { failureText, verbErrorText } from '../../errors.js'
 import { mapLimit } from '../domain/map-limit.js'
@@ -90,16 +90,11 @@ export async function listTrashDirSessionIds(fs: Pick<FsPort, 'exists' | 'listDi
   return [...ids]
 }
 
-/**
- * 从一个手工放进回收站的目录重建清单行。**任一件事实拿不到就整体放弃这一条**（回 `undefined`）：半截行比"不列"更坏——恢复会照它把目录搬去错的地方。
- * `sessionId` 取日志 header 的 `id`（恢复之后宿主按日志 header 建索引，那才是会话身份）；header 缺席这个字段才回落到目录段——反解回原始 id。
- */
-async function buildEntry(deps: ReconcileDeps, id: string): Promise<TrashEntry | undefined> {
-  const dir = trashDirOf(id, deps.home)
-
+/** 重建条目和组内排序只读首帧。没有可信头时不推断额外的父子关系。 */
+export async function trashHeader(fs: Pick<FsPort, 'listFiles' | 'readFileHead'>, dir: string) {
   let logName: string | undefined
   try {
-    logName = pickSessionLog(await deps.fs.listFiles(dir))
+    logName = pickSessionLog(await fs.listFiles(dir))
   } catch {
     return undefined
   }
@@ -108,17 +103,26 @@ async function buildEntry(deps: ReconcileDeps, id: string): Promise<TrashEntry |
   let raw: Buffer
   try {
     // 有界头读：header 在文件开头，读到 1 MiB 还没读到就是"认不出"（下面 ④ 的跳过口径）。
-    raw = await deps.fs.readFileHead(`${dir}/${logName}`, HEADER_READ_BYTES)
+    raw = await fs.readFileHead(`${dir}/${logName}`, HEADER_READ_BYTES)
   } catch {
     return undefined
   }
 
-  let header: ReturnType<typeof readSessionHeader>
   try {
-    header = readSessionHeader(raw, { tolerateTruncatedTail: true })
+    return readSessionHeader(raw, { tolerateTruncatedTail: true })
   } catch {
     return undefined
   }
+}
+
+/**
+ * 从一个手工放进回收站的目录重建清单行。**任一件事实拿不到就整体放弃这一条**（回 `undefined`）：半截行比"不列"更坏——恢复会照它把目录搬去错的地方。
+ * `sessionId` 取日志 header 的 `id`（恢复之后宿主按日志 header 建索引，那才是会话身份）；header 缺席这个字段才回落到目录段——反解回原始 id。
+ */
+async function buildEntry(deps: ReconcileDeps, id: string): Promise<TrashEntry | undefined> {
+  const dir = trashDirOf(id, deps.home)
+
+  const header = await trashHeader(deps.fs, dir)
   if (header === undefined) return undefined
 
   let sizeBytes: number
@@ -128,6 +132,7 @@ async function buildEntry(deps: ReconcileDeps, id: string): Promise<TrashEntry |
     return undefined
   }
 
+  const identity = await deps.fs.dirIdentity(dir).catch(() => undefined)
   const { deletedAt, sessionDirName } = parseEntryId(id)
   // 判据与删除计划、会话列表投影**同一支**（`src/server/adapters/ports/host-identity-port.ts` 的 `projectDirOfCwd`）：只有 header 里没有 cwd 才落 `_no-cwd`，
   // 空串照常编码。同一条会话在删除、恢复与孤儿扫描里不能指向两个目录。
@@ -135,6 +140,7 @@ async function buildEntry(deps: ReconcileDeps, id: string): Promise<TrashEntry |
   return {
     id,
     generation: randomUUID(),
+    ...(identity === undefined ? {} : { directoryIdentity: identity }),
     sessionId: typeof header.id === 'string' && header.id !== '' ? header.id : decodeSessionSegment(sessionDirName),
     projectDir: projectDirOfCwd(cwd),
     workspaceId: '',
@@ -169,7 +175,9 @@ export async function reconcileTrash(
 
   const root = trashRootOf(deps.home)
   const dirIds = new Set<string>()
-  for (const name of await deps.fs.listDirs(root)) {
+  const names = await deps.fs.listDirs(root)
+  await deps.fs.sweepRemovals?.(deps.home, names)
+  for (const name of names) {
     if (isEntryId(name)) dirIds.add(name)
   }
   const rowIds = new Set(rows.map((row) => row.id))
@@ -186,6 +194,17 @@ export async function reconcileTrash(
         // 不可解析的旧行按原来的幽灵行口径摘掉。
       }
       if (sessionDir !== undefined && (await deps.fs.exists(sessionDir))) {
+        // 永久删除改名与清册摘行之间也可能崩溃。原路径的新目录、文件或链接不能继承旧工作区。
+        if (row.directoryIdentity !== undefined) {
+          let currentIdentity: string | undefined
+          try {
+            currentIdentity = await deps.fs.dirIdentity(sessionDir)
+          } catch (error) {
+            if (error instanceof NotDirectoryError) continue
+            throw error
+          }
+          if (currentIdentity !== row.directoryIdentity) continue
+        }
         toRecover.push(row)
       }
     }

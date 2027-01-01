@@ -368,20 +368,20 @@ describe('批量层 · carried 预裁决 + 第二波补跑 + 批内有界并发'
     expect(kidMoves).toHaveLength(1)
   })
 
-  it('父目录删除失败时，完成一条后再处理确认过的子目录，单独返回结果', async () => {
+  it('父目录删除失败时，已删孩子只在父回执中计量，第二波不再删', async () => {
     const { deps, fs, manifest } = world([parent, kid])
     let progress
     const remove = fs.removeDir.getMockImplementation()
     if (!remove) throw new Error('缺少虚拟目录实现')
-    fs.removeDir.mockImplementation(async (dir) => {
+    fs.removeDir.mockImplementation(async (dir, scope) => {
       if (dir === trashDirOf(parent.id, deps.home)) throw new Error('父目录正被占用')
       progress = readWriteProgress()
-      await remove(dir)
+      await remove(dir, scope)
     })
     const outcomes = await purge(deps, [parent.id, kid.id])
-    expect(outcomes[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/io' } })
-    expect(progress).toMatchObject({ status: 'running', done: 1, total: 2 })
-    expect(outcomes[1]).toMatchObject({ ok: true, value: { removed: 1 } })
+    expect(outcomes[0]).toMatchObject({ ok: false, error: { code: 'sessiondelete/io', details: { removed: 1 } } })
+    expect(progress).toMatchObject({ status: 'running', done: 0, total: 2 })
+    expect(outcomes[1]).toMatchObject({ ok: true, value: { removed: 0 } })
     expect(await manifest.list()).toEqual([parent])
     expect(await fs.exists(trashDirOf(kid.id, deps.home))).toBe(false)
   })
@@ -566,7 +566,7 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
       ok: false,
       error: { details: { removed: 2, attachments: { removed: 2, freedBytes: 15, failed: 0 } } },
     })
-    expect(outcomes[1]).toMatchObject({ ok: false, error: { code: 'sessiondelete/not-found' } })
+    expect(outcomes[1]).toMatchObject({ ok: true, value: { removed: 0, freedBytes: 0 } })
     expect(made.fs.removeDir).toHaveBeenCalledTimes(2)
     expect(made.fs.removeFile).toHaveBeenCalledTimes(2)
   })
@@ -657,7 +657,7 @@ describe('批量层 · per-id 附件读数合成（批级尾拆回）', () => {
     )
     const ids = [parent.id, kid.id]
     const purgeRevisions = await confirmedRevisions(made.deps, ids)
-    await made.fs.removeDir(dirK)
+    await made.fs.removeDir(dirK, { home: HOME, identity: dirK })
     made.fs.removeDir.mockClear()
     const outcomes = await applyActions(made.deps, 'purge', ids, { purgeRevisions })
     expect(outcomes).toMatchObject(ids.map((id) => ({ id, ok: false, error: { code: 'sessiondelete/not-found' } })))

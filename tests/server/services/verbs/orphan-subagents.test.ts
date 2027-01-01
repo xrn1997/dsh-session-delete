@@ -259,12 +259,12 @@ describe('扫描报告与清理', () => {
       'unarchive(session-kid)',
       'detach(session-kid,ws-1)',
       // 永久删除只摘活体、不发 removed：这些行在移入回收站时就已从客户端列表消失。
-      'evictLive(session-root)',
       'evictLive(session-kid)',
+      'evictLive(session-root)',
     ])
     expect(fs.removeDir).toHaveBeenCalledTimes(2)
-    expect(fs.removeDir).toHaveBeenNthCalledWith(1, sessionDirOf('--p--', 'session-root', HOME))
-    expect(fs.removeDir).toHaveBeenNthCalledWith(2, sessionDirOf('--p--', 'session-kid', HOME))
+    expect(fs.removeDir).toHaveBeenNthCalledWith(1, sessionDirOf('--p--', 'session-kid', HOME), expect.anything())
+    expect(fs.removeDir).toHaveBeenNthCalledWith(2, sessionDirOf('--p--', 'session-root', HOME), expect.anything())
     expect(host.isLive).toHaveBeenCalledWith('session-root')
     expect(host.isLive).toHaveBeenCalledWith('session-kid')
   })
@@ -304,7 +304,7 @@ describe('扫描报告与清理', () => {
     const result = await cleanGroup(d)
     expect(result).toMatchObject({ ok: true, value: { removed: 1, freedBytes: 100, attachments: NOTHING_CLEANED } })
     expect(fs.removeDir).toHaveBeenCalledTimes(1)
-    expect(fs.removeDir).toHaveBeenCalledWith(sessionDirOf('--p--', 'session-root', HOME))
+    expect(fs.removeDir).toHaveBeenCalledWith(sessionDirOf('--p--', 'session-root', HOME), expect.anything())
     expect(host.unarchive).toHaveBeenCalledWith('session-kid')
   })
 
@@ -314,9 +314,9 @@ describe('扫描报告与清理', () => {
       s('session-kid', { parentSessionId: 'session-root', subagent: true }),
     ])
     const remove = must(fs.removeDir.getMockImplementation(), '目录删除实现')
-    fs.removeDir.mockImplementation(async (dir) => {
-      if (dir.endsWith('session-kid')) throw new Error('boom')
-      await remove(dir)
+    fs.removeDir.mockImplementation(async (dir, scope) => {
+      if (dir.endsWith('session-root')) throw new Error('boom')
+      await remove(dir, scope)
       if (reason === 'live') host.isLive.mockResolvedValue(true)
       if (reason === 'not-found')
         fs.dirIdentity.mockImplementation(async (path) => (path === dir ? undefined : 'replaced'))
@@ -325,7 +325,7 @@ describe('扫描报告与清理', () => {
       ok: false,
       error: {
         code: `sessiondelete/${reason}`,
-        details: { removed: 1, freedBytes: 100, failedSessionId: 'session-kid' },
+        details: { removed: 1, freedBytes: 100, failedSessionId: 'session-root' },
       },
     })
   })

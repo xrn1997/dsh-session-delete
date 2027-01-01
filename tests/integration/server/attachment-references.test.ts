@@ -145,8 +145,8 @@ describe.each(['孤儿附件清理', '永久删除'])('%s 复核扫描期间出�
       host: { corpus, logs: { [sessionId]: { session: {}, events: [event] } } },
       fs: {
         ...fs,
-        removeDir: async (path) => {
-          await fs.removeDir(path)
+        removeDir: async (path, scope) => {
+          await fs.removeDir(path, scope)
           deleted = true
         },
         readFile: async (path) => {

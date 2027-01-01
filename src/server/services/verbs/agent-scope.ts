@@ -80,9 +80,9 @@ export async function scopeFromRows(
   if (!read.available || (action !== 'restore' && parents.some((id) => !Object.hasOwn(read.value, id)))) {
     throw new AgentScopeError('无法核对关联子会话，已停止操作')
   }
-  const children: Record<string, readonly SubagentMember[]> =
-    action === 'purge' ? await unsharedDescendants(deps, read.value, undefined, signal) : read.value
   const known = manifestSessionIds(rows)
+  const children: Record<string, readonly SubagentMember[]> =
+    action === 'purge' ? await unsharedDescendants(deps, read.value, known, undefined, signal) : read.value
   const projects = new Map<string, string | undefined>()
   const titles = new Map<string, string>()
   const targets: { id: string; members: Target[] }[] = []

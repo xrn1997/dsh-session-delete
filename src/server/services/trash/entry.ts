@@ -10,6 +10,8 @@ export interface TrashEntry {
   id: string
   /** 目录名精确到秒，离站后可被复用。每次移入、从目录重建均换代，原有清册行允许缺省。 */
   generation?: string
+  /** 仅供中断恢复时识别原件，不投影给客户端。存量清册允许缺省。 */
+  directoryIdentity?: string
   sessionId: string
   projectDir: string
   /** 删除时它所属的工作区；**空串 = 删除时就没有账目**（「未分组」的会话），恢复时据此跳过 `attach`。 */

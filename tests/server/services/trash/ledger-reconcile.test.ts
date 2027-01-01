@@ -56,6 +56,7 @@ function world(
     ensureDir: vi.fn(async () => {}),
     rename: vi.fn(async () => {}),
     removeDir: vi.fn(async () => {}),
+    dirIdentity: vi.fn(async (path: string) => path),
     listDirs: vi.fn(async (p: string) => (p === ROOT ? [...(opts.dirs ?? [])] : [])),
     listFiles: vi.fn(async (p: string) => {
       const name = p.slice(ROOT.length + 1)

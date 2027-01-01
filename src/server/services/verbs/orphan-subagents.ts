@@ -52,7 +52,7 @@ export async function readOrphanCandidates(
       '无主子会话扫描需要宿主的 sessionQuery.listSessions',
     )
   }
-  // 根目录已删时宿主可能立即摘掉它。仅为核对原闭包补回本轮亲自删除的节点，绝不覆盖新记录。
+  // 删除后代后宿主可能立即摘掉它。仅为核对原闭包补回本轮亲自删除的节点，绝不覆盖新记录。
   let corpus = read.value
   if (removed.length) {
     const present = new Set(corpus.map((row) => bareSessionId(row.sessionId)))
@@ -105,19 +105,16 @@ export function orphanChanged(id: string) {
 
 /** 先对报告和实测目录，再在每个写入检查点重新核实父子关系。 */
 export function orphanGuard(deps: CoreDeps) {
-  const read = batchRead(async (removed: readonly (SessionIdentity | undefined)[]) => {
-    const { all } = await readOrphanCandidates(
-      deps,
-      await deps.ledger.raw(),
-      removed.filter((row) => row !== undefined),
-    )
+  const read = batchRead(async (removed: readonly (readonly SessionIdentity[])[]) => {
+    const { all } = await readOrphanCandidates(deps, await deps.ledger.raw(), removed.flat())
     return new Map(all.map((group) => [bareSessionId(group.root.sessionId), group]))
   })
   return (group: OrphanGroup, dirs: OrphanDirs, expected: string | undefined) => {
     const id = group.root.sessionId
     if (orphanRevision(group, dirs) !== expected) throw orphanChanged(id)
-    return async (removedId?: string) => {
-      const removed = removedId === undefined ? undefined : group.members.find((row) => row.sessionId === removedId)
+    return async (removedIds: readonly string[] = []) => {
+      const ids = new Set(removedIds)
+      const removed = ids.size ? group.members.filter((row) => ids.has(row.sessionId)) : []
       const fresh = (await read(removed)).get(bareSessionId(id))
       if (!fresh || orphanRevision(fresh, dirs) !== expected) throw orphanChanged(id)
     }

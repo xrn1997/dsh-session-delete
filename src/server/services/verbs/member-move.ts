@@ -498,6 +498,8 @@ export async function moveEntryToTrash(
         try {
           // 同一步里两格是两个动作点：搬完目录后写清册行前回到 ledger。
           writeProgress.step('ledger')
+          const identity = await deps.fs.dirIdentity(trashDir)
+          if (identity !== undefined) entry.directoryIdentity = identity
           // 批内缓冲清册写入，单条直接落盘。
           if (manifestBatch === undefined) await deps.ledger.add(entry)
           else await manifestBatch.add(entry, batch.onFailure)

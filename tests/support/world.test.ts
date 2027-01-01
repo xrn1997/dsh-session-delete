@@ -29,7 +29,7 @@ describe('带调用日志的世界', () => {
   it('calls 按发生顺序记；只记点名的方法；fs 与 host 共用一条', async () => {
     const world = createLogWorld({ logMethods: ['unarchive', 'removeDir'] })
     await world.host.unarchive('s1')
-    await world.fs.removeDir('/h/x')
+    await world.fs.removeDir('/h/x', { home: '/h', identity: '/h/x' })
     await world.host.detach('s1', 'ws-1')
 
     expect(world.calls).toEqual(['unarchive', 'removeDir'])
@@ -108,7 +108,7 @@ describe('假 fs 的路径树世界', () => {
   it('② removeDir 真删：listDirs 不再含它', async () => {
     const world = createLogWorld({ logMethods: [], fs: { dirs: ['e1'] } })
     expect(await world.fs.listDirs('/h/session-trash')).toContain('e1')
-    await world.fs.removeDir('/h/session-trash/e1')
+    await world.fs.removeDir('/h/session-trash/e1', { home: '/h', identity: '/h/session-trash/e1' })
     expect(await world.fs.listDirs('/h/session-trash')).not.toContain('e1')
   })
 
@@ -135,7 +135,7 @@ describe('假 fs 的路径树世界', () => {
       logMethods: [],
       fs: { seedDirs: ['/h/session-trash/e1', '/h/session-trash/e1/log'], seedSize: 3 },
     })
-    await world.fs.removeDir('/h/session-trash/e1')
+    await world.fs.removeDir('/h/session-trash/e1', { home: '/h', identity: '/h/session-trash/e1' })
     expect(await world.fs.listDirs('/h/session-trash')).not.toContain('e1')
     expect(await world.fs.exists('/h/session-trash/e1/log')).toBe(false)
   })
@@ -167,8 +167,8 @@ describe('可手动放行的调用（holdCalls）', () => {
     const world = createLogWorld({ logMethods: ['removeDir'] })
     const held = holdCalls(world.fs.removeDir)
 
-    const first = world.fs.removeDir('/h/a')
-    const second = world.fs.removeDir('/h/b')
+    const first = world.fs.removeDir('/h/a', { home: '/h', identity: '/h/a' })
+    const second = world.fs.removeDir('/h/b', { home: '/h', identity: '/h/b' })
     // 调用一发出去就同步挂在闸上：原实现还没走（日志还是空的）。
     expect(held.waiting).toBe(2)
     expect(world.calls).toEqual([])
@@ -189,7 +189,7 @@ describe('可手动放行的调用（holdCalls）', () => {
     const held = holdCalls(world.fs.removeDir)
 
     held.release()
-    const later = world.fs.removeDir('/h/c')
+    const later = world.fs.removeDir('/h/c', { home: '/h', identity: '/h/c' })
     expect(held.waiting).toBe(1)
 
     held.release()
