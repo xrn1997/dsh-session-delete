@@ -74,6 +74,7 @@ const TESTED_HOST_GENERATIONS = [
   '0.4.0-rc.1',
   '0.4.0-rc.2',
   '0.4.1-alpha.1',
+  '0.4.1-alpha.2',
 ]
 
 /** 支持地板取窗口内最早的实测宿主（ADR-0108）。 */
