@@ -866,7 +866,7 @@ describe('中央面板（`main` 的占用者）', () => {
     expect(input).toHaveFocus()
     conflicts = ['session.search']
     act(must(listeners.at(0), '目录监听'))
-    expect(input).not.toHaveAttribute('aria-keyshortcuts')
+    await waitFor(() => expect(input).not.toHaveAttribute('aria-keyshortcuts'))
     fireEvent.click(screen.getByRole('button', { name: '维护' }))
     expect(command.resolve(page).status).toBe('pass')
     view.unmount()
