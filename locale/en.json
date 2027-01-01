@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Session delete",
-    "description": "Choose “Move to trash” from a session row's ⋯ menu to move it to Trash in the sidebar, where it can be restored at any time; permanent deletion is a separate, confirmed action that cannot be undone. Running sessions cannot be moved to the trash, and Trash never expires. It makes no model requests and keeps data on this machine unless you enable Agent permissions, in which case the host may send titles, identifiers, and outcomes to the model; turning the plugin off hides the entries but leaves the trash data on disk, and re-enabling it shows them again.",
+    "title": "DSH Session Trash",
+    "description": "Undo a move or restore a session at any time. Organize sessions in batches, search your history, export Markdown, and clean up orphaned attachments and caches. Where supported, Delete asks to move regular sessions to Trash by default. With takeover off, Delete is permanent. Use Move to trash instead, just as on older hosts. Stop running sessions first. Trash stays on disk when the plugin is disabled and never expires. The plugin makes no model requests. If you grant Agent permissions, DSH may send titles, IDs, and results to the model.",
     "detail": "docs/DETAIL.md"
   }
 }

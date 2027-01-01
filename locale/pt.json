@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Excluir sessões",
-    "description": "Escolha «Mover para a lixeira» no menu «⋯» de uma sessão para enviá-la à Lixeira na barra lateral, de onde pode ser restaurada a qualquer momento; a exclusão permanente é uma ação separada, com confirmação e sem volta. Sessões em execução não podem ser movidas para a lixeira, e a lixeira nunca expira. Não faz requisições ao modelo e todos os dados ficam nesta máquina, a menos que você ative as permissões de agente; nesse caso, o host pode enviar títulos, identificadores e resultados ao modelo. Desativar o plugin oculta as entradas mas mantém os dados da lixeira no disco, e reativá-lo as mostra novamente."
+    "title": "Lixeira de sessões do DSH",
+    "description": "Restaure sessões a qualquer momento, organize em lote, pesquise o histórico, exporte em Markdown e limpe anexos órfãos e caches. Nas versões compatíveis, «Excluir» sugere mover sessões comuns para a lixeira. Se desativar essa opção, «Excluir» será permanente. Use «Mover para a lixeira» como nas versões anteriores. Interrompa as sessões em execução primeiro. A lixeira não expira e permanece no disco ao desativar o plugin. O plugin não envia solicitações ao modelo. Com permissões de agente, o DSH pode enviar títulos, identificadores e resultados ao modelo."
   }
 }

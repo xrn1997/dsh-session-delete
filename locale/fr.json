@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Suppression de sessions",
-    "description": "Choisissez « Déplacer vers la corbeille » dans le menu « ⋯ » d’une session pour l’envoyer dans la corbeille de la barre latérale, d’où elle peut être restaurée à tout moment ; la suppression définitive est une action distincte, confirmée et irréversible. Les sessions en cours d’exécution ne peuvent pas être déplacées vers la corbeille, et la corbeille n’expire jamais. Aucune requête au modèle n’est faite et toutes les données restent sur cette machine, sauf si vous activez les autorisations des agents : l’hôte peut alors envoyer titres, identifiants et résultats au modèle ; désactiver le plugin masque les entrées mais laisse les données de la corbeille sur le disque, et le réactiver les réaffiche."
+    "title": "Corbeille des sessions DSH",
+    "description": "Restaurez vos sessions à tout moment, triez-les par lot, recherchez dans l’historique, exportez en Markdown et nettoyez les caches et pièces jointes orphelines. Sur les versions compatibles, « Supprimer » propose de déplacer les sessions ordinaires vers la corbeille. Si vous désactivez cette option, la suppression est définitive. Utilisez alors « Déplacer vers la corbeille » comme sur les anciennes versions. Arrêtez d’abord les sessions actives. La corbeille est conservée sans limite sur le disque, même si l’extension est désactivée. L’extension ne sollicite aucun modèle. Avec les autorisations de l’agent, DSH peut transmettre au modèle des titres, identifiants et résultats."
   }
 }
