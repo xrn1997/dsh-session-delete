@@ -92,6 +92,7 @@ export type MaintenancePaneId =
   | 'config'
   | 'agent'
   | 'integrations'
+  | 'survey'
 
 export interface MaintenancePanelState {
   readonly activePane: MaintenancePaneId

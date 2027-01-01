@@ -10,12 +10,14 @@ import { probeCapabilities, type OneShotDeps } from '../../api/remote.js'
 import { useClientScene } from '../../scene.js'
 import { zhTranslate, type Translate } from '../../lib/copy.js'
 import { fileSizeText } from '../../lib/format.js'
+import { SURVEY_URL } from '../../lib/plugin.js'
 import { AttachmentStrip } from '../../ui/attachment-view.js'
 import { ConfirmDialog } from '../../ui/confirm-dialog.js'
 import { Notice } from '../../ui/notice.js'
 import { ELLIPSIS, TABULAR_NUMS } from '../../ui/recipe.js'
 import {
   IconDriveOutlineRegular,
+  IconFeedbackOutlineRegular,
   IconFileOutlineRegular,
   IconFiltersOutlineRegular,
   IconInfoOutlineRegular,
@@ -33,6 +35,7 @@ import {
   MaintenanceBanner,
   MaintenanceFailure,
   MaintenancePane,
+  PaneHeader,
   ScanEmpty,
   ScanHeader,
   sectionStatus,
@@ -310,6 +313,28 @@ function AttachmentsPane({
   )
 }
 
+function SurveyPane({ t }: { t: Translate }): ReactElement {
+  return (
+    <MaintenancePane
+      slot="maintenance-survey"
+      header={<PaneHeader title={t('panel.survey.label')} hint={t('panel.survey.message')} />}
+    >
+      <div className="sd-maint-survey-card">
+        <span className="sd-maint-survey-icon" aria-hidden="true">
+          <IconFeedbackOutlineRegular size={18} />
+        </span>
+        <div className="sd-maint-survey-copy">
+          <div className="sd-maint-lead">{t('panel.survey.label')}</div>
+          <div className="sd-maint-meta sd-maint-survey-url">{SURVEY_URL}</div>
+        </div>
+        <a className="sd-survey-link sd-maint-survey-cta" href={SURVEY_URL} target="_blank" rel="noopener noreferrer">
+          {t('panel.survey.action')}
+        </a>
+      </div>
+    </MaintenancePane>
+  )
+}
+
 export interface MaintenanceViewProps {
   readonly state: MaintenancePanelState
   /** 按条件移入与孤儿确认框进度轮询需要的远端面。 */
@@ -448,6 +473,16 @@ export function MaintenanceView({ state, deps, t = zhTranslate }: MaintenanceVie
           t={t}
         />
       ),
+    },
+    {
+      id: 'survey' as const,
+      label: t('panel.survey.label'),
+      icon: <IconFeedbackOutlineRegular size={16} />,
+      group: 'config' as const,
+      hint: t('panel.survey.action'),
+      title: t('panel.survey.message'),
+      status: null,
+      pane: <SurveyPane t={t} />,
     },
   ]
   const active = navItems.find((item) => item.id === state.activePane) ?? navItems[0]

@@ -9,3 +9,6 @@ export const PLUGIN_KEY_PREFIX = 'xrn1997.session-delete'
 
 /** 回收站中央面板的 `main` key（与 `sidebar.panellist` 行 id 同字）；工具回执直达与布局寻址共用这一格。 */
 export const PANEL_ID = `${PLUGIN_ID}.trash`
+
+/** 临时使用体验调研链接；调研下线时随横幅与维护导航入口一并移除。 */
+export const SURVEY_URL = 'https://wj.qq.com/s2/29259806/c7ml/'

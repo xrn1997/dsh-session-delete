@@ -22,6 +22,7 @@ import { hasTopLayer } from '../../ui/top-layer.js'
 import { useArchiveTab } from './archive-pane.js'
 import { IntegrationsView, type IntegrationSummary } from './integrations.js'
 import { useSegmentNoteCleanup } from './segment-note-cleanup.js'
+import { SurveyBanner } from './survey-banner.js'
 import { useTrashTab } from './trash-tab.js'
 import { useColumnResize } from './use-column-resize.js'
 import { usePanelWidth } from './use-panel-width.js'
@@ -359,6 +360,8 @@ export function TrashPanel({ deps, t = zhTranslate }: TrashPanelProps) {
           <span>{t('panel.issue')}</span>
         </a>
       </div>
+
+      <SurveyBanner t={t} />
 
       {trashTab.notice}
       {notes.notice}

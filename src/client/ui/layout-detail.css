@@ -512,6 +512,78 @@
   outline-offset: 1px;
 }
 
+/* 面板顶部的可关闭调研横幅：低侵入淡品牌底色，窄幅自动换行不挤压文案。 */
+.sd-survey-banner {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  padding: 7px 14px 7px 20px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  background: color-mix(in srgb, var(--sd-link) 7%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-label-primary);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.sd-survey-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--sd-link);
+}
+
+.sd-survey-text {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.sd-survey-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.sd-survey-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--sd-link) 28%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--sd-link) 10%, transparent);
+  color: var(--sd-link);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out;
+}
+
+.sd-survey-link:hover {
+  border-color: color-mix(in srgb, var(--sd-link) 42%, transparent);
+  background: color-mix(in srgb, var(--sd-link) 16%, transparent);
+}
+
+.sd-survey-link:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.sd-survey-dismiss {
+  opacity: 0.75;
+}
+
+.sd-survey-dismiss:hover {
+  opacity: 1;
+}
+
 /* 面板头（`trash-panel.tsx`）：页签——52px 高、图标 + 档名 + 计数、占满整行并贴顶。 */
 .sd-panel-head {
   container-type: inline-size;
@@ -696,7 +768,8 @@
 @media (prefers-reduced-motion: reduce) {
   .sd-icon-btn,
   .sd-seg button,
-  .sd-panel-issue {
+  .sd-panel-issue,
+  .sd-survey-link {
     transition: none;
   }
 }

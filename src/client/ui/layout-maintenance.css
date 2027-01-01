@@ -1636,3 +1636,40 @@ mark[data-dsh-session-delete="search-hit"] {
   font-weight: 600;
   white-space: nowrap;
 }
+
+/* 维护页独立调研栏目的入口卡片：与横幅同色调，窄幅自动换行。 */
+.sd-maint-survey-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 14px;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--sd-link) 22%, var(--dsw-alias-border-l2));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--sd-link) 6%, var(--dsw-alias-bg-base));
+}
+
+.sd-maint-survey-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--sd-link);
+}
+
+.sd-maint-survey-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.sd-maint-survey-url {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.sd-maint-survey-cta {
+  min-height: 32px;
+  padding: 0 14px;
+  margin-left: auto;
+  font-size: 12.5px;
+}
