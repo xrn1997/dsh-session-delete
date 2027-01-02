@@ -1,6 +1,6 @@
 {
   "name": "@xrn1997/dsh-session-delete",
-  "version": "0.26.2",
+  "version": "0.27.0",
   "description": "DSH 会话回收站，支持撤销和恢复、批量整理、历史检索、Markdown 导出与磁盘清理。",
   "type": "module",
   "packageManager": "pnpm@11.25.0",
